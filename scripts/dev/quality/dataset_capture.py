@@ -200,8 +200,6 @@ def capture_document(
 
 def capture_appointment_caption(path: Path, budget=None, *, variants: list[str] | None = None) -> list[str]:
     """Read the upper portion of an appointment photo separately from its main capture."""
-    from PIL import ImageOps
-    import pytesseract
     from sro_robot.core import ocr
     from sro_robot.core.appointment_extract import extract_appointment_fields
 
@@ -213,21 +211,7 @@ def capture_appointment_caption(path: Path, budget=None, *, variants: list[str] 
         if 'case_number' not in fields or 'applicant' in fields or 'judge_name' in fields:
             return []
     budget = budget or ocr.OcrBudget(deadline_seconds=50, tesseract_timeout_seconds=20, allow_native_tesseract=True)
-    try:
-        budget.timeout(1, "appointment caption rescan")
-        image, = ocr.load_pages(path, max_image_pixels=ocr.DEFAULT_MAX_IMAGE_PIXELS)
-    except (ocr.OcrProcessingTimeout, pytesseract.TesseractError):
-        return []
-    readings = []
-    with closing(image), closing(image.crop((0, 0, image.width, max(1, image.height * 3 // 5)))) as top:
-        with closing(top.convert("L")) as grayscale, closing(ImageOps.autocontrast(grayscale)) as caption:
-            for psm in (6, 11):
-                try:
-                    budget.timeout(1, "appointment caption rescan")
-                    readings.append(ocr._tesseract(caption, f"--psm {psm}", budget).strip())
-                except (ocr.OcrProcessingTimeout, pytesseract.TesseractError):
-                    break
-    return [reading for reading in readings if reading]
+    return ocr.read_appointment_photo_caption(path, budget, ocr.DEFAULT_MAX_IMAGE_PIXELS)
 
 
 def capture_appointment_hearing(path: Path, variants: list[str], budget) -> list[str]:

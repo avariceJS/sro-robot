@@ -1,130 +1,116 @@
 # Internal appointment preparation
 
-## Internal workflow
+`AssignmentDraft` is a separate record linked to an explicitly selected,
+reviewed `DebtorCardDraft`. Several acts may concern the same debtor or case.
+The exact source task is the idempotency key for a source-linked appointment.
 
-`DebtorCardDraft` and `AssignmentDraft` are separate internal records. A
-debtor-linked appointment references one reviewed debtor card; a card can have
-multiple appointments. Applicant-role source drafts may remain unbound until an
-employee explicitly selects a reviewed debtor.
-There is no automatic merge or duplicate decision based on a debtor name or
-case number.
+## From act to draft
 
-Employees create an appointment at `/assignments/new` by explicitly selecting
-from reviewed debtor cards. This creates an internal draft only. If the source
-card has eligible case-number and court values, they may be prefilled; applicant,
-practitioner, classification, comments, protocol, publication, and event-date
-fields are not inferred from debtor identity. The employee completes and checks
-the draft according to the office's process.
+1. Open an OCR task that has a source-supported case number, act date and
+   operative appointment event. Choose **Подготовить назначение по акту** and
+   select a reviewed debtor card. A name in OCR helps with selection. The
+   employee decides which card to link. Legacy applicant-origin drafts retain
+   their explicit debtor binding action.
+2. Check the case number and act date. **Найти суд по делу и дате акта** uses
+   the named issuer from the matching source act first and then a local court
+   prefix catalogue. The prefix identifies the docket court and can differ
+   from the issuer of an appeal or other later act. Check the result against
+   the document. The editor suggests a cover-letter region from the court.
+3. Check the next hearing date and the applicant, if present. The hearing
+   date comes from the current operative clause. The debtor and practitioner
+   names found in the act remain visible as source evidence. Select a specific
+   practitioner from the private office catalogue. Search results alone
+   never establish a link.
+4. Enter the outgoing number from the employee's allocation and the protocol
+   number, item and date. The draft associates the outgoing number with its
+   selected debtor card. The office supplies these values.
+5. Choose whether to present a candidate or record a refusal. A normal draft
+   retains the hearing date and marks publication. A refusal records
+   `Отказ`, marks refusal, archive and publication, and clears the saved
+   practitioner and next hearing. The source hearing remains visible for
+   document preparation and comparison.
+6. Save the internal draft and check the document list. A normal assignment
+   uses an extract, the applicable cover letter (standard, Dagestan, Krasnodar,
+   or Arkhangelsk), and a practitioner eligibility statement. A refusal uses
+   the extract and the refusal cover letter. Check the official documents
+   against the source act before converting them to PDF.
 
-An eligible reviewed document can also seed an appointment through its
-source-linked action. The source-task path is idempotent for that task; a
-different task may create a separate appointment for the same card or case.
+An employee can also start at `/assignments/new` without an act. Only
+confirmed case and court values can carry over from the selected debtor
+card in that workflow. Partial drafts can be saved. Source-task actions use
+the current review token. Updates keep actor-attributed revisions and reject
+stale edits.
 
-A distinct applicant-role path can create a draft from explicit, role-bound
-applicant OCR evidence. It may retain its source task and applicant value with
-no debtor card selected. A labeled applicant must appear on the same physical
-line as its label. An empty label and a court official's signature never supply
-an applicant name. The UI marks the debtor as unselected and requires an
-employee to bind an explicitly chosen reviewed card before using that draft;
-the applicant evidence is not treated as debtor identity. Source-aware changes
-require current review state. Revisions retain the acting employee, and stale
-concurrent edits are rejected. Incomplete drafts are allowed; the editor
-identifies values that still need attention. These records, links, and audit
-history are internal to SRO Robot.
+The document list is a checklist. Actual downloads and PDF conversion depend
+on the approved SRO output forms and the separately qualified external
+workflow. Publication, archive and refusal are internal values.
+
+## Office catalogue
+
+Set `SRO_ASSIGNMENT_CATALOG` for the application process to a private JSON
+file outside Git. The file must be accessible only by the application user
+(example mode `0600`), owned by that user, and at most 2 MiB. Use stable
+practitioner IDs from an approved office export. Example with synthetic values:
+
+```json
+{
+  "courts": {"А99": "Арбитражный суд Учебной области"},
+  "practitioners": [{"id": "example-42", "name": "Примеров Иван Иванович"}]
+}
+```
+
+The default court map covers А05, А15, А32, А40 and А41. Other prefixes
+can be supplied by the catalogue. Court map provenance is the
+[court administration code table](https://arbitr.ru/storage/images/ins-delo.pdf)
+and the [Moscow Region court](https://asmo.arbitr.ru/). Missing practitioner
+catalogue data leaves no selectable practitioner.
+
+## Expert review
+
+The isolated `?queue=appointments` view presents source-bound case number,
+act date, court, next hearing date, debtor, applicant and practitioner.
+Personal-card identifiers, addresses, judge and hearing time are outside this
+appointment review. Internal office inputs and flags belong to draft editing.
+Approval for a hearing act requires the case, act date, explicit debtor and
+hearing date. A practitioner-only act requires the case, act date, explicit
+debtor and operative practitioner. Partial proposals remain open for a reasoned
+rejection. Verdicts keep the exact displayed proposal and are office feedback,
+with any omitted fields left unverified.
+
+Import new local photos with
+`.venv/bin/python scripts/dev/review-local.py queue-appointments --input PATH`.
+Repeat `--input` for up to 50 originals. Identical originals retain their
+queue, capture and review. The local worker opts JPG/JPEG/PNG into
+`dataset_capture.py --appointment-photo-caption`. The capture requests at
+most two grayscale/autocontrast reads of the upper three fifths (PSM 6 and 11)
+when the primary reading has an agreed case and lacks applicant and judge.
+They share the 50-second capture budget. The
+`appointment-photo-caption-v1` capture records the SHA, actual read
+configurations, crop and source spans. Existing full-frame evidence has
+priority. A conflicting case in the crop is skipped.
+
+The office task worker uses the same bounded caption reader when an operative
+appointment act has one agreed case and a missing case, act date or debtor
+field. Every accepted crop has the exact same case as the primary readings.
+The extra pass may fill a missing value while retaining existing appointment
+evidence. A failed optional pass keeps the primary read. Appointment evidence
+can seed a manual draft action instead of starting an automatic debtor workflow.
+
+For a separate frozen corpus generation,
+`court_dataset.py capture --appointment-photo-hearing` can record one
+full-frame PSM 4 rescan when the primary read has a case and one current
+schedule value. The projector checks same-original SHA, case, act date when
+available, and schedule consistency before using the rescan. The caption and
+hearing capture modes are mutually exclusive.
 
 ## External SROArbitr boundary
 
-No appointment-form preparation or selector path is qualified. Guarded
-person-card and legal-entity/IP adapters exist with scoped fields and preview
-checks, but they do not cover appointment creation. The currently authorized
-real-site exception is limited to opening a new blank person card, filling
-approved fields, inspecting it, and closing without Save. Any real Save or
-other external write requires separate explicit owner authorization. An internal appointment,
-debtor card, or source-task receipt is not an external appointment and must not
-be presented as one.
+The current authorization covers the guarded blank-person preview path.
+Appointment Add, selectors, official print actions and Save/Send require
+separate qualification and owner authorization. Field labels on existing
+records do not establish the semantics of those actions. A future authorized
+Save needs a verified new record ID and matching readback. Reconcile unknown
+outcomes before retrying.
 
-Do not open an external Add control, fill an appointment form, operate selector
-popups, or submit Save/Send. The semantics of those actions and the appointment
-field mappings are unverified. Static help text and fields observed on existing
-records do not qualify a new-record workflow. Any future qualification must
-establish the exact safe opening behavior, field meanings, and readback under
-the applicable owner authorization.
-
-For any separately qualified external save, a request or submission alone is
-not confirmation. Success requires a verified new record identity and matching
-readback. If the outcome is unknown, hold it for read-only reconciliation before
-any retry. Do not edit an existing SRO record or convert an unknown result into
-success or retryable failure.
-
-## Expert review of appointment acts
-
-The isolated reviewer has a separate `?queue=appointments` view. Import new
-originals with `expert_review_kind: appointment` and an accepted local OCR
-capture. An existing original retains its queue and review. This view uses
-Tesseract readings and displays only source-bound appointment fields. The case,
-act date, parties, hearing schedule, and named practitioner have distinct roles.
-A hearing schedule comes from the operative clause. A named practitioner needs
-an explicit operative approval, and can be reviewed as its own event when no
-hearing clause is evidenced.
-
-`capture_appointment_caption` in `dataset_capture.py` reads the upper part of a
-local photo again for poorly segmented captions and embedded debtor biographies.
-Store those readings in `appointment_caption_readings` of a new capture generation.
-Complete readings retain priority for existing fields and supply the hearing
-schedule. A supplemental reading with another case number is skipped. INN,
-SNILS, birth date and registration address require a named debtor’s bounded
-biography and their own labels. The reviewer shows them as debtor details;
-they are not external assignment field mappings.
-
-For new local appointment photos, import explicitly with
-`.venv/bin/python scripts/dev/review-local.py queue-appointments --input PATH`.
-Repeat `--input` for at most
-50 originals; the local review worker handles capture. This assigns the queue
-at first intake. An existing identical original retains its queue, capture and
-review; reimport does not retag it or overwrite a verdict. The worker opts supported
-JPG/JPEG/PNG originals into `dataset_capture.py --appointment-photo-caption`
-(`capture_document(..., appointment_photo_caption=True)`). A crop runs only when
-the primary appointment reading has one agreed case and neither applicant nor
-judge. It reuses the original 50-second OCR budget for at most two
-grayscale/autocontrast reads of the upper three fifths, PSM 6 then PSM 11. Expected Tesseract errors
-or timeouts keep the normal capture and any completed crop; they do not retry.
-
-The opt-in protocol is `appointment-photo-caption-v1`. Successful raw reads retain
-their actual configuration, dimensions, text and crop/transform metadata in
-`readings`; nonblank crop texts retain their order in
-`appointment_caption_readings`, with `appointment_caption_source_sha256` binding
-them to the unchanged original. New automatic captions require matching source
-and case evidence; legacy explicitly imported caption readings stay compatible.
-Caption and hearing modes are mutually exclusive. Standard corpus capture,
-ordinary photo/PDF capture and existing frozen generations keep their current
-default behavior. This option does not change office OCR or SRO form handling.
-
-Use `court_dataset.py capture --appointment-photo-hearing` on a separate frozen
-corpus generation to enable one additional full-frame Tesseract PSM 4 read when
-the primary photo has a case number and one current schedule value. The capture
-records the rescan protocol and same-original SHA. The projector checks the
-recorded read, case, act date when readable, schedule consistency, and text
-offsets. It can add the missing schedule value. Existing proposals retain their
-evidence. The direct `dataset_capture.py` command accepts the same option for a
-single private original. Standard corpus capture stays on its current protocol.
-
-Approval requires a case number and complete hearing schedule, or a case
-number, act date and named practitioner for a practitioner-only act. Partial
-reads remain visible and can be rejected with a reason. Successful review
-records the exact proposal presented and does not establish absence of omitted
-fields. These verdicts feed extraction diagnosis without writing appointment
-drafts or external records.
-
-## Maintainer constraints
-
-- Keep internal appointment creation separate from external SRO actions.
-- Keep debtor selection explicit; do not auto-match on name, INN, or case.
-- Keep only supported case number and court prefill. Leave other values for
-  employee entry until source evidence and office semantics qualify them.
-- Preserve source-task idempotency, actor-attributed revisions, and stale-edit
-  protection.
-- Do not infer external selectors, identifiers, requiredness, date meanings,
-  or save semantics from a field label or existing-record view.
-
-Implementation: `app/api/routes_assignments.py` and
-`app/services/assignments.py`.
+Implementation lives in `app/api/routes_assignments.py`,
+`app/services/assignments.py` and `sro_robot/core/appointment_extract.py`.

@@ -98,6 +98,7 @@ def recognize(task_id: int) -> None:
             max_image_pixels=settings.ocr_max_image_pixels,
             max_tiff_frames=settings.ocr_max_tiff_frames,
             budget=ocr_budget,
+            appointment_caption=True,
         )
         check_case(kad_source, card)
     except Exception as exc:

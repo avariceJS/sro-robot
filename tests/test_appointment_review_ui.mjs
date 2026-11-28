@@ -18,13 +18,15 @@ test('appointment approval needs the server evidence gate; empty scope can rejec
 });
 
 test('appointment approval uses the exact partial displayed scope without inventing optional fields', () => {
-  const scope = ['case_number', 'hearing_date', 'hearing_time'];
+  const scope = ['case_number', 'doc_date', 'court', 'hearing_date', 'debtor_name', 'applicant', 'practitioner'];
   const doc = {revision: 3, snapshot_sha256: 'c'.repeat(64), review_projection: {
     review_kind: 'appointment', applicable_fields: scope, approval_allowed: true
   }};
   const payload = ui.makeVerdictPayload(doc, 'approved', 'synthetic-action');
   assert.deepEqual(payload.reviewed_fields, scope);
-  assert.equal(ui.APPOINTMENT_LABELS.hearing_time, 'Время судебного заседания');
+  assert.equal(ui.APPOINTMENT_LABELS.hearing_date, 'Дата следующего судебного заседания');
   assert.equal(ui.APPOINTMENT_LABELS.doc_date, 'Дата судебного акта');
+  assert.equal('hearing_time' in ui.APPOINTMENT_LABELS, false);
+  assert.equal('debtor_inn' in ui.APPOINTMENT_LABELS, false);
   assert.equal(ui.FIELDS.length, 20);
 });

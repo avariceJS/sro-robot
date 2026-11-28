@@ -130,6 +130,15 @@ _PRACTITIONER = re.compile(
     rf"(?i:{_PRACTITIONER_ROLE}\s+)(?P<after_role>{_NAME})(?=[ \t]*(?:[,.(;]|\r?\n|\Z))"
     rf"|(?P<before_role>{_NAME})(?i:\s+{_PRACTITIONER_ROLE}\b))",
 )
+_REFUSED_PRACTITIONER = re.compile(
+    rf"{_CLAUSE_START}отказать\s+в\s+(?:утверждении|назначении)\s+"
+    r"(?:кандидатуры\s+)?(?:финансового|арбитражного|конкурсного|внешнего|временного)\s+управляющего\b",
+    re.I | re.M,
+)
+APPOINTMENT_EVIDENCE_KEY = '_appointment_evidence_v1'
+APPOINTMENT_SOURCE_FIELDS = frozenset({
+    'case_number', 'court', 'doc_date', 'hearing_date', 'debtor_name', 'applicant', 'practitioner',
+})
 
 
 def _date_value(match: re.Match) -> str | None:
@@ -223,6 +232,33 @@ def has_hearing_appointment(variants: list[str]) -> bool:
                 for pattern in (_HEARING, _HEARING_REVISION))
         for text in _readings(variants)
     )
+
+
+def appointment_task_proposal(variants: list[str], read_caption=None) -> dict | None:
+    """Provide source-bound OCR evidence for an explicit internal draft action."""
+    readings = _readings(variants)
+    patterns = (_HEARING, _HEARING_REVISION, _PRACTITIONER, _REFUSED_PRACTITIONER)
+    if not any(_BANKRUPTCY.search(text) and (heading := _operative(text))
+               and any(next(_operative_instructions(pattern, text, heading.end()), None) for pattern in patterns)
+               for text in readings):
+        return None
+    proposed = extract_appointment_fields(readings)
+    cases = {case for text in readings for case, *_ in _case_candidate_locations(text)}
+    if read_caption is not None and len(cases) == 1 and not {'case_number', 'doc_date', 'debtor_name'} <= proposed.keys():
+        try:
+            captions = read_caption()
+        except (OSError, ValueError):
+            captions = []
+        supplemental = [text for text in _readings(captions)[:2]
+                        if {case for case, *_ in _case_candidate_locations(text)} == cases]
+        if supplemental:
+            combined = extract_appointment_fields(readings, supplemental)
+            if all(combined.get(name) == proposed[name] for name in APPOINTMENT_SOURCE_FIELDS & proposed.keys()):
+                proposed = combined
+    if not {'case_number', 'doc_date'} <= proposed.keys():
+        return None
+    return {'source': 'appointment-ocr:v1',
+            'fields': {name: evidence for name, evidence in proposed.items() if name in APPOINTMENT_SOURCE_FIELDS}}
 
 
 def extract_appointment_fields(

@@ -1073,7 +1073,7 @@ async def create_assignment_draft(
 
 
 @router.post("/tasks/{task_id}/debtors/{debtor_id}/assignments", name="link_assignment_to_debtor")
-def link_assignment_to_debtor(
+async def link_assignment_to_debtor(
     request: Request,
     task_id: DatabaseId,
     debtor_id: DatabaseId,
@@ -1084,7 +1084,8 @@ def link_assignment_to_debtor(
     task = db.get(Task, task_id)
     if task is None:
         raise HTTPException(status_code=404, detail="Задание не найдено")
-    if task.status != TaskStatus.approved or not tasks.approval_matches(db, task):
+    appointment_review = task.status == TaskStatus.needs_review and bool(assignments.appointment_source_fields(task))
+    if not appointment_review and (task.status != TaskStatus.approved or not tasks.approval_matches(db, task)):
         raise HTTPException(status_code=409, detail="Сначала проверьте и подтвердите исходное задание")
     recognized = task.recognized or {}
     case_field = recognized.get("case_number") or {}
@@ -1101,9 +1102,14 @@ def link_assignment_to_debtor(
         if _confidence_at_least(court_field, 0.7):
             source_court = str(court_field["value"]).strip()
     try:
+        source_options = {}
+        if appointment_review:
+            form = await request.form(max_files=0, max_fields=1)
+            source_options["source_review_token"] = str(form.get("source_review_token", ""))
         draft = assignments.create_assignment_draft(
             db, debtor_id, user.id, source_task_id=task.id,
             source_case_number=source_case, source_court=source_court,
+            **source_options,
         )
         db.commit()
     except assignments.DraftConflict as exc:
@@ -1163,6 +1169,18 @@ def new_assignment_page(
     user: User = Depends(current_user),
     db: Session = Depends(get_session),
 ):
+    source_task = None
+    source_id_raw = request.query_params.get("task_id", "")
+    if source_id_raw:
+        source_id = _positive_int(source_id_raw)
+        if source_id is None or source_id > MAX_DATABASE_ID:
+            raise HTTPException(status_code=422, detail="Недопустимое исходное задание")
+        source_task = db.get(Task, source_id)
+        if source_task is None:
+            raise HTTPException(status_code=404, detail="Исходное задание не найдено")
+        proposal = assignments.appointment_source_fields(source_task)
+        if source_task.status != TaskStatus.needs_review or not proposal:
+            raise HTTPException(status_code=409, detail="Нужен текущий акт с номером дела и датой")
     query = request.query_params.get("q", "").strip()[:120]
     statement = select(DebtorCardDraft).where(DebtorCardDraft.preparation_state == "reviewed")
     if query:
@@ -1172,11 +1190,17 @@ def new_assignment_page(
             DebtorCardDraft.values["case_number"]["value"].astext.ilike(pattern, escape="\\"),
         ))
     filters = {"q": query} if query else {}
+    if source_task is not None:
+        filters["task_id"] = str(source_task.id)
     cards, total, page, pages, previous_url, next_url = _worklist_page(
         request, db, statement, DebtorCardDraft, "/assignments/new", filters,
     )
     return templates.TemplateResponse(request, "assignment_new.html", {
         "user": user, "cards": cards, "query": query,
+        "source_task": source_task,
+        "source_task_id": source_task.id if source_task is not None else None,
+        "source_review_token": tasks.review_token(source_task) if source_task is not None else "",
+        "appointment_source_values": assignments.appointment_source_fields(source_task) if source_task is not None else {},
         "assignment_prefill_previews": {
             card.id: {
                 name: assignments.assignment_prefill_preview((card.values or {}).get(name) or {})
@@ -1200,6 +1224,28 @@ async def create_assignment_from_card(
     debtor_id = _positive_int(str(form.get("debtor_id", "")))
     if debtor_id is None:
         raise HTTPException(status_code=422, detail="Выберите карточку должника")
+    source_id_raw = str(form.get("source_task_id", "") or "")
+    if source_id_raw:
+        source_id = _positive_int(source_id_raw)
+        if source_id is None or source_id > MAX_DATABASE_ID:
+            raise HTTPException(status_code=422, detail="Недопустимое исходное задание")
+        source_task = db.get(Task, source_id)
+        if source_task is None:
+            raise HTTPException(status_code=404, detail="Исходное задание не найдено")
+        try:
+            draft = assignments.create_assignment_draft(
+                db, debtor_id, user.id, source_task_id=source_id,
+                source_review_token=str(form.get("source_review_token", "")),
+                require_appointment_source=True,
+            )
+            db.commit()
+        except (assignments.DraftNotReady, assignments.DraftConflict) as exc:
+            db.rollback()
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except IntegrityError as exc:
+            db.rollback()
+            raise HTTPException(status_code=409, detail="Исходное задание уже связано с назначением") from exc
+        return RedirectResponse(f"/assignments/{draft.id}?created=1", status_code=303)
     try:
         draft = assignments.create_assignment_draft_once(
             db, debtor_id, user.id, str(form.get("request_key", "")),
@@ -1356,8 +1402,56 @@ def _render_assignment_page(
             "validation_message": validation_message,
             "debtor_options_url": str(request.url_for("applicant_debtor_options", assignment_id=draft.id)),
             "bind_debtor_url": str(request.url_for("bind_applicant_debtor", assignment_id=draft.id)),
+            "practitioner_options_url": str(request.url_for("assignment_practitioner_options", assignment_id=draft.id)),
+            "court_lookup_url": str(request.url_for("assignment_court_lookup", assignment_id=draft.id)),
+            "workflow_regions": assignments.WORKFLOW_REGIONS,
+            "printing_plan": assignments.assignment_printing_plan(draft.values or {}),
+            "appointment_source_values": (draft.values or {}).get("_appointment_source_values", {}),
         },
     )
+
+
+@router.get("/assignments/{assignment_id}/practitioner-options", name="assignment_practitioner_options")
+def assignment_practitioner_options(
+    assignment_id: DatabaseId,
+    q: str = Query(default="", max_length=120),
+    user: User = Depends(current_user),
+    db: Session = Depends(get_session),
+) -> JSONResponse:
+    del user
+    if db.get(AssignmentDraft, assignment_id) is None:
+        raise HTTPException(status_code=404, detail="Черновик назначения не найден")
+    from ..services.assignment_catalog import practitioner_options
+    query = " ".join(q.split())
+    return JSONResponse({"query": query, "options": practitioner_options(query)},
+                        headers={"Cache-Control": "private, no-store"})
+
+
+@router.get("/assignments/{assignment_id}/court-lookup", name="assignment_court_lookup")
+def assignment_court_lookup(
+    assignment_id: DatabaseId,
+    case_number: str = Query(default="", max_length=64),
+    case_date: str = Query(default="", max_length=32),
+    user: User = Depends(current_user),
+    db: Session = Depends(get_session),
+) -> JSONResponse:
+    del user
+    draft = db.get(AssignmentDraft, assignment_id)
+    if draft is None:
+        raise HTTPException(status_code=404, detail="Черновик назначения не найден")
+    from ..services.assignment_catalog import canonical_act_date, resolve_court
+    from sro_robot.core.validators import normalize_case_number
+    number = normalize_case_number(case_number.strip())
+    act_date = canonical_act_date(case_date.strip())
+    source = (draft.values or {}).get("_appointment_source_values", {})
+    if (number and act_date and isinstance(source, dict)
+            and normalize_case_number(source.get("case_number", "")) == number
+            and source.get("doc_date") == act_date and source.get("court")):
+        name = source["court"]
+    else:
+        name = resolve_court(number, case_date.strip())
+    region = assignments.appointment_court_region(name) if name else None
+    return JSONResponse({"name": name, "region": region}, headers={"Cache-Control": "private, no-store"})
 
 
 @router.get("/assignments/{assignment_id}/debtor-options", name="applicant_debtor_options")

@@ -2534,10 +2534,13 @@ def parse_file(
     max_image_pixels: int = 12_000_000,
     max_tiff_frames: int = 80,
     budget=None,
+    appointment_caption: bool = False,
 ) -> DebtorCard:
     path = Path(path)
     from .ocr import (
+        APPOINTMENT_PHOTO_EXTENSIONS,
         OcrBudget,
+        read_appointment_photo_caption,
         recognize,
         recover_role_bound_inn,
     )
@@ -2558,9 +2561,15 @@ def parse_file(
     )
     # Business debtors use a separate, conservative parser. Do not run the
     # person-name normalizer over a company or an entrepreneur name.
+    from .appointment_extract import appointment_task_proposal
     from .entity_extract import EntityDebtorCard
     card = parse_variants_for_review(variants)
+    caption_reader = None
+    if appointment_caption and path.suffix.lower() in APPOINTMENT_PHOTO_EXTENSIONS:
+        caption_reader = lambda: read_appointment_photo_caption(path, budget, max_image_pixels)
+    appointment = appointment_task_proposal(variants, caption_reader)
     if isinstance(card, EntityDebtorCard):
+        card.appointment_evidence = appointment
         _cross_check_low_resolution_date(
             path, card, budget, max_pdf_pages, max_image_pixels,
         )
@@ -2614,6 +2623,7 @@ def parse_file(
     _cross_check_low_resolution_date(
         path, card, budget, max_pdf_pages, max_image_pixels,
     )
+    card.appointment_evidence = appointment
     if locations is not None:
         locations.bind_card(card)
     _retain_ocr_review_gate(card, budget)

@@ -8,6 +8,7 @@ from sro_robot.research.review_schema import CAPTION_RESCAN_PROTOCOL, HEARING_RE
 
 
 PREFIX = ('ОПРЕДЕЛЕНИЕ\nДело № А99-4321/2099\n5 мая 2099 г.\n'
+          'Должник: Примерова Елена Максовна.\n'
           'Рассмотрев заявление о признании гражданина банкротом.\n')
 PARTIAL = PREFIX + 'ОПРЕДЕЛИЛ:\nНазначить судебное заседание в 09:20.'
 FULL = PREFIX + '\f\nОПРЕДЕЛИЛ:\nНазначить судебное заседание на 21.06.2099 в 09:20.'
@@ -47,10 +48,13 @@ class AutomatedAppointmentCaptionProjectionTests(unittest.TestCase):
         self.assertGreater(len(actual['fields']), len(self.baseline['fields']))
         for name, field in self.baseline['fields'].items():
             self.assertEqual(actual['fields'][name], field)
-        for name in ('court', 'judge_name', 'applicant', 'debtor_name', 'debtor_inn', 'debtor_snils', 'debtor_birth_date'):
+        for name in ('court', 'applicant'):
             field = actual['fields'][name]
             self.assertEqual(field['source_variant'], 1)
             self.assertTrue(CAPTION[field['source_start']:field['source_end']])
+        self.assertEqual(actual['fields']['debtor_name'], self.baseline['fields']['debtor_name'])
+        for name in ('judge_name', 'debtor_inn', 'debtor_snils', 'debtor_birth_date', 'debtor_registration_address'):
+            self.assertNotIn(name, actual['fields'])
         self.assertEqual(actual['appointment_event'], self.baseline['appointment_event'])
         self.assertFalse(actual['approval_allowed'])
 
@@ -116,7 +120,7 @@ class AutomatedAppointmentCaptionProjectionTests(unittest.TestCase):
         self.assertEqual(actual['fields']['court']['source_variant'], 2)
         actual = appointment_projection(caption_capture((CAPTION,), variants=['', PARTIAL]))
         self.assertEqual(actual['fields']['court']['source_variant'], 2)
-        self.assertEqual(actual['fields']['hearing_time']['source_variant'], 1)
+        self.assertEqual(actual['fields']['debtor_name']['source_variant'], 1)
 
     def test_conflicting_ownership_or_prior_fields_retains_baseline(self):
         primary = PARTIAL.replace('Рассмотрев', 'Должник: Примерова Елена Максовна (ИНН 990014232035).\nРассмотрев')
@@ -131,7 +135,7 @@ class AutomatedAppointmentCaptionProjectionTests(unittest.TestCase):
         baseline = extract_appointment_fields([PARTIAL])
         for name, key, change in (('hearing_time', 'value', '10:30'),
                                   ('case_number', 'source_variant', 1),
-                                  ('hearing_time', 'source_start', 1)):
+                                  ('debtor_name', 'source_start', 1)):
             proposed = deepcopy(baseline)
             proposed[name][key] = change
             with self.subTest(name=name, key=key), patch(
@@ -170,12 +174,14 @@ class AppointmentSupplementProjectionTests(unittest.TestCase):
         self.assertEqual(date['source_variant'], 3)
         self.assertEqual(date['source_page'], 2)
         self.assertEqual(FULL[date['source_start']:date['source_end']], '21.06.2099')
-        self.assertEqual(projection['fields']['hearing_time']['source_variant'], 0)
+        self.assertNotIn('hearing_time', projection['fields'])
+        self.assertEqual(projection['fields']['debtor_name']['source_variant'], 0)
 
     def test_blank_primary_slots_are_preserved_before_supplemental_offsets(self):
         projection = appointment_projection(capture(variants=['', PARTIAL], appointment_caption_readings=[PREFIX]))
         self.assertTrue(projection['approval_allowed'])
-        self.assertEqual(projection['fields']['hearing_time']['source_variant'], 1)
+        self.assertNotIn('hearing_time', projection['fields'])
+        self.assertEqual(projection['fields']['debtor_name']['source_variant'], 1)
         date = projection['fields']['hearing_date']
         self.assertEqual(date['source_variant'], 3)
         self.assertEqual(FULL[date['source_start']:date['source_end']], '21.06.2099')

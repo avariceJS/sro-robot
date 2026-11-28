@@ -19,6 +19,7 @@ ORIGIN = 'https://review.example.test'
 TOKEN = 'synthetic-appointment-password-' + 'a' * 40
 EXPERT = 'synthetic-expert'
 TEXT = ('ОПРЕДЕЛЕНИЕ\nДело № А99-321/2099\n25.11.2099\n'
+        'Должник: Макетов Петр Сергеевич.\n'
         'Рассмотрев заявление о признании гражданина банкротом.\nОПРЕДЕЛИЛ:\n'
         'Назначить судебное заседание по рассмотрению заявления на 18.12.2099 '
         'в 10 часов 30 минут.\n')
@@ -28,6 +29,7 @@ def source_fields():
     fields = {}
     for name, source, value in [('case_number', 'А99-321/2099', 'А99-321/2099'),
                                 ('doc_date', '25.11.2099', '25.11.2099'),
+                                ('debtor_name', 'Макетов Петр Сергеевич', 'Макетов Петр Сергеевич'),
                                 ('hearing_date', '18.12.2099', '18.12.2099'),
                                 ('hearing_time', '10 часов 30 минут', '10:30')]:
         start = TEXT.index(source)
@@ -81,11 +83,16 @@ class AppointmentReviewTests(ReviewFixture, unittest.TestCase):
         fields = source_fields()
         fields['court'] = dict(fields['case_number'], source_end=len(TEXT) + 1)
         fields['practitioner'] = {'value': 'Unbound synthetic participant'}
+        for name in ('judge_name', 'debtor_inn', 'debtor_snils', 'debtor_birth_date', 'debtor_registration_address'):
+            fields[name] = dict(fields['case_number'], value='Synthetic private field')
         fields['raw_text'] = {'value': 'PRIVATE_SYNTHETIC_TEXT'}
         fields['case_number']['source_excerpt'] = 'PRIVATE_SYNTHETIC_EXCERPT'
         with patch('sro_robot.core.appointment_extract.extract_appointment_fields', return_value=fields):
             doc = self.client.get(f'/api/documents/{self.appointment_key}').json()['document']
-        self.assertEqual(set(doc['fields']), set(source_fields()))
+        self.assertEqual(set(doc['fields']), set(APPOINTMENT_FIELDS) & set(source_fields()))
+        self.assertNotIn('hearing_time', doc['fields'])
+        for name in ('judge_name', 'debtor_inn', 'debtor_snils', 'debtor_birth_date', 'debtor_registration_address'):
+            self.assertNotIn(name, doc['fields'])
         self.assertTrue(doc['review_projection']['approval_allowed'])
         self.assertNotIn('original_fields', doc)
         self.assertNotIn('observed_pipeline', doc)
@@ -102,7 +109,7 @@ class AppointmentReviewTests(ReviewFixture, unittest.TestCase):
             review = db.execute('SELECT * FROM reviews').fetchone()
             states = json.loads(review['field_states_json'])
             self.assertEqual(states['applicant'], 'unreviewed')
-            self.assertEqual(states['hearing_time'], 'owner-confirmed-present')
+            self.assertEqual(states['debtor_name'], 'owner-confirmed-present')
             self.assertEqual(set(states), set(APPOINTMENT_FIELDS))
             self.assertEqual(json.loads(db.execute('SELECT projection_json FROM review_projections').fetchone()[0]), projection)
             self.assertEqual(db.execute('SELECT actor FROM review_actors').fetchone()[0], EXPERT)
@@ -194,7 +201,6 @@ class AppointmentReviewTests(ReviewFixture, unittest.TestCase):
         prefix = TEXT[:TEXT.index('Назначить судебное заседание')]
         for index, clause in enumerate((
             'Судебное заседание назначить на неразборчивую дату.',
-            'Судебное заседание по рассмотрению заявления назначить на 18.12.2099.',
             'Судебное заседание назначить на 10 часов 30 минут.',
             'Судебное заседание назначить на 18.12.2099 в 10:30.\n'
             '2. Отменить назначение судебного заседания.',
@@ -223,9 +229,15 @@ class AppointmentProjectionTests(unittest.TestCase):
     def test_real_parser_contract_on_synthetic_order(self):
         projection = appointment_projection({'variants': [TEXT]})
         self.assertTrue(projection['approval_allowed'])
-        self.assertEqual(projection['fields']['hearing_time']['value'], '10:30')
         self.assertEqual(projection['fields']['hearing_date']['value'], '18.12.2099')
-        self.assertEqual(projection['version'], 'expert-appointment:v3')
+        self.assertNotIn('hearing_time', projection['fields'])
+        self.assertEqual(projection['version'], 'expert-appointment:v4')
+        without_debtor = source_fields()
+        without_debtor.pop('debtor_name')
+        with patch('sro_robot.core.appointment_extract.extract_appointment_fields', return_value=without_debtor):
+            incomplete = appointment_projection({'variants': [TEXT]})
+        self.assertFalse(incomplete['approval_allowed'])
+        self.assertEqual(incomplete['missing_required_fields'], ['debtor_name'])
 
     def test_explicit_practitioner_appointment_has_its_own_core_requirements(self):
         text = TEXT[:TEXT.index('Назначить судебное заседание')] + 'Утвердить финансовым управляющим Макетова Петра Сергеевича.\n'
@@ -242,13 +254,20 @@ class AppointmentProjectionTests(unittest.TestCase):
         self.assertFalse(incomplete['approval_allowed'])
         self.assertEqual(incomplete['missing_required_fields'], ['doc_date'])
 
+    def test_hearing_date_does_not_require_time_in_the_appointment_review(self):
+        text = TEXT.replace(' в 10 часов 30 минут', '')
+        projection = appointment_projection({'variants': [text]})
+        self.assertEqual(projection['appointment_event'], 'hearing')
+        self.assertTrue(projection['approval_allowed'])
+        self.assertIn('hearing_date', projection['fields'])
+        self.assertNotIn('hearing_time', projection['fields'])
+
     def test_partial_hearing_with_practitioner_cannot_use_practitioner_approval(self):
-        for text in (TEXT.replace('в 10 часов 30 минут', ''),
-                     TEXT.replace('на 18.12.2099 в 10 часов 30 минут', 'в установленный срок')):
+        for text in (TEXT.replace('на 18.12.2099 в 10 часов 30 минут', 'в установленный срок'),):
             with self.subTest(text=text):
                 text += 'Утвердить финансовым управляющим Макетова Петра Сергеевича.\n'
                 projection = appointment_projection({'variants': [text]})
                 self.assertIn('practitioner', projection['fields'])
                 self.assertEqual(projection['appointment_event'], 'hearing')
                 self.assertFalse(projection['approval_allowed'])
-                self.assertIn('hearing_time', projection['missing_required_fields'])
+                self.assertIn('hearing_date', projection['missing_required_fields'])

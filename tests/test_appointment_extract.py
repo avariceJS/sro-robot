@@ -1,6 +1,8 @@
 import unittest
+from unittest.mock import patch
 
-from sro_robot.core.appointment_extract import extract_appointment_fields, has_hearing_appointment
+from sro_robot.core.appointment_extract import appointment_task_proposal, extract_appointment_fields, has_hearing_appointment
+from sro_robot.core.extract import parse_file
 
 
 CAPTION = ('Арбитражный суд Учебной области\nОПРЕДЕЛЕНИЕ\n'
@@ -11,6 +13,53 @@ OPERATIVE = '\nОПРЕДЕЛИЛ:\n'
 
 
 class AppointmentExtractionTests(unittest.TestCase):
+    def test_appointment_evidence_reaches_the_office_parser_with_date_only(self):
+        text = (CAPTION + RECITAL + OPERATIVE
+                + 'Назначить судебное заседание на 21 июня 2099 года.\n')
+        with patch('sro_robot.core.ocr.recognize', return_value=[text]):
+            card = parse_file('synthetic-assignment.png')
+        evidence = card.appointment_evidence
+        self.assertEqual(evidence['source'], 'appointment-ocr:v1')
+        fields = evidence['fields']
+        self.assertEqual(fields['case_number']['value'], 'А99-4321/2099')
+        self.assertEqual(fields['doc_date']['value'], '05.05.2099')
+        self.assertEqual(fields['hearing_date']['value'], '21.06.2099')
+        self.assertNotIn('hearing_time', fields)
+        self.assertNotIn('debtor_inn', fields)
+
+    def test_source_type_does_not_infer_staff_refusal_or_generic_disposition(self):
+        base = CAPTION + RECITAL + OPERATIVE
+        self.assertIsNone(appointment_task_proposal([base + 'Отказать в удовлетворении требования.']))
+        proposed = appointment_task_proposal([base + 'Отказать в утверждении финансового управляющего.'])
+        self.assertEqual(proposed['fields']['case_number']['value'], 'А99-4321/2099')
+        self.assertNotIn('refusal', proposed['fields'])
+        self.assertNotIn('practitioner', proposed['fields'])
+
+    def test_same_case_photo_caption_recovers_act_date_and_named_debtor(self):
+        main = (CAPTION.replace('5 мая 2099 г.\n', '') + 'Рассмотрев дело о банкротстве.\n' + OPERATIVE
+                + 'Назначить судебное заседание на 21 июня 2099 года.\n')
+        caption = CAPTION + 'Должник: Примерова Елена Максовна.\nРассмотрев дело о банкротстве.\n'
+        self.assertIsNone(appointment_task_proposal([main], lambda: [caption.replace('4321', '7654')]))
+        with patch('sro_robot.core.ocr.recognize', return_value=[main]), patch(
+            'sro_robot.core.ocr.read_appointment_photo_caption', return_value=[caption],
+        ) as rescan:
+            card = parse_file('synthetic-assignment.png', appointment_caption=True)
+        rescan.assert_called_once()
+        fields = card.appointment_evidence['fields']
+        self.assertEqual(fields['doc_date']['value'], '05.05.2099')
+        self.assertEqual(fields['debtor_name']['value'], 'Примерова Елена Максовна')
+        self.assertEqual(fields['debtor_name']['source_variant'], 1)
+        self.assertEqual(fields['hearing_date']['source_variant'], 0)
+
+    def test_photo_caption_read_failure_keeps_the_primary_proposal(self):
+        main = (CAPTION + 'Рассмотрев дело о банкротстве.\n' + OPERATIVE
+                + 'Назначить судебное заседание на 21 июня 2099 года.\n')
+        primary = appointment_task_proposal([main])
+        with patch('sro_robot.core.ocr.read_appointment_photo_caption', side_effect=OSError) as rescan:
+            self.assertEqual(appointment_task_proposal([main], rescan), primary)
+        rescan.assert_called_once()
+        self.assertEqual(primary['fields']['hearing_date']['value'], '21.06.2099')
+
     def test_live_hearing_distinct_from_past_hearing_and_deadline(self):
         text = (CAPTION + RECITAL + 'Ранее просила утвердить управляющего. '
                 'Прошлое судебное заседание состоялось 02.05.2099 в 16:30.\n' + OPERATIVE

@@ -271,3 +271,147 @@ if (packageEvidence) {
     }
   });
 }
+
+const courtPicker = document.getElementById("assignment-court-picker");
+if (courtPicker?.dataset.optionsUrl) {
+  const search = document.getElementById("assignment-court-search");
+  const court = document.getElementById("assignment-court");
+  const caseNumber = document.getElementById("assignment-case-number");
+  const caseDate = document.getElementById("assignment-case-date");
+  const status = document.getElementById("assignment-court-status");
+  let requestSequence = 0;
+  const invalidate = () => {
+    requestSequence += 1;
+    search.disabled = false;
+    status.textContent = "Номер дела или дата изменены. Повторите поиск суда.";
+  };
+  caseNumber.addEventListener("input", invalidate);
+  caseDate.addEventListener("input", invalidate);
+  court.addEventListener("input", () => { requestSequence += 1; search.disabled = false; });
+  search.addEventListener("click", async () => {
+    if (!caseNumber.value.trim() || !caseDate.value.trim()) {
+      status.textContent = "Для поиска суда укажите номер дела и дату судебного акта.";
+      return;
+    }
+    const sequence = ++requestSequence;
+    search.disabled = true;
+    status.textContent = "Ищем суд по делу и дате акта…";
+    try {
+      const endpoint = new URL(courtPicker.dataset.optionsUrl, window.location.origin);
+      endpoint.searchParams.set("case_number", caseNumber.value.trim());
+      endpoint.searchParams.set("case_date", caseDate.value.trim());
+      const response = await fetch(endpoint, {
+        credentials: "same-origin", cache: "no-store", headers: { Accept: "application/json" },
+      });
+      const payload = await response.json();
+      if (sequence !== requestSequence) return;
+      if (!response.ok) throw new Error(payload?.detail || `HTTP ${response.status}`);
+      if (typeof payload.name !== "string" || !payload.name.trim()) {
+        status.textContent = "Суд не найден. Сверьте номер дела, дату и название по акту. Введённое название сохранено в форме.";
+        return;
+      }
+      court.value = payload.name;
+      court.dispatchEvent(new Event("change", { bubbles: true }));
+      const region = document.getElementById("assignment-region");
+      if (region && Array.from(region.options).some((option) => option.value === payload.region)) {
+        region.value = payload.region;
+        region.dispatchEvent(new Event("change", { bubbles: true }));
+      }
+      status.textContent = "Название найдено. Сверьте его с актом перед сохранением назначения.";
+    } catch (_error) {
+      if (sequence === requestSequence) status.textContent = "Поиск суда недоступен. Введённое название остаётся без изменений.";
+    } finally {
+      if (sequence === requestSequence) search.disabled = false;
+    }
+  });
+}
+
+const practitionerPicker = document.getElementById("assignment-practitioner-picker");
+if (practitionerPicker?.dataset.optionsUrl) {
+  const query = document.getElementById("assignment-practitioner-query");
+  const search = document.getElementById("assignment-practitioner-search");
+  const select = document.getElementById("assignment-practitioner-reference");
+  const practitioner = document.querySelector('#assignment-edit-form input[name="practitioner"]');
+  const status = document.getElementById("assignment-practitioner-status");
+  let requestSequence = 0;
+  query.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") { event.preventDefault(); search.click(); }
+  });
+  query.addEventListener("input", () => {
+    requestSequence += 1;
+    search.disabled = false;
+    status.textContent = "Повторите поиск после изменения запроса. Выбранная карточка не изменена.";
+  });
+  search.addEventListener("click", async () => {
+    const value = query.value.trim();
+    if (value.length < 2) {
+      status.textContent = "Введите не менее двух символов имени управляющего.";
+      return;
+    }
+    const sequence = ++requestSequence;
+    search.disabled = true;
+    status.textContent = "Ищем управляющих в справочнике…";
+    try {
+      const endpoint = new URL(practitionerPicker.dataset.optionsUrl, window.location.origin);
+      endpoint.searchParams.set("q", value);
+      const response = await fetch(endpoint, {
+        credentials: "same-origin", cache: "no-store", headers: { Accept: "application/json" },
+      });
+      const payload = await response.json();
+      if (sequence !== requestSequence) return;
+      if (!response.ok || !Array.isArray(payload?.options)) throw new Error(`HTTP ${response.status}`);
+      const selected = select.selectedOptions[0];
+      const selectedValue = select.value;
+      const retained = selectedValue ? new Option(selected.textContent, selectedValue, selected.defaultSelected, true) : null;
+      select.replaceChildren(new Option("Управляющий не выбран", "", !selectedValue, !selectedValue));
+      if (retained) select.add(retained);
+      let count = 0;
+      for (const item of payload.options) {
+        if (typeof item.id !== "string" || !item.id || typeof item.name !== "string" || !item.name) continue;
+        count += 1;
+        if (item.id !== selectedValue) select.add(new Option(item.name, item.id));
+      }
+      status.textContent = count
+        ? `Найдено управляющих: ${count}. Выберите конкретную карточку; поиск сам не меняет назначение.`
+        : "Совпадений в справочнике нет. Выбранная карточка не изменена.";
+    } catch (_error) {
+      if (sequence === requestSequence) status.textContent = "Справочник управляющих недоступен. Выбранная карточка не изменена.";
+    } finally {
+      if (sequence === requestSequence) search.disabled = document.getElementById("assignment-workflow-mode")?.value === "refusal";
+    }
+  });
+  select.addEventListener("change", () => {
+    practitioner.value = select.value ? select.selectedOptions[0].textContent : "";
+    practitioner.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+
+const workflowMode = document.getElementById("assignment-workflow-mode");
+if (workflowMode) {
+  const form = document.getElementById("assignment-edit-form");
+  const notice = document.getElementById("assignment-refusal-notice");
+  const comments = document.getElementById("assignment-comments");
+  const flags = Array.from(form.querySelectorAll("[data-workflow-flag]"));
+  let wasRefusal = workflowMode.value === "refusal";
+  let normalComment = wasRefusal && comments.value === "Отказ" ? "" : comments.value;
+  const applyMode = () => {
+    const refusal = workflowMode.value === "refusal";
+    if (refusal && !wasRefusal) normalComment = comments.value;
+    if (refusal) {
+      comments.value = "Отказ";
+    } else if (wasRefusal) {
+      comments.value = normalComment;
+    }
+    notice.hidden = !refusal;
+    for (const control of form.querySelectorAll("[data-normal-workflow]")) control.disabled = refusal;
+    for (const control of flags) control.value = refusal || control.id === "assignment-publication" ? "1" : "";
+    // Keep normal-mode values in the form while comparing alternatives;
+    // the server clears practitioner and hearing fields only when refusal is saved.
+    comments.readOnly = refusal;
+    comments.setAttribute("aria-describedby", refusal ? "assignment-refusal-notice" : "");
+    wasRefusal = refusal;
+  };
+  workflowMode.addEventListener("change", applyMode);
+  workflowMode.addEventListener("input", applyMode);
+  applyMode();
+}

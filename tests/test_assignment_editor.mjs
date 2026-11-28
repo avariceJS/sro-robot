@@ -1,0 +1,100 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import vm from "node:vm";
+
+const script = fs.readFileSync(new URL("../app/web/static/assignment-evidence.js", import.meta.url), "utf8");
+
+class Control {
+  constructor(value = "") { this.value = value; this.handlers = {}; this.dataset = {}; this.disabled = false; }
+  addEventListener(type, handler) { (this.handlers[type] ??= []).push(handler); }
+  async fire(type) { for (const handler of this.handlers[type] || []) await handler({ type }); }
+  dispatchEvent(event) { for (const handler of this.handlers[event.type] || []) handler(event); }
+  setAttribute(name, value) { this[name] = value; }
+}
+class Option {
+  constructor(text, value, defaultSelected = false, selected = false) {
+    this.textContent = text; this.value = value; this.defaultSelected = defaultSelected; this.selected = selected;
+  }
+}
+class Select extends Control {
+  constructor(options) { super(); this.options = options; this.value = options.find((item) => item.selected)?.value || ""; }
+  get selectedOptions() { return this.options.filter((item) => item.value === this.value); }
+  replaceChildren(...options) { this.options = options; this.value = options.find((item) => item.selected)?.value || ""; }
+  add(option) { this.options.push(option); if (option.selected) this.value = option.value; }
+}
+function start(elements, fetch, selectors = {}) {
+  const document = {
+    getElementById: (id) => elements[id] || null,
+    querySelector: (selector) => selectors[selector] || null,
+  };
+  vm.runInNewContext(script, { document, window: { location: { origin: "http://office.test" } }, fetch, URL, Option, Event });
+}
+
+test("court lookup does not apply a response after case/date changed", async () => {
+  let resolveResponse;
+  const picker = new Control(); picker.dataset.optionsUrl = "/assignments/1/court-lookup";
+  const elements = {
+    "assignment-court-picker": picker,
+    "assignment-court-search": new Control(), "assignment-court": new Control("Старый суд"),
+    "assignment-case-number": new Control("А40-123/2026"), "assignment-case-date": new Control("20.11.2026"),
+    "assignment-court-status": new Control(),
+  };
+  let requested;
+  start(elements, (url) => { requested = url; return new Promise((resolve) => { resolveResponse = resolve; }); });
+  const pending = elements["assignment-court-search"].fire("click");
+  assert.equal(requested.searchParams.get("case_date"), "20.11.2026");
+  elements["assignment-case-date"].value = "21.11.2026";
+  await elements["assignment-case-date"].fire("input");
+  resolveResponse({ ok: true, json: async () => ({ name: "Найденный суд" }) });
+  await pending;
+  assert.equal(elements["assignment-court"].value, "Старый суд");
+  assert.equal(elements["assignment-court-search"].disabled, false);
+});
+
+test("practitioner search retains current reference until employee chooses a result", async () => {
+  const picker = new Control(); picker.dataset.optionsUrl = "/assignments/1/practitioner-options";
+  const select = new Select([new Option("Не выбран", ""), new Option("Текущий управляющий", "42", true, true)]);
+  const practitioner = new Control("Текущий управляющий");
+  const elements = {
+    "assignment-practitioner-picker": picker, "assignment-practitioner-query": new Control("Петров"),
+    "assignment-practitioner-search": new Control(), "assignment-practitioner-reference": select,
+    "assignment-practitioner-status": new Control(),
+  };
+  start(elements, async () => ({ ok: true, json: async () => ({ options: [{ id: "51", name: "Петров Пётр" }] }) }), {
+    '#assignment-edit-form input[name="practitioner"]': practitioner,
+  });
+  await elements["assignment-practitioner-search"].fire("click");
+  assert.equal(select.value, "42");
+  assert.equal(practitioner.value, "Текущий управляющий");
+  select.value = "51";
+  await select.fire("change");
+  assert.equal(practitioner.value, "Петров Пётр");
+});
+
+test("refusal shows forced flags and comment but retains normal draft for mode comparison", async () => {
+  const mode = new Control("normal");
+  const hearing = new Control("30.11.2026");
+  const practitioner = new Control("42");
+  const flags = [new Control("1"), new Control(""), new Control("")];
+  flags[0].id = "assignment-publication";
+  const comments = new Control("Комментарий сотрудника");
+  const notice = new Control();
+  const form = new Control();
+  form.querySelectorAll = (selector) => selector === "[data-normal-workflow]" ? [hearing, practitioner] : flags;
+  start({ "assignment-workflow-mode": mode, "assignment-edit-form": form,
+    "assignment-refusal-notice": notice, "assignment-comments": comments }, () => assert.fail("No network is needed"));
+  mode.value = "refusal";
+  await mode.fire("change");
+  assert.equal(comments.value, "Отказ");
+  assert.deepEqual(flags.map((item) => item.value), ["1", "1", "1"]);
+  assert.equal(practitioner.disabled, true);
+  assert.equal(hearing.disabled, true);
+  assert.equal(hearing.value, "30.11.2026");
+  assert.equal(notice.hidden, false);
+  mode.value = "normal";
+  await mode.fire("change");
+  assert.equal(comments.value, "Комментарий сотрудника");
+  assert.deepEqual(flags.map((item) => item.value), ["1", "", ""]);
+  assert.equal(hearing.disabled, false);
+});

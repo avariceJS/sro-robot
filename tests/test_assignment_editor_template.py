@@ -1,0 +1,80 @@
+from __future__ import annotations
+
+import unittest
+from html.parser import HTMLParser
+from pathlib import Path
+from types import SimpleNamespace
+
+from jinja2 import DictLoader, Environment
+
+
+class _FormParser(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.form = None
+        self.controls = []
+        self.nested_forms = False
+
+    def handle_starttag(self, tag, attrs):
+        attrs = dict(attrs)
+        if tag == "form":
+            self.nested_forms |= self.form is not None
+            self.form = attrs.get("id")
+        if tag in {"input", "select", "textarea", "button"} and attrs.get("name"):
+            self.controls.append((attrs.get("form", self.form), attrs["name"]))
+
+    def handle_endtag(self, tag):
+        if tag == "form":
+            self.form = None
+
+
+class AssignmentEditorTemplateTests(unittest.TestCase):
+    def render_editor(self, **overrides):
+        path = Path(__file__).parents[1] / "app/web/templates/assignment.html"
+        env = Environment(loader=DictLoader({"base.html": "{% block content %}{% endblock %}"}), autoescape=True)
+        draft = SimpleNamespace(
+            id=91, status="draft", version=2, source_role="applicant", source_task_id=77,
+            debtor_card_id=None, debtor_card=None, case_number="А40-123/2026",
+            values={"workflow_mode": "refusal", "comments": "Отказ"},
+        )
+        context = dict(
+            draft=draft, url_for=lambda name, **params: "/" + name, statuses={"draft": "Черновик"},
+            entity_kinds={}, fields=[("judge_name", "Судья")], form_values={}, form_initially_dirty=False,
+            source_documents=[], membership_packages=[], revisions=[], revision_total=0,
+            conflict_rows=[], conflict_values={}, error="", notice="", debtor_options_url="/debtors",
+            bind_debtor_url="/bind", court_lookup_url="/court", practitioner_options_url="/practitioners",
+            appointment_source_values={"doc_date": "20.11.2026", "hearing_date": "30.11.2026"},
+            printing_plan=[{"id": "extract", "label": "Выписка из протокола"},
+                           {"id": "refusal_cover", "label": "Письмо об отказе"}],
+        )
+        context.update(overrides)
+        return env.from_string(path.read_text()).render(**context)
+
+    def test_ordered_editor_keeps_debtor_binding_outside_assignment_save(self):
+        parser = _FormParser()
+        parser.feed(self.render_editor())
+        self.assertFalse(parser.nested_forms)
+        names = [name for form, name in parser.controls if form == "assignment-edit-form"]
+        ordered = ["case_number", "case_date", "arbitration_court", "next_hearing", "applicant",
+                   "practitioner_reference", "outgoing_number", "protocol_number", "protocol_item_number",
+                   "protocol_date", "workflow_mode", "publication", "archive", "refusal", "comments"]
+        positions = [names.index(name) for name in ordered]
+        self.assertEqual(positions, sorted(positions))
+        self.assertEqual(len(names), len(set(names)))
+        self.assertNotIn("debtor_card_id", names)
+        self.assertIn(("applicant-debtor-bind", "debtor_card_id"), parser.controls)
+
+    def test_refusal_keeps_readonly_act_dates_and_honest_saved_output_plan(self):
+        rendered = self.render_editor()
+        self.assertIn("20.11.2026", rendered)
+        self.assertIn("30.11.2026", rendered)
+        self.assertIn('data-print-form="extract"', rendered)
+        self.assertIn('data-print-form="refusal_cover"', rendered)
+        self.assertIn("Файлы документов здесь не формируются", rendered)
+        self.assertIn('data-normal-workflow', rendered)
+        self.assertIn('data-unsaved-guard', rendered)
+
+    def test_conflicting_reference_remains_selectable_for_manual_reconciliation(self):
+        rendered = self.render_editor(conflict_values={"practitioner_reference": "52", "practitioner": "Тестовый управляющий"})
+        self.assertIn('option value="52"', rendered)
+        self.assertIn("Тестовый управляющий (ваша версия)", rendered)

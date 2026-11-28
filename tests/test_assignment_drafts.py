@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import unittest
+import html
 from collections import namedtuple
 from datetime import datetime
 import re
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
+from urllib.parse import parse_qs, urlsplit
 
 from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
@@ -484,6 +486,97 @@ class AssignmentDraftServiceTests(unittest.TestCase):
         self.assertEqual(updated.version, 2)
         self.db.flush.assert_called_once()
 
+    def test_refusal_clears_saved_schedule_and_forged_practitioner(self):
+        current = SimpleNamespace(
+            id=6, debtor_card_id=19, version=2, case_number="А40-123/2026", status="draft",
+            values={"next_hearing": "20.12.2026", "practitioner": "Old name",
+                    "_appointment_source_values": {"hearing_date": "20.12.2026"}},
+        )
+        self.db.scalar.return_value = current
+        payload = {"workflow_mode": "refusal", "comments": "Forged", "practitioner": "Forged",
+                   "practitioner_reference": "forged", "next_hearing": "01.01.2027",
+                   "archive": "", "publication": "", "outgoing_number": "77"}
+        result = assignments.update_assignment_draft(self.db, 6, 13, 2, current.case_number, payload, "draft")
+        self.assertEqual(result.values["comments"], "Отказ")
+        for name in ("practitioner", "practitioner_reference", "next_hearing"):
+            self.assertEqual(result.values[name], "")
+        for name in ("archive", "publication", "refusal"):
+            self.assertEqual(result.values[name], "1")
+        self.assertEqual(result.values["outgoing_debtor_card_id"], "19")
+        self.assertEqual(result.values["_appointment_source_values"], {"hearing_date": "20.12.2026"})
+        assignments.update_assignment_draft(self.db, 6, 13, 2, current.case_number, payload, "draft")
+        self.assertEqual(result.version, 3)
+        self.assertEqual(self.db.flush.call_count, 1)
+
+    def test_normal_draft_uses_explicit_canonical_practitioner_reference(self):
+        self.db.scalar.return_value = SimpleNamespace(id=6, version=1, values={}, case_number="", status="draft")
+        with patch("app.services.assignment_catalog.resolve_practitioner", return_value={"id": "local-7", "name": "Synthetic practitioner"}):
+            result = assignments.update_assignment_draft(
+                self.db, 6, 13, 1, "", {"workflow_mode": "normal", "practitioner_reference": "local-7",
+                                      "practitioner": "Forged display name"}, "draft")
+        self.assertEqual(result.values["practitioner"], "Synthetic practitioner")
+        self.assertEqual(result.values["practitioner_reference"], "local-7")
+        self.assertEqual(result.values["publication"], "1")
+        self.assertEqual(result.values["refusal"], "")
+        self.assertEqual(result.values["archive"], "")
+
+    def test_unbound_assignment_cannot_record_outgoing_debtor_association(self):
+        self.db.scalar.return_value = SimpleNamespace(id=6, version=1, debtor_card_id=None, values={}, case_number="", status="draft")
+        with self.assertRaisesRegex(assignments.DraftNotReady, "карточкой должника"):
+            assignments.update_assignment_draft(self.db, 6, 13, 1, "", {"workflow_mode": "normal", "outgoing_number": "7"}, "draft")
+        self.db.flush.assert_not_called()
+
+    def test_protocol_validation_allows_partial_but_rejects_invalid_values(self):
+        for values in ({"protocol_item_number": "0"}, {"protocol_item_number": "1.2"}, {"protocol_date": "31.02.2026"}):
+            with self.subTest(values=values):
+                self.db.scalar.return_value = SimpleNamespace(id=6, version=1, values={}, case_number="", status="draft")
+                with self.assertRaises(assignments.DraftNotReady):
+                    assignments.update_assignment_draft(self.db, 6, 13, 1, "", {"workflow_mode": "normal", **values}, "draft")
+        self.db.scalar.return_value = SimpleNamespace(id=6, version=1, values={}, case_number="", status="draft")
+        result = assignments.update_assignment_draft(self.db, 6, 13, 1, "", {"workflow_mode": "normal", "protocol_number": "7"}, "draft")
+        self.assertEqual(result.values["protocol_number"], "7")
+
+    def test_source_hearing_draft_needs_case_date_and_explicit_reviewed_debtor(self):
+        def field(value):
+            return {"value": value, "source": "appointment:text", "source_variant": 0,
+                    "source_start": 1, "source_end": 10}
+        task = SimpleNamespace(id=41, status=TaskStatus.needs_review, case_number="А40-123/2026",
+                               values={}, approved_by_id=None, updated_at="synthetic", recognized={
+            assignments.APPOINTMENT_EVIDENCE_KEY: {"source": "appointment-ocr:v1", "fields": {
+                "case_number": field("А40-123/2026"), "doc_date": field("20.11.2026"),
+                "court": field("Арбитражный суд Республики Дагестан"),
+                "hearing_date": field("20.12.2026"), "practitioner": field("Unselected name"),
+            }},
+        })
+        debtor = SimpleNamespace(id=9, preparation_state="reviewed", values={})
+        self.db.scalar.side_effect = [task, debtor, None]
+        created = assignments.create_assignment_draft(
+            self.db, 9, 7, source_task_id=41, source_review_token=assignments.task_service.review_token(task),
+        )
+        self.assertEqual(created.debtor_card_id, 9)
+        self.assertEqual(created.case_number, "А40-123/2026")
+        self.assertEqual(created.values["case_date"], "20.11.2026")
+        self.assertEqual(created.values["next_hearing"], "20.12.2026")
+        self.assertEqual(created.values["applicant"], "")
+        self.assertEqual(created.values["practitioner_reference"], "")
+        self.assertEqual(created.values["practitioner"], "")
+        self.assertEqual(created.values["workflow_region"], "dagestan")
+        self.db.scalar.side_effect = [task, debtor, None]
+        with self.assertRaisesRegex(assignments.DraftConflict, "Исходное задание изменилось"):
+            assignments.create_assignment_draft(self.db, 9, 7, source_task_id=41,
+                                                source_review_token="stale")
+        task.case_number = "А40-999/2026"
+        self.assertEqual(assignments.appointment_source_fields(task), {})
+        task.case_number = "А40-123/2026"
+        task.recognized[assignments.APPOINTMENT_EVIDENCE_KEY]["fields"]["doc_date"]["source_start"] = -1
+        self.assertEqual(assignments.appointment_source_fields(task), {})
+
+    def test_printing_plan_selects_mode_and_region_without_generating_documents(self):
+        self.assertEqual([item["id"] for item in assignments.assignment_printing_plan({"workflow_region": "krasnodar"})],
+                         ["extract", "cover_krasnodar", "eligibility"])
+        self.assertEqual([item["id"] for item in assignments.assignment_printing_plan({"workflow_mode": "refusal", "workflow_region": "dagestan"})],
+                         ["extract", "refusal_cover"])
+
     def test_assignment_creation_rejects_missing_action_key(self):
         with self.assertRaises(assignments.AssignmentRequestConflict):
             assignments.create_assignment_draft_once(self.db, 88, 7, "")
@@ -513,6 +606,100 @@ class AssignmentDraftRouteTests(unittest.TestCase):
 
     def tearDown(self):
         self.client.close()
+
+    def test_court_lookup_uses_same_source_fallback_only_for_exact_case_and_act_date(self):
+        self.db.get.return_value = SimpleNamespace(values={"_appointment_source_values": {
+            "case_number": "А99-123/2026", "doc_date": "20.11.2026", "court": "Synthetic source court",
+        }})
+        with patch("app.services.assignment_catalog.resolve_court", return_value=None):
+            response = self.client.get("/assignments/6/court-lookup", params={
+                "case_number": "А99-123/2026", "case_date": "20.11.2026"})
+            mismatch = self.client.get("/assignments/6/court-lookup", params={
+                "case_number": "А99-124/2026", "case_date": "20.11.2026"})
+        self.assertEqual(response.json(), {"name": "Synthetic source court", "region": "standard"})
+        self.assertEqual(mismatch.json(), {"name": None, "region": None})
+        self.assertEqual(response.headers["cache-control"], "private, no-store")
+
+    def test_practitioner_search_returns_only_catalogue_options(self):
+        self.db.get.return_value = SimpleNamespace(id=6)
+        with patch("app.services.assignment_catalog.practitioner_options", return_value=[{"id": "local-7", "name": "Synthetic practitioner"}]) as search:
+            response = self.client.get("/assignments/6/practitioner-options?q=Synthetic")
+        self.assertEqual(response.json()["options"], [{"id": "local-7", "name": "Synthetic practitioner"}])
+        search.assert_called_once_with("Synthetic")
+
+    def test_source_creation_submission_passes_snapshot_and_explicit_debtor_only(self):
+        self.db.get.return_value = SimpleNamespace(id=41)
+        with patch.object(assignments, "create_assignment_draft", return_value=SimpleNamespace(id=21)) as create:
+            response = self.client.post("/assignments/new", data={
+                "debtor_id": "9", "source_task_id": "41", "source_review_token": "snapshot",
+            }, follow_redirects=False)
+        self.assertEqual(response.status_code, 303)
+        create.assert_called_once_with(self.db, 9, 7, source_task_id=41, source_review_token="snapshot", require_appointment_source=True)
+
+    def test_rendered_source_choice_preserves_search_and_posts_explicit_reviewed_debtor(self):
+        def field(value):
+            return {"value": value, "source": "appointment:text", "source_variant": 0,
+                    "source_start": 1, "source_end": 10}
+        task = SimpleNamespace(
+            id=41, status=TaskStatus.needs_review, case_number="А40-123/2026",
+            values={}, approved_by_id=None, updated_at="synthetic",
+            recognized={assignments.APPOINTMENT_EVIDENCE_KEY: {
+                "source": "appointment-ocr:v1", "fields": {
+                    "case_number": field("А40-123/2026"), "doc_date": field("20.11.2026"),
+                    "hearing_date": field("20.12.2026"), "debtor_name": field("Unlinked source name"),
+                },
+            }},
+        )
+        debtor = SimpleNamespace(id=9, preparation_state="reviewed", display_name="Synthetic selected debtor",
+                                 inn=None, values={})
+        self.db.get.return_value = task
+        self.db.scalar.return_value = 51
+        self.db.scalars.return_value.all.return_value = [debtor]
+        response = self.client.get("/assignments/new", params={"task_id": "41", "q": "Synthetic"})
+        self.assertEqual(response.status_code, 200)
+        self.assertIn('name="task_id" value="41"', response.text)
+        self.assertIn('name="q" value="Synthetic"', response.text)
+        following = re.search(r'rel="next" href="([^"]+)"', response.text)
+        self.assertIsNotNone(following)
+        self.assertEqual(parse_qs(urlsplit(html.unescape(following[1])).query)["task_id"], ["41"])
+        self.assertEqual(parse_qs(urlsplit(html.unescape(following[1])).query)["q"], ["Synthetic"])
+        query = str(self.db.scalars.call_args.args[0].compile(compile_kwargs={"literal_binds": True}))
+        self.assertIn("preparation_state = 'reviewed'", query)
+        self.assertIn("%Synthetic%", query)
+
+        form = re.search(r'<form method="post" action="([^"]+)">(.*?)</form>', response.text, re.S)
+        self.assertIsNotNone(form)
+        submitted = dict(re.findall(r'name="([^"]+)" value="([^"]*)"', form[2]))
+        self.assertEqual(submitted["source_task_id"], "41")
+        self.assertEqual(submitted["source_review_token"], assignments.task_service.review_token(task))
+        self.assertEqual(submitted["debtor_id"], "9")
+        self.db.scalar.side_effect = [task, debtor, None]
+        self.db.flush.side_effect = lambda: setattr(self.db.add.call_args.args[0], "id", 21)
+        posted = self.client.post(html.unescape(form[1]), data=submitted, follow_redirects=False)
+        self.assertEqual(posted.status_code, 303)
+        self.assertEqual(posted.headers["location"], "/assignments/21?created=1")
+        created = self.db.add.call_args.args[0]
+        self.assertEqual(created.debtor_card_id, 9)
+        self.assertEqual(created.source_task_id, 41)
+        self.assertEqual(created.values["case_date"], "20.11.2026")
+        self.assertEqual(created.values["next_hearing"], "20.12.2026")
+        self.assertEqual(created.values["applicant"], "")
+        self.assertEqual(created.created_by_id, 7)
+        self.db.commit.assert_called_once()
+
+    def test_exact_source_court_issuer_takes_precedence_over_docket_prefix(self):
+        self.db.get.return_value = SimpleNamespace(values={"_appointment_source_values": {
+            "case_number": "А40-123/2026", "doc_date": "20.11.2026", "court": "Synthetic appeal issuer",
+        }})
+        with patch("app.services.assignment_catalog.resolve_court", return_value="Synthetic docket court") as resolve:
+            exact = self.client.get("/assignments/6/court-lookup", params={
+                "case_number": "А40-123/2026", "case_date": "2026-11-20"})
+            self.assertEqual(exact.json(), {"name": "Synthetic appeal issuer", "region": "standard"})
+            resolve.assert_not_called()
+            different_act = self.client.get("/assignments/6/court-lookup", params={
+                "case_number": "А40-123/2026", "case_date": "21.11.2026"})
+            self.assertEqual(different_act.json(), {"name": "Synthetic docket court", "region": "standard"})
+            resolve.assert_called_once_with("А40-123/2026", "21.11.2026")
 
     def test_database_integer_cursors_reject_out_of_range_and_non_ascii_digits(self):
         self.assertEqual(routes_assignments._positive_int("2147483647"), 2_147_483_647)
@@ -928,7 +1115,7 @@ class AssignmentDraftRouteTests(unittest.TestCase):
         self.assertIn("Выберите карточку должника", response.text)
         self.assertIn("Импортировать данные и создать", response.text)
         self.assertIn("Арбитражный управляющий", response.text)
-        self.assertIn("заявитель, даты", response.text)
+        self.assertIn("Арбитражный управляющий выбирается отдельно", response.text)
         self.assertIn("preparation_state", str(self.db.scalars.call_args.args[0]))
 
     def test_new_assignment_chooser_marks_unreliable_values_as_not_imported(self):

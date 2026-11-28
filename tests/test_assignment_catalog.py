@@ -1,0 +1,34 @@
+import json
+import os
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from app.services.assignment_catalog import practitioner_options, resolve_court, resolve_practitioner
+
+
+class AssignmentCatalogTests(unittest.TestCase):
+    def test_prefix_requires_valid_act_date_and_uses_supported_registry(self):
+        with patch.dict(os.environ, {'SRO_ASSIGNMENT_CATALOG': ''}):
+            self.assertEqual(resolve_court('A41-9999/2099', '2099-06-01'), 'Арбитражный суд Московской области')
+            self.assertIsNone(resolve_court('А41-9999/2099', '31.02.2099'))
+            self.assertIsNone(resolve_court('А41', '01.06.2099'))
+            self.assertEqual(practitioner_options('Пример'), [])
+
+    def test_explicit_reference_must_match_one_private_catalogue_record(self):
+        with tempfile.TemporaryDirectory() as directory:
+            entries = Path(directory) / 'catalogue.json'
+            entries.write_text(json.dumps({'courts': {'А99': 'Арбитражный суд Учебной области'}, 'practitioners': [
+                {'id': 'exercise-a', 'name': 'Синтетический Аркадий Олегович'},
+                {'id': 'duplicate', 'name': 'Синтетический Борис Олегович'},
+                {'id': 'duplicate', 'name': 'Синтетический Виктор Олегович'},
+            ]}), encoding='utf-8')
+            entries.chmod(0o600)
+            with patch.dict(os.environ, {'SRO_ASSIGNMENT_CATALOG': str(entries)}):
+                self.assertEqual(practitioner_options('аркАДИЙ'), [resolve_practitioner('exercise-a')])
+                self.assertIsNone(resolve_practitioner('duplicate'))
+                self.assertEqual(resolve_court('А99-9999/2099', '01.06.2099'), 'Арбитражный суд Учебной области')
+                entries.chmod(0o644)
+                self.assertIsNone(resolve_practitioner('exercise-a'))
+                self.assertIsNone(resolve_court('А99-9999/2099', '01.06.2099'))

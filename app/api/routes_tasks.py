@@ -52,7 +52,7 @@ from ..services.tiff_preview import (
     render_tiff_preview,
 )
 from ..services.fields import scenario_of
-from ..services.assignments import PREPARATION_KEY
+from ..services.assignments import PREPARATION_KEY, appointment_source_fields
 from ..observability import request_id_from_scope
 from ..web.templates import templates
 from sro_robot.core.ocr import (
@@ -986,6 +986,7 @@ def task_page(
             "status_ru": tasks.status_label(db, task),
             "internal_card": internal_card,
             "internal_assignment": internal_assignment,
+            "appointment_source_available": task.status == TaskStatus.needs_review and bool(appointment_source_fields(task)),
             "approval_current": bool(
                 task.status == TaskStatus.approved and tasks.approval_matches(db, task)
             ),

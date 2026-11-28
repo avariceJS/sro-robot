@@ -16,6 +16,7 @@ from sqlalchemy import select, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
+from sro_robot.core.appointment_extract import APPOINTMENT_EVIDENCE_KEY
 from sro_robot.core.models import card_to_fields, confidence_at_least
 from sro_robot.core.validators import (
     digits,
@@ -25,6 +26,7 @@ from sro_robot.core.validators import (
     valid_ogrn,
     valid_ogrnip,
     valid_snils,
+    normalize_case_number,
 )
 
 from ..db.models import (
@@ -41,7 +43,7 @@ from . import tasks as task_service
 ASSIGNMENT_FIELDS: tuple[tuple[str, str], ...] = (
     ("arbitration_court", "Арбитражный суд"),
     ("incoming_number", "Входящий номер"),
-    ("case_date", "Дата дела"),
+    ("case_date", "Дата судебного акта"),
     ("judge_name", "Судья (ФИО)"),
     ("judge_code", "Шифр судьи"),
     ("procedure_type", "Процедура — значение справочника СРО"),
@@ -60,7 +62,7 @@ ASSIGNMENT_FIELDS: tuple[tuple[str, str], ...] = (
     ("outgoing_number", "Исходящий номер"),
     ("protocols", "Протоколы"),
     ("refusal_archive_publication", "Отказ / архив / публикация"),
-    ("next_hearing", "Следующее заседание"),
+    ("next_hearing", "Дата следующего заседания"),
     ("procedure_date", "Ранее введённая дата процедуры (требует уточнения)"),
     ("practitioner_appointment_date", "Дата назначения АУ"),
     ("procedure_termination_date", "Дата прекращения процедуры"),
@@ -73,7 +75,29 @@ ASSIGNMENT_FIELDS: tuple[tuple[str, str], ...] = (
     ("attracted_persons", "Привлечённые лица"),
     ("archive", "В архиве — внутреннее значение, СРО не обновляется"),
     ("publication", "Публикация — внутреннее значение, СРО не обновляется"),
+    ("workflow_mode", "Решение сотрудника: normal / refusal"),
+    ("protocol_number", "Номер протокола"),
+    ("protocol_item_number", "Порядковый номер в протоколе"),
+    ("protocol_date", "Дата протокола"),
+    ("refusal", "Отказ"),
+    ("workflow_region", "Регион документов"),
+    ("practitioner_reference", "Связанная карточка арбитражного управляющего"),
 )
+WORKFLOW_REGIONS = {
+    "standard": "Стандартный комплект",
+    "dagestan": "Республика Дагестан",
+    "krasnodar": "Краснодарский край",
+    "arkhangelsk": "Архангельская область",
+}
+_PRINT_LABELS = {
+    "extract": "Выписка из протокола",
+    "cover": "Сопроводительное письмо",
+    "cover_dagestan": "Сопроводительное письмо — Дагестан",
+    "cover_krasnodar": "Сопроводительное письмо — Краснодарский край",
+    "cover_arkhangelsk": "Сопроводительное письмо — Архангельская область",
+    "eligibility": "Сведения о соответствии кандидатуры",
+    "refusal_cover": "Сопроводительное письмо об отказе",
+}
 ASSIGNMENT_STATUSES = {
     "draft": "Черновик",
     "awaiting_information": "Ожидает информацию",
@@ -243,6 +267,63 @@ def assignment_prefill_preview(field: dict) -> dict[str, str]:
     if isinstance(field, dict) and str(field.get("value") or "").strip():
         return {"value": "", "state": "review"}
     return {"value": "", "state": "missing"}
+
+
+def appointment_source_fields(task: Task) -> dict[str, str]:
+    """Read bounded suggestions from this task without resolving party links."""
+    evidence = (getattr(task, "recognized", None) or {}).get(APPOINTMENT_EVIDENCE_KEY)
+    if not isinstance(evidence, dict) or evidence.get("source") != "appointment-ocr:v1":
+        return {}
+    fields = evidence.get("fields")
+    if not isinstance(fields, dict):
+        return {}
+    result = {}
+    for name in ("case_number", "court", "doc_date", "debtor_name", "applicant", "practitioner", "hearing_date"):
+        field = fields.get(name)
+        if not isinstance(field, dict) or field.get("warning"):
+            continue
+        variant, start, end = (field.get(key) for key in ("source_variant", "source_start", "source_end"))
+        if (field.get("source") != "appointment:text"
+                or type(variant) is not int or variant < 0
+                or type(start) is not int or type(end) is not int or not 0 <= start < end):
+            continue
+        value = field.get("value")
+        if isinstance(value, str) and 0 < len(value.strip()) <= MAX_FIELD_CHARACTERS:
+            result[name] = value.strip()
+    case = result.get("case_number", "")
+    if not case or normalize_case_number(case) != normalize_case_number(str(getattr(task, "case_number", "") or "")):
+        return {}
+    try:
+        datetime.strptime(result.get("doc_date", ""), "%d.%m.%Y")
+    except ValueError:
+        return {}
+    return result
+
+
+def _new_assignment_values() -> dict[str, str]:
+    values = {name: "" for name, _label in ASSIGNMENT_FIELDS}
+    values.update(workflow_mode="normal", publication="1", workflow_region="standard")
+    return values
+
+
+def assignment_printing_plan(values: dict) -> list[dict[str, str]]:
+    """Select document categories only; actual office templates stay external."""
+    if values.get("workflow_mode") == "refusal":
+        names = ("extract", "refusal_cover")
+    else:
+        region = values.get("workflow_region", "standard")
+        cover = f"cover_{region}" if region in WORKFLOW_REGIONS and region != "standard" else "cover"
+        names = ("extract", cover, "eligibility")
+    return [{"id": name, "label": _PRINT_LABELS[name]} for name in names]
+
+
+def appointment_court_region(court: str) -> str:
+    name = court.casefold()
+    for token, region in (("дагестан", "dagestan"), ("краснодар", "krasnodar"),
+                          ("архангель", "arkhangelsk")):
+        if token in name:
+            return region
+    return "standard"
 
 
 def automatic_preparation_reason(card) -> str | None:
@@ -450,6 +531,8 @@ def create_assignment_draft(
     source_case_number: str | None = None,
     source_court: str | None = None,
     initial_status: str = "draft",
+    source_review_token: str = "",
+    require_appointment_source: bool = False,
 ) -> AssignmentDraft:
     if initial_status not in ASSIGNMENT_STATUSES:
         raise DraftNotReady("Недопустимый статус черновика")
@@ -486,6 +569,8 @@ def create_assignment_draft(
             if existing.debtor_card_id != debtor.id:
                 raise DraftConflict("Источник документа уже связан с другой карточкой должника")
             return existing
+        if require_appointment_source and not appointment_source_fields(source_task):
+            raise DraftNotReady("Нужен текущий акт с подтверждённым источником номера дела и даты")
         # The route performs an early approval check for its response, but a
         # concurrent rejection or field edit may commit while this call waits
         # for the source-task lock. Recheck the current approval before creating
@@ -496,7 +581,13 @@ def create_assignment_draft(
             and source_task.approved_by_id is not None
             and task_service.saved_sro_record_url(source_task)
         )
-        if (source_task.status != TaskStatus.approved and not saved_durable) or not task_service.approval_matches(db, source_task):
+        appointment_review = (
+            source_task.status == TaskStatus.needs_review
+            and bool(appointment_source_fields(source_task))
+        )
+        if appointment_review and source_review_token != task_service.review_token(source_task):
+            raise DraftConflict("Исходное задание изменилось; проверьте акт и повторите выбор должника")
+        if not appointment_review and ((source_task.status != TaskStatus.approved and not saved_durable) or not task_service.approval_matches(db, source_task)):
             raise DraftNotReady("Сначала проверьте и подтвердите исходное задание")
     source_fields = debtor.values or {}
     case_field = source_fields.get("case_number") or {}
@@ -508,8 +599,19 @@ def create_assignment_draft(
     if source_court is not None:
         court = source_court.strip()
     case_number = _checked_case_number(case_number)
-    initial_values = {name: "" for name, _label in ASSIGNMENT_FIELDS}
+    initial_values = _new_assignment_values()
     initial_values["arbitration_court"] = court
+    if source_task is not None:
+        proposal = appointment_source_fields(source_task)
+        if proposal:
+            # This action chooses the debtor explicitly. OCR never supplies a
+            # debtor/practitioner identity link or any office decision.
+            case_number = _checked_case_number(proposal["case_number"])
+            for source, target in (("court", "arbitration_court"), ("doc_date", "case_date"),
+                                   ("hearing_date", "next_hearing"), ("applicant", "applicant")):
+                initial_values[target] = proposal.get(source, "")
+            initial_values["_appointment_source_values"] = proposal
+    initial_values["workflow_region"] = appointment_court_region(initial_values["arbitration_court"])
     assignment = AssignmentDraft(
         debtor_card_id=debtor.id,
         source_role="debtor",
@@ -589,8 +691,15 @@ def create_applicant_assignment_draft(
         if existing.source_role != "applicant":
             raise DraftConflict("Исходный документ уже связан с другим видом назначения")
         return existing
-    initial_values = {field: "" for field, _ in ASSIGNMENT_FIELDS}
+    initial_values = _new_assignment_values()
     initial_values["applicant"] = name.strip()
+    proposal = appointment_source_fields(task)
+    if proposal:
+        for source, target in (("court", "arbitration_court"), ("doc_date", "case_date"),
+                               ("hearing_date", "next_hearing")):
+            initial_values[target] = proposal.get(source, "")
+        initial_values["_appointment_source_values"] = proposal
+        initial_values["workflow_region"] = appointment_court_region(initial_values["arbitration_court"])
     draft = AssignmentDraft(
         debtor_card_id=None,
         source_role="applicant",
@@ -627,6 +736,8 @@ def bind_applicant_assignment_debtor(
     if card is None or card.preparation_state != "reviewed":
         raise DraftNotReady("Выберите проверенную внутреннюю карточку должника")
     draft.debtor_card_id = card.id
+    if (draft.values or {}).get("outgoing_number"):
+        draft.values = {**draft.values, "outgoing_debtor_card_id": str(card.id)}
     draft.updated_by_id = user_id
     draft.version += 1
     db.flush()
@@ -1041,6 +1152,55 @@ def update_assignment_draft(
         if len(value) > MAX_FIELD_CHARACTERS:
             raise DraftNotReady("Одно из полей превышает 2000 символов")
         normalized_values[name] = value
+
+    current_values = assignment.values or {}
+    # Protected source hints and association receipts are never accepted from
+    # browser text fields. Keep their original capture across ordinary edits.
+    if "_appointment_source_values" in current_values:
+        normalized_values["_appointment_source_values"] = current_values["_appointment_source_values"]
+    mode = normalized_values["workflow_mode"] or current_values.get("workflow_mode", "")
+    if normalized_values["practitioner_reference"] and not mode:
+        mode = "normal"
+    if mode and mode not in ("normal", "refusal"):
+        raise DraftNotReady("Выберите обычное назначение или отказ")
+    if mode:
+        normalized_values["workflow_mode"] = mode
+        region = normalized_values["workflow_region"] or current_values.get("workflow_region", "standard")
+        if region not in WORKFLOW_REGIONS:
+            raise DraftNotReady("Выберите регион комплекта документов")
+        normalized_values["workflow_region"] = region
+        protocol_date = normalized_values["protocol_date"]
+        if protocol_date:
+            try:
+                datetime.strptime(protocol_date, "%d.%m.%Y")
+            except ValueError as exc:
+                raise DraftNotReady("Укажите дату протокола в формате ДД.ММ.ГГГГ") from exc
+        ordinal = normalized_values["protocol_item_number"]
+        if ordinal and (not re.fullmatch(r"[1-9][0-9]*", ordinal)):
+            raise DraftNotReady("Порядковый номер в протоколе должен быть положительным целым числом")
+        normalized_values["publication"] = "1"
+        normalized_values["refusal"] = "1" if mode == "refusal" else ""
+        normalized_values["archive"] = ""
+        if mode == "refusal":
+            normalized_values.update(comments="Отказ", practitioner="", practitioner_reference="",
+                                     next_hearing="", archive="1")
+        elif normalized_values["comments"] == "Отказ" and current_values.get("workflow_mode") == "refusal":
+            normalized_values["comments"] = ""
+        if mode == "normal" and normalized_values["practitioner_reference"]:
+            from .assignment_catalog import resolve_practitioner
+            practitioner = resolve_practitioner(normalized_values["practitioner_reference"])
+            if practitioner is None:
+                raise DraftNotReady("Выберите карточку управляющего из доступного справочника")
+            normalized_values["practitioner_reference"] = practitioner["id"]
+            normalized_values["practitioner"] = practitioner["name"]
+        elif (mode == "normal" and normalized_values["practitioner"]
+              and normalized_values["practitioner"] != current_values.get("practitioner", "")):
+            raise DraftNotReady("Выберите карточку управляющего из доступного справочника")
+    if normalized_values["outgoing_number"]:
+        debtor_card_id = getattr(assignment, "debtor_card_id", None)
+        if debtor_card_id is None:
+            raise DraftNotReady("Сначала свяжите назначение с карточкой должника для исходящего номера")
+        normalized_values["outgoing_debtor_card_id"] = str(debtor_card_id)
 
     unchanged = (
         assignment.case_number == normalized_case

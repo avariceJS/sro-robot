@@ -12,7 +12,7 @@ import logging
 import subprocess
 import time
 from dataclasses import dataclass, field
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from math import ceil
 from pathlib import Path
 
@@ -36,6 +36,7 @@ PRIMARY_PSM = 3
 LOW_RESOLUTION_SCAN_PPI = 150
 HEIC_OCR_MAX_SIDE = 3400
 IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".tif", ".tiff", ".bmp", ".webp", ".heic"}
+APPOINTMENT_PHOTO_EXTENSIONS = frozenset({'.jpg', '.jpeg', '.png'})
 
 # The defaults are tied to the current worker envelope, not to legal document
 # semantics: a four-page synthetic 300-DPI scan took 17.1s locally, so 80 pages
@@ -671,6 +672,27 @@ def _recognize_tiff(
     if not variants:
         raise RuntimeError(f"Не удалось распознать текст в {path}")
     return variants
+
+
+def read_appointment_photo_caption(path: Path, budget: OcrBudget, max_image_pixels: int) -> list[str]:
+    """Read the upper part of the same photo within the existing OCR budget."""
+    try:
+        budget.timeout(1, "appointment caption rescan")
+        image, = load_pages(path, max_image_pixels=max_image_pixels)
+    except (OcrProcessingTimeout, pytesseract.TesseractError):
+        return []
+    readings = []
+    with closing(image), closing(image.crop((0, 0, image.width, max(1, image.height * 3 // 5)))) as top:
+        with closing(top.convert("L")) as grayscale, closing(ImageOps.autocontrast(grayscale)) as caption:
+            for psm in (6, 11):
+                try:
+                    budget.timeout(1, "appointment caption rescan")
+                    reading = _tesseract(caption, f"--psm {psm}", budget).strip()
+                except (OcrProcessingTimeout, pytesseract.TesseractError):
+                    break
+                if reading:
+                    readings.append(reading)
+    return readings
 
 
 def _tesseract(image: Image.Image, config: str, budget: OcrBudget | None) -> str:

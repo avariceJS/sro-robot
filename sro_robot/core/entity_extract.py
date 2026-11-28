@@ -329,6 +329,7 @@ class EntityDebtorCard:
     review_suggestions: list[dict] = field(default_factory=list)
     review_suggestions_complete: bool = True
     applicant_evidence: dict | None = None
+    appointment_evidence: dict | None = None
     raw_text: str = ""
 
 

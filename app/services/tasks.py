@@ -871,6 +871,10 @@ def save_recognized(db: Session, task: Task, card) -> bool:
     applicant_evidence = getattr(card, "applicant_evidence", None)
     if isinstance(applicant_evidence, dict):
         task.recognized[APPLICANT_EVIDENCE_KEY] = applicant_evidence
+    from sro_robot.core.appointment_extract import APPOINTMENT_EVIDENCE_KEY
+    appointment_evidence = getattr(card, "appointment_evidence", None)
+    if isinstance(appointment_evidence, dict):
+        task.recognized[APPOINTMENT_EVIDENCE_KEY] = appointment_evidence
     task.recognized[MIXED_ROUTE_KEY] = classify_card(
         card, applicant_evidence=applicant_evidence,
     ).as_dict()
@@ -882,6 +886,10 @@ def save_recognized(db: Session, task: Task, card) -> bool:
     transition_task_status(task, TaskStatus.needs_review)
     log(db, task, "recognized", "Документ распознан")
     db.flush()
+    if appointment_evidence:
+        # The appointment workflow starts with an explicit existing debtor
+        # selection. Neither person records nor appointment drafts are inferred.
+        return True
     # Preparation is in the same fenced transaction as OCR completion. It does
     # not approve the task and cannot dispatch an external operation.
     from .assignments import prepare_debtor_card_from_ocr

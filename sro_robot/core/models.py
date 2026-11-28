@@ -85,6 +85,7 @@ class DebtorCard:
     # A separately labelled party in the source. This is review evidence for
     # an assignment, never an alternative debtor identity or card field.
     applicant_evidence: dict | None = None
+    appointment_evidence: dict | None = None
 
     raw_text: str = ""
 
