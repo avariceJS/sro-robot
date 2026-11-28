@@ -520,6 +520,16 @@ class AssignmentDraftServiceTests(unittest.TestCase):
         self.assertEqual(result.values["refusal"], "")
         self.assertEqual(result.values["archive"], "")
 
+    def test_legacy_practitioner_text_can_be_edited_without_creating_a_reference(self):
+        draft = SimpleNamespace(id=6, version=1, values={"workflow_mode": "normal"}, case_number="", status="draft")
+        self.db.scalar.return_value = draft
+        with patch("app.services.assignment_catalog.resolve_practitioner") as lookup:
+            result = assignments.update_assignment_draft(
+                self.db, 6, 13, 1, "", {"practitioner": "Synthetic legacy name"}, "draft")
+        lookup.assert_not_called()
+        self.assertEqual(result.values["practitioner"], "Synthetic legacy name")
+        self.assertEqual(result.values["practitioner_reference"], "")
+
     def test_unbound_assignment_cannot_record_outgoing_debtor_association(self):
         self.db.scalar.return_value = SimpleNamespace(id=6, version=1, debtor_card_id=None, values={}, case_number="", status="draft")
         with self.assertRaisesRegex(assignments.DraftNotReady, "карточкой должника"):

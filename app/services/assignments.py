@@ -1186,6 +1186,8 @@ def update_assignment_draft(
                                      next_hearing="", archive="1")
         elif normalized_values["comments"] == "Отказ" and current_values.get("workflow_mode") == "refusal":
             normalized_values["comments"] = ""
+        # Legacy practitioner text remains editable internal data. Only an
+        # explicit reference validated against the catalogue establishes a link.
         if mode == "normal" and normalized_values["practitioner_reference"]:
             from .assignment_catalog import resolve_practitioner
             practitioner = resolve_practitioner(normalized_values["practitioner_reference"])
@@ -1193,9 +1195,6 @@ def update_assignment_draft(
                 raise DraftNotReady("Выберите карточку управляющего из доступного справочника")
             normalized_values["practitioner_reference"] = practitioner["id"]
             normalized_values["practitioner"] = practitioner["name"]
-        elif (mode == "normal" and normalized_values["practitioner"]
-              and normalized_values["practitioner"] != current_values.get("practitioner", "")):
-            raise DraftNotReady("Выберите карточку управляющего из доступного справочника")
     if normalized_values["outgoing_number"]:
         debtor_card_id = getattr(assignment, "debtor_card_id", None)
         if debtor_card_id is None:
