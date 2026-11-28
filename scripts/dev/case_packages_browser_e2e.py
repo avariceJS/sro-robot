@@ -1707,6 +1707,7 @@ def main() -> int:
             assignment_revision_context.close()
 
             page.goto(base + f"/assignments/{assignment_id}", wait_until="networkidle")
+            page.locator("#assignment-edit-form summary").filter(has_text="Дополнительные сведения назначения").click()
             page.locator('#assignment-edit-form [name="judge_name"]').fill(
                 "Несохранённое значение сотрудника"
             )
