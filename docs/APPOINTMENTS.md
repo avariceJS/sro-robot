@@ -114,6 +114,11 @@ case. It preserves existing proposals and checks party and schedule conflicts.
 If both reads explicitly prove a self-filing, the same already extracted
 person may move from applicant to debtor; an explicitly different applicant
 or conflicting role evidence prevents the change.
+A single-page capture also records an oriented reading order for the color
+image and a separate grayscale read. Each oriented text baseline is projected
+to the same left margin, so skew and line length do not swap wrapped fragments.
+This fallback still requires agreement on the same case and proposed value and
+checks conflicting dates, roles and revisions in the earlier readings.
 The spread rescan is limited to the debtor and case. Linux capture continues to
 use Tesseract; Linux review can project recorded Mac evidence without re-running
 OCR.

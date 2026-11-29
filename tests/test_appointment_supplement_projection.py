@@ -4,7 +4,9 @@ from copy import deepcopy
 from unittest.mock import patch
 
 from sro_robot.research.review_projection import appointment_projection
-from sro_robot.research.review_schema import CAPTION_RESCAN_PROTOCOL, HEARING_RESCAN_PROTOCOL, PAGE_RESCAN_PROTOCOL, PARTY_RESCAN_PROTOCOL
+from sro_robot.research.review_schema import (
+    CAPTION_RESCAN_PROTOCOL, HEARING_RESCAN_PROTOCOL, MARGIN_RESCAN_PROTOCOL, PAGE_RESCAN_PROTOCOL, PARTY_RESCAN_PROTOCOL,
+)
 
 
 PREFIX = ('ОПРЕДЕЛЕНИЕ\nДело № А99-4321/2099\n5 мая 2099 г.\n'
@@ -41,6 +43,42 @@ def caption_capture(captions=(CAPTION, CAPTION), **changes):
 class AutomatedAppointmentCaptionProjectionTests(unittest.TestCase):
     def setUp(self):
         self.baseline = appointment_projection({'variants': [PARTIAL]})
+
+    def test_oriented_page_read_preserves_two_read_and_conflict_guards(self):
+        partial = PREFIX.replace('Должник: Примерова Елена Максовна.\n', '')
+        full = FULL.replace('\f\n', '')
+        capture = {'variants': [partial], 'input_sha256': SOURCE_SHA, 'appointment_party_rescan': {
+            'protocol': PAGE_RESCAN_PROTOCOL, 'source_sha256': SOURCE_SHA, 'engine': 'macOS Vision',
+            'platform': 'test', 'completed_reads': 2, 'photo_width': 1000,
+            'crops': [{'x': [0, 1000], 'text': partial}, {'x': [10, 990], 'text': partial}],
+            'margin_rescan': {'protocol': MARGIN_RESCAN_PROTOCOL, 'additional_reads': 1,
+                              'color': full, 'grayscale': full},
+        }}
+        projection = appointment_projection(capture)
+        self.assertTrue(projection['approval_allowed'])
+        name = projection['fields']['debtor_name']
+        self.assertEqual(name['source_variant'], 3)
+        self.assertEqual(full[name['source_start']:name['source_end']], 'Примерова Елена Максовна')
+        self.assertEqual(projection['fields']['doc_date']['source_variant'], 0)
+        conflict = deepcopy(capture)
+        conflict['appointment_party_rescan']['crops'][1]['text'] = partial + '\nДолжник: Макетов Пётр Олегович.'
+        self.assertNotIn('debtor_name', appointment_projection(conflict)['fields'])
+        conflict = deepcopy(capture)
+        conflict['appointment_party_rescan']['crops'][1]['text'] = partial + '\nОПРЕДЕЛИЛ:\nОтложить судебное заседание.'
+        self.assertNotIn('hearing_date', appointment_projection(conflict)['fields'])
+        conflict['variants'] = [partial + '\nОПРЕДЕЛИЛ:\nНазначить судебное заседание на 21.06.2099.']
+        self.assertFalse(appointment_projection(conflict)['approval_allowed'])
+        conflict = deepcopy(capture)
+        conflict['appointment_party_rescan']['crops'][1]['text'] = partial.replace('5 мая', '6 мая')
+        self.assertFalse(appointment_projection(conflict)['approval_allowed'])
+        conflict = deepcopy(capture)
+        conflict['appointment_party_rescan']['crops'][1]['text'] = (
+            partial + '\nОПРЕДЕЛИЛ:\nУтвердить финансовым управляющим Примерову Елену Максовну.')
+        self.assertNotIn('debtor_name', appointment_projection(conflict)['fields'])
+        mismatch = deepcopy(capture)
+        pair = mismatch['appointment_party_rescan']['margin_rescan']
+        pair['grayscale'] = full.replace('4321', '1234')
+        self.assertNotIn('debtor_name', appointment_projection(mismatch)['fields'])
 
     def test_whole_page_recovers_case_date_and_debtor_with_same_act_evidence(self):
         case = FULL.replace('№ А99', 'NºA99').replace('\f\n', '')

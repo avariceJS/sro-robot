@@ -22,7 +22,8 @@ from sro_robot.core.extract import (
 )
 from sro_robot.core.validators import digits, normalize_case_number, valid_inn, valid_ogrn, valid_ogrnip, valid_snils
 from .review_schema import (FIELDS, NAME_PARTS, APPOINTMENT_FIELDS, APPOINTMENT_REQUIRED,
-                            CAPTION_RESCAN_PROTOCOL, HEARING_RESCAN_PROTOCOL, PAGE_RESCAN_PROTOCOL, PARTY_RESCAN_PROTOCOL,
+                            CAPTION_RESCAN_PROTOCOL, HEARING_RESCAN_PROTOCOL, MARGIN_RESCAN_PROTOCOL,
+                            PAGE_RESCAN_PROTOCOL, PARTY_RESCAN_PROTOCOL,
                             PRACTITIONER_APPOINTMENT_REQUIRED)
 
 PROJECTION_VERSION = 'owner-review-card:v3'
@@ -445,7 +446,8 @@ def _appointment_page_fields(readings, proposed, evidence_variants, primary):
 def _appointment_party_rescan(captured, proposed, evidence_variants, primary):
     """Recover a missing debtor from two agreeing, original-bound page reads."""
     from sro_robot.core.appointment_extract import (
-        _APPLICATION, _PARTY_LABEL, _readings, citizen_filing_conflicts, extract_appointment_fields, same_appointment_name,
+        APPOINTMENT_SELF_FILING_SOURCES, _APPLICATION, _HEARING_REVISION, _PARTY_LABEL, _operative,
+        _operative_instructions, _readings, citizen_filing_conflicts, extract_appointment_fields, same_appointment_name,
     )
     from sro_robot.core.extract import _case_candidate_locations
 
@@ -481,6 +483,56 @@ def _appointment_party_rescan(captured, proposed, evidence_variants, primary):
         result, replace_applicant = _appointment_page_fields(readings, proposed, evidence_variants, primary)
         if replace_applicant:
             proposed.pop('applicant')
+        margin = proof.get('margin_rescan')
+        if (isinstance(margin, dict) and margin.get('protocol') == MARGIN_RESCAN_PROTOCOL
+                and type(margin.get('additional_reads')) is int and margin['additional_reads'] == 1
+                and (margin_readings := _readings([margin.get('color'), margin.get('grayscale')]))
+                and all(margin_readings)):
+            supplement, replace_with_margin = _appointment_page_fields(
+                margin_readings, proposed | result, evidence_variants, [*primary, *readings])
+            # Unapproved field guesses from a single earlier reading should not
+            # overrule this pair, but explicit conflicts are still material.
+            old_reads = [extract_appointment_fields([text]) for text in readings]
+            combined = proposed | result | supplement
+            if any(value(combined.get(name)) and value(old.get(name)) not in (None, value(combined[name]))
+                   for old in old_reads for name in ('doc_date', 'hearing_date')):
+                return result, readings
+            if 'hearing_date' in combined and any(
+                (heading := _operative(text))
+                and next(_operative_instructions(_HEARING_REVISION, text, heading.end()), None)
+                for text in readings
+            ):
+                return result, readings
+            roles = {'debtor_name', 'applicant', 'practitioner'}
+            proven_self = (bool(supplement.get('debtor_name'))
+                           and all(extract_appointment_fields([text]).get('debtor_name', {}).get('source')
+                                   in APPOINTMENT_SELF_FILING_SOURCES for text in margin_readings)
+                           and not any(_PARTY_LABEL.search(text) for text in readings))
+            for name in tuple(supplement):
+                val = value(supplement[name])
+                if (name in ('case_number', 'doc_date', 'hearing_date', 'debtor_name', 'applicant', 'practitioner')
+                        and any(value(old.get(name)) not in (None, val) for old in old_reads)):
+                    supplement.pop(name)
+                elif name in roles and any(
+                    same_appointment_name(val, value(old.get(other)))
+                    for other in roles - {name}
+                    if not (name == 'debtor_name' and other == 'applicant' and proven_self)
+                    for old in old_reads
+                ):
+                    supplement.pop(name)
+                elif name == 'debtor_name' and (
+                    citizen_filing_conflicts(readings, val)
+                    or any(value(old.get('applicant')) and not same_appointment_name(value(old['applicant']), val)
+                           and 'applicant' not in (proposed | result) for old in old_reads)
+                ):
+                    supplement.pop(name)
+            if supplement:
+                if replace_with_margin and 'debtor_name' in supplement:
+                    proposed.pop('applicant', None)
+                    result.pop('applicant', None)
+                result.update({name: {**field, 'source_variant': len(evidence_variants) + len(readings)}
+                               for name, field in supplement.items()})
+                readings = [*readings, *margin_readings]
         return result, readings
     if 'debtor_name' in proposed or 'applicant' in proposed:
         return {}, []

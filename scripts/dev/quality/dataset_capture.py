@@ -27,7 +27,7 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT))
 from sro_robot.research.review_schema import (
     APPOINTMENT_PHOTO_EXTENSIONS, APPOINTMENT_REQUIRED, CAPTION_RESCAN_PROTOCOL, HEARING_RESCAN_PROTOCOL,
-    PAGE_RESCAN_PROTOCOL, PARTY_RESCAN_PROTOCOL,
+    MARGIN_RESCAN_PROTOCOL, PAGE_RESCAN_PROTOCOL, PARTY_RESCAN_PROTOCOL,
 )
 
 SOURCE_SCOPE = ("sro_robot", "scripts/dev/quality", "requirements.in", "requirements.txt", "pyproject.toml")
@@ -253,13 +253,20 @@ def capture_appointment_party(path: Path, variants: list[str], budget) -> dict:
                 with closing(image.crop((inset, 0, image.width - inset, image.height))) as crop:
                     with closing(crop.convert('L')) as gray, closing(ImageOps.autocontrast(gray)) as contrast:
                         contrast.save(enhanced)
-                texts = run('text', plain, enhanced)
-                if len(texts) != 2 or not all(texts):
+                gray_file = directory / 'gray.png'
+                with closing(image.convert('L')) as gray:
+                    gray.save(gray_file)
+                texts = run('page', plain, enhanced, gray_file)
+                if len(texts) != 6 or not all(texts[:4:2]):
                     return {}
-                return {"protocol": PAGE_RESCAN_PROTOCOL, "engine": "macOS Vision", "platform": platform.mac_ver()[0],
+                proof = {"protocol": PAGE_RESCAN_PROTOCOL, "engine": "macOS Vision", "platform": platform.mac_ver()[0],
                         "photo_width": image.width, "completed_reads": 2,
                         "crops": [{"x": bounds, "text": text} for bounds, text in
-                                  zip(([0, image.width], [inset, image.width - inset]), texts)]}
+                                  zip(([0, image.width], [inset, image.width - inset]), texts[:4:2])]}
+                if texts[1] and texts[5]:
+                    proof["margin_rescan"] = {"protocol": MARGIN_RESCAN_PROTOCOL, "additional_reads": 1,
+                                              "color": texts[1], "grayscale": texts[5]}
+                return proof
             if 'debtor_name' in fields:
                 return {}
             full = directory / 'spread.png'
