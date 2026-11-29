@@ -144,6 +144,79 @@ class AutomatedAppointmentCaptionProjectionTests(unittest.TestCase):
             self.assertFalse(result['approval_allowed'])
             self.assertFalse(result['fields'])
 
+    def test_spread_recovers_hearing_on_unnumbered_operative_continuation(self):
+        filer = 'Примеровой (Макетовой) Елены Максовны'
+        left = ('Арбитражный суд Учебной области\nОПРЕДЕЛЕНИЕ\nДело № А99-4321/2099\n5 мая 2099 года\n'
+                'Суд установил:\nВ Арбитражный суд Учебной области поступило заявление '
+                f'{filer} о признании её несостоятельной (банкротом).\n'
+                'Заявление должника соответствует требованиям ст. 213.4 Федерального закона '
+                'от 26.10.2002 № 127-ФЗ.\nОПРЕДЕЛИЛ:')
+        right = (f'Принять заявление {filer} о признании её несостоятельной (банкротом) к производству.\n'
+                 'Назначить рассмотрение обоснованности заявления на 21 июня 2099 года с 09 часов 20 минут.')
+        native_left = left.replace('Заявление должника', 'Это заявление')
+        capture = {'variants': [native_left], 'input_sha256': SOURCE_SHA, 'appointment_spread': {
+            'protocol': SPREAD_RESCAN_PROTOCOL, 'engine': 'macOS Vision', 'platform': 'test',
+            'source_sha256': SOURCE_SHA, 'completed_reads': 5, 'size': [2520, 1200],
+            'pages': [{'x': [0, 1320], 'readings': [native_left] * 2},
+                      {'x': [1320, 2520], 'readings': ['Должнику представить документы.'] * 2}],
+            'wide_rescan': {'left_inset': 440, 'readings': [
+                [left, left.replace('26.10.2002', '26.10_2002')],
+                [right, right.replace('июня 2099', 'июня\n• 2099')],
+            ]},
+        }}
+        # Production parses the named filing from the same page. The two-page
+        # schedule remains specific to the review projection.
+        self.assertIn('debtor_name', extract_appointment_fields([left]))
+        projected = appointment_projection(capture)
+        self.assertTrue(projected['approval_allowed'])
+        fields = projected['fields']
+        self.assertNotIn('applicant', fields)
+        self.assertEqual(fields['debtor_name']['source_page'], 1)
+        self.assertEqual(fields['debtor_name']['source_variant'], 2)
+        self.assertEqual(left[fields['debtor_name']['source_start']:fields['debtor_name']['source_end']], filer)
+        date = fields['hearing_date']
+        self.assertEqual(date['source'], 'appointment:spread-continuation')
+        self.assertEqual(date['source_page'], 2)
+        evidence = left + '\n\f\n' + right
+        self.assertEqual(evidence[date['source_start']:date['source_end']], '21 июня 2099')
+        for page, old, new in (
+            (0, '213.4', '213.4, 213.5'), (0, 'ОПРЕДЕЛИЛ:', 'ОПРЕДЕЛИЛ:\nПродолжение.'),
+            (0, 'ст. 213.4', 'не ст. 213.4'), (0, 'поступило заявление', 'не доказано, что поступило заявление'),
+            (0, 'Дело №', 'Для справки дело №'),
+            (0, 'Заявление должника', 'Заявление кредитора'), (1, '(Макетовой)', '(Образцовой)'),
+            (1, 'к производству', 'направить кредитору'), (1, 'на 21 июня', 'от 21 июня'),
+            (1, 'на 21 июня', 'Макетова Петра Олеговича на 21 июня'),
+            (1, 'на 21 июня', 'не ранее 21 июня'), (1, '21 июня', '22 июня'),
+            (1, 'о признании её', 'о непризнании её'),
+            (1, 'Назначить', 'Заявитель: Макетов Пётр Олегович.\nНазначить'),
+            (1, 'производству.\n', 'производству. Возвратить заявление должнику.\n'),
+            (1, '20 минут.', '20 минут\nОтменить судебное заседание.'),
+            (1, 'Принять', 'Дело № А99-8765/2099\nПринять'),
+            (1, 'Принять', 'ОПРЕДЕЛЕНИЕ\nПринять'),
+        ):
+            with self.subTest(old=old, new=new):
+                altered = deepcopy(capture)
+                readings = altered['appointment_spread']['wide_rescan']['readings'][page]
+                readings[1] = readings[1].replace(old, new)
+                result = appointment_projection(altered)
+                self.assertFalse(result['approval_allowed'])
+                self.assertNotIn('hearing_date', result['fields'])
+        revised = deepcopy(capture)
+        revised['appointment_spread']['pages'][1]['readings'][0] += '\nОтложить судебное заседание.'
+        self.assertNotIn('hearing_date', appointment_projection(revised)['fields'])
+        different_native = deepcopy(capture)
+        different_native['appointment_spread']['pages'][1]['readings'][0] = right.replace('21 июня', '22 июня')
+        self.assertNotIn('hearing_date', appointment_projection(different_native)['fields'])
+        different_native['appointment_spread']['pages'][1]['readings'][0] = right
+        different_native['variants'][0] = native_left.replace('(Макетовой)', '(Образцовой)')
+        self.assertNotIn('hearing_date', appointment_projection(different_native)['fields'])
+        different_native['variants'][0] = left.replace('должника', 'кредитора').replace('213.4', '213.5')
+        self.assertNotIn('hearing_date', appointment_projection(different_native)['fields'])
+        self.assertNotIn('debtor_name', extract_appointment_fields([left, different_native['variants'][0]]))
+        different_native['variants'][0] = native_left.replace('5 мая', '6 июля')
+        self.assertNotIn('hearing_date', appointment_projection(different_native)['fields'])
+
+
     def test_oriented_page_read_preserves_two_read_and_conflict_guards(self):
         partial = PREFIX.replace('Должник: Примерова Елена Максовна.\n', '')
         full = FULL.replace('\f\n', '')

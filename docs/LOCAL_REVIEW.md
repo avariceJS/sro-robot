@@ -187,6 +187,17 @@ bankruptcy completion can supply its own registry block. Explicit claim captions
 can show a separate review-only respondent without replacing an already selected
 subject or implying bankruptcy debtor authority.
 
+For a photographed spread, a second page without a case banner can supply a
+hearing date when two readings agree on the complete filing name, including any
+former surname. The left page must identify the case, record the court's finding
+on the debtor's application, and end with the operative heading. Each right-page
+read must start with the matching acceptance order and contain the same direct
+hearing instruction. The reviewer asks the expert to confirm the page linkage.
+For wide captures with a large left margin, a bounded rescan reads the page
+regions separately at higher resolution. Its joined color reading is evidence
+slot 2, following the two native joined readings. Conflicting readings suppress
+the recovered schedule.
+
 For an archived expert release, run the same refresh using the verified published
 archive revision as its explicit producer identity. The archive has no Git
 metadata. Verify against a private staged snapshot before refreshing the live

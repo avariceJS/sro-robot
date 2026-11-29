@@ -252,9 +252,21 @@ def spread_gutter(layout: str) -> float | None:
     return (wide[0][0] + wide[0][-1]) / 400 if len(wide) == 1 else None
 
 
+def spread_left_inset(layout, cut, width):
+    """Locate a wide empty/sidebar margin from the left page's long text rows."""
+    left_edges = []
+    for line in layout.splitlines():
+        start, stop, y = map(float, line.split())
+        if 0 <= start < stop <= cut / width and .09 < y < .91 and (stop - start) * width >= .30 * cut:
+            left_edges.append(start * width)
+    if len(left_edges) >= 8 and (edge := min(left_edges)) >= .20 * cut:
+        return round(edge - .06 * cut)
+    return 0
+
+
 def capture_appointment_party(path: Path, variants: list[str], budget) -> dict:
     """Use two bounded page reads when Tesseract leaves required appointment data missing."""
-    from PIL import Image, ImageOps
+    from PIL import Image, ImageEnhance, ImageOps
     from sro_robot.core import ocr
     from sro_robot.core.appointment_extract import appointment_caption_subject, extract_appointment_fields
 
@@ -302,6 +314,25 @@ def capture_appointment_party(path: Path, variants: list[str], budget) -> dict:
                         for page, pair in zip(pages, (texts[:2], texts[2:])):
                             page["readings"] = pair
                         proof["completed_reads"] = 5
+                        if (image.width >= 1.8 * image.height and image.width * image.height <= 4_000_000
+                                and (inset := spread_left_inset(layout, cut, image.width))):
+                            try:
+                                inputs = []
+                                for i, (start, end) in enumerate(((inset, cut), (cut, image.width))):
+                                    with closing(image.crop((start, 0, end, image.height))) as crop:
+                                        size = (crop.width * 3 // 2, crop.height * 3 // 2)
+                                        with closing(crop.resize(size, Image.Resampling.BICUBIC)) as scaled:
+                                            color, gray = directory / f'wide-{i}.png', directory / f'wide-{i}-gray.png'
+                                            with closing(ImageEnhance.Contrast(scaled).enhance(1.12)) as enhanced:
+                                                enhanced.save(color)
+                                            with closing(scaled.convert('L')) as flat:
+                                                flat.save(gray)
+                                    inputs.extend((color, gray))
+                                extra = run('text', *inputs)
+                            except (OSError, ValueError, subprocess.SubprocessError, ocr.OcrProcessingTimeout):
+                                return proof
+                            if len(extra) == 4 and all(extra):
+                                proof['wide_rescan'] = {'left_inset': inset, 'readings': [extra[:2], extra[2:]]}
                     return proof
             if set(APPOINTMENT_REQUIRED) <= fields.keys():
                 return {}

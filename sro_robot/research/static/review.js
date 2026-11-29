@@ -334,6 +334,9 @@
         if (field?.source === "appointment:caption-inferred") {
           row.append(element("div", "field-warning", "ФИО из вводной части. Сверьте роль должника."));
         }
+        if (field?.source === "appointment:spread-continuation") {
+          row.append(element("div", "field-warning", "Дата со второй страницы. Сверьте, что обе страницы относятся к одному делу."));
+        }
         if (appointment && doc.page_count > 1 && Number.isInteger(field?.source_page)) {
           const page = element("button", "field-page", "Страница " + field.source_page);
           page.type = "button"; page.addEventListener("click", () => setPage(field.source_page)); row.append(page);

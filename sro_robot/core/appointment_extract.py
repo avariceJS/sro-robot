@@ -85,6 +85,9 @@ _HEARING_STOP = re.compile(
     r"(?:обязать|направить|предложить|истребовать|судья)\b)",
     re.I,
 )
+_HEARING_DATE = re.compile(_DATE.pattern.replace(
+    r'\s+(?P<year>', r'(?:[ \t\r\n]+|[ \t]*\r?\n[ \t]*[•·][ \t]+)(?P<year>',
+).replace(r'\s+(?P<month>', r'[ \t\r\n]+(?P<month>'), re.I)
 _SCHEDULE_CONNECTOR = re.compile(r"\s*(?:(?:г\.?|года|мск)\s*)?,?\s*(?:(?:на|в)\s+)?", re.I)
 _TIME = re.compile(
     r"(?<![\d.])(?P<hour>\d{1,2})(?:[ \t]*:[ \t]*(?P<minute>\d{2})"
@@ -155,15 +158,22 @@ _CAPTION_OTHER_SUBJECT = re.compile(
     rf"(?i:\b(?:заявлени(?:ем|я|е)|в\s+отношении|о\s+признании)\s+(?:граждан(?:ина|ки)\s+)?)(?P<name>{_NAME})"
 )
 _FILING_COMPLIANCE = re.compile(
-    r"\s*заявление\s+(?:соответствует\s+требованиям\s*,?\s*предусмотренным"
+    r"\s*заявление(?:\s+(?P<owner>должника|кредитора))?\s+(?:соответствует\s+требованиям"
+    r"(?(owner)(?:\s*,?\s*предусмотренным)?|\s*,?\s*предусмотренным)"
     r"|подано\s+с\s+соблюдением\s+требований\s*,?\s*предусмотренных)\s+"
     r"(?P<articles>(?:ст\.|[\w, \t\r\n]|(?<=\d)\.(?=[ \t]*\d)){1,230}?)\s+федерального\s+закона"
-    r"(?:\s+от\s+(?:26\.10\.2002|26\s+октября\s+2002\s+(?:г\.|года))\s*(?:№|N[ºo]?)?\s*127\s*[-–]\s*ф[з3]\b"
+    r"(?:\s+от\s+(?:26[._ \t]+10[._ \t]+2002|26\s+октября\s+2002\s+(?:г\.|года))\s*(?:№|N[ºo]?)?\s*127\s*[-–]\s*ф[з3]\b"
     r"|\s+[«\"]?о\s+несостоятельности\b)", re.I,
 )
 _CAPTION_DAY_QUOTE = re.compile(rf"^([ \t]*[(<]?\d{{1,2}})»(?=[ \t]+(?:{MONTHS_RE})[ \t]+\d{{4}}\b)", re.I | re.M)
 _SELF_FILING_ARTICLE = re.compile(r"(?<![\d.])213\s*\.\s*4(?!\d|\.\s*\d)")
 _CREDITOR_FILING_ARTICLE = re.compile(r"(?<![\d.])213\s*\.\s*5(?!\d|\.\s*\d)")
+_COURT_FINDINGS = re.compile(r"^[ \t]*(?:суд\s+)?установил[ао]?\s*:", re.I | re.M)
+_FILED_WITH_COURT = re.compile(
+    rf"\s*в\s+(?:данный\s+)?арбитражный\s+суд\b(?:[ \t\r\n]+[а-яё-]{{2,32}}){{0,5}}"
+    rf"(?:[ \t\r\n]+{_DATE.pattern}(?:[ \t]+(?:г\.|года))?)?[ \t\r\n]*\Z", re.I,
+)
+_ARTICLE_LIST = re.compile(r"(?:ст\.\s*)?\d+(?:\s*\.\s*\d+)*(?:\s*[,и]\s*(?:ст\.\s*)?\d+(?:\s*\.\s*\d+)*)*\s*", re.I)
 _SELF_APPLICANT = re.compile(
     rf"(?P<name>{_NAME})\s*\([^\f()]{{0,65}}\b(?i:должник)\s*\)"
     rf"(?i:\s+обратил(?:ся|ась)\s+в\s+арбитражный\s+суд[^;.\f]{{0,100}}?\bс\s+заявлением\s+{_SELF_END})",
@@ -315,9 +325,51 @@ def _citizen_own_filing(text, title, body, end):
     # An explicit finding under the citizen's filing provision is required.
     # A generic citation, later discussion, or a joint recital with 213.5 is insufficient.
     articles = finding['articles']
-    if _SELF_FILING_ARTICLE.search(articles) and not _CREDITOR_FILING_ARTICLE.search(articles):
+    if ((finding['owner'] or '').casefold() != 'кредитора' and _SELF_FILING_ARTICLE.search(articles)
+            and not _CREDITOR_FILING_ARTICLE.search(articles)):
         return filing
     return None
+
+
+def _debtor_filing_decision(text, title, end):
+    """Bind the court's finding about the debtor's own application to its named filer."""
+    if not title or not (narrative := _COURT_FINDINGS.search(text, title.end(), end)):
+        return None
+    limit = min(end, narrative.end() + 1400)
+    match = _APPLICATION.search(text, narrative.end(), limit)
+    if not (match and match['pronoun'] and re.match(r'поступил[оа]\s+заявление\b', match[0], re.I)
+            and _FILED_WITH_COURT.fullmatch(text[narrative.end():match.start()])
+            and not re.search(r'\b(?:не|от\s+имени|в\s+интересах|кредитор[а-яё]*)\b',
+                              text[narrative.end():match.start()], re.I)
+            and _outside_quotes(text, narrative.start()) and _outside_quotes(text, match.start())):
+        return None
+    for start in re.finditer(r'^[ \t]*заявление\s+должника\b', text[match.end():limit], re.I | re.M):
+        position = match.end() + start.start()
+        context = text[match.end():position]
+        finding = _FILING_COMPLIANCE.match(text, position, limit)
+        if (len(context) > 350 or '\f' in context or _CAPTION_CITIZEN_CONFLICT.search(context)
+                or _APPLICATION.search(context)):
+            return None
+        if (context.rstrip().endswith('.') and finding and finding['owner']
+                and '\f' not in finding[0] and _outside_quotes(text, position)
+                and _ARTICLE_LIST.fullmatch(finding['articles'])
+                and _SELF_FILING_ARTICLE.search(finding['articles'])
+                and not _CREDITOR_FILING_ARTICLE.search(finding['articles'])):
+            return match
+    return None
+
+
+def debtor_filing_contradicts(text):
+    """Recognize adverse filing findings even when no complete role was parsed."""
+    end = min(len(text), 5000)
+    heading = _operative(text)
+    if heading:
+        end = min(end, heading.start())
+    for start in re.finditer(r'(?im)^[ \t]*заявление\s+(?:должника|кредитора)\b', text[:end]):
+        match = _FILING_COMPLIANCE.match(text, start.start(), end)
+        if match and (match['owner'].casefold() == 'кредитора' or _CREDITOR_FILING_ARTICLE.search(match['articles'])):
+            return True
+    return False
 
 
 def appointment_caption_subject(text):
@@ -636,6 +688,11 @@ def extract_appointment_fields(
         if (filing := _citizen_own_filing(text, title, body, initial_end)):
             name = _name_value(filing['name'])
             add('_citizen_own_filing', name, *filing.span('name'), source='appointment:citizen-own-filing')
+        if (filing := _debtor_filing_decision(text, title, initial_end)):
+            name = _name_value(filing['name'])
+            if (not appointment_caption_subject_conflicts(text[:initial_end], name, cases[0][0] if len(cases) == 1 else '')
+                    and not any(debtor_filing_contradicts(candidate) for candidate in (*variants, *captions))):
+                add('_citizen_own_filing', name, *filing.span('name'), source='appointment:citizen-own-filing')
         for match in _PARTY_LABEL.finditer(text, 0, initial_end):
             raw = match['value'].strip(' \t,.')
             field = 'applicant' if match['label'].casefold() == 'заявитель' else 'debtor_name'
@@ -664,7 +721,7 @@ def extract_appointment_fields(
             limit = min(len(text), start + 420)
             boundary = _HEARING_STOP.search(text, start, limit)
             limit = boundary.start() if boundary else limit
-            dates = [(value, m) for m in _DATE.finditer(text, start, limit) if (value := _date_value(m))]
+            dates = [(value, m) for m in _HEARING_DATE.finditer(text, start, limit) if (value := _date_value(m))]
             times = [(value, m) for m in _TIME.finditer(text, start, limit) if (value := _time_value(m))]
             hearing_values['hearing_date'].update(value for value, _ in dates)
             hearing_values['hearing_time'].update(value for value, _ in times)

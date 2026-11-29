@@ -8,6 +8,7 @@ from __future__ import annotations
 from copy import deepcopy
 from dataclasses import asdict
 from datetime import date
+from difflib import SequenceMatcher
 import hashlib
 import json
 import math
@@ -595,10 +596,23 @@ def appointment_spread(captured):
     return tuple(size), left[1], reads
 
 
-def _spread_fields(reads):
+def _continuation_hearings(text):
+    from sro_robot.core.appointment_extract import _HEARING, _HEARING_DATE, _date_value
+
+    for match in _HEARING.finditer(text):
+        date = _HEARING_DATE.search(text, match.end(), min(len(text), match.end() + 140))
+        if (date and _outside_quotes(text, match.start()) and _outside_quotes(text, date.start())
+                and re.fullmatch(r'\s*,?\s*(?:с\s+уч[её]том\s+графика\s+(?:судебных\s+)?заседаний\s+)?на\s*',
+                                 text[match.end():date.start()], re.I)
+                and (when := _date_value(date))):
+            yield when, date.span()
+
+
+def _spread_fields(reads, *, evidence_variant=0):
     """Keep each page separate and admit a continuation only on matching case evidence."""
     from sro_robot.core.appointment_extract import (
-        _CASE_LINE, _DATE, _TITLE, _case_candidate_locations, _operative,
+        _CASE_LINE, _DATE, _HEADING, _HEARING, _HEARING_REVISION, _NAME, _TITLE,
+        _case_candidate_locations, _debtor_filing_decision, _operative,
         extract_appointment_fields, has_hearing_appointment, same_appointment_name,
     )
 
@@ -614,16 +628,43 @@ def _spread_fields(reads):
     header_case = re.compile(rf"^[ \t]*(?:дело[ \t]*(?:№|N[оoº°]?|Мº)?[ \t]*)?"
                              rf"(?P<number>{CASE_NUMBER_TOKEN})[ \t]*$", re.I)
 
-    def continuation(text):
+    def caption(text):
         top = text[:600].splitlines()
-        headers = {normalize_case_number(match['number']) for line in top if (match := header_case.fullmatch(line))}
-        dated_caption = any(_DATE.fullmatch(re.sub(r"\s+г(?:ода|\.)[.]?$", "", line.strip(), flags=re.I))
-                            for line in top)
-        return (headers == {case} and cases(text) == {case} and not dated_caption
-                and not _TITLE.search(text, 0, 1200) and not _OTHER_ACT_TITLE.search(text, 0, 750)
-                and not _DECISION_TITLE.search(text, 0, 750))
+        return (any(_DATE.fullmatch(re.sub(r"\s+г(?:ода|\.)[.]?$", "", line.strip(), flags=re.I))
+                    for line in top) or _TITLE.search(text, 0, 1200) or _OTHER_ACT_TITLE.search(text, 0, 750)
+                or _DECISION_TITLE.search(text, 0, 750))
 
-    linked = case_bound and all(continuation(text) for text in right)
+    linked = case_bound and all(cases(text) == {case} and not caption(text) and
+                                {normalize_case_number(match['number']) for line in text[:600].splitlines()
+                                 if (match := header_case.fullmatch(line))} == {case} for text in right)
+    continuation = False
+    if case_bound and not linked and all(not cases(text) and not caption(text) and not _HEADING.search(text) for text in right):
+        filing_names = []
+        for text, fields in zip(left, left_values):
+            heading = _operative(text)
+            if (not heading or text[heading.end():].strip() or 'applicant' in fields
+                    or not any(header_case.fullmatch(line) for line in text[:1800].splitlines())
+                    or fields.get('debtor_name', {}).get('source') != 'appointment:citizen-own-filing'):
+                break
+            filing = _debtor_filing_decision(text, _TITLE.search(text, 0, heading.start()), heading.start())
+            if not filing:
+                break
+            filing_names.append(' '.join(filing['name'].casefold().split()))
+        acceptance = re.compile(
+            rf"\A\s*(?:(?i:[а-яё]{{1,7}})[ \t]*\r?\n)?(?i:принять\s+заявление)\s+"
+            rf"(?P<name>{_NAME})(?i:\s+(?P<prep>[ос])\s+(?P<recognition>[а-яё]{{7,10}})\s+"
+            r"(?P<pronoun>(?!не)[а-яё]{2,4})\s+(?:несостоятельн(?:ым|ой)\s*\(\s*)?банкротом\)?\s+к\s+производству\b)",
+        )
+        acceptances = [acceptance.match(text, 0, 230) for text in right]
+        continuation = (len(filing_names) == 2 and filing_names[0] == filing_names[1]
+                        and all(match and ' '.join(match['name'].casefold().split()) == filing_names[0]
+                                and SequenceMatcher(None, 'признании', match['recognition'].casefold()).ratio() >= .70
+                                for match in acceptances)
+                        and any(match['prep'].casefold() == 'о' and
+                                re.fullmatch(r'признани[а-яё]', match['recognition'], re.I)
+                                and match['pronoun'].casefold() in ('ее', 'её', 'его', 'себя')
+                                for match in acceptances))
+        linked = continuation
     texts = ['\n\f\n'.join(pair) for pair in zip(left, right if linked else ('', ''))]
     parsed = [extract_appointment_fields([text]) for text in texts]
     evidence_keys = {'value', 'source', 'source_variant', 'source_start', 'source_end', 'source_page'}
@@ -636,6 +677,8 @@ def _spread_fields(reads):
             continue
         if name in ('case_number', 'doc_date', 'court', 'debtor_name', 'applicant') and first['source_page'] != 1:
             continue
+        if continuation and first['source_page'] == 2 and name != 'hearing_date':
+            continue
         if name in ('applicant', 'debtor_name', 'practitioner') and not _appointment_party_identity(first['value']):
             continue
         if name == 'hearing_date' and any(
@@ -644,9 +687,26 @@ def _spread_fields(reads):
             for field, text in zip((first, second), texts)
         ):
             continue
+        if continuation and name == 'hearing_date':
+            # Commit only a single direct schedule on the proven continuation.
+            schedules_ok = True
+            for field, initial, following, match in zip((first, second), left, right, acceptances):
+                offset = len(initial) + len('\n\f\n')
+                span = (field['source_start'] - offset, field['source_end'] - offset)
+                if (len(list(_HEARING.finditer(following))) != 1 or _HEARING_REVISION.search(following)
+                        or list(_continuation_hearings(following)) != [(field['value'], span)]
+                        or re.search(r'(?im)(?:^[ \t]*|(?<=[.;])[ \t]+)(?:\d{1,2}[.)][ \t]*)?(?:заявител[ья]\s*[:—-]'
+                                     r'|должник\s*[:—-]|возвратить\b|отказать\b|оставить\s+без\b|принять\s+заявление\b)',
+                                     following[match.end():span[0]])):
+                    schedules_ok = False
+                    break
+            if not schedules_ok:
+                continue
         # Spread spans address the split evidence stream, never the original full-frame OCR.
         fields[name] = {**{key: val for key, val in first.items() if key in evidence_keys},
-                        'source': 'appointment:spread'}
+                        'source_variant': evidence_variant,
+                        'source': 'appointment:spread-continuation' if continuation and name == 'hearing_date'
+                        else 'appointment:spread-rescan' if evidence_variant else 'appointment:spread'}
     for a, b in (('debtor_name', 'applicant'), ('debtor_name', 'practitioner'), ('applicant', 'practitioner')):
         if same_appointment_name(value(fields.get(a)), value(fields.get(b))):
             fields.pop(b, None)
@@ -655,6 +715,63 @@ def _spread_fields(reads):
         fields.pop('hearing_date', None)
         fields.pop('practitioner', None)
     return fields, 'hearing_date' in fields or has_hearing_appointment(texts), linked
+
+
+def _spread_conflicts(fields, primary_left, prior_texts):
+    from sro_robot.core.appointment_extract import (
+        _APPLICATION, _case_candidate_locations, _HEARING, _HEARING_REVISION, debtor_filing_contradicts,
+        extract_appointment_fields, same_appointment_name,
+    )
+
+    case = value(fields.get('case_number'))
+    debtor = value(fields.get('debtor_name'))
+    name = fields['debtor_name']
+    filed_as = ' '.join(primary_left[name['source_start']:name['source_end']].casefold().split())
+    date = fields['hearing_date']['value']
+    for text in prior_texts:
+        if ({number for number, *_ in _case_candidate_locations(text)} - {case}
+                or debtor_filing_contradicts(text) or _HEARING_REVISION.search(text) or len(list(_HEARING.finditer(text))) > 1
+                or any(when != date for when, _ in _continuation_hearings(text))):
+            return True
+        if any(match['pronoun'] and ' '.join(match['name'].casefold().split()) != filed_as
+               for match in _APPLICATION.finditer(text)):
+            return True
+        parsed = extract_appointment_fields([text])
+        if any((person := value(parsed.get(role))) and not same_appointment_name(person, debtor)
+               for role in ('debtor_name', 'applicant')):
+            return True
+        if any(value(parsed.get(field)) not in (None, value(fields.get(field))) for field in ('hearing_date', 'doc_date')):
+            return True
+    return False
+
+
+def _spread_rescan(captured, spread, baseline):
+    from sro_robot.core.appointment_extract import same_appointment_name, _readings
+
+    (width, height), cut, native = spread
+    proof = captured['appointment_spread'].get('wide_rescan')
+    if not (isinstance(proof, dict) and width >= 1.8 * height and width * height <= 4_000_000
+            and type(proof.get('left_inset')) is int and 0 < proof['left_inset'] < cut * .8):
+        return None
+    reads = proof.get('readings')
+    if not isinstance(reads, list) or len(reads) != 2 or any(
+        not isinstance(pair, list) or len(pair) != 2 or pair[0] == pair[1] or any(
+            not isinstance(text, str) or not text.strip() or len(text) > 100_000 or '\f' in text for text in pair)
+        for pair in reads
+    ):
+        return None
+    fields, hearing, linked = _spread_fields(reads, evidence_variant=2)
+    if not (linked and fields.get('hearing_date', {}).get('source') == 'appointment:spread-continuation'):
+        return None
+    debtor = value(fields.get('debtor_name'))
+    if not debtor or any(value(fields.get(name)) != field['value']
+                         and not (name == 'applicant' and 'applicant' not in fields
+                                  and same_appointment_name(field['value'], debtor))
+                         for name, field in baseline.items()):
+        return None
+    if _spread_conflicts(fields, reads[0][0], [*_readings(captured.get('variants')), *native[0], *native[1]]):
+        return None
+    return fields, hearing, linked
 
 
 def _appointment_result(fields, hearing, *, linked=True):
@@ -719,6 +836,12 @@ def appointment_projection(captured):
     )
     if spread := appointment_spread(captured):
         fields, hearing, linked = _spread_fields(spread[2])
+        if (fields.get('hearing_date', {}).get('source') == 'appointment:spread-continuation'
+                and _spread_conflicts(fields, spread[2][0][0], _readings(captured.get('variants')))):
+            fields.pop('hearing_date')
+            linked = False
+        if not linked and (rescanned := _spread_rescan(captured, spread, fields)):
+            fields, hearing, linked = rescanned
         result = _appointment_result(fields, hearing, linked=linked)
         if not linked:
             result['appointment_block_reason'] = 'spread_case_unverified'
