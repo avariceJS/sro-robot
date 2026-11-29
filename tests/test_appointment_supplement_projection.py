@@ -48,15 +48,23 @@ class AutomatedAppointmentCaptionProjectionTests(unittest.TestCase):
         self.assertGreater(len(actual['fields']), len(self.baseline['fields']))
         for name, field in self.baseline['fields'].items():
             self.assertEqual(actual['fields'][name], field)
-        for name in ('court', 'applicant'):
-            field = actual['fields'][name]
-            self.assertEqual(field['source_variant'], 1)
-            self.assertTrue(CAPTION[field['source_start']:field['source_end']])
+        court = actual['fields']['court']
+        self.assertEqual(court['source_variant'], 1)
+        self.assertTrue(CAPTION[court['source_start']:court['source_end']])
+        self.assertNotIn('applicant', actual['fields'])
         self.assertEqual(actual['fields']['debtor_name'], self.baseline['fields']['debtor_name'])
         for name in ('judge_name', 'debtor_inn', 'debtor_snils', 'debtor_birth_date', 'debtor_registration_address'):
             self.assertNotIn(name, actual['fields'])
         self.assertEqual(actual['appointment_event'], self.baseline['appointment_event'])
         self.assertFalse(actual['approval_allowed'])
+
+    def test_same_original_crop_recovers_self_filing_without_duplicate_applicant(self):
+        primary = PARTIAL.replace('Должник: Примерова Елена Максовна.', 'Заявитель: Примерова Елена Максовна.')
+        baseline = appointment_projection({'variants': [primary]})
+        self.assertIn('applicant', baseline['fields'])
+        actual = appointment_projection(caption_capture((CAPTION,), variants=[primary]))
+        self.assertEqual(actual['fields']['debtor_name']['value'], 'Примерова Елена Максовна')
+        self.assertNotIn('applicant', actual['fields'])
 
     def test_missing_malformed_or_mismatched_original_hash_rejects_automatic_crops(self):
         for changes in ({'appointment_caption_source_sha256': None}, {'input_sha256': None},

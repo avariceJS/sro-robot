@@ -10,7 +10,7 @@ from .extract import (
     CASE_NUMBER_TOKEN, MONTHS, MONTHS_RE, NAME_TRIPLE, WORD,
     ROLE_BOUNDARY, _FOREIGN_BIOGRAPHY_PERSON, _PATRONYMIC_SHAPE, _QUOTE_PAIRS,
     _case_candidate_locations, _court_candidates,
-    _operative_postal_address, _practitioner_identifiers, _source_page_at,
+    _operative_postal_address, _practitioner_identifiers, _role_identity_key, _source_page_at,
     extract_applicant_evidence,
 )
 from .entity_extract import LEGAL_PREFIX, _quoted_name_end
@@ -91,12 +91,17 @@ _TIME = re.compile(
 )
 _NAME = rf"{WORD}(?:[ \t]*\({WORD}\))?\s+{WORD}\s+{WORD}"
 _PARTY_BIO = r"(?:\s*\([^\f()]{1,450}\))?"
-_SELF_END = r"о\s+признании\s+себя\s+(?:несостоятельн(?:ым|ой)\s*\(\s*)?банкротом\b"
+_BANKRUPT_STATE = r"(?:несостоятельн(?:ым|ой)(?:\s*\(?\s*банкротом)?|банкротом)\b"
+_SELF_END = rf"о\s+(?:признании\s+себя\s+{_BANKRUPT_STATE}|собственном\s+банкротстве\b)"
+_DEBTOR_PETITION_TITLE = re.compile(r"^[ \t]*о\s+принятии\s+заявления\s+должника\s+к\s+производству\b", re.I | re.M)
 _APPLICATION = re.compile(
     rf"(?im:(?:\b(?:рассмотрев\s+|принять\s+|поступил[оа]\s+)|^[ \t]*\d{{1,2}}[.)][ \t]*)"
     r"заявлени[ея]\s+(?:граждан(?:ина|ки)\s+)?)"
-    rf"(?P<name>{_NAME}){_PARTY_BIO}(?i:\s*,?\s*(?P<self>{_SELF_END})"
-    r"|\s*,?\s*(?=о\s+признании\b|к\s+производству\b))",
+    rf"(?P<name>{_NAME}){_PARTY_BIO}(?i:\s*,?\s*(?:"
+    rf"(?P<self>{_SELF_END})|(?P<pronoun>о\s+признании\s+(?:е[её]|его)\s+{_BANKRUPT_STATE})"
+    r"|о\s+признании\s+(?:граждан(?:ина|ки)\s+)?"
+    rf"(?P<debtor>(?-i:{_NAME}))\s+{_BANKRUPT_STATE}"
+    r"|(?=о\s+признании\b|к\s+производству\b)))",
 )
 _SELF_APPLICANT = re.compile(
     rf"(?P<name>{_NAME})\s*\([^\f()]{{0,65}}\b(?i:должник)\s*\)"
@@ -161,6 +166,19 @@ def _name_value(raw: str) -> str:
     name = NAME_TRIPLE.fullmatch(raw)
     normalized = morph.person_triplet(name.groups()) if name else None
     return ' '.join(normalized or raw.split())
+
+
+def same_appointment_name(left: str, right: str) -> bool:
+    return bool(left and right and ' '.join(_role_identity_key(left)).replace('ё', 'е')
+                == ' '.join(_role_identity_key(right)).replace('ё', 'е'))
+
+
+def appointment_preserves_fields(baseline: dict, combined: dict) -> bool:
+    """Allow only a same-party applicant duplicate to disappear after a caption read."""
+    debtor = combined.get('debtor_name', {}).get('value', '')
+    return all(combined.get(name) == field or (
+        name == 'applicant' and name not in combined and same_appointment_name(field['value'], debtor)
+    ) for name, field in baseline.items())
 
 
 def _party_label_identity(raw):
@@ -253,7 +271,7 @@ def appointment_task_proposal(variants: list[str], read_caption=None) -> dict | 
                         if {case for case, *_ in _case_candidate_locations(text)} == cases]
         if supplemental:
             combined = extract_appointment_fields(readings, supplemental)
-            if all(combined.get(name) == proposed[name] for name in APPOINTMENT_SOURCE_FIELDS & proposed.keys()):
+            if appointment_preserves_fields({name: proposed[name] for name in APPOINTMENT_SOURCE_FIELDS & proposed.keys()}, combined):
                 proposed = combined
     if not {'case_number', 'doc_date'} <= proposed.keys():
         return None
@@ -279,6 +297,7 @@ def extract_appointment_fields(
     ambiguous_hearing = False
     hearing_values = defaultdict(set)
     primary_cases = set()
+    self_filers = set()
     for index, text in enumerate([*variants, *captions]):
         if index == len(variants):
             primary_cases = {item['value'] for item in proposals.get('case_number', ())}
@@ -290,6 +309,7 @@ def extract_appointment_fields(
         body = _BODY.search(text, title.end() if title else 0, initial_end)
         header_end = min(body.start() if body else initial_end, (title.end() + 440) if title else 1900)
         header = text[:header_end]
+        title_petition = title and _DEBTOR_PETITION_TITLE.search(text, title.end(), header_end)
 
         def add(key, value, start, end):
             if value:
@@ -328,10 +348,19 @@ def extract_appointment_fields(
         matches = list(_APPLICATION.finditer(text, 0, min(len(text), initial_end + 800)))
         matches.extend(_SELF_APPLICANT.finditer(text, 0, initial_end))
         for match in matches:
+            if '\f' in match[0]:
+                continue
             name = _name_value(match['name'])
-            add('applicant', name, *match.span('name'))
             if match.re is _SELF_APPLICANT or match['self']:
+                self_filers.add(name)
                 add('debtor_name', name, *match.span('name'))
+            elif title_petition and match['pronoun'] and '\f' not in title_petition[0]:
+                self_filers.add(name)
+                add('_debtor_petition_author', name, *match.span('name'))
+            else:
+                add('applicant', name, *match.span('name'))
+                if match['debtor']:
+                    add('debtor_name', _name_value(match['debtor']), *match.span('debtor'))
         for match in _PARTY_LABEL.finditer(text, 0, initial_end):
             raw = match['value'].strip(' \t,.')
             field = 'applicant' if match['label'].casefold() == 'заявитель' else 'debtor_name'
@@ -381,6 +410,9 @@ def extract_appointment_fields(
             name = 'after_role' if match['after_role'] else 'before_role'
             add('practitioner', _name_value(match[name]), *match.span(name))
 
+    title_authors = proposals.pop('_debtor_petition_author', [])
+    if title_authors and 'debtor_name' not in proposals:
+        proposals['debtor_name'] = title_authors
     result = {}
     for key, rows in proposals.items():
         primary = [row for row in rows if row['source_variant'] < len(variants)]
@@ -404,6 +436,10 @@ def extract_appointment_fields(
                 'value': evidence['name'], 'source': 'appointment:text',
                 **{key: evidence[key] for key in ('source_variant', 'source_start', 'source_end', 'source_page')},
             }
+    debtor = result.get('debtor_name', {}).get('value', '')
+    applicant = result.get('applicant', {}).get('value', '')
+    if self_filers and (not debtor or any(same_appointment_name(applicant, name) for name in self_filers)):
+        result.pop('applicant', None)
     if 'hearing_date' in result and 'hearing_time' in result:
         pair = result['hearing_date']['value'], result['hearing_time']['value']
         if pair not in paired_readings:

@@ -362,7 +362,9 @@ def _appointment_party_identity(text):
 
 def appointment_projection(captured):
     """Project an explicitly classified intake, including visible extraction failure."""
-    from sro_robot.core.appointment_extract import extract_appointment_fields, has_hearing_appointment, _readings
+    from sro_robot.core.appointment_extract import (
+        appointment_preserves_fields, extract_appointment_fields, has_hearing_appointment, _readings,
+    )
 
     variants = _readings(captured.get('variants')) if captured else []
     caption_readings = _readings(captured.get('appointment_caption_readings'))[:2] if captured else []
@@ -393,8 +395,6 @@ def appointment_projection(captured):
     else:
         proposed = extract_appointment_fields(variants, caption_readings) if caption_readings else extract_appointment_fields(variants)
     evidence_variants = [*variants, *caption_readings, *hearing_readings]
-    if automated_caption and any(proposed.get(name) != field for name, field in baseline.items()):
-        proposed = baseline
     if automated_caption:
         for name in tuple(proposed):
             field = proposed[name]
@@ -408,6 +408,8 @@ def appointment_projection(captured):
             for name in tuple(proposed):
                 if name.startswith('debtor_') and name not in baseline:
                     del proposed[name]
+        if not appointment_preserves_fields(baseline, proposed):
+            proposed = baseline
     evidence_keys = {'value', 'source', 'source_variant', 'source_start', 'source_end', 'source_page'}
     fields = {name: {key: val for key, val in proposed[name].items() if key in evidence_keys}
               for name in APPOINTMENT_FIELDS

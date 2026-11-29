@@ -16,7 +16,8 @@ The exact source task is the idempotency key for a source-linked appointment.
    prefix catalogue. The prefix identifies the docket court and can differ
    from the issuer of an appeal or other later act. Check the result against
    the document. The editor suggests a cover-letter region from the court.
-3. Check the next hearing date and the applicant, if present. The hearing
+3. Check the next hearing date and any separate applicant. A debtor petitioning
+   for their own bankruptcy appears only as the debtor. The hearing
    date comes from the current operative clause. The debtor and practitioner
    names found in the act remain visible as source evidence. Select a specific
    practitioner from the private office catalogue. Search results alone

@@ -16,7 +16,7 @@ from sqlalchemy import select, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
-from sro_robot.core.appointment_extract import APPOINTMENT_EVIDENCE_KEY
+from sro_robot.core.appointment_extract import APPOINTMENT_EVIDENCE_KEY, same_appointment_name
 from sro_robot.core.models import card_to_fields, confidence_at_least
 from sro_robot.core.validators import (
     digits,
@@ -297,6 +297,12 @@ def appointment_source_fields(task: Task) -> dict[str, str]:
         datetime.strptime(result.get("doc_date", ""), "%d.%m.%Y")
     except ValueError:
         return {}
+    # Old OCR represented self-filing twice from the same name occurrence.
+    # Separate spans can name two people with identical names.
+    if (same_appointment_name(result.get("applicant", ""), result.get("debtor_name", ""))
+            and all(fields["applicant"][key] == fields["debtor_name"][key]
+                    for key in ("source_variant", "source_start", "source_end"))):
+        result.pop("applicant")
     return result
 
 

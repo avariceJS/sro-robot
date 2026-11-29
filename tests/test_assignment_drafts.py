@@ -556,6 +556,8 @@ class AssignmentDraftServiceTests(unittest.TestCase):
                 "case_number": field("А40-123/2026"), "doc_date": field("20.11.2026"),
                 "court": field("Арбитражный суд Республики Дагестан"),
                 "hearing_date": field("20.12.2026"), "practitioner": field("Unselected name"),
+                "debtor_name": field("Образцов Пётр Сергеевич"),
+                "applicant": field("Образцова Петра Сергеевича"),
             }},
         })
         debtor = SimpleNamespace(id=9, preparation_state="reviewed", values={})
@@ -568,6 +570,11 @@ class AssignmentDraftServiceTests(unittest.TestCase):
         self.assertEqual(created.values["case_date"], "20.11.2026")
         self.assertEqual(created.values["next_hearing"], "20.12.2026")
         self.assertEqual(created.values["applicant"], "")
+        self.assertNotIn("applicant", created.values["_appointment_source_values"])
+        task.recognized[assignments.APPOINTMENT_EVIDENCE_KEY]["fields"]["applicant"].update(
+            value="Образцов Пётр Сергеевич", source_start=20, source_end=50,
+        )
+        self.assertEqual(assignments.appointment_source_fields(task)["applicant"], "Образцов Пётр Сергеевич")
         self.assertEqual(created.values["practitioner_reference"], "")
         self.assertEqual(created.values["practitioner"], "")
         self.assertEqual(created.values["workflow_region"], "dagestan")

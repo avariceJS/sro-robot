@@ -24,6 +24,8 @@ class AppointmentExtractionTests(unittest.TestCase):
         self.assertEqual(fields['case_number']['value'], 'А99-4321/2099')
         self.assertEqual(fields['doc_date']['value'], '05.05.2099')
         self.assertEqual(fields['hearing_date']['value'], '21.06.2099')
+        self.assertEqual(fields['debtor_name']['value'], 'Примерова Елена Максовна')
+        self.assertNotIn('applicant', fields)
         self.assertNotIn('hearing_time', fields)
         self.assertNotIn('debtor_inn', fields)
 
@@ -68,7 +70,7 @@ class AppointmentExtractionTests(unittest.TestCase):
         fields = extract_appointment_fields([text, text])
         self.assertEqual({k: v['value'] for k, v in fields.items()}, {
             'case_number': 'А99-4321/2099', 'court': 'Арбитражный суд Учебной области',
-            'doc_date': '05.05.2099', 'applicant': 'Примерова Елена Максовна',
+            'doc_date': '05.05.2099',
             'debtor_name': 'Примерова Елена Максовна',
             'hearing_date': '31.05.2099', 'hearing_time': '10:45',
         })
@@ -168,6 +170,53 @@ class AppointmentExtractionTests(unittest.TestCase):
         self.assertEqual(fields['practitioner']['value'], 'Макетова Лидия Семёновна')
         self.assertNotIn('debtor_name', fields)
         self.assertNotIn('hearing_date', fields)
+
+    def test_third_party_petition_names_both_participants(self):
+        text = (CAPTION + 'Рассмотрев заявление Образцова Марка Львовича о признании гражданки '
+                'Примеровой Елены Максовны несостоятельной (банкротом).' + OPERATIVE
+                + 'Назначить судебное заседание на 21.06.2099.')
+        fields = appointment_task_proposal([text])['fields']
+        for key, value, literal in (
+            ('applicant', 'Образцов Марк Львович', 'Образцова Марка Львовича'),
+            ('debtor_name', 'Примерова Елена Максовна', 'Примеровой Елены Максовны'),
+        ):
+            field = fields[key]
+            self.assertEqual(field['value'], value)
+            self.assertEqual(text[field['source_start']:field['source_end']], literal)
+
+    def test_self_filer_is_not_copied_from_an_applicant_label(self):
+        for wording in ('о признании себя несостоятельным (банкротом)', 'о собственном банкротстве'):
+            with self.subTest(wording=wording):
+                text = (CAPTION + 'Заявитель: Образцов Петр Сергеевич.\n'
+                        f'Рассмотрев заявление Образцова Петра Сергеевича {wording}.\n'
+                        + OPERATIVE + 'Назначить судебное заседание на 21.06.2099.')
+                fields = appointment_task_proposal([text])['fields']
+                self.assertEqual(fields['debtor_name']['value'], 'Образцов Пётр Сергеевич')
+                self.assertNotIn('applicant', fields)
+
+    def test_same_name_in_two_explicit_roles_does_not_establish_self_filing(self):
+        text = (CAPTION + 'Заявитель: Образцов Пётр Сергеевич (ИНН 990004321007).\n'
+                'Должник: Образцов Пётр Сергеевич (ИНН 990014232035).\n'
+                'Рассмотрев заявление Образцова Петра Сергеевича о признании гражданина '
+                'Образцова Петра Сергеевича банкротом.' + OPERATIVE
+                + 'Назначить судебное заседание на 21.06.2099.')
+        fields = appointment_task_proposal([text])['fields']
+        self.assertEqual(fields['applicant']['value'], fields['debtor_name']['value'])
+        self.assertNotEqual(fields['applicant']['source_start'], fields['debtor_name']['source_start'])
+
+    def test_caption_declaring_debtor_petition_can_resolve_third_person_pronoun(self):
+        text = ('Рассмотрев заявление Образцовой Елены Максовны '
+                'о признании её несостоятельной (банкротом).' + OPERATIVE
+                + 'Назначить судебное заседание на 21.06.2099.')
+        title = CAPTION.replace('ОПРЕДЕЛЕНИЕ\n', 'ОПРЕДЕЛЕНИЕ\nо принятии заявления должника к производству\n')
+        self.assertIn('applicant', appointment_task_proposal([CAPTION + text])['fields'])
+        fields = appointment_task_proposal([title + text])['fields']
+        self.assertEqual(fields['debtor_name']['value'], 'Образцова Елена Максовна')
+        self.assertNotIn('applicant', fields)
+        direct_debtor = 'Должник: Образцова Элина Максовна.\n'
+        fields = appointment_task_proposal([title + direct_debtor + text])['fields']
+        self.assertEqual(fields['debtor_name']['value'], 'Образцова Элина Максовна')
+        self.assertNotIn('applicant', fields)
 
     def test_embedded_hearing_request_is_not_an_operative_appointment(self):
         for request in (

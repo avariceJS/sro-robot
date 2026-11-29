@@ -71,7 +71,7 @@
       {% else %}<p>Проверенная карточка должника не связана.</p>{% endif %}
       {% if draft.source_task_id %}<p class="muted">Основание назначения: задание {{ draft.source_task_id }}. Источник карточки должника проверяется отдельно.</p>{% endif %}
     </section>
-    <p><label for="assignment-applicant">Заявитель (при наличии)</label><textarea id="assignment-applicant" name="applicant" rows="2" maxlength="2000">{{ form_values.get('applicant', draft.values.get('applicant', '')) }}</textarea></p>
+    <p><label for="assignment-applicant">Заявитель (если заявление подал другой участник)</label><textarea id="assignment-applicant" name="applicant" rows="2" maxlength="2000">{{ form_values.get('applicant', draft.values.get('applicant', '')) }}</textarea></p>
     <section id="assignment-practitioner-picker" {% if practitioner_options_url %}data-options-url="{{ practitioner_options_url }}"{% endif %} aria-labelledby="assignment-practitioner-heading">
       <h2 id="assignment-practitioner-heading">Арбитражный управляющий</h2>
       <input type="hidden" name="practitioner" value="{{ form_values.get('practitioner', draft.values.get('practitioner', '')) }}" data-normal-workflow>
