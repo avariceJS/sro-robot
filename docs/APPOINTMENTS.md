@@ -104,14 +104,16 @@ They share the 50-second capture budget. The
 configurations, crop and source spans. Existing full-frame evidence has
 priority. A conflicting case in the crop is skipped.
 
-On Mac, an unresolved debtor in a landscape appointment photograph can trigger
-a local Vision rescan within that same budget. It locates one act title and
-reads two overlapping page crops. The capture records the original SHA, crop
-bounds and reader. The reviewer requires both crops to agree on the case and
-self-filing debtor and rejects conflicts with existing party or date evidence.
-The rescan can add the debtor and a missing case, leaving other fields and the
-normal approval checks in place. Linux capture continues to use Tesseract;
-Linux review can project the recorded Mac evidence without re-running OCR.
+On Mac, missing required appointment fields can trigger a local Vision
+rescan within the same budget. For a single page it reads the full frame and
+an inset contrast-adjusted image. For a landscape spread with a missing
+debtor it locates one act title and reads two overlapping page crops.
+The capture records the original SHA, crop bounds and reader. A single-page
+rescan only adds source-bound fields on which both reads agree for the same
+case. It preserves existing proposals and checks party and schedule conflicts.
+The spread rescan is limited to the debtor and case. Linux capture continues to
+use Tesseract; Linux review can project recorded Mac evidence without re-running
+OCR.
 
 The office task worker uses the same bounded caption reader when an operative
 appointment act has one agreed case and a missing case, act date or debtor

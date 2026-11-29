@@ -13,6 +13,16 @@ OPERATIVE = '\nОПРЕДЕЛИЛ:\n'
 
 
 class AppointmentExtractionTests(unittest.TestCase):
+    def test_unpunctuated_acceptance_order_does_not_promote_a_request_to_a_hearing(self):
+        schedule = 'Назначить судебное заседание на 21.06.2099.'
+        prefix = CAPTION + RECITAL + OPERATIVE
+        self.assertIn('hearing_date', extract_appointment_fields([
+            prefix + 'Принять к производству\n' + schedule]))
+        self.assertNotIn('hearing_date', extract_appointment_fields([
+            prefix + 'Принять к производству заявление, в котором заявитель просит\n' + schedule]))
+        self.assertNotIn('hearing_date', extract_appointment_fields([
+            prefix + '«Принять к производству\n' + schedule + '»']))
+
     def test_court_applies_self_filing_provision_to_the_named_citizens_petition(self):
         literal = 'Примеровой Елены Максовны'
         heading = 'ознакомившись с заявлением гражданки ' + literal

@@ -34,7 +34,7 @@ _QUOTED_HEADING = re.compile(
     r"[^:\f]{0,150}\b(?:постановлено|решено|определено))\s*:[ \t\r\n«„\"']*\Z",
     re.I,
 )
-_CASE_LINE = re.compile(rf"\bдело\s*(?:№|N[оo]?|Мº)?\s*(?P<value>{CASE_NUMBER_TOKEN})\b", re.I)
+_CASE_LINE = re.compile(rf"\bдело\s*(?:№|N[оoº°]?|Мº)?\s*(?P<value>{CASE_NUMBER_TOKEN})\b", re.I)
 _BODY = re.compile(r"\b(?:рассмотрев|ознакомившись|установил[ао]?|поступил[оа]?\s+заявление)\b", re.I)
 _BANKRUPTCY = re.compile(r"банкрот\w*|несостоятельн\w*", re.I)
 _DATE = re.compile(
@@ -124,14 +124,16 @@ _COMPANY_PETITION_END = re.compile(
     r"\s*,?\s*о\s+(?:несостоятельности\s*\(\s*банкротстве\s*\)|банкротстве\b)(?=[ \t]*(?:[,.;]|\r?\n|\Z))", re.I,
 )
 _CITIZEN_FILING = re.compile(
-    rf"(?i:ознакомившись\s+с\s+заявлением\s+граждан(?:ина|ки)\s+)(?P<name>{_NAME})"
-    rf"(?i:\s*\((?P<bio>{_DATE.pattern}\s+года\s+рождения\b[^()\f]{{0,430}})\)"
-    rf"\s+о\s+признании\s+граждан(?:ина|ки)\s+{_BANKRUPT_STATE}[ \t]*\)?[ \t]*[,\n]\s*установил[ао]?\s*:)"
+    rf"(?i:(?:ознакомившись\s+с\s+заявлением|рассмотрев\s+заявление)\s+(?:граждан(?:ина|ки)\s+)?)(?P<name>{_NAME})"
+    rf"(?i:\s*\((?P<bio>{_DATE.pattern}\s+(?:года|г\.)\s+рождения\b[^()\f]{{0,430}})\)"
+    rf"\s+о\s+признании\s+(?:граждан(?:ина|ки)|его|е[её]|себя)\s+{_BANKRUPT_STATE}[ \t]*\)?"
+    rf"(?:\s+и\s+приложенные\s+к\s+н(?:ему|ей)\s+документы)?[ \t]*[,\n]\s*установил[ао]?\s*:)"
 )
 _FILING_COMPLIANCE = re.compile(
-    r"\s*заявление\s+соответствует\s+требованиям\s*,?\s*предусмотренным\s+"
+    r"\s*заявление\s+(?:соответствует\s+требованиям\s*,?\s*предусмотренным"
+    r"|подано\s+с\s+соблюдением\s+требований\s*,?\s*предусмотренных)\s+"
     r"(?P<articles>(?:ст\.|[\w, \t\r\n]|(?<=\d)\.(?=[ \t]*\d)){1,230}?)\s+федерального\s+закона"
-    r"(?:\s+от\s+26\.10\.2002\s*(?:№|N[ºo]?)?\s*127\s*[-–]\s*ф[з3]\b"
+    r"(?:\s+от\s+(?:26\.10\.2002|26\s+октября\s+2002\s+(?:г\.|года))\s*(?:№|N[ºo]?)?\s*127\s*[-–]\s*ф[з3]\b"
     r"|\s+[«\"]?о\s+несостоятельности\b)", re.I,
 )
 _CAPTION_DAY_QUOTE = re.compile(rf"^([ \t]*[(<]?\d{{1,2}})»(?=[ \t]+(?:{MONTHS_RE})[ \t]+\d{{4}}\b)", re.I | re.M)
@@ -355,6 +357,28 @@ def _operative_instructions(pattern, text, start):
         numbered = match['clause_number'] and (previous < start or text[previous] not in ':«„"\'')
         if numbered or previous < start or text[previous] in '.;':
             yield match
+        elif pattern is _HEARING and text[previous] not in ':«„"\'' and '\n' in text[previous:match.start()]:
+            # A new imperative can follow the end of an acceptance order whose
+            # punctuation OCR lost. Do not promote arbitrary continuation lines.
+            line_start = max(start, text.rfind('\n', start, previous) + 1)
+            tail = text[line_start:previous + 1]
+            acceptance = re.fullmatch(
+                rf"(?:{_BANKRUPT_STATE}\)?\s+)?принять\s+к\s+(?:рассмотрению|производству)"
+                r"(?:\s+арбитражного\s+суда)?(?:\s*,\s*(?P<opening>возбудить))?", tail.strip(), re.I,
+            )
+            if not acceptance:
+                continue
+            end = min(len(text), match.end() + 420)
+            stop = _HEARING_STOP.search(text, match.end(), end)
+            end = stop.start() if stop else end
+            if acceptance['opening'] and not re.search(
+                r"^[ \t]*производство\s+по\s+делу\s+о\s+банкротстве\b", text[match.end():end], re.I | re.M
+            ):
+                continue
+            if (_outside_quotes(text[start:match.start()], match.start() - start)
+                    and any(re.search(r'\bна\s*$', text[match.end():date.start()], re.I)
+                            for date in _DATE.finditer(text, match.end(), end))):
+                yield match
 
 
 def has_hearing_appointment(variants: list[str]) -> bool:
@@ -546,7 +570,9 @@ def extract_appointment_fields(
     if title_authors and 'debtor_name' not in proposals:
         proposals['debtor_name'] = title_authors
     citizen_filings = proposals.pop('_citizen_own_filing', [])
-    if (citizen_filings and 'debtor_name' not in proposals and 'applicant' not in proposals
+    if (citizen_filings and 'debtor_name' not in proposals
+            and all(any(same_appointment_name(applicant['value'], filing['value']) for filing in citizen_filings)
+                    for applicant in proposals.get('applicant', ()))
             and not citizen_filing_conflicts([*variants, *captions], citizen_filings[0]['value'])):
         proposals['debtor_name'] = citizen_filings
         self_filers.update(row['value'] for row in citizen_filings)

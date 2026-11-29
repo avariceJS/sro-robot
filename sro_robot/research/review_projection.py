@@ -22,7 +22,7 @@ from sro_robot.core.extract import (
 )
 from sro_robot.core.validators import digits, normalize_case_number, valid_inn, valid_ogrn, valid_ogrnip, valid_snils
 from .review_schema import (FIELDS, NAME_PARTS, APPOINTMENT_FIELDS, APPOINTMENT_REQUIRED,
-                            CAPTION_RESCAN_PROTOCOL, HEARING_RESCAN_PROTOCOL, PARTY_RESCAN_PROTOCOL,
+                            CAPTION_RESCAN_PROTOCOL, HEARING_RESCAN_PROTOCOL, PAGE_RESCAN_PROTOCOL, PARTY_RESCAN_PROTOCOL,
                             PRACTITIONER_APPOINTMENT_REQUIRED)
 
 PROJECTION_VERSION = 'owner-review-card:v3'
@@ -361,7 +361,76 @@ def _appointment_party_identity(text):
                 and not ROLE_BOUNDARY.search(text) and not _FOREIGN_BIOGRAPHY_PERSON.search(text))
 
 
-def _appointment_party_rescan(captured, proposed, evidence_variants):
+def _appointment_page_fields(readings, proposed, evidence_variants, primary):
+    """Only add values supported by both same-page reads and compatible with the stored act."""
+    from sro_robot.core.appointment_extract import (
+        _CASE_LINE, _HEARING, _HEARING_REVISION, _PARTY_LABEL, _operative, _operative_instructions,
+        _party_label_identity,
+        citizen_filing_conflicts, extract_appointment_fields, same_appointment_name,
+    )
+    from sro_robot.core.extract import _case_candidate_locations
+
+    def cases(text):
+        return ({key for key, *_ in _case_candidate_locations(text)} |
+                {normalize_case_number(match['value']) for match in _CASE_LINE.finditer(text)})
+
+    left, right = [extract_appointment_fields([text]) for text in readings]
+    case = value(left.get('case_number'))
+    if (not case or value(right.get('case_number')) != case
+            or any(cases(text) != {case} for text in readings)
+            or any(cases(text) - {case} for text in primary)
+            or ('case_number' in proposed and value(proposed['case_number']) != case)):
+        return {}
+    for name in ('doc_date', 'hearing_date', 'debtor_name', 'applicant', 'practitioner'):
+        values = {val for fields in (proposed, left, right) if (val := value(fields.get(name)))}
+        if len(values) > 1:
+            return {}
+    existing = [extract_appointment_fields([text]) for text in evidence_variants if text]
+    result = {}
+    for name in APPOINTMENT_FIELDS:
+        field = left.get(name)
+        val = value(field)
+        if (name in proposed or not val or val != value(right.get(name))
+                or not _expert_evidence(field, readings, variant=0)
+                or not _expert_evidence(right[name], readings[1:], variant=0)):
+            continue
+        if name in ('debtor_name', 'applicant', 'practitioner'):
+            other_roles = {'debtor_name', 'applicant', 'practitioner'} - {name}
+            labels = {'должник': 'debtor_name', 'заявитель': 'applicant'}
+            if (not _appointment_party_identity(val)
+                    or any(field.get('source') != 'appointment:citizen-own-filing'
+                           and not _outside_quotes(text, field['source_start'])
+                           for field, text in ((left[name], readings[0]), (right[name], readings[1])))
+                    or any(same_appointment_name(val, value(fields.get(other)))
+                           for fields in (proposed, left, right, *existing) for other in other_roles)
+                    or any(value(fields.get(name)) not in (None, val) for fields in existing)
+                    or any(labels[match['label'].casefold()] == name
+                           and not same_appointment_name(val, _party_label_identity(match['value'].strip(' \t,.'))[0])
+                           for text in evidence_variants for match in _PARTY_LABEL.finditer(text))
+                    or (name == 'debtor_name' and 'applicant' in proposed and 'applicant' not in left)
+                    or (name == 'debtor_name' and citizen_filing_conflicts(evidence_variants, val))):
+                continue
+        if name in ('doc_date', 'hearing_date') and any(value(fields.get(name)) not in (None, val) for fields in existing):
+            continue
+        if name == 'hearing_date':
+            if (any(not (heading := _operative(text))
+                    or not _outside_quotes(text[heading.end():], field['source_start'] - heading.end())
+                    for field, text in ((left[name], readings[0]), (right[name], readings[1])))
+                    or any((heading := _operative(text))
+                   and (next(_operative_instructions(_HEARING_REVISION, text, heading.end()), None)
+                        or len(list(_operative_instructions(_HEARING, text, heading.end()))) > 1)
+                   for text in primary)):
+                continue
+        result[name] = {**field, 'source_variant': len(evidence_variants)}
+    merged = proposed | result
+    if all(value(merged.get(key)) for key in ('doc_date', 'hearing_date')):
+        act, hearing = (tuple(reversed(merged[k]['value'].split('.'))) for k in ('doc_date', 'hearing_date'))
+        if hearing < act:
+            return {}
+    return result
+
+
+def _appointment_party_rescan(captured, proposed, evidence_variants, primary):
     """Recover a missing debtor from two agreeing, original-bound page reads."""
     from sro_robot.core.appointment_extract import (
         _APPLICATION, _PARTY_LABEL, _readings, citizen_filing_conflicts, extract_appointment_fields, same_appointment_name,
@@ -369,8 +438,12 @@ def _appointment_party_rescan(captured, proposed, evidence_variants):
     from sro_robot.core.extract import _case_candidate_locations
 
     proof = captured.get('appointment_party_rescan')
-    if (not isinstance(proof, dict) or proof.get('protocol') != PARTY_RESCAN_PROTOCOL
-            or proof.get('engine') != 'macOS Vision' or proof.get('completed_reads') != 3
+    if not isinstance(proof, dict):
+        return {}, []
+    protocol = proof.get('protocol')
+    if (protocol not in (PAGE_RESCAN_PROTOCOL, PARTY_RESCAN_PROTOCOL)
+            or proof.get('engine') != 'macOS Vision'
+            or proof.get('completed_reads') != (2 if protocol == PAGE_RESCAN_PROTOCOL else 3)
             or not isinstance(proof.get('platform'), str) or not proof['platform']):
         return {}, []
     width, crops = proof.get('photo_width'), proof.get('crops')
@@ -386,9 +459,15 @@ def _appointment_party_rescan(captured, proposed, evidence_variants):
         texts.append(crop.get('text'))
     readings = _readings(texts)
     source = proof.get('source_sha256')
-    if ('debtor_name' in proposed or 'applicant' in proposed or len(readings) != 2
+    if (len(readings) != 2
             or not isinstance(source, str) or not re.fullmatch(r'[0-9a-f]{64}', source)
             or source != captured.get('input_sha256') or regions[0] == regions[1]):
+        return {}, []
+    if protocol == PAGE_RESCAN_PROTOCOL:
+        if regions[0] != [0, width] or not 0 < regions[1][0] == width - regions[1][1] <= width // 20:
+            return {}, []
+        return _appointment_page_fields(readings, proposed, evidence_variants, primary), readings
+    if 'debtor_name' in proposed or 'applicant' in proposed:
         return {}, []
     left, right = [extract_appointment_fields([text]) for text in readings]
     case = value(left.get('case_number'))
@@ -472,7 +551,7 @@ def appointment_projection(captured):
         if not appointment_preserves_fields(baseline, proposed):
             proposed = baseline
     if captured:
-        party, party_readings = _appointment_party_rescan(captured, proposed, evidence_variants)
+        party, party_readings = _appointment_party_rescan(captured, proposed, evidence_variants, variants)
         proposed.update(party)
         evidence_variants.extend(party_readings)
     evidence_keys = {'value', 'source', 'source_variant', 'source_start', 'source_end', 'source_page'}

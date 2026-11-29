@@ -4,7 +4,7 @@ from copy import deepcopy
 from unittest.mock import patch
 
 from sro_robot.research.review_projection import appointment_projection
-from sro_robot.research.review_schema import CAPTION_RESCAN_PROTOCOL, HEARING_RESCAN_PROTOCOL, PARTY_RESCAN_PROTOCOL
+from sro_robot.research.review_schema import CAPTION_RESCAN_PROTOCOL, HEARING_RESCAN_PROTOCOL, PAGE_RESCAN_PROTOCOL, PARTY_RESCAN_PROTOCOL
 
 
 PREFIX = ('ОПРЕДЕЛЕНИЕ\nДело № А99-4321/2099\n5 мая 2099 г.\n'
@@ -41,6 +41,32 @@ def caption_capture(captions=(CAPTION, CAPTION), **changes):
 class AutomatedAppointmentCaptionProjectionTests(unittest.TestCase):
     def setUp(self):
         self.baseline = appointment_projection({'variants': [PARTIAL]})
+
+    def test_whole_page_recovers_case_date_and_debtor_with_same_act_evidence(self):
+        case = FULL.replace('№ А99', 'NºA99').replace('\f\n', '')
+        base = {'variants': ['ОПРЕДЕЛЕНИЕ\n5 мая 2099 г.\nРассмотрев дело о банкротстве.'],
+                'input_sha256': SOURCE_SHA, 'appointment_party_rescan': {
+                    'protocol': PAGE_RESCAN_PROTOCOL, 'source_sha256': SOURCE_SHA,
+                    'engine': 'macOS Vision', 'platform': 'test', 'completed_reads': 2, 'photo_width': 1000,
+                    'crops': [{'x': [0, 1000], 'text': case}, {'x': [10, 990], 'text': case}],
+                }}
+        result = appointment_projection(base)
+        self.assertTrue(result['approval_allowed'])
+        self.assertEqual(result['fields']['case_number']['value'], 'А99-4321/2099')
+        self.assertEqual(result['fields']['hearing_date']['value'], '21.06.2099')
+        self.assertEqual(result['fields']['debtor_name']['value'], 'Примерова Елена Максовна')
+        for prior in (
+            'Дело № А99-8765/2099',
+            'ОПРЕДЕЛИЛ:\nОтложить судебное заседание.',
+            'Должник: Макетов Пётр Олегович.',
+        ):
+            candidate = deepcopy(base)
+            candidate['variants'][0] += '\n' + prior
+            self.assertFalse(appointment_projection(candidate)['approval_allowed'])
+        wrong_roles = deepcopy(base)
+        for crop in wrong_roles['appointment_party_rescan']['crops']:
+            crop['text'] += '\nУтвердить финансовым управляющим Примерову Елену Максовну.'
+        self.assertNotIn('practitioner', appointment_projection(wrong_roles)['fields'])
 
     def test_layout_rescan_recovers_same_case_debtor_without_overriding_primary_conflicts(self):
         missing = FULL.replace('Должник: Примерова Елена Максовна.\n', '')

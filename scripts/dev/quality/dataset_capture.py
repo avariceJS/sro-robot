@@ -26,7 +26,8 @@ import time
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT))
 from sro_robot.research.review_schema import (
-    APPOINTMENT_PHOTO_EXTENSIONS, CAPTION_RESCAN_PROTOCOL, HEARING_RESCAN_PROTOCOL, PARTY_RESCAN_PROTOCOL,
+    APPOINTMENT_PHOTO_EXTENSIONS, APPOINTMENT_REQUIRED, CAPTION_RESCAN_PROTOCOL, HEARING_RESCAN_PROTOCOL,
+    PAGE_RESCAN_PROTOCOL, PARTY_RESCAN_PROTOCOL,
 )
 
 SOURCE_SCOPE = ("sro_robot", "scripts/dev/quality", "requirements.in", "requirements.txt", "pyproject.toml")
@@ -221,15 +222,16 @@ def capture_appointment_caption(path: Path, budget=None, *, variants: list[str] 
 
 
 def capture_appointment_party(path: Path, variants: list[str], budget) -> dict:
-    """Bounded Mac fallback for a spread where Tesseract left a self-filer unresolved."""
+    """Use two bounded page reads when Tesseract leaves required appointment data missing."""
     from PIL import Image, ImageOps
     from sro_robot.core import ocr
-    from sro_robot.core.appointment_extract import _BANKRUPTCY, _TITLE, extract_appointment_fields
+    from sro_robot.core.appointment_extract import extract_appointment_fields
 
     swift = Path('/usr/bin/swift')
-    if (sys.platform != 'darwin' or not swift.is_file()
-            or not any(_TITLE.search(text) and _BANKRUPTCY.search(text) for text in variants)
-            or 'debtor_name' in extract_appointment_fields(variants)):
+    if sys.platform != 'darwin' or not swift.is_file():
+        return {}
+    fields = extract_appointment_fields(variants)
+    if set(APPOINTMENT_REQUIRED) <= fields.keys():
         return {}
 
     def run(mode, *inputs):
@@ -243,9 +245,23 @@ def capture_appointment_party(path: Path, variants: list[str], budget) -> dict:
         budget.timeout(1, 'appointment party rescan')
         image, = ocr.load_pages(path, max_image_pixels=ocr.DEFAULT_MAX_IMAGE_PIXELS)
         with closing(image), tempfile.TemporaryDirectory(prefix='appointment-party-') as directory:
-            if image.width < 1.5 * image.height:
-                return {}
             directory = Path(directory)
+            if image.width < 1.5 * image.height:
+                inset = max(1, image.width // 100)
+                plain, enhanced = directory / 'page.png', directory / 'inset.png'
+                image.save(plain)
+                with closing(image.crop((inset, 0, image.width - inset, image.height))) as crop:
+                    with closing(crop.convert('L')) as gray, closing(ImageOps.autocontrast(gray)) as contrast:
+                        contrast.save(enhanced)
+                texts = run('text', plain, enhanced)
+                if len(texts) != 2 or not all(texts):
+                    return {}
+                return {"protocol": PAGE_RESCAN_PROTOCOL, "engine": "macOS Vision", "platform": platform.mac_ver()[0],
+                        "photo_width": image.width, "completed_reads": 2,
+                        "crops": [{"x": bounds, "text": text} for bounds, text in
+                                  zip(([0, image.width], [inset, image.width - inset]), texts)]}
+            if 'debtor_name' in fields:
+                return {}
             full = directory / 'spread.png'
             image.save(full)
             titles, = run('titles', full)
