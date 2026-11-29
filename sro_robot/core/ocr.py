@@ -12,12 +12,13 @@ import logging
 import subprocess
 import time
 from dataclasses import dataclass, field
-from contextlib import closing, contextmanager
-from math import ceil
+from contextlib import closing, contextmanager, nullcontext
+from math import ceil, cos, radians, sin, sqrt
 from pathlib import Path
+from statistics import median
 
 import pytesseract
-from PIL import Image, ImageFilter, ImageOps
+from PIL import Image, ImageChops, ImageFilter, ImageOps
 from pillow_heif import HeifImagePlugin as _HeifImagePlugin  # register Pillow's HEIF decoder
 from pdf2image import convert_from_path, pdfinfo_from_path
 from pdf2image.exceptions import (
@@ -283,6 +284,67 @@ def _photo_rotation(image: Image.Image, budget: OcrBudget | None) -> int:
     return int(rotation.group(1))
 
 
+def _photo_deskew_angle(image: Image.Image) -> int:
+    """Estimate in-plane correction from aligned dark strokes on a bounded thumbnail."""
+    if min(image.size) < 256:
+        return 0
+    # Resize before converting/blur so even the analysis never allocates a
+    # second full-page pixel buffer.
+    factor = min(1, 448 / max(image.size))
+    size = tuple(max(1, round(edge * factor)) for edge in image.size)
+    if min(size) < 100:
+        return 0
+    with closing(image.resize(size, Image.Resampling.LANCZOS)) as small:
+        with closing(ImageOps.grayscale(small)) as gray, closing(gray.filter(ImageFilter.BoxBlur(5))) as background:
+            with closing(ImageChops.subtract(background, gray)) as contrast:
+                border = round(min(size) * .07)
+                with closing(contrast.crop((border, border, size[0] - border, size[1] - border))) as interior:
+                    mask = interior.point([255 if value >= 24 else 0 for value in range(256)])
+
+    with closing(mask):
+        ink = mask.histogram()[255]
+        if not 250 <= ink <= mask.width * mask.height * .20:
+            return 0
+
+        def row_counts(angle: int) -> list[int]:
+            with closing(mask.rotate(angle, expand=True)) as rotated:
+                pixels = rotated.tobytes()
+                width = rotated.width
+            return [pixels.count(b"\xff", start, start + width) for start in range(0, len(pixels), width)]
+
+        def score(angle: int) -> int:
+            rows = row_counts(angle)
+            return sum((a - b) ** 2 for a, b in zip(rows, rows[1:]))
+
+        scores = {angle: score(angle) for angle in range(-75, 76, 3)}
+        coarse = max(scores, key=scores.__getitem__)
+        for angle in range(max(-75, coarse - 2), min(75, coarse + 2) + 1):
+            if angle not in scores:
+                scores[angle] = score(angle)
+        best = max(scores, key=scores.__getitem__)
+        remote = [value for angle, value in scores.items() if abs(angle - best) >= 7]
+        if (abs(best) < 2 or scores[best] < scores[0] * 1.14
+                or scores[best] < median(remote) * 1.35 or scores[best] < max(remote) * 1.05):
+            return 0
+        rows = row_counts(best)
+        active = [index for index, count in enumerate(rows) if count >= 4]
+        # One line, a dark edge, or a localized logo is not page orientation.
+        return best if len(active) >= 12 and active[-1] - active[0] >= len(rows) * .23 else 0
+
+
+def _deskew_photo(image: Image.Image, angle: int) -> Image.Image:
+    """Rotate a copy without clipping and cap expanded area at the input area."""
+    w, h = image.size
+    sine, cosine = abs(sin(radians(angle))), abs(cos(radians(angle)))
+    width, height = w * cosine + h * sine + 2, w * sine + h * cosine + 2
+    factor = min(1, sqrt((w * h) / (width * height)))
+    if factor < 1:
+        with closing(image.resize((max(1, int(w * factor)), max(1, int(h * factor))),
+                                  Image.Resampling.LANCZOS)) as bounded:
+            return bounded.rotate(angle, resample=Image.Resampling.BICUBIC, expand=True, fillcolor=255)
+    return image.rotate(angle, resample=Image.Resampling.BICUBIC, expand=True, fillcolor=255)
+
+
 def pdf_text_layer(path: Path, budget: OcrBudget | None = None) -> str:
     """У PDF из «Мой арбитр» есть текстовый слой — OCR тогда не нужен."""
     budget = budget or OcrBudget()
@@ -500,10 +562,10 @@ def _recognize_pages(
             scale = 1 if photo and min(page.size) >= 2000 else 2
             processed = preprocess(page, scale=scale)
             prepared.append(processed)
-            def run(image, psm):
+            def run(image, psm, *, boxes=True):
                 nonlocal successes, timeouts
                 try:
-                    if source_location_collector is not None:
+                    if source_location_collector is not None and boxes:
                         result = _tesseract_with_source(image, f"--psm {psm}", budget)
                     else:
                         result = _tesseract(image, f"--psm {psm}", budget), ""
@@ -519,24 +581,30 @@ def _recognize_pages(
             text, tsv = run(processed, PRIMARY_PSM)
             outputs.append((text, tsv, processed.size))
             choice = _recovery_choice(text, recovery_decider)
-            recovery_text, recovery_tsv, recovery_size, rotation = "", "", processed.size, 0
-            if choice is not None:
-                psm, use_original, reason = choice
-                budget.recovery_reasons.append(reason)
-                # Orientation detection is a recovery operation, not a mandatory
-                # extra process for already readable phone documents.
-                rotation = _photo_rotation(page, budget) if photo and reason == "sparse_or_empty_text" else 0
-                if rotation:
-                    oriented = processed.rotate(-rotation, expand=True)
-                    try:
-                        recovery_text, recovery_tsv = run(oriented, PRIMARY_PSM)
-                        recovery_size = oriented.size
-                    finally:
-                        oriented.close()
-                else:
-                    original = (original_pages or pages)[index] if use_original else processed
-                    recovery_text, recovery_tsv = run(original, psm)
-                    recovery_size = original.size
+            recovery_text, recovery_tsv, recovery_size = "", "", processed.size
+            # A confident right-angle correction on sparse OCR comes first.
+            # Otherwise a sideways page's vertical strokes can masquerade as a
+            # small tilt and consume the only retry.
+            rotation = (_photo_rotation(page, budget)
+                        if photo and choice and choice[2] == "sparse_or_empty_text" else 0)
+            context = closing(processed.rotate(-rotation, expand=True)) if rotation else nullcontext(processed)
+            with context as oriented:
+                use_original = choice is not None and choice[1]
+                tilt = _photo_deskew_angle(oriented if rotation else page) if photo and not use_original else 0
+                if tilt:
+                    budget.timeout(1, "photo deskew")
+                    budget.recovery_reasons.append("photo_skew")
+                    with closing(_deskew_photo(oriented, tilt)) as corrected:
+                        # These boxes cannot be mapped to the unchanged preview.
+                        recovery_text, recovery_tsv = run(corrected, PRIMARY_PSM, boxes=False)
+                        recovery_size = corrected.size
+                    rotation = 0
+                elif choice is not None:
+                    psm, _, reason = choice
+                    budget.recovery_reasons.append(reason)
+                    image = (original_pages or pages)[index] if use_original else oriented
+                    recovery_text, recovery_tsv = run(image, PRIMARY_PSM if rotation else psm)
+                    recovery_size = image.size
             secondary.append((recovery_text, recovery_tsv, recovery_size))
             rotations.append(rotation)
         variants = []

@@ -10,7 +10,7 @@ from pathlib import Path
 from unittest.mock import patch
 import zlib
 
-from PIL import Image
+from PIL import Image, ImageDraw, ImageFont
 
 from sro_robot.core import ocr
 from sro_robot.core import native_tesseract
@@ -24,6 +24,85 @@ def pdfinfo_with_pages(page_count: int) -> dict[str, object]:
 
 
 class OCRPathTests(unittest.TestCase):
+    def test_photo_deskew_recovers_oblique_rows_and_holds_blank_or_single_line(self) -> None:
+        with Image.new("L", (900, 1100), 255) as page:
+            draw = ImageDraw.Draw(page)
+            font = ImageFont.load_default(size=22)
+            for row in range(20):
+                line = ("Inspection: the sample has no real record. "
+                        "Different line lengths avoid a regular grid.")
+                draw.text((100 + row % 3 * 6, 140 + row * 38), line[:45 + row % 19], font=font, fill=0)
+            self.assertEqual(ocr._photo_deskew_angle(page), 0)
+            for tilt in (4, -12, 27, -42, 63, -72):
+                with self.subTest(tilt=tilt), page.rotate(tilt, expand=True, fillcolor=255) as photo:
+                    estimate = ocr._photo_deskew_angle(photo)
+                    self.assertLessEqual(abs(estimate + tilt), 2)
+                    with ocr._deskew_photo(photo, estimate) as corrected:
+                        self.assertLessEqual(corrected.width * corrected.height, photo.width * photo.height)
+                        self.assertEqual(ocr._photo_deskew_angle(corrected), 0)
+        with Image.new("L", (900, 1100), 255) as plain:
+            self.assertEqual(ocr._photo_deskew_angle(plain), 0)
+            ImageDraw.Draw(plain).rectangle((100, 200, 710, 208), fill=0)
+            with plain.rotate(32, expand=True, fillcolor=255) as banner:
+                self.assertEqual(ocr._photo_deskew_angle(banner), 0)
+
+    def test_arbitrary_photo_recovery_keeps_original_and_does_not_attach_wrong_boxes(self) -> None:
+        page = Image.new("L", (500, 700), 255)
+        budget = ocr.OcrBudget()
+        collector = unittest.mock.Mock()
+        primary = "Синтетическое исходное чтение, содержащее текст."
+        alternate = "Синтетическое чтение после коррекции наклона."
+        with (
+            patch.object(ocr, "load_pages", return_value=[page]),
+            patch.object(ocr, "_photo_deskew_angle", return_value=-30),
+            patch.object(ocr, "_tesseract_with_source", return_value=(primary, "primary-tsv")) as first,
+            patch.object(ocr, "_tesseract", return_value=alternate) as reread,
+            patch.object(ocr, "_photo_rotation") as right_angle,
+        ):
+            variants = ocr.recognize(Path("synthetic.jpg"), budget=budget, source_location_collector=collector)
+            first.assert_called_once()
+            reread.assert_called_once()
+            right_angle.assert_not_called()
+        self.assertEqual(variants, [primary, alternate])
+        self.assertEqual(budget.recovery_reasons, ["photo_skew"])
+        self.assertEqual(collector.record_variant.call_args_list[0].args[1][0][1], "primary-tsv")
+        self.assertEqual(collector.record_variant.call_args_list[1].args[1][0][1], "")
+
+    def test_sparse_photo_corrects_orientation_before_estimate_of_residual_tilt(self) -> None:
+        page = Image.new("L", (700, 500), 255)
+        estimated_shapes = []
+
+        def estimate(image):
+            estimated_shapes.append(image.size)
+            return 5
+
+        with (
+            patch.object(ocr, "load_pages", return_value=[page]),
+            patch.object(ocr, "_photo_rotation", return_value=90) as orientation,
+            patch.object(ocr, "_photo_deskew_angle", side_effect=estimate),
+            patch.object(ocr, "_tesseract", side_effect=["", "Синтетическое исправленное чтение"]) as ocr_call,
+        ):
+            self.assertEqual(ocr.recognize(Path("synthetic.jpg")), ["Синтетическое исправленное чтение"])
+        orientation.assert_called_once()
+        self.assertEqual(estimated_shapes, [(1000, 1400)])
+        self.assertEqual(ocr_call.call_count, 2)
+
+    def test_photo_deskew_leaves_original_detail_recovery_in_place(self) -> None:
+        page = Image.new("L", (500, 700), 255)
+        baseline = "Достаточно длинный текст исходного чтения."
+        with (
+            patch.object(ocr, "load_pages", return_value=[page]),
+            patch.object(ocr, "_photo_deskew_angle", return_value=-17) as estimate,
+            patch.object(ocr, "_tesseract", side_effect=[baseline, "Деталь"]) as reading,
+        ):
+            variants = ocr.recognize(
+                Path("synthetic.jpg"), recovery_decider=lambda _: (6, True, "labelled_identifier_not_extracted"),
+            )
+            estimate.assert_not_called()
+            self.assertIs(reading.call_args.args[0], page)
+            self.assertEqual(reading.call_args.args[1], "--psm 6")
+        self.assertEqual(variants, [baseline, "Деталь"])
+
     def test_tesseract_openmp_limit_defaults_to_one_and_preserves_override(self) -> None:
         code = "import os; import sro_robot.core.ocr; print(os.environ['OMP_THREAD_LIMIT'])"
         for configured, expected in ((None, "1"), ("4", "4")):

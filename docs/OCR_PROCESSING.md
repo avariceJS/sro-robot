@@ -15,8 +15,9 @@ Tesseract invocation as text; no second process is needed for word coordinates.
 There is one primary PSM 3 reading per nonblank image/scanned page. At most one
 ordinary alternate is requested for an observable defect:
 
-| Evidence in the primary reading | Alternate |
+| Observable defect | Alternate |
 | --- | --- |
+| Photo with a confident oblique text baseline | PSM 3 after rotating a bounded copy |
 | Empty or fewer than 32 text characters | PSM 11; photos first check orientation, then PSM 3 if confidently rotated |
 | Labelled INN/SNILS could not be extracted | PSM 6; original image detail for INN |
 | Apartment/office token without a number | PSM 6 on original image detail |
@@ -31,6 +32,19 @@ or participant role is invented. Existing specifically gated damaged-INN graysca
 crop recovery and low-resolution PDF date cross-check remain. These can exceed two
 calls for the affected page; they are not mandatory segmentation sweeps. All calls
 share the document deadline and existing pixel/page/frame limits.
+
+The oblique-photo detector uses local contrast and row alignment on a small
+thumbnail. It searches corrections through 75 degrees in either direction and
+rejects weak or ambiguous peaks. Reliable correction consumes the existing
+ordinary alternate slot. For sparse photos, a confident right-angle correction
+comes first; residual skew can be corrected in the same alternate. The
+original-detail identifier or address pass retains priority. The original
+image and primary OCR remain intact.
+The corrected raster is not cropped and its area is bounded by the input
+raster's area. Its text and spans remain available, while word boxes are omitted
+because they have not been mapped back to the original preview. The detector
+and rotation are Pillow-only on Mac and Linux; warped, clipped or blurred text
+still depends on the quality of the source and downstream evidence.
 
 The date cross-check uses actual OCR of PDF page one as its entry condition,
 even when the primary reading needed no ordinary alternate. The embedded-image

@@ -15,6 +15,7 @@ from PIL import Image, ImageDraw, ImageFont, ImageCms
 import pytesseract
 
 from sro_robot.core import ocr
+from sro_robot.core.appointment_extract import extract_appointment_fields
 
 
 class ScratchTransportIntegrationTests(unittest.TestCase):
@@ -32,6 +33,34 @@ class ScratchTransportIntegrationTests(unittest.TestCase):
         if font is None:
             raise unittest.SkipTest("A local Cyrillic test font is unavailable")
         cls.font = ImageFont.truetype(str(font), 40)
+
+    def test_real_ocr_reads_appointment_fields_after_large_photo_rotation(self):
+        text = (
+            "Арбитражный суд Учебной области\nОПРЕДЕЛЕНИЕ\n"
+            "Дело № А99-4321/2099\n5 мая 2099 года\n"
+            "Должник: Примерова Елена Максовна.\n"
+            "Рассмотрев дело о признании гражданина банкротом,\nсуд установил:\n"
+            "Заявление поступило в арбитражный суд.\n"
+            "Представленные документы подтверждают обращение.\n"
+            "Обстоятельства обращения подлежат проверке.\n"
+            "Суд оценивает документы в судебном заседании.\n"
+            "ОПРЕДЕЛИЛ:\nПринять заявление к производству.\n"
+            "Назначить судебное заседание на 21.06.2099 в 09:20.\n"
+            "Направить определения участникам дела.\nСудья: Макетова М. Л."
+        )
+        expected = {"case_number": "А99-4321/2099", "doc_date": "05.05.2099",
+                    "debtor_name": "Примерова Елена Максовна", "hearing_date": "21.06.2099"}
+        with tempfile.TemporaryDirectory(prefix="sro-synthetic-tilt-") as directory:
+            with Image.new("L", (1600, 1800), 255) as page:
+                ImageDraw.Draw(page).multiline_text((100, 100), text, font=self.font, fill=0, spacing=28)
+                for tilt in (-42, 58):
+                    with self.subTest(tilt=tilt), page.rotate(tilt, expand=True, fillcolor=255) as photo:
+                        path = Path(directory) / "photo.png"
+                        photo.save(path)
+                        budget = ocr.OcrBudget(deadline_seconds=30, tesseract_timeout_seconds=12)
+                        fields = extract_appointment_fields(ocr.recognize(path, budget=budget))
+                        self.assertIn("photo_skew", budget.recovery_reasons)
+                        self.assertEqual({key: fields.get(key, {}).get("value") for key in expected}, expected)
 
     def test_text_tsv_and_coordinates_match_png_for_gray_color_and_transparency(self):
         for mode, transparency in (("L", None), ("RGB", None), ("L", 0), ("RGB", (255, 0, 0))):
