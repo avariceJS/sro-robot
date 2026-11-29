@@ -178,6 +178,14 @@ _SELF_APPLICANT = re.compile(
     rf"(?P<name>{_NAME})\s*\([^\f()]{{0,65}}\b(?i:должник)\s*\)"
     rf"(?i:\s+обратил(?:ся|ась)\s+в\s+арбитражный\s+суд[^;.\f]{{0,100}}?\bс\s+заявлением\s+{_SELF_END})",
 )
+_NAMED_DEBTOR_FILER = re.compile(
+    rf"(?m:^[ \t]*)(?P<name>{_NAME})"
+    r"(?i:[ \t]*\([ \t]*(?:(?:далее|дале[а-яё]\s+по\s+тексту)\s*[-–—:]?\s*)?"
+    r"(?:заявитель\s*[,/–—-]\s*должник|должник\s*[,/–—-]\s*заявитель)\s*\)"
+    r"\s+обратил(?:ся|ась)\s+в\s+арбитражный\s+суд(?:[ \t\r\n]+[а-яё-]{2,32}){0,5}?\s+с\s+заявлением\s+"
+    r"о\s+признании\s+(?:себя|его|е[её])\s+(?:несостоятельн(?:ым|ой)\s+(?:должником\s+)?)?"
+    r"\(?\s*банкротом\b)",
+)
 _SELF_BIO_FIELD = (r"(?:место\s+рождения\s*[:—-][ \t]*(?:(?:г|с|п|пос|д)\.[ \t]*)?[^.,;\r\n\f()]{2,100}"
                    r"|(?:ИНН|СНИЛС)\s*[:№]?\s*\d[\d \t\r\n-]{8,22}\d)")
 _SELF_APPLICANT_WITH_BIO = re.compile(
@@ -645,6 +653,20 @@ def extract_appointment_fields(
         matches = list(_APPLICATION.finditer(text, 0, min(len(text), initial_end + 800)))
         matches.extend(_SELF_APPLICANT.finditer(text, 0, initial_end))
         matches.extend(_SELF_APPLICANT_WITH_BIO.finditer(text, 0, initial_end))
+        if (title and (narrative := _COURT_FINDINGS.search(text, title.end(), initial_end))
+                and not text[title.end():narrative.start()].rstrip().endswith(':')
+                and not _CAPTION_NAMED_ADVERSE_ROLE.search(text[title.end():narrative.start()])):
+            for match in _NAMED_DEBTOR_FILER.finditer(text, narrative.end(), initial_end):
+                case_tokens = ({case for case, *_ in cases}
+                               | {case for case, *_ in _case_candidate_locations(text[:initial_end])})
+                if (len(case_tokens) == 1 and not text[narrative.end():match.start()].strip()
+                        and '\f' not in text[title.start():match.end()] and _outside_quotes(text, match.start())
+                        and _outside_quotes(text, match.end())
+                        and not _CAPTION_CITIZEN_CONFLICT.search(match[0])
+                        and not any(debtor_filing_contradicts(reading) for reading in (*variants, *captions))
+                        and not appointment_caption_subject_conflicts(text[match.start():initial_end],
+                                                                     _name_value(match['name']), next(iter(case_tokens)))):
+                    matches.append(match)
         for match in matches:
             if '\f' in match[0]:
                 continue

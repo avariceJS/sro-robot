@@ -18,6 +18,7 @@ from datetime import datetime, timezone
 from scripts.dev.quality.court_dataset import ROOT, cohort, check_cohort, load_manifest, validate_split, asset_path
 from .review_schema import FIELDS, NAME_PARTS, APPOINTMENT_FIELDS, APPOINTMENT_PHOTO_EXTENSIONS
 from .review_projection import appointment_projection, appointment_spread, expert_projection, project, applicable_fields, KINDS, ROLES
+from .review_photo_layout import photo_spread
 
 STATUSES = ('downloading', 'processing', 'pending_review', 'approved', 'rejected', 'error')
 MAX_ASSET_BYTES = 64 * 1024 * 1024
@@ -472,7 +473,23 @@ class ReviewStore:
             raise ReviewError('document_not_found')
         return appointment_intake(row)
 
-    def preview(self, document_id, page) -> Path | bytes:
+    def viewing_layout(self, document):
+        """Add visual navigation metadata after the queue transaction commits."""
+        if (document and document['review_projection'].get('review_kind') == 'appointment'
+                and document['page_count'] <= 1 and document['media_type'] in ('image/jpeg', 'image/png')
+                and PREVIEW_LOCK.acquire(blocking=False)):
+            try:
+                source, _ = self.asset(document['id'])
+                if photo_spread(source):
+                    return {**document, 'page_count': 2, 'preview_layout': 'visual',
+                            'preview_url': document['preview_url'] + '?layout=visual'}
+            except (OSError, ValueError):
+                pass
+            finally:
+                PREVIEW_LOCK.release()
+        return document
+
+    def preview(self, document_id, page, *, visual=False) -> Path | bytes:
         if type(page) is not int or not 1 <= page <= 80:
             raise ReviewError('invalid_preview_page')
         source, media = self.asset(document_id)
@@ -480,21 +497,31 @@ class ReviewStore:
             return self._pdf_preview(source, page)
         if page > 60:
             raise ReviewError('invalid_preview_page')
-        spread = None
+        split = None
         if source.suffix in APPOINTMENT_PHOTO_EXTENSIONS:
             with self.connection() as db:
                 row = db.execute('SELECT * FROM documents WHERE id=?', (document_id,)).fetchone()
-                if row is not None and appointment_intake(row):
-                    spread = appointment_spread(self._read_capture(self._active_row(db, row)))
-        if spread and page > 2:
+                appointment = row is not None and appointment_intake(row)
+                if appointment and not visual and (spread := appointment_spread(self._read_capture(self._active_row(db, row)))):
+                    split = spread[:2]
+            if visual and appointment:
+                if not PREVIEW_LOCK.acquire(blocking=False):
+                    raise ReviewError('preview_busy_retry')
+                try:
+                    split = photo_spread(source)
+                except (OSError, ValueError):
+                    raise ReviewError('preview_unavailable') from None
+                finally:
+                    PREVIEW_LOCK.release()
+        if (visual and not split) or (split and page > 2):
             raise ReviewError('invalid_preview_page')
         directory = self.root / 'previews'
         directory.mkdir(mode=0o700, exist_ok=True)
         if directory.is_symlink():
             raise ReviewError('private_storage_boundary')
         suffix = ''
-        if spread:
-            size, cut, _ = spread
+        if split:
+            size, cut = split
             suffix = f'-split-{size[0]}x{size[1]}-{cut}'
         target = directory / f'{document_id}{suffix}-{page}.png'
         if target.is_symlink():
@@ -510,14 +537,14 @@ class ReviewStore:
                 from pillow_heif import register_heif_opener
                 register_heif_opener()
             with Image.open(source) as image:
-                frame = 1 if spread else page
+                frame = 1 if split else page
                 if image.width * image.height > 40_000_000 or frame > getattr(image, 'n_frames', 1):
                     raise ReviewError('invalid_preview_page_or_size')
                 image.seek(frame - 1)
                 if image.width * image.height > 40_000_000:
                     raise ReviewError('invalid_preview_page_or_size')
                 rendered = ImageOps.exif_transpose(image).convert('RGB')
-                if spread:
+                if split:
                     with rendered:
                         if rendered.size != size:
                             raise ReviewError('invalid_preview_page_or_size')
@@ -533,7 +560,7 @@ class ReviewStore:
             return target
         except ReviewError:
             raise
-        except (OSError, ValueError, ImportError):
+        except (OSError, ValueError, ImportError, Image.DecompressionBombError):
             raise ReviewError('preview_unavailable') from None
         finally:
             if temporary is not None:

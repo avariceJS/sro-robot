@@ -208,12 +208,13 @@ def create_app(store: ReviewStore, *, launch_token: str, port: int = 8767,
 
     @app.get('/api/next')
     def next_document(after: str | None = None, queue: Literal['bankruptcy', 'appointments'] = 'bankruptcy'):
-        return {'document': store.next_document(after, expert=remote, queue=queue), 'stats': store.stats(expert=remote, queue=queue)}
+        document = store.next_document(after, expert=remote, queue=queue)
+        return {'document': store.viewing_layout(document), 'stats': store.stats(expert=remote, queue=queue)}
 
     @app.get('/api/documents/{document_id}')
     def document(document_id: str):
         result = store.get_document(document_id, expert=remote)
-        return {'document': result} if result else JSONResponse({'detail': 'not_found'}, status_code=404)
+        return {'document': store.viewing_layout(result)} if result else JSONResponse({'detail': 'not_found'}, status_code=404)
 
     @app.get('/api/documents/{document_id}/original')
     def original(document_id: str):
@@ -242,10 +243,10 @@ def create_app(store: ReviewStore, *, launch_token: str, port: int = 8767,
         return store.apply_review(document_id, payload, actor=expert_identity, expert=remote)
 
     @app.get('/api/documents/{document_id}/preview/{page}')
-    def preview(document_id: str, page: int):
+    def preview(document_id: str, page: int, layout: Literal['stored', 'visual'] = 'stored'):
         if store.get_document(document_id, expert=remote) is None:
             return JSONResponse({'detail': 'not_found'}, status_code=404)
-        image = store.preview(document_id, page)
+        image = store.preview(document_id, page, visual=layout == 'visual')
         if isinstance(image, bytes):
             return Response(image, media_type='image/png')
         return FileResponse(image, media_type='image/png')

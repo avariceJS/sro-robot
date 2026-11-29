@@ -337,7 +337,7 @@
         if (field?.source === "appointment:spread-continuation") {
           row.append(element("div", "field-warning", "Дата со второй страницы. Сверьте, что обе страницы относятся к одному делу."));
         }
-        if (appointment && doc.page_count > 1 && Number.isInteger(field?.source_page)) {
+        if (appointment && doc.page_count > 1 && doc.preview_layout !== "visual" && Number.isInteger(field?.source_page)) {
           const page = element("button", "field-page", "Страница " + field.source_page);
           page.type = "button"; page.addEventListener("click", () => setPage(field.source_page)); row.append(page);
         }
@@ -393,8 +393,11 @@
       pdf.src = state.originalURL + "#toolbar=1&navpanes=0&page=" + state.page + "&zoom=" + state.zoom;
     } else {
       pdf.removeAttribute("src");
-      const retry = state.previewRetry ? "?retry=" + state.previewRetry : "";
-      const imageURL = "/api/documents/" + encodeURIComponent(doc.id) + "/preview/" + state.page + retry;
+      const options = new URLSearchParams();
+      if (doc.preview_layout === "visual") options.set("layout", "visual");
+      if (state.previewRetry) options.set("retry", state.previewRetry);
+      const query = options.size ? "?" + options.toString() : "";
+      const imageURL = "/api/documents/" + encodeURIComponent(doc.id) + "/preview/" + state.page + query;
       if (image.getAttribute("src") !== imageURL) {
         byId("preview-error").hidden = true;
         image.hidden = false;

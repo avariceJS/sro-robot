@@ -226,6 +226,107 @@ class ReviewApiTests(ReviewFixture, unittest.TestCase):
         self.assertIn('HttpOnly', result.headers['set-cookie'])
         self.assertIn('SameSite=strict', result.headers['set-cookie'])
 
+    def test_legacy_appointment_spread_gets_visual_pages_without_reprocessing(self):
+        from io import BytesIO
+        from PIL import Image, ImageDraw
+
+        path = Path(self.temp.name) / 'spread.jpg'
+        with Image.new('RGB', (1000, 640), 'white') as photo:
+            draw = ImageDraw.Draw(photo)
+            for left, top, step in ((95, 75, 27), (555, 86, 29)):
+                for y in range(top, 560, step):
+                    for x in range(left, left + 365, 18):
+                        draw.rectangle((x, y, x + 13, y + 8), fill='#252525')
+            draw.rectangle((2, 0, 9, 12), fill='#990000')
+            draw.rectangle((989, 0, 999, 12), fill='#000099')
+            with photo.transpose(Image.Transpose.ROTATE_90) as unrotated:
+                orientation = unrotated.getexif()
+                orientation[274] = 6
+                unrotated.save(path, exif=orientation)
+        blob = path.read_bytes()
+        key = hashlib.sha256(blob).hexdigest()
+        self.store.import_capture(path, dict(self.captured, input_sha256=key), {'expert_review_kind': 'appointment'})
+        before = self.store.get_document(key, expose=False)
+        self.assertEqual(before['page_count'], 1)
+        self.store.preview(key, 1)  # Existing full-photo preview cache.
+        self.login()
+        url = f'/api/documents/{key}'
+        self.assertEqual(self.client.get('/api/next?queue=appointments').json()['document']['page_count'], 2)
+        document = self.client.get(url).json()['document']
+        self.assertEqual((document['page_count'], document['preview_layout']), (2, 'visual'))
+        for property in ('snapshot_sha256', 'raw_capture_sha256', 'review_projection', 'revision', 'status'):
+            self.assertEqual(before[property], document[property])
+        self.assertEqual(self.client.get(url + '/original').content, blob)
+        widths = []
+        for page in (1, 2):
+            response = self.client.get(f'{url}/preview/{page}?layout=visual')
+            self.assertEqual(response.status_code, 200)
+            with Image.open(BytesIO(response.content)) as cropped:
+                widths.append(cropped.width)
+                self.assertEqual(cropped.height, 640)
+                red, _, blue = cropped.getpixel((5, 5) if page == 1 else (cropped.width - 5, 5))
+                self.assertGreater(red if page == 1 else blue, blue if page == 1 else red)
+        self.assertTrue(all(350 < width < 650 for width in widths))
+        self.assertEqual(sum(widths), 1000)
+        self.assertNotEqual(self.client.get(f'{url}/preview/3?layout=visual').status_code, 200)
+
+        from sro_robot.research.review_schema import SPREAD_RESCAN_PROTOCOL
+        cut = 670
+        stored = {'protocol': SPREAD_RESCAN_PROTOCOL, 'engine': 'macOS Vision', 'platform': 'test',
+                  'source_sha256': key, 'completed_reads': 5, 'size': [1000, 640],
+                  'pages': [{'x': [0, cut], 'readings': ['left', 'left']},
+                            {'x': [cut, 1000], 'readings': ['right', 'right']}]}
+        self.store.append_capture_generation(key, dict(self.captured, input_sha256=key, appointment_spread=stored),
+                                             expected_raw_snapshot_sha256=before['raw_capture_sha256'],
+                                             reason='explicit-reprocess')
+        for suffix, expected in (('', cut), ('?layout=visual', widths[0])):
+            response = self.client.get(f'{url}/preview/1{suffix}')
+            with Image.open(BytesIO(response.content)) as cropped:
+                self.assertEqual(cropped.width, expected)
+
+    def test_aligned_columns_do_not_convert_a_single_photo_to_two_pages(self):
+        from PIL import Image, ImageDraw
+        from sro_robot.research.review_photo_layout import photo_spread
+
+        path = Path(self.temp.name) / 'columns.png'
+        with Image.new('L', (1000, 640), 255) as photo:
+            draw = ImageDraw.Draw(photo)
+            for left in (95, 555):
+                for y in range(75, 560, 25):
+                    for x in range(left, left + 365, 16):
+                        draw.rectangle((x, y, x + 12, y + 9), fill=35)
+            photo.save(path)
+        self.assertIsNone(photo_spread(path))
+
+    def test_wide_single_sheet_with_spanning_heading_stays_whole(self):
+        from PIL import Image, ImageDraw
+        from sro_robot.research.review_photo_layout import photo_spread
+
+        path = Path(self.temp.name) / 'single-with-heading.png'
+        with Image.new('L', (1000, 640), 255) as photo:
+            draw = ImageDraw.Draw(photo)
+            for left, top, step in ((95, 86, 27), (555, 98, 29)):
+                for y in range(top, 560, step):
+                    for x in range(left, left + 365, 18):
+                        draw.rectangle((x, y, x + 13, y + 8), fill=35)
+            draw.rectangle((180, 44, 820, 49), fill=35)
+            photo.save(path)
+        self.assertIsNone(photo_spread(path))
+
+    def test_oversize_image_header_does_not_block_queue_navigation(self):
+        from struct import pack
+        from zlib import crc32
+
+        path = Path(self.temp.name) / 'large-header.png'
+        header = b'IHDR' + pack('>IIBBBBB', 30_000, 30_000, 8, 0, 0, 0, 0)
+        blob = b'\x89PNG\r\n\x1a\n' + pack('>I', 13) + header + pack('>I', crc32(header))
+        path.write_bytes(blob)
+        key = hashlib.sha256(blob).hexdigest()
+        self.store.import_capture(path, dict(self.captured, input_sha256=key), {'expert_review_kind': 'appointment'})
+        self.login()
+        self.assertEqual(self.client.get('/api/next?queue=appointments').json()['document']['page_count'], 1)
+        self.assertNotEqual(self.client.get(f'/api/documents/{key}/preview/1').status_code, 200)
+
     def test_unauthenticated_host_origin_and_request_body_boundaries(self):
         self.assertEqual(self.client.get('/api/stats').status_code, 401)
         self.login()

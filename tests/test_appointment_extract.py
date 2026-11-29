@@ -13,6 +13,34 @@ OPERATIVE = '\nОПРЕДЕЛИЛ:\n'
 
 
 class AppointmentExtractionTests(unittest.TestCase):
+    def test_court_identifies_the_self_filer_as_both_applicant_and_debtor(self):
+        name = 'Примерова Елена Максовна'
+        clause = (f'{name} (далее по тексту заявитель, должник) обратилась в Арбитражный суд '
+                  'Учебной области с заявлением о признании её несостоятельным должником (банкротом).')
+        schedule = OPERATIVE + 'Назначить судебное заседание на 21.06.2099 в 09:20.'
+        text = CAPTION + 'УСТАНОВИЛ:\n' + clause + schedule
+        result = extract_appointment_fields([text])
+        self.assertEqual(result['hearing_date']['value'], '21.06.2099')
+        debtor = result['debtor_name']
+        self.assertEqual(debtor['value'], name)
+        self.assertEqual(text[debtor['source_start']:debtor['source_end']], name)
+        self.assertNotIn('applicant', result)
+        for modified in (clause.replace('заявитель, должник', 'заявитель, кредитор'),
+                         clause.replace('о признании её', 'о признании другого лица'),
+                         clause.replace('с заявлением', 'в интересах Образцова Ивана Олеговича с заявлением'),
+                         'В другом деле ранее имели место следующие обстоятельства:\n' + clause,
+                         'Дело № А99-7777/2099\n' + clause,
+                         '«Сведения из другого дела:\n' + clause + '»',
+                         '\f' + clause):
+            self.assertNotIn('debtor_name', extract_appointment_fields([CAPTION + 'УСТАНОВИЛ:\n' + modified + schedule]))
+        for preface in ('В предыдущем определении суд указал:\n',
+                        f'Кредитор {name} подал заявление по настоящему делу.\n',
+                        'В другом деле № А99-7777/2099 ранее установлены обстоятельства.\n'):
+            self.assertNotIn('debtor_name', extract_appointment_fields([CAPTION + preface + 'УСТАНОВИЛ:\n' + clause + schedule]))
+        adverse = text.replace(schedule, '\nЗаявление кредитора соответствует требованиям ст. 213.5 '
+                               'Федерального закона от 26.10.2002 № 127-ФЗ.' + schedule)
+        self.assertNotIn('debtor_name', extract_appointment_fields([text, adverse]))
+
     def test_court_requires_a_complete_literal_caption_and_respects_page_breaks(self):
         for clipped in ('Арбитражный суд Учебного к.',
                         'Арбитражный суд Учебного ка',

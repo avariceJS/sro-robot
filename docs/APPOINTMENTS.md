@@ -127,8 +127,12 @@ evidence keeps a physical page break. A right-hand schedule requires an explicit
 matching case banner on both readings and no separate act caption. An uncertain
 or incomplete split holds the proposal; it cannot use the mixed original OCR
 as a fallback. The reviewer displays each crop separately and retains the full
-original. `appointment:spread` spans address the split reading pair, not the
-original full-frame variant slots.
+original. For a legacy or incomplete appointment capture it also checks the
+original JPEG/PNG for a stable visual gutter at view time. That navigation is
+available without a new OCR run or a new capture generation, and works on
+Ubuntu. A visual split cannot associate case evidence with a physical page,
+so source-page shortcuts stay hidden for that view. `appointment:spread`
+spans address the split reading pair, not the original full-frame variant slots.
 The capture records the original SHA, crop bounds and reader. A single-page
 rescan only adds source-bound fields on which both reads agree for the same
 case. It preserves existing proposals and checks party and schedule conflicts.
