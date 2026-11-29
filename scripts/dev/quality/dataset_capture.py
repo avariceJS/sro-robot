@@ -27,7 +27,7 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT))
 from sro_robot.research.review_schema import (
     APPOINTMENT_PHOTO_EXTENSIONS, APPOINTMENT_REQUIRED, CAPTION_RESCAN_PROTOCOL, HEARING_RESCAN_PROTOCOL,
-    MARGIN_RESCAN_PROTOCOL, PAGE_RESCAN_PROTOCOL, PARTY_RESCAN_PROTOCOL, SPREAD_RESCAN_PROTOCOL,
+    FILING_CAPTION_PROTOCOL, MARGIN_RESCAN_PROTOCOL, PAGE_RESCAN_PROTOCOL, PARTY_RESCAN_PROTOCOL, SPREAD_RESCAN_PROTOCOL,
 )
 
 SOURCE_SCOPE = ("sro_robot", "scripts/dev/quality", "requirements.in", "requirements.txt", "pyproject.toml")
@@ -256,7 +256,7 @@ def capture_appointment_party(path: Path, variants: list[str], budget) -> dict:
     """Use two bounded page reads when Tesseract leaves required appointment data missing."""
     from PIL import Image, ImageOps
     from sro_robot.core import ocr
-    from sro_robot.core.appointment_extract import extract_appointment_fields
+    from sro_robot.core.appointment_extract import appointment_caption_subject, extract_appointment_fields
 
     swift = Path('/usr/bin/swift')
     if sys.platform != 'darwin' or not swift.is_file():
@@ -325,6 +325,28 @@ def capture_appointment_party(path: Path, variants: list[str], budget) -> dict:
                 if texts[1] and texts[5]:
                     proof["margin_rescan"] = {"protocol": MARGIN_RESCAN_PROTOCOL, "additional_reads": 1,
                                               "color": texts[1], "grayscale": texts[5]}
+                # A tall frame can split an otherwise readable caption into
+                # misplaced fragments. Reuse the top-three-fifths scope at
+                # higher resolution, but only if the full reads lack a debtor.
+                if (image.height >= image.width and 'debtor_name' not in fields
+                        and not any('debtor_name' in extract_appointment_fields([text]) for text in texts)):
+                    bottom = image.height * 3 // 5
+                    try:
+                        with closing(image.crop((0, 0, image.width, bottom))) as top:
+                            scale = min(2, 3400 / max(top.size))
+                            size = (max(1, round(top.width * scale)), max(1, round(top.height * scale)))
+                            color_path, gray_path = directory / 'filing-color.png', directory / 'filing-gray.png'
+                            with closing(top.resize(size, Image.Resampling.BICUBIC)) as enlarged:
+                                enlarged.save(color_path)
+                            with closing(top.convert('L')) as gray, closing(ImageOps.autocontrast(gray)) as contrast:
+                                with closing(contrast.resize(size, Image.Resampling.BICUBIC)) as enlarged:
+                                    enlarged.save(gray_path)
+                        captions = run('text', color_path, gray_path)
+                    except (OSError, ValueError, subprocess.SubprocessError, ocr.OcrProcessingTimeout):
+                        return proof
+                    if len(captions) == 2 and all(appointment_caption_subject(text) for text in captions):
+                        proof["filing_caption"] = {"protocol": FILING_CAPTION_PROTOCOL, "completed_reads": 2,
+                                                   "height": image.height, "bottom": bottom, "readings": captions}
                 return proof
             if 'debtor_name' in fields:
                 return {}

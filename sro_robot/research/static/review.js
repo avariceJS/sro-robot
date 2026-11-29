@@ -331,6 +331,9 @@
         row.append(element("div", "field-label", label));
         const empty = appointment && key === "debtor_name" ? "Не распознан" : "—";
         row.append(element("div", "verdict-value", stringValue(field) || empty));
+        if (field?.source === "appointment:caption-inferred") {
+          row.append(element("div", "field-warning", "ФИО из вводной части. Сверьте роль должника."));
+        }
         if (appointment && doc.page_count > 1 && Number.isInteger(field?.source_page)) {
           const page = element("button", "field-page", "Страница " + field.source_page);
           page.type = "button"; page.addEventListener("click", () => setPage(field.source_page)); row.append(page);

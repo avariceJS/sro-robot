@@ -82,6 +82,13 @@ the same physical page can complete the source span. Case prefixes do not
 supply a missing suffix. An introductory named citizen filing can distinguish
 the applicant from an explicitly named debtor; a bare reference to a citizen
 with no verified same-person link does not identify the debtor.
+In expert photo review only, the local worker can reread the upper three
+fifths in color and grayscale when the full readings have no debtor. If both
+readings identify the same sole citizen in the current petition with a birth
+date and personal details, and no opposing party or act evidence conflicts,
+the review shows that person as the suggested debtor. The field is marked as
+inferred and is not an authoritative role in the internal draft or external
+record workflow.
 Labeled personal details with OCR spacing and address commas can remain within
 that same clause. The reviewer always shows the required debtor row. Its empty
 state stays outside the verdict's captured field scope and keeps approval gated.

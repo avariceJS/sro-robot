@@ -140,6 +140,14 @@ _CITIZEN_FILING = re.compile(
     rf"\s+о\s+признании\s+(?:граждан(?:ина|ки)|его|е[её]|себя)\s+{_BANKRUPT_STATE}[ \t]*\)?"
     rf"(?:\s+и\s+приложенные\s+к\s+н(?:ему|ей)\s+документы)?[ \t]*[,\n]\s*установил[ао]?\s*:)"
 )
+_CAPTION_CITIZEN_REFERENT = re.compile(
+    rf"(?i:(?:ознакомившись\s+с\s+заявлением|рассмотрев\s+заявление)\s+(?:граждан(?:ина|ки)\s+)?)(?P<name>{_NAME})"
+    rf"(?i:\s*\((?P<bio>[^()\f]{{1,500}})\)\s*,?\s*о\s+признании\s+граждан(?:ина|ки)\s+{_BANKRUPT_STATE}[ \t]*\)?)",
+)
+_CAPTION_CITIZEN_CONFLICT = re.compile(
+    r"\b(?:кредитор[а-яё]*|представител[а-яё]*|уполномоченн[а-яё]+\s+орган[а-яё]*|"
+    r"от\s+имени|в\s+интересах)\b", re.I,
+)
 _FILING_COMPLIANCE = re.compile(
     r"\s*заявление\s+(?:соответствует\s+требованиям\s*,?\s*предусмотренным"
     r"|подано\s+с\s+соблюдением\s+требований\s*,?\s*предусмотренных)\s+"
@@ -304,6 +312,46 @@ def _citizen_own_filing(text, title, body, end):
     if _SELF_FILING_ARTICLE.search(articles) and not _CREDITOR_FILING_ARTICLE.search(articles):
         return filing
     return None
+
+
+def appointment_caption_subject(text):
+    """Return only a review candidate for the implicit person in an opening petition."""
+    first = text.split('\f', 1)[0]
+    title = _TITLE.search(first, 0, 1600)
+    if not title:
+        return None
+    body = _BODY.search(first, title.end(), min(len(first), title.end() + 1000))
+    if not body or not (filing := _CAPTION_CITIZEN_REFERENT.match(first, body.start())):
+        return None
+    preface = first[title.end():body.start()]
+    same_line = preface.rsplit('\n', 1)[-1]
+    if (same_line.strip() and not _JUDGE.search(same_line)) or preface.rstrip().endswith(':'):
+        return None
+    quote_check = first[:title.end()] + _CAPTION_DAY_QUOTE.sub(r'\1 ', preface) + first[body.start():]
+    if not _outside_quotes(quote_check, filing.start()) or not _outside_quotes(quote_check, filing.end()):
+        return None
+    bio = filing['bio']
+    born = _DATE.search(bio, 0, 75)
+    identity_details = sum(bool(re.search(pattern, bio, re.I)) for pattern in (
+        r"\bместо\s+рождения\b", r"\bинн\s*[:№]?\s*\d", r"\bснилс\s*[:№]?\s*\d",
+        r"\bадрес\s+(?:регистрации|проживания)\b",
+    ))
+    if (not born or not _date_value(born) or identity_details < 2
+            or not re.fullmatch(r"\s*(?:дата\s+рождения\s*[:—-]\s*)?", bio[:born.start()], re.I)
+            or _CAPTION_CITIZEN_CONFLICT.search(same_line + filing[0])
+            or _FOREIGN_BIOGRAPHY_PERSON.search(bio)
+            or any(_PATRONYMIC_SHAPE.fullmatch(name[3]) for name in NAME_TRIPLE.finditer(bio))):
+        return None
+    tail = first[filing.end():min(len(first), filing.end() + 620)]
+    if re.search(r"\bзаявлени[а-яё]+\s+(?:(?:конкурсного|финансового)\s+)?"
+                 r"(?:кредитор[а-яё]*|уполномоченного\s+органа|представител[а-яё]*)\b", preface + tail, re.I):
+        return None
+    cases = {case for case, *_ in _case_candidate_locations(text)}
+    field = extract_appointment_fields([text]).get('case_number', {})
+    if len(cases) != 1 or field.get('value') not in cases:
+        return None
+    return {'value': _name_value(filing['name']), 'case': field['value'],
+            'source_start': filing.start('name'), 'source_end': filing.end('name')}
 
 
 def citizen_filing_conflicts(texts, candidate):

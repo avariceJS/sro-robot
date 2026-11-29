@@ -15,6 +15,7 @@ CAPTION_RESCAN_PROTOCOL = 'appointment-photo-caption-v1'
 PARTY_RESCAN_PROTOCOL = 'appointment-photo-party-vision-v1'
 PAGE_RESCAN_PROTOCOL = 'appointment-photo-page-vision-v2'
 MARGIN_RESCAN_PROTOCOL = 'appointment-photo-margin-vision-v1'
+FILING_CAPTION_PROTOCOL = 'appointment-photo-filing-caption-vision-v1'
 SPREAD_RESCAN_PROTOCOL = 'appointment-photo-spread-vision-v1'
 APPOINTMENT_PHOTO_EXTENSIONS = frozenset({'.jpg', '.jpeg', '.png'})
 PRACTITIONER_APPOINTMENT_REQUIRED = ('case_number', 'doc_date', 'debtor_name', 'practitioner')

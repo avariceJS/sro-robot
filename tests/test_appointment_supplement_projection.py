@@ -3,9 +3,10 @@ import unittest
 from copy import deepcopy
 from unittest.mock import patch
 
+from sro_robot.core.appointment_extract import extract_appointment_fields
 from sro_robot.research.review_projection import appointment_projection
 from sro_robot.research.review_schema import (
-    CAPTION_RESCAN_PROTOCOL, HEARING_RESCAN_PROTOCOL, MARGIN_RESCAN_PROTOCOL, PAGE_RESCAN_PROTOCOL,
+    CAPTION_RESCAN_PROTOCOL, FILING_CAPTION_PROTOCOL, HEARING_RESCAN_PROTOCOL, MARGIN_RESCAN_PROTOCOL, PAGE_RESCAN_PROTOCOL,
     PARTY_RESCAN_PROTOCOL, SPREAD_RESCAN_PROTOCOL,
 )
 
@@ -44,6 +45,48 @@ def caption_capture(captions=(CAPTION, CAPTION), **changes):
 class AutomatedAppointmentCaptionProjectionTests(unittest.TestCase):
     def setUp(self):
         self.baseline = appointment_projection({'variants': [PARTIAL]})
+
+    def test_biographical_filer_is_offered_only_in_review_with_two_same_act_reads(self):
+        primary = FULL.replace('Должник: Примерова Елена Максовна.\n', '')
+        caption = (
+            'ОПРЕДЕЛЕНИЕ\nДело № А99-4321/2099\n5 мая 2099 года\n'
+            'Ознакомившись с заявлением Примеровой Елены Максовны '
+            '(дата рождения: 01.01.1980, место рождения: г. Учебный, ИНН: 990014232035) '
+            'о признании гражданина несостоятельным (банкротом), установил следующее.'
+        )
+        captured = {'variants': [primary], 'input_sha256': SOURCE_SHA, 'appointment_party_rescan': {
+            'protocol': PAGE_RESCAN_PROTOCOL, 'source_sha256': SOURCE_SHA, 'engine': 'macOS Vision',
+            'platform': 'test', 'photo_width': 1000, 'completed_reads': 2,
+            'crops': [{'x': [0, 1000], 'text': primary}, {'x': [10, 990], 'text': primary}],
+            'filing_caption': {'protocol': FILING_CAPTION_PROTOCOL, 'completed_reads': 2, 'height': 2000,
+                               'bottom': 1200, 'readings': [caption, caption]},
+        }}
+        result = appointment_projection(captured)
+        self.assertTrue(result['approval_allowed'])
+        debtor = result['fields']['debtor_name']
+        self.assertEqual(debtor['source'], 'appointment:caption-inferred')
+        self.assertEqual(debtor['value'], 'Примерова Елена Максовна')
+        self.assertEqual(caption[debtor['source_start']:debtor['source_end']], 'Примеровой Елены Максовны')
+        self.assertNotIn('applicant', result['fields'])
+        self.assertFalse(result['subject_is_debtor'])
+        self.assertNotIn('debtor_name', extract_appointment_fields([caption]))
+        for other in (
+            caption.replace('4321', '8765'),
+            caption.replace('Примеровой Елены Максовны', 'Макетовой Лидии Семёновны'),
+            caption.replace('с заявлением', 'с заявлением кредитора'),
+            caption + '\nЗаявление конкурсного кредитора принято к производству.',
+            caption.replace('о признании гражданина', 'о признании гражданина Макетова Петра Олеговича'),
+            caption.replace('Ознакомившись', '«Ознакомившись') + '»',
+            caption.replace('01.01.1980', '32.01.1980'),
+            caption.replace('о признании гражданина', '\fо признании гражданина'),
+        ):
+            with self.subTest(other=other):
+                altered = deepcopy(captured)
+                altered['appointment_party_rescan']['filing_caption']['readings'][1] = other
+                self.assertNotIn('debtor_name', appointment_projection(altered)['fields'])
+        official = deepcopy(captured)
+        official['variants'][0] = primary.replace('Рассмотрев', 'Должник: Макетов Пётр Олегович.\nРассмотрев')
+        self.assertEqual(appointment_projection(official)['fields']['debtor_name']['value'], 'Макетов Пётр Олегович')
 
     def test_complete_agreeing_court_recovers_from_a_clipped_primary(self):
         clipped = 'Арбитражный суд Учебного к.\n' + PARTIAL

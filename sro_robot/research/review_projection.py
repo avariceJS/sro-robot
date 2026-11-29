@@ -22,7 +22,7 @@ from sro_robot.core.extract import (
 )
 from sro_robot.core.validators import digits, normalize_case_number, valid_inn, valid_ogrn, valid_ogrnip, valid_snils
 from .review_schema import (FIELDS, NAME_PARTS, APPOINTMENT_FIELDS, APPOINTMENT_REQUIRED,
-                            CAPTION_RESCAN_PROTOCOL, HEARING_RESCAN_PROTOCOL, MARGIN_RESCAN_PROTOCOL,
+                            CAPTION_RESCAN_PROTOCOL, FILING_CAPTION_PROTOCOL, HEARING_RESCAN_PROTOCOL, MARGIN_RESCAN_PROTOCOL,
                             PAGE_RESCAN_PROTOCOL, PARTY_RESCAN_PROTOCOL, SPREAD_RESCAN_PROTOCOL,
                             PRACTITIONER_APPOINTMENT_REQUIRED)
 
@@ -667,6 +667,49 @@ def _appointment_result(fields, hearing, *, linked=True):
             'approval_allowed': linked and not missing, 'missing_required_fields': missing}
 
 
+def _filing_caption_candidate(captured, proposed, evidence):
+    """Offer the implicit caption subject for human review, never for draft automation."""
+    from sro_robot.core.appointment_extract import (
+        _PARTY_LABEL, _readings, appointment_caption_subject, extract_appointment_fields,
+    )
+    if ({'applicant', 'debtor_name', 'practitioner'} & proposed.keys()
+            or not {'case_number', 'doc_date', 'hearing_date'} <= proposed.keys()):
+        return None, []
+    parent = captured.get('appointment_party_rescan')
+    if (not isinstance(parent, dict) or parent.get('protocol') != PAGE_RESCAN_PROTOCOL
+            or parent.get('engine') != 'macOS Vision' or not parent.get('platform')
+            or not isinstance(source := parent.get('source_sha256'), str)
+            or not re.fullmatch(r'[0-9a-f]{64}', source) or source != captured.get('input_sha256')):
+        return None, []
+    crop = parent.get('filing_caption')
+    if (not isinstance(crop, dict) or crop.get('protocol') != FILING_CAPTION_PROTOCOL
+            or crop.get('completed_reads') != 2):
+        return None, []
+    width, height, bottom = parent.get('photo_width'), crop.get('height'), crop.get('bottom')
+    if (any(type(v) is not int or v <= 0 for v in (width, height, bottom))
+            or height < width or width * height > 12_000_000 or bottom != height * 3 // 5):
+        return None, []
+    reads = _readings(crop.get('readings'))
+    if len(reads) != 2 or any('\f' in text for text in reads):
+        return None, []
+    left, right = [appointment_caption_subject(text) for text in reads]
+    case = value(proposed['case_number'])
+    if (not left or not right or left['case'] != case or right['case'] != case
+            or left['value'] != right['value'] or not _appointment_party_identity(left['value'])):
+        return None, []
+    # No explicit role or other case from a full reading may be overridden.
+    blocked = {'applicant', 'debtor_name', 'practitioner'}
+    for text in [*evidence, *reads]:
+        fields = extract_appointment_fields([text])
+        if (_PARTY_LABEL.search(text) or blocked & fields.keys()
+                or any(value(fields[field]) != value(proposed[field])
+                       for field in ('case_number', 'doc_date', 'hearing_date') if field in fields)):
+            return None, []
+    return {'value': left['value'], 'source': 'appointment:caption-inferred',
+            'source_variant': len(evidence), 'source_page': 1,
+            'source_start': left['source_start'], 'source_end': left['source_end']}, reads
+
+
 def appointment_projection(captured):
     """Project an explicitly classified intake, including visible extraction failure."""
     from sro_robot.core.appointment_extract import (
@@ -731,6 +774,10 @@ def appointment_projection(captured):
         party, party_readings = _appointment_party_rescan(captured, proposed, evidence_variants, variants)
         proposed.update(party)
         evidence_variants.extend(party_readings)
+        inferred, filing_readings = _filing_caption_candidate(captured, proposed, evidence_variants)
+        if inferred:
+            proposed['debtor_name'] = inferred
+            evidence_variants.extend(filing_readings)
     evidence_keys = {'value', 'source', 'source_variant', 'source_start', 'source_end', 'source_page'}
     fields = {name: {key: val for key, val in proposed[name].items() if key in evidence_keys}
               for name in APPOINTMENT_FIELDS
