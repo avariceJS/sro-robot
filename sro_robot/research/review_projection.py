@@ -667,12 +667,13 @@ def _appointment_result(fields, hearing, *, linked=True):
             'approval_allowed': linked and not missing, 'missing_required_fields': missing}
 
 
-def _filing_caption_candidate(captured, proposed, evidence):
+def _filing_caption_candidate(captured, proposed, evidence, *, page_readings):
     """Offer the implicit caption subject for human review, never for draft automation."""
     from sro_robot.core.appointment_extract import (
-        _PARTY_LABEL, _readings, appointment_caption_subject, extract_appointment_fields,
+        _PARTY_LABEL, _readings, appointment_caption_subject, appointment_caption_subject_conflicts,
+        extract_appointment_fields,
     )
-    if ({'applicant', 'debtor_name', 'practitioner'} & proposed.keys()
+    if (not page_readings or {'applicant', 'debtor_name', 'practitioner'} & proposed.keys()
             or not {'case_number', 'doc_date', 'hearing_date'} <= proposed.keys()):
         return None, []
     parent = captured.get('appointment_party_rescan')
@@ -702,6 +703,7 @@ def _filing_caption_candidate(captured, proposed, evidence):
     for text in [*evidence, *reads]:
         fields = extract_appointment_fields([text])
         if (_PARTY_LABEL.search(text) or blocked & fields.keys()
+                or appointment_caption_subject_conflicts(text, left['value'], case)
                 or any(value(fields[field]) != value(proposed[field])
                        for field in ('case_number', 'doc_date', 'hearing_date') if field in fields)):
             return None, []
@@ -774,7 +776,9 @@ def appointment_projection(captured):
         party, party_readings = _appointment_party_rescan(captured, proposed, evidence_variants, variants)
         proposed.update(party)
         evidence_variants.extend(party_readings)
-        inferred, filing_readings = _filing_caption_candidate(captured, proposed, evidence_variants)
+        inferred, filing_readings = _filing_caption_candidate(
+            captured, proposed, evidence_variants, page_readings=party_readings,
+        )
         if inferred:
             proposed['debtor_name'] = inferred
             evidence_variants.extend(filing_readings)

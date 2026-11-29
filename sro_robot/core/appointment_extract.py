@@ -148,6 +148,12 @@ _CAPTION_CITIZEN_CONFLICT = re.compile(
     r"\b(?:кредитор[а-яё]*|представител[а-яё]*|уполномоченн[а-яё]+\s+орган[а-яё]*|"
     r"от\s+имени|в\s+интересах)\b", re.I,
 )
+_CAPTION_NAMED_ADVERSE_ROLE = re.compile(
+    rf"(?i:\b(?:кредитор[а-яё]*|представител[а-яё]*|управляющ[а-яё]+)\s+)(?P<name>{_NAME})"
+)
+_CAPTION_OTHER_SUBJECT = re.compile(
+    rf"(?i:\b(?:заявлени(?:ем|я|е)|в\s+отношении|о\s+признании)\s+(?:граждан(?:ина|ки)\s+)?)(?P<name>{_NAME})"
+)
 _FILING_COMPLIANCE = re.compile(
     r"\s*заявление\s+(?:соответствует\s+требованиям\s*,?\s*предусмотренным"
     r"|подано\s+с\s+соблюдением\s+требований\s*,?\s*предусмотренных)\s+"
@@ -352,6 +358,17 @@ def appointment_caption_subject(text):
         return None
     return {'value': _name_value(filing['name']), 'case': field['value'],
             'source_start': filing.start('name'), 'source_end': filing.end('name')}
+
+
+def appointment_caption_subject_conflicts(text, candidate, case):
+    """Do not turn an inferred role into a substitute for competing evidence."""
+    if ({value for value, *_ in _case_candidate_locations(text)}
+            | {normalize_case_number(match['value']) for match in _CASE_LINE.finditer(text)}) - {case}:
+        return True
+    return bool(_CAPTION_NAMED_ADVERSE_ROLE.search(text) or any(
+        not same_appointment_name(candidate, _name_value(match['name']))
+        for match in _CAPTION_OTHER_SUBJECT.finditer(text)
+    ))
 
 
 def citizen_filing_conflicts(texts, candidate):

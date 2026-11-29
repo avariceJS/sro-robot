@@ -87,6 +87,15 @@ class AutomatedAppointmentCaptionProjectionTests(unittest.TestCase):
         official = deepcopy(captured)
         official['variants'][0] = primary.replace('Рассмотрев', 'Должник: Макетов Пётр Олегович.\nРассмотрев')
         self.assertEqual(appointment_projection(official)['fields']['debtor_name']['value'], 'Макетов Пётр Олегович')
+        for conflict in ('Дело № А99-8765/2099', 'Кредитор Макетов Пётр Олегович обратился в суд.',
+                         'Подано заявление Макетова Петра Олеговича.',
+                         'Производство в отношении Макетова Петра Олеговича.'):
+            altered = deepcopy(captured)
+            altered['appointment_party_rescan']['crops'][1]['text'] += '\n' + conflict
+            self.assertNotIn('debtor_name', appointment_projection(altered)['fields'])
+        unbound = deepcopy(captured)
+        unbound['appointment_party_rescan'].update(completed_reads=0, crops=[])
+        self.assertNotIn('debtor_name', appointment_projection(unbound)['fields'])
 
     def test_complete_agreeing_court_recovers_from_a_clipped_primary(self):
         clipped = 'Арбитражный суд Учебного к.\n' + PARTIAL
