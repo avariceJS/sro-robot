@@ -319,7 +319,8 @@
       if (!Array.isArray(applicable)) throw new Error("review_scope_unavailable");
       const labels = new Map(FIELDS);
       const appointment = doc.review_projection.review_kind === "appointment";
-      for (const key of applicable) {
+      const keys = appointment && !applicable.includes("debtor_name") ? ["debtor_name", ...applicable] : applicable;
+      for (const key of keys) {
         const row = element("div", "field-row verdict-field");
         const field = (doc.fields || {})[key];
         let label = appointment ? APPOINTMENT_LABELS[key] || key : labels.get(key) || key;
@@ -328,7 +329,8 @@
           label = field?.address_kind === "actual" ? "Адрес проживания" : "Адрес регистрации";
         }
         row.append(element("div", "field-label", label));
-        row.append(element("div", "verdict-value", stringValue(field) || "—"));
+        const empty = appointment && key === "debtor_name" ? "Не распознан" : "—";
+        row.append(element("div", "verdict-value", stringValue(field) || empty));
         byId("fields").append(row);
       }
       if (appointment && !applicable.length) byId("fields").append(element("p", "appointment-empty", "Поля назначения не распознаны. Оригинал доступен для проверки; укажите причину отклонения."));

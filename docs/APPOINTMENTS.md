@@ -76,6 +76,9 @@ appointment review. Internal office inputs and flags belong to draft editing.
 The act date comes from the caption. OCR punctuation inside a textual date
 does not make it a filing date. A company petition can supply separate parties
 when the introductory clause names the quoted applicant and its debtor.
+Labeled personal details with OCR spacing and address commas can remain within
+that same clause. The reviewer always shows the required debtor row. Its empty
+state stays outside the verdict's captured field scope and keeps approval gated.
 An operative instruction scheduling a check of the petition's merits can
 supply the next hearing date. A later cancellation or postponement holds
 that date for review.
