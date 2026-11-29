@@ -13,6 +13,35 @@ OPERATIVE = '\nОПРЕДЕЛИЛ:\n'
 
 
 class AppointmentExtractionTests(unittest.TestCase):
+    def test_court_requires_a_complete_literal_caption_and_respects_page_breaks(self):
+        for clipped in ('Арбитражный суд Учебного к.',
+                        'Арбитражный суд Учебного ка',
+                        'Арбитражный суд Учебной',
+                        'Арбитражный суд Республики',
+                        'Арбитражный суд Учебного\fкрая',
+                        'Арбитражный суд\nОПРЕДЕЛЕНИЕ'):
+            with self.subTest(clipped=clipped):
+                caption = CAPTION.replace('Арбитражный суд Учебной области', clipped) + RECITAL
+                self.assertNotIn('court', extract_appointment_fields([caption]))
+        for raw, expected in (('Арбитражный суд Учебного\nкрая', 'Арбитражный суд Учебного края'),
+                              ('Арбитражный суд Учебной области', 'Арбитражный суд Учебной области')):
+            text = CAPTION.replace('Арбитражный суд Учебной области', raw) + RECITAL
+            field = extract_appointment_fields([text])['court']
+            self.assertEqual(field['value'], expected)
+            self.assertEqual(text[field['source_start']:field['source_end']], raw)
+
+    def test_initial_named_petition_separates_explicit_debtor_from_filer(self):
+        opening = ('Ознакомившись с заявлением Образцова Петра Сергеевича '
+                   '(дата рождения: 01.01.1980) о признании ')
+        explicit = opening + 'гражданки Примеровой Елены Максовны несостоятельной (банкротом).'
+        fields = extract_appointment_fields([CAPTION + explicit])
+        self.assertEqual(fields['debtor_name']['value'], 'Примерова Елена Максовна')
+        self.assertEqual(fields['applicant']['value'], 'Образцов Пётр Сергеевич')
+        for paragraph in (opening + 'гражданина несостоятельным (банкротом).', '«' + explicit + '»'):
+            fields = extract_appointment_fields([CAPTION + paragraph])
+            self.assertNotIn('debtor_name', fields)
+            self.assertNotIn('applicant', fields)
+
     def test_unpunctuated_acceptance_order_does_not_promote_a_request_to_a_hearing(self):
         schedule = 'Назначить судебное заседание на 21.06.2099.'
         prefix = CAPTION + RECITAL + OPERATIVE

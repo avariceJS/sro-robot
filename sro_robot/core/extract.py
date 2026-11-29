@@ -1508,9 +1508,9 @@ def _court_caption(match: re.Match[str]) -> tuple[str, int, int]:
 
 def _court_candidates(text: str) -> tuple[tuple[str, int, int], ...]:
     candidates: dict[str, tuple[str, int, int]] = {}
-    for match in re.finditer(r"\bАрбитражный\s+суд\s+([^\n,;]{1,180})", text, re.I):
+    for match in re.finditer(r"\bАрбитражный[ \t\r\n]+суд[ \t\r\n]+([^\r\n\f,;]{1,180})", text, re.I):
         caption = _court_caption(match)
-        if caption[0]:
+        if caption[0] and caption[0].casefold() != 'арбитражный суд':
             candidates.setdefault(caption[0], caption)
     return tuple(candidates.values())
 

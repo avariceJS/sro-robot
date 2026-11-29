@@ -110,8 +110,9 @@ _SELF_CAPTION_PERSON = re.compile(
     rf"(?P<self>{_SELF_END})|о\s+признании\s+(?:е[её]|его)\s+{_BANKRUPT_STATE}))",
 )
 _APPLICATION = re.compile(
-    rf"(?im:(?:\b(?:рассмотрев\s+|принять\s+|поступил[оа]\s+)|^[ \t]*\d{{1,2}}[.)][ \t]*)"
-    r"заявлени[ея]\s+(?:граждан(?:ина|ки)\s+)?)"
+    rf"(?im:(?:(?P<intro>\bознакомившись\s+с\s+заявлением)|"
+    rf"(?:\b(?:рассмотрев\s+|принять\s+|поступил[оа]\s+)|^[ \t]*\d{{1,2}}[.)][ \t]*)заявлени[ея])"
+    r"\s+(?:граждан(?:ина|ки)\s+)?)"
     rf"(?P<name>{_NAME}){_PARTY_BIO}(?i:\s*,?\s*(?:"
     rf"(?P<self>{_SELF_END})|(?P<pronoun>о\s+признании\s+(?:е[её]|его)\s+{_BANKRUPT_STATE})"
     r"|о\s+признании\s+(?:граждан(?:ина|ки)\s+)?"
@@ -347,6 +348,35 @@ def _readings(variants):
     return variants if all(isinstance(text, str) and len(text) <= 200_000 for text in variants) else []
 
 
+_JURISDICTION_SUFFIX = re.compile(
+    r"[ \t]*\r?\n[ \t]*(?:области|края|(?:автономного[ \t]+)?округа)\b"
+    r"(?=[ \t]*(?:[.,;]|\r?\n|\Z))", re.I,
+)
+_REGION_ADJECTIVE_END = re.compile(r"(?:ского|ской|ного|ной|ового|овой)$", re.I)
+_CLIPPED_COURT_END = re.compile(
+    r"(?:^|\s)(?:[а-яё]|обл|респ|окр|кра|республики|города)$"
+    r"|(?:ского|ской|ного|ной|ового|овой)\s+[а-яё]{1,3}$", re.I,
+)
+
+
+def _appointment_courts(header):
+    """Withhold recognizable fragments and complete wrapped literal issuers."""
+    for name, start, end in _court_candidates(header):
+        if _CLIPPED_COURT_END.search(name):
+            continue
+        if _REGION_ADJECTIVE_END.search(name):
+            # Expand only from the physical next line and only a literal
+            # administrative ending. Corrupted one-letter tokens never qualify.
+            if not (suffix := _JURISDICTION_SUFFIX.match(header, end)):
+                continue
+            end = suffix.end()
+            name = ' '.join(header[start:end].split())
+        if re.fullmatch(r"Арбитражный суд(?: [А-ЯЁа-яё-]+){1,6}", name, re.I) and not re.search(
+            r"\b(?:суд\s+суд|заявление|официальн\w*\s+сайт)\b", name, re.I
+        ):
+            yield name, start, end
+
+
 def _operative(text):
     headings = list(_HEADING.finditer(text))
     if len(headings) != 1:
@@ -481,11 +511,8 @@ def extract_appointment_fields(
         if index < len(variants) or not primary_cases:
             for value, start, end in cases:
                 add('case_number', value, start, end)
-        for value, start, end in _court_candidates(header):
-            if re.fullmatch(r"Арбитражный суд(?: [А-ЯЁа-яё-]+){1,6}", value, re.I) and not re.search(
-                r"\b(?:суд\s+суд|заявление|официальн\w*\s+сайт)\b", value, re.I
-            ):
-                add('court', value, start, end)
+        for value, start, end in _appointment_courts(header):
+            add('court', value, start, end)
         for match in _JUDGE.finditer(text, 0, min(initial_end, header_end + 280)):
             add('judge_name', ' '.join(match['name'].split()), *match.span('name'))
         if title:
@@ -503,6 +530,9 @@ def extract_appointment_fields(
         matches.extend(_SELF_APPLICANT_WITH_BIO.finditer(text, 0, initial_end))
         for match in matches:
             if '\f' in match[0]:
+                continue
+            if match.re is _APPLICATION and match['intro'] and (
+                    not (match['self'] or match['debtor']) or not _outside_quotes(text, match.start())):
                 continue
             if match.re is _SELF_APPLICANT_WITH_BIO:
                 bio = match['bio']

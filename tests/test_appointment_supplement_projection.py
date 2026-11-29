@@ -45,6 +45,19 @@ class AutomatedAppointmentCaptionProjectionTests(unittest.TestCase):
     def setUp(self):
         self.baseline = appointment_projection({'variants': [PARTIAL]})
 
+    def test_complete_agreeing_court_recovers_from_a_clipped_primary(self):
+        clipped = 'Арбитражный суд Учебного к.\n' + PARTIAL
+        full = clipped.replace('Учебного к.', 'Учебного края')
+        captured = {'variants': [clipped], 'input_sha256': SOURCE_SHA, 'appointment_party_rescan': {
+            'protocol': PAGE_RESCAN_PROTOCOL, 'source_sha256': SOURCE_SHA,
+            'engine': 'macOS Vision', 'platform': 'test', 'completed_reads': 2, 'photo_width': 1000,
+            'crops': [{'x': [0, 1000], 'text': full}, {'x': [10, 990], 'text': full}],
+        }}
+        self.assertEqual(appointment_projection(captured)['fields']['court']['value'], 'Арбитражный суд Учебного края')
+        different = deepcopy(captured)
+        different['appointment_party_rescan']['crops'][1]['text'] = full.replace('Учебного', 'Другого')
+        self.assertNotIn('court', appointment_projection(different)['fields'])
+
     def test_spread_links_the_case_and_keeps_physical_evidence_separate(self):
         right = ('А99-4321/2099\nПо делу о банкротстве.\nОПРЕДЕЛИЛ:\n'
                  'Назначить судебное заседание на 21.06.2099.')

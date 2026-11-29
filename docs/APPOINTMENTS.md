@@ -76,6 +76,12 @@ appointment review. Internal office inputs and flags belong to draft editing.
 The act date comes from the caption. OCR punctuation inside a textual date
 does not make it a filing date. A company petition can supply separate parties
 when the introductory clause names the quoted applicant and its debtor.
+Court issuer captions with a clipped jurisdiction are withheld until a complete
+literal reading is available. A full administrative ending on the next line of
+the same physical page can complete the source span. Case prefixes do not
+supply a missing suffix. An introductory named citizen filing can distinguish
+the applicant from an explicitly named debtor; a bare reference to a citizen
+with no verified same-person link does not identify the debtor.
 Labeled personal details with OCR spacing and address commas can remain within
 that same clause. The reviewer always shows the required debtor row. Its empty
 state stays outside the verdict's captured field scope and keeps approval gated.
