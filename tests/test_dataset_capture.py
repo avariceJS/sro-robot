@@ -18,6 +18,13 @@ TEXT = "Должник: Иванов Иван Иванович. "
 
 
 class DatasetCaptureTests(unittest.TestCase):
+    def test_spread_layout_finds_one_off_center_gap_and_refuses_other_layouts(self):
+        def layout(columns):
+            return '\n'.join(f'{x1} {x2} {y / 100}' for x1, x2 in columns for y in range(22, 82, 3))
+        self.assertAlmostEqual(capture.spread_gutter(layout([(.10, .49), (.59, .98)])), .54)
+        self.assertIsNone(capture.spread_gutter(layout([(.10, .91)])))
+        self.assertIsNone(capture.spread_gutter(layout([(.05, .26), (.36, .58), (.68, .94)])))
+
     def test_appointment_hearing_rescan_is_single_full_frame_and_reuses_budget(self):
         from sro_robot.core import ocr
 

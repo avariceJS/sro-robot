@@ -331,6 +331,10 @@
         row.append(element("div", "field-label", label));
         const empty = appointment && key === "debtor_name" ? "Не распознан" : "—";
         row.append(element("div", "verdict-value", stringValue(field) || empty));
+        if (appointment && doc.page_count > 1 && Number.isInteger(field?.source_page)) {
+          const page = element("button", "field-page", "Страница " + field.source_page);
+          page.type = "button"; page.addEventListener("click", () => setPage(field.source_page)); row.append(page);
+        }
         byId("fields").append(row);
       }
       if (appointment && !applicable.length) byId("fields").append(element("p", "appointment-empty", "Поля назначения не распознаны. Оригинал доступен для проверки; укажите причину отклонения."));
@@ -427,7 +431,11 @@
           : event === "hearing" ? "Назначение судебного заседания" : "Назначение по судебному акту";
         const missing = doc.review_projection.missing_required_fields || [];
         byId("classification-guidance").hidden = false;
-        byId("classification-guidance").textContent = missing.length
+        byId("classification-guidance").textContent = doc.review_projection.appointment_block_reason === "spread_case_unverified"
+          ? "Фото разделено на две страницы, но номер дела на правой странице не подтверждён. Поля с неё не использованы."
+          : doc.review_projection.appointment_block_reason === "spread_layout_unverified"
+          ? "На фото две страницы, но отдельное чтение не удалось. Откройте оригинал для проверки."
+          : missing.length
           ? "Подтверждение недоступно: не распознаны обязательные сведения — " + missing.map((key) => APPOINTMENT_LABELS[key] || key).join(", ") + ". Можно отклонить результат с пояснением."
           : "Сверьте реквизиты назначения с оригиналом. Отсутствующие дополнительные поля остаются непроверенными.";
         byId("review-comment").placeholder = "Например: не распознаны или неверно указаны реквизиты назначения";

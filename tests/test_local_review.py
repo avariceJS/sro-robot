@@ -178,6 +178,36 @@ class ReviewStoreTests(ReviewFixture, unittest.TestCase):
             self.store.preview(key, 3)
         self.assertEqual(hashlib.sha256(source.read_bytes()).hexdigest(), key)
 
+    def test_spread_preview_uses_the_active_cut_not_the_existing_full_photo_cache(self):
+        from PIL import Image
+        from sro_robot.research.review_schema import SPREAD_RESCAN_PROTOCOL
+        source = Path(self.temp.name) / 'synthetic.png'
+        with Image.new('RGB', (100, 60), 'white') as im:
+            im.paste((0, 0, 0), (54, 0, 100, 60))
+            im.save(source)
+        key = hashlib.sha256(source.read_bytes()).hexdigest()
+        baseline = dict(self.captured, input_sha256=key)
+        self.store.import_capture(source, baseline, {'expert_review_kind': 'appointment'})
+        original_preview = self.store.preview(key, 1)
+        spread = {'protocol': SPREAD_RESCAN_PROTOCOL, 'engine': 'macOS Vision', 'platform': 'test',
+                  'source_sha256': key, 'completed_reads': 5, 'size': [100, 60],
+                  'pages': [{'x': [0, 54], 'readings': ['left', 'left']},
+                            {'x': [54, 100], 'readings': ['right', 'right']}]}
+        self.store.append_capture_generation(
+            key, dict(baseline, appointment_spread=spread),
+            expected_raw_snapshot_sha256=self.store.get_document(key)['raw_capture_sha256'],
+            reason='explicit-reprocess',
+        )
+        self.assertEqual(self.store.get_document(key)['page_count'], 2)
+        self.assertNotEqual(self.store.preview(key, 1), original_preview)
+        for page, width, pixel in ((1, 54, (255, 255, 255)), (2, 46, (0, 0, 0))):
+            with Image.open(self.store.preview(key, page)) as cropped:
+                self.assertEqual(cropped.size, (width, 60))
+                self.assertEqual(cropped.getpixel((0, 0)), pixel)
+        with self.assertRaises(ReviewError):
+            self.store.preview(key, 3)
+        self.assertEqual(hashlib.sha256(source.read_bytes()).hexdigest(), key)
+
 
 class ReviewApiTests(ReviewFixture, unittest.TestCase):
     def setUp(self):

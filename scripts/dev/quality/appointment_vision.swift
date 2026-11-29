@@ -12,6 +12,15 @@ for path in CommandLine.arguments.dropFirst(2) {
         guard let candidate = row.topCandidates(1).first else { return nil }
         return (index, row, candidate)
     }
+    if mode == "layout" {
+        let boxes = rows.compactMap { _, row, candidate -> String? in
+            let rect = row.boundingBox
+            guard candidate.string.count >= 12, rect.width > 0.025 else { return nil }
+            return "\(Double(rect.minX)) \(Double(rect.maxX)) \(Double(rect.midY))"
+        }
+        print(boxes.joined(separator: "\n"), terminator: "\u{000c}")
+        continue
+    }
     let midpoint = rows.sorted {
         let a = $0.1.boundingBox.midY, b = $1.1.boundingBox.midY
         return a == b ? $0.0 < $1.0 : a > b

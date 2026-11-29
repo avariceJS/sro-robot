@@ -16,8 +16,8 @@ import threading
 from datetime import datetime, timezone
 
 from scripts.dev.quality.court_dataset import ROOT, cohort, check_cohort, load_manifest, validate_split, asset_path
-from .review_schema import FIELDS, NAME_PARTS, APPOINTMENT_FIELDS
-from .review_projection import appointment_projection, expert_projection, project, applicable_fields, KINDS, ROLES
+from .review_schema import FIELDS, NAME_PARTS, APPOINTMENT_FIELDS, APPOINTMENT_PHOTO_EXTENSIONS
+from .review_projection import appointment_projection, appointment_spread, expert_projection, project, applicable_fields, KINDS, ROLES
 
 STATUSES = ('downloading', 'processing', 'pending_review', 'approved', 'rejected', 'error')
 MAX_ASSET_BYTES = 64 * 1024 * 1024
@@ -392,6 +392,7 @@ class ReviewStore:
         if row['effective_fields_json']:
             fields.update(json.loads(row['effective_fields_json']))
         appointment = appointment_intake(row)
+        spread = appointment_spread(captured) if appointment and row['extension'] in APPOINTMENT_PHOTO_EXTENSIONS else None
         if appointment:
             projection = appointment_projection(captured)
         elif expert:
@@ -420,7 +421,7 @@ class ReviewStore:
                 'parser_identity': {k: evidence.get(k) for k in ('revision', 'source_dirty', 'dirty_sha256', 'runtime')},
                 'original_url': f"/api/documents/{row['id']}/original", 'media_type': MEDIA[row['extension']],
                 'preview_url': f"/api/documents/{row['id']}/preview/1",
-                'page_count': len(captured.get('primary_pages', [])) if captured else 0,
+                'page_count': 2 if spread else len(captured.get('primary_pages', [])) if captured else 0,
                 'error_code': row['error_code'], 'feedback_kind': 'owner-feedback-not-gold'}
         if expert or appointment:
             document.pop('original_fields')
@@ -479,11 +480,23 @@ class ReviewStore:
             return self._pdf_preview(source, page)
         if page > 60:
             raise ReviewError('invalid_preview_page')
+        spread = None
+        if source.suffix in APPOINTMENT_PHOTO_EXTENSIONS:
+            with self.connection() as db:
+                row = db.execute('SELECT * FROM documents WHERE id=?', (document_id,)).fetchone()
+                if row is not None and appointment_intake(row):
+                    spread = appointment_spread(self._read_capture(self._active_row(db, row)))
+        if spread and page > 2:
+            raise ReviewError('invalid_preview_page')
         directory = self.root / 'previews'
         directory.mkdir(mode=0o700, exist_ok=True)
         if directory.is_symlink():
             raise ReviewError('private_storage_boundary')
-        target = directory / f'{document_id}-{page}.png'
+        suffix = ''
+        if spread:
+            size, cut, _ = spread
+            suffix = f'-split-{size[0]}x{size[1]}-{cut}'
+        target = directory / f'{document_id}{suffix}-{page}.png'
         if target.is_symlink():
             raise ReviewError('private_storage_boundary')
         if target.is_file():
@@ -497,17 +510,25 @@ class ReviewStore:
                 from pillow_heif import register_heif_opener
                 register_heif_opener()
             with Image.open(source) as image:
-                if image.width * image.height > 40_000_000 or page > getattr(image, 'n_frames', 1):
+                frame = 1 if spread else page
+                if image.width * image.height > 40_000_000 or frame > getattr(image, 'n_frames', 1):
                     raise ReviewError('invalid_preview_page_or_size')
-                image.seek(page - 1)
+                image.seek(frame - 1)
                 if image.width * image.height > 40_000_000:
                     raise ReviewError('invalid_preview_page_or_size')
                 rendered = ImageOps.exif_transpose(image).convert('RGB')
-                rendered.thumbnail((4096, 4096))
-                with tempfile.NamedTemporaryFile(dir=directory, delete=False) as stream:
-                    temporary = Path(stream.name)
-                    rendered.save(stream, format='PNG')
-                    stream.flush(); os.fsync(stream.fileno())
+                if spread:
+                    with rendered:
+                        if rendered.size != size:
+                            raise ReviewError('invalid_preview_page_or_size')
+                        x1, x2 = (0, cut) if page == 1 else (cut, size[0])
+                        rendered = rendered.crop((x1, 0, x2, size[1]))
+                with rendered:
+                    rendered.thumbnail((4096, 4096))
+                    with tempfile.NamedTemporaryFile(dir=directory, delete=False) as stream:
+                        temporary = Path(stream.name)
+                        rendered.save(stream, format='PNG')
+                        stream.flush(); os.fsync(stream.fileno())
                 os.replace(temporary, target)
             return target
         except ReviewError:

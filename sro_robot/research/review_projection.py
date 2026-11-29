@@ -23,7 +23,7 @@ from sro_robot.core.extract import (
 from sro_robot.core.validators import digits, normalize_case_number, valid_inn, valid_ogrn, valid_ogrnip, valid_snils
 from .review_schema import (FIELDS, NAME_PARTS, APPOINTMENT_FIELDS, APPOINTMENT_REQUIRED,
                             CAPTION_RESCAN_PROTOCOL, HEARING_RESCAN_PROTOCOL, MARGIN_RESCAN_PROTOCOL,
-                            PAGE_RESCAN_PROTOCOL, PARTY_RESCAN_PROTOCOL,
+                            PAGE_RESCAN_PROTOCOL, PARTY_RESCAN_PROTOCOL, SPREAD_RESCAN_PROTOCOL,
                             PRACTITIONER_APPOINTMENT_REQUIRED)
 
 PROJECTION_VERSION = 'owner-review-card:v3'
@@ -567,11 +567,121 @@ def _appointment_party_rescan(captured, proposed, evidence_variants, primary):
              for name in ('case_number', 'debtor_name') if name not in proposed}, readings)
 
 
+def appointment_spread(captured):
+    """Validate the same-original physical layout and its two independent reads."""
+    if not captured or not isinstance(proof := captured.get('appointment_spread'), dict):
+        return None
+    source = proof.get('source_sha256')
+    if (proof.get('protocol') != SPREAD_RESCAN_PROTOCOL or proof.get('engine') != 'macOS Vision'
+            or proof.get('completed_reads') != 5 or not isinstance(proof.get('platform'), str)
+            or not proof['platform'] or not isinstance(source, str)
+            or not re.fullmatch(r'[0-9a-f]{64}', source) or source != captured.get('input_sha256')):
+        return None
+    size = proof.get('size')
+    pages = proof.get('pages')
+    if (not isinstance(size, list) or len(size) != 2 or any(type(v) is not int or v < 1 for v in size)
+            or not 1.25 * size[1] <= size[0] or size[0] * size[1] > 12_000_000
+            or not isinstance(pages, list) or len(pages) != 2 or not all(isinstance(p, dict) for p in pages)):
+        return None
+    left, right = (page.get('x') for page in pages)
+    if (not isinstance(left, list) or not isinstance(right, list) or len(left) != 2 or len(right) != 2
+            or any(type(x) is not int for x in left + right) or left[0] != 0
+            or left[1] != right[0] or right[1] != size[0] or not .27 <= left[1] / size[0] <= .73):
+        return None
+    reads = [page.get('readings') for page in pages]
+    if any(not isinstance(pair, list) or len(pair) != 2 or any(
+           not isinstance(t, str) or not t.strip() or len(t) > 100_000 or '\f' in t for t in pair) for pair in reads):
+        return None
+    return tuple(size), left[1], reads
+
+
+def _spread_fields(reads):
+    """Keep each page separate and admit a continuation only on matching case evidence."""
+    from sro_robot.core.appointment_extract import (
+        _CASE_LINE, _DATE, _TITLE, _case_candidate_locations, _operative,
+        extract_appointment_fields, has_hearing_appointment, same_appointment_name,
+    )
+
+    def cases(text):
+        return ({key for key, *_ in _case_candidate_locations(text)} |
+                {normalize_case_number(m['value']) for m in _CASE_LINE.finditer(text)})
+
+    left, right = reads
+    left_values = [extract_appointment_fields([text]) for text in left]
+    case = value(left_values[0].get('case_number'))
+    case_bound = bool(case and value(left_values[1].get('case_number')) == case
+                      and all(cases(text) == {case} for text in left))
+    header_case = re.compile(rf"^[ \t]*(?:дело[ \t]*(?:№|N[оoº°]?|Мº)?[ \t]*)?"
+                             rf"(?P<number>{CASE_NUMBER_TOKEN})[ \t]*$", re.I)
+
+    def continuation(text):
+        top = text[:600].splitlines()
+        headers = {normalize_case_number(match['number']) for line in top if (match := header_case.fullmatch(line))}
+        dated_caption = any(_DATE.fullmatch(re.sub(r"\s+г(?:ода|\.)[.]?$", "", line.strip(), flags=re.I))
+                            for line in top)
+        return (headers == {case} and cases(text) == {case} and not dated_caption
+                and not _TITLE.search(text, 0, 1200) and not _OTHER_ACT_TITLE.search(text, 0, 750)
+                and not _DECISION_TITLE.search(text, 0, 750))
+
+    linked = case_bound and all(continuation(text) for text in right)
+    texts = ['\n\f\n'.join(pair) for pair in zip(left, right if linked else ('', ''))]
+    parsed = [extract_appointment_fields([text]) for text in texts]
+    evidence_keys = {'value', 'source', 'source_variant', 'source_start', 'source_end', 'source_page'}
+    fields = {}
+    for name in APPOINTMENT_FIELDS:
+        first, second = (reading.get(name) for reading in parsed)
+        if (not _expert_evidence(first or {}, texts, variant=0)
+                or not _expert_evidence(second or {}, texts[1:], variant=0)
+                or first['value'] != second['value'] or first['source_page'] != second['source_page']):
+            continue
+        if name in ('case_number', 'doc_date', 'court', 'debtor_name', 'applicant') and first['source_page'] != 1:
+            continue
+        if name in ('applicant', 'debtor_name', 'practitioner') and not _appointment_party_identity(first['value']):
+            continue
+        if name == 'hearing_date' and any(
+            not (heading := _operative(text)) or field['source_start'] < heading.end()
+            or not _outside_quotes(text[heading.end():field['source_start']], field['source_start'] - heading.end())
+            for field, text in zip((first, second), texts)
+        ):
+            continue
+        # Spread spans address the split evidence stream, never the original full-frame OCR.
+        fields[name] = {**{key: val for key, val in first.items() if key in evidence_keys},
+                        'source': 'appointment:spread'}
+    for a, b in (('debtor_name', 'applicant'), ('debtor_name', 'practitioner'), ('applicant', 'practitioner')):
+        if same_appointment_name(value(fields.get(a)), value(fields.get(b))):
+            fields.pop(b, None)
+    # An unverified right side can still revise a left-side schedule.
+    if not linked:
+        fields.pop('hearing_date', None)
+        fields.pop('practitioner', None)
+    return fields, 'hearing_date' in fields or has_hearing_appointment(texts), linked
+
+
+def _appointment_result(fields, hearing, *, linked=True):
+    event = 'hearing' if hearing else 'practitioner' if 'practitioner' in fields else 'unknown'
+    required = PRACTITIONER_APPOINTMENT_REQUIRED if event == 'practitioner' else APPOINTMENT_REQUIRED
+    missing = [name for name in required if name not in fields]
+    return {'version': 'expert-appointment:v4', 'review_kind': 'appointment', 'entity_kind': None,
+            'subject_role': None, 'subject_is_debtor': False, 'applicable_fields': list(fields),
+            'fields': fields, 'appointment_event': event,
+            'approval_allowed': linked and not missing, 'missing_required_fields': missing}
+
+
 def appointment_projection(captured):
     """Project an explicitly classified intake, including visible extraction failure."""
     from sro_robot.core.appointment_extract import (
         appointment_preserves_fields, extract_appointment_fields, has_hearing_appointment, _readings,
     )
+    if spread := appointment_spread(captured):
+        fields, hearing, linked = _spread_fields(spread[2])
+        result = _appointment_result(fields, hearing, linked=linked)
+        if not linked:
+            result['appointment_block_reason'] = 'spread_case_unverified'
+        return result
+    if captured and 'appointment_spread' in captured:
+        result = _appointment_result({}, False, linked=False)
+        result['appointment_block_reason'] = 'spread_layout_unverified'
+        return result
 
     variants = _readings(captured.get('variants')) if captured else []
     caption_readings = _readings(captured.get('appointment_caption_readings'))[:2] if captured else []
@@ -627,13 +737,7 @@ def appointment_projection(captured):
               if isinstance(proposed.get(name), dict) and _expert_evidence(proposed[name], evidence_variants)}
     # A partial hearing must never be approved through the practitioner path.
     hearing = 'hearing_date' in fields or has_hearing_appointment(variants)
-    event = 'hearing' if hearing else 'practitioner' if 'practitioner' in fields else 'unknown'
-    required = PRACTITIONER_APPOINTMENT_REQUIRED if event == 'practitioner' else APPOINTMENT_REQUIRED
-    missing = [name for name in required if name not in fields]
-    return {'version': 'expert-appointment:v4', 'review_kind': 'appointment', 'entity_kind': None,
-            'subject_role': None, 'subject_is_debtor': False, 'applicable_fields': list(fields),
-            'fields': fields, 'appointment_event': event,
-            'approval_allowed': not missing, 'missing_required_fields': missing}
+    return _appointment_result(fields, hearing)
 
 
 def _expert_caption_metadata(variants, case_field, date_field):

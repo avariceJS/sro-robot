@@ -5,7 +5,8 @@ from unittest.mock import patch
 
 from sro_robot.research.review_projection import appointment_projection
 from sro_robot.research.review_schema import (
-    CAPTION_RESCAN_PROTOCOL, HEARING_RESCAN_PROTOCOL, MARGIN_RESCAN_PROTOCOL, PAGE_RESCAN_PROTOCOL, PARTY_RESCAN_PROTOCOL,
+    CAPTION_RESCAN_PROTOCOL, HEARING_RESCAN_PROTOCOL, MARGIN_RESCAN_PROTOCOL, PAGE_RESCAN_PROTOCOL,
+    PARTY_RESCAN_PROTOCOL, SPREAD_RESCAN_PROTOCOL,
 )
 
 
@@ -43,6 +44,40 @@ def caption_capture(captions=(CAPTION, CAPTION), **changes):
 class AutomatedAppointmentCaptionProjectionTests(unittest.TestCase):
     def setUp(self):
         self.baseline = appointment_projection({'variants': [PARTIAL]})
+
+    def test_spread_links_the_case_and_keeps_physical_evidence_separate(self):
+        right = ('А99-4321/2099\nПо делу о банкротстве.\nОПРЕДЕЛИЛ:\n'
+                 'Назначить судебное заседание на 21.06.2099.')
+        proof = {'protocol': SPREAD_RESCAN_PROTOCOL, 'engine': 'macOS Vision', 'platform': 'test',
+                 'source_sha256': SOURCE_SHA, 'completed_reads': 5, 'size': [2000, 1200],
+                 'pages': [{'x': [0, 1070], 'readings': [PREFIX, PREFIX]},
+                           {'x': [1070, 2000], 'readings': [right, right]}]}
+        capture = {'input_sha256': SOURCE_SHA, 'variants': [FULL], 'appointment_spread': proof}
+        result = appointment_projection(capture)
+        self.assertTrue(result['approval_allowed'])
+        self.assertEqual(result['fields']['debtor_name']['source_page'], 1)
+        hearing = result['fields']['hearing_date']
+        self.assertEqual(hearing['source_page'], 2)
+        self.assertEqual(hearing['source'], 'appointment:spread')
+        joined = PREFIX + '\n\f\n' + right
+        self.assertEqual(joined[hearing['source_start']:hearing['source_end']], '21.06.2099')
+        for bad_right in (right.replace('4321', '1111'),
+                          right.replace('А99-4321/2099\n', ''),
+                          right.replace('А99-4321/2099', 'Суд ранее рассматривал дело № А99-4321/2099.'),
+                          '7 мая 2099 года\n' + right,
+                          'ОПРЕДЕЛЕНИЕ\n7 мая 2099 года\n' + right,
+                          right + '\nОтложить судебное заседание.'):
+            with self.subTest(bad_right=bad_right):
+                altered = deepcopy(capture)
+                altered['appointment_spread']['pages'][1]['readings'][1] = bad_right
+                result = appointment_projection(altered)
+                self.assertFalse(result['approval_allowed'])
+                self.assertNotIn('hearing_date', result['fields'])
+                self.assertEqual(result['fields']['debtor_name']['source_page'], 1)
+        for bad_proof in ({**proof, 'source_sha256': 'b' * 64}, {**proof, 'completed_reads': 1}):
+            result = appointment_projection({**capture, 'appointment_spread': bad_proof})
+            self.assertFalse(result['approval_allowed'])
+            self.assertFalse(result['fields'])
 
     def test_oriented_page_read_preserves_two_read_and_conflict_guards(self):
         partial = PREFIX.replace('Должник: Примерова Елена Максовна.\n', '')

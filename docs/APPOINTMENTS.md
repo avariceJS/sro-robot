@@ -106,8 +106,16 @@ priority. A conflicting case in the crop is skipped.
 
 On Mac, missing required appointment fields can trigger a local Vision
 rescan within the same budget. For a single page it reads the full frame and
-an inset contrast-adjusted image. For a landscape spread with a missing
-debtor it locates one act title and reads two overlapping page crops.
+an inset contrast-adjusted image. For a wide photo the Mac capture first
+looks for a persistent gutter between two substantial text regions, without
+using the act title to place the cut. It reads each side in color and grayscale.
+The two readings agree independently on case and extracted values; the joined
+evidence keeps a physical page break. A right-hand schedule requires an explicit
+matching case banner on both readings and no separate act caption. An uncertain
+or incomplete split holds the proposal; it cannot use the mixed original OCR
+as a fallback. The reviewer displays each crop separately and retains the full
+original. `appointment:spread` spans address the split reading pair, not the
+original full-frame variant slots.
 The capture records the original SHA, crop bounds and reader. A single-page
 rescan only adds source-bound fields on which both reads agree for the same
 case. It preserves existing proposals and checks party and schedule conflicts.
@@ -119,9 +127,10 @@ image and a separate grayscale read. Each oriented text baseline is projected
 to the same left margin, so skew and line length do not swap wrapped fragments.
 This fallback still requires agreement on the same case and proposed value and
 checks conflicting dates, roles and revisions in the earlier readings.
-The spread rescan is limited to the debtor and case. Linux capture continues to
-use Tesseract; Linux review can project recorded Mac evidence without re-running
-OCR.
+If no gutter is detected, the existing bounded title-centered supplementary
+read can still recover a debtor and case from one region. Linux capture
+continues to use Tesseract; Linux review can project recorded Mac evidence
+without re-running OCR.
 
 The office task worker uses the same bounded caption reader when an operative
 appointment act has one agreed case and a missing case, act date or debtor

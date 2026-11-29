@@ -27,7 +27,7 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT))
 from sro_robot.research.review_schema import (
     APPOINTMENT_PHOTO_EXTENSIONS, APPOINTMENT_REQUIRED, CAPTION_RESCAN_PROTOCOL, HEARING_RESCAN_PROTOCOL,
-    MARGIN_RESCAN_PROTOCOL, PAGE_RESCAN_PROTOCOL, PARTY_RESCAN_PROTOCOL,
+    MARGIN_RESCAN_PROTOCOL, PAGE_RESCAN_PROTOCOL, PARTY_RESCAN_PROTOCOL, SPREAD_RESCAN_PROTOCOL,
 )
 
 SOURCE_SCOPE = ("sro_robot", "scripts/dev/quality", "requirements.in", "requirements.txt", "pyproject.toml")
@@ -190,7 +190,8 @@ def capture_document(
                 HEARING_RESCAN_PROTOCOL if appointment_photo_hearing else STANDARD_PROTOCOL)
     return {"input_sha256": original_hash, "variants": accepted[0], "observed_pipeline": snapshot,
             **hearing_evidence, **caption_evidence,
-            **({"appointment_party_rescan": {**party_readings, "source_sha256": original_hash}}
+            **({("appointment_spread" if party_readings.get("protocol") == SPREAD_RESCAN_PROTOCOL
+                 else "appointment_party_rescan"): {**party_readings, "source_sha256": original_hash}}
                if party_readings else {}),
             "primary_pages": [{"page": i + 1, "text": text,
                                "origin": "ocr" if i + 1 in budget.ocr_pages else
@@ -221,6 +222,36 @@ def capture_appointment_caption(path: Path, budget=None, *, variants: list[str] 
     return ocr.read_appointment_photo_caption(path, budget, ocr.DEFAULT_MAX_IMAGE_PIXELS)
 
 
+def spread_gutter(layout: str) -> float | None:
+    """Find one persistent vertical gap between two substantial text regions."""
+    boxes = []
+    for line in layout.splitlines():
+        x1, x2, y = map(float, line.split())
+        if 0 <= x1 < x2 <= 1 and .12 < y < .89:
+            boxes.append((x1, x2, y))
+    if len(boxes) < 24:
+        return None
+    runs = []
+    for i in range(56, 145):
+        x = i / 200
+        left = [b for b in boxes if b[1] <= x - .01]
+        right = [b for b in boxes if b[0] >= x + .01]
+        if min(len(left), len(right)) < 10 or len(left) + len(right) < .95 * len(boxes):
+            continue
+        if min(max(b[1] for b in side) - min(b[0] for b in side) for side in (left, right)) < .19:
+            continue
+        top = min(max(b[2] for b in side) for side in (left, right))
+        bottom = max(min(b[2] for b in side) for side in (left, right))
+        if top - bottom < .24:
+            continue
+        if runs and runs[-1][-1] == i - 1:
+            runs[-1].append(i)
+        else:
+            runs.append([i])
+    wide = [run for run in runs if len(run) >= 5]
+    return (wide[0][0] + wide[0][-1]) / 400 if len(wide) == 1 else None
+
+
 def capture_appointment_party(path: Path, variants: list[str], budget) -> dict:
     """Use two bounded page reads when Tesseract leaves required appointment data missing."""
     from PIL import Image, ImageOps
@@ -231,8 +262,6 @@ def capture_appointment_party(path: Path, variants: list[str], budget) -> dict:
     if sys.platform != 'darwin' or not swift.is_file():
         return {}
     fields = extract_appointment_fields(variants)
-    if set(APPOINTMENT_REQUIRED) <= fields.keys():
-        return {}
 
     def run(mode, *inputs):
         output = subprocess.run([str(swift), str(Path(__file__).with_name('appointment_vision.swift')),
@@ -246,6 +275,36 @@ def capture_appointment_party(path: Path, variants: list[str], budget) -> dict:
         image, = ocr.load_pages(path, max_image_pixels=ocr.DEFAULT_MAX_IMAGE_PIXELS)
         with closing(image), tempfile.TemporaryDirectory(prefix='appointment-party-') as directory:
             directory = Path(directory)
+            full = directory / 'spread.png'
+            if image.width >= 1.25 * image.height:
+                image.save(full)
+                layout, = run('layout', full)
+                if (gutter := spread_gutter(layout)) is not None:
+                    cut = round(gutter * image.width)
+                    inputs = []
+                    pages = [{"x": [0, cut]}, {"x": [cut, image.width]}]
+                    proof = {"protocol": SPREAD_RESCAN_PROTOCOL, "engine": "macOS Vision",
+                             "platform": platform.mac_ver()[0], "size": list(image.size),
+                             "completed_reads": 1, "pages": pages}
+                    try:
+                        for i, page in enumerate(pages):
+                            x1, x2 = page["x"]
+                            with closing(image.crop((x1, 0, x2, image.height))) as crop:
+                                png, gray_file = directory / f'region-{i}.png', directory / f'region-{i}-gray.png'
+                                crop.save(png)
+                                with closing(crop.convert('L')) as gray:
+                                    gray.save(gray_file)
+                                inputs.extend((png, gray_file))
+                        texts = run('text', *inputs)
+                    except (OSError, ValueError, subprocess.SubprocessError, ocr.OcrProcessingTimeout):
+                        return proof
+                    if len(texts) == 4 and all(texts):
+                        for page, pair in zip(pages, (texts[:2], texts[2:])):
+                            page["readings"] = pair
+                        proof["completed_reads"] = 5
+                    return proof
+            if set(APPOINTMENT_REQUIRED) <= fields.keys():
+                return {}
             if image.width < 1.5 * image.height:
                 inset = max(1, image.width // 100)
                 plain, enhanced = directory / 'page.png', directory / 'inset.png'
@@ -269,8 +328,6 @@ def capture_appointment_party(path: Path, variants: list[str], budget) -> dict:
                 return proof
             if 'debtor_name' in fields:
                 return {}
-            full = directory / 'spread.png'
-            image.save(full)
             titles, = run('titles', full)
             centers = {float(value) for value in titles.splitlines()}
             if len(centers) != 1:
