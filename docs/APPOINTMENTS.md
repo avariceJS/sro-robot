@@ -79,6 +79,10 @@ when the introductory clause names the quoted applicant and its debtor.
 Labeled personal details with OCR spacing and address commas can remain within
 that same clause. The reviewer always shows the required debtor row. Its empty
 state stays outside the verdict's captured field scope and keeps approval gated.
+When the court explicitly finds that the named citizen's current petition meets
+Article 213.4 of the Bankruptcy Law, the introductory party and that finding
+together identify the self-filing debtor. A naked citation, conflicting party
+evidence, Article 213.5 in that finding, or a page break breaks that link.
 An operative instruction scheduling a check of the petition's merits can
 supply the next hearing date. A later cancellation or postponement holds
 that date for review.
@@ -99,6 +103,15 @@ They share the 50-second capture budget. The
 `appointment-photo-caption-v1` capture records the SHA, actual read
 configurations, crop and source spans. Existing full-frame evidence has
 priority. A conflicting case in the crop is skipped.
+
+On Mac, an unresolved debtor in a landscape appointment photograph can trigger
+a local Vision rescan within that same budget. It locates one act title and
+reads two overlapping page crops. The capture records the original SHA, crop
+bounds and reader. The reviewer requires both crops to agree on the case and
+self-filing debtor and rejects conflicts with existing party or date evidence.
+The rescan can add the debtor and a missing case, leaving other fields and the
+normal approval checks in place. Linux capture continues to use Tesseract;
+Linux review can project the recorded Mac evidence without re-running OCR.
 
 The office task worker uses the same bounded caption reader when an operative
 appointment act has one agreed case and a missing case, act date or debtor

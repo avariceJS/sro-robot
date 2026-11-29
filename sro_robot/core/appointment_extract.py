@@ -123,6 +123,20 @@ _DEBTOR_CAPTION_DETAIL = re.compile(
 _COMPANY_PETITION_END = re.compile(
     r"\s*,?\s*о\s+(?:несостоятельности\s*\(\s*банкротстве\s*\)|банкротстве\b)(?=[ \t]*(?:[,.;]|\r?\n|\Z))", re.I,
 )
+_CITIZEN_FILING = re.compile(
+    rf"(?i:ознакомившись\s+с\s+заявлением\s+граждан(?:ина|ки)\s+)(?P<name>{_NAME})"
+    rf"(?i:\s*\((?P<bio>{_DATE.pattern}\s+года\s+рождения\b[^()\f]{{0,430}})\)"
+    rf"\s+о\s+признании\s+граждан(?:ина|ки)\s+{_BANKRUPT_STATE}[ \t]*\)?[ \t]*[,\n]\s*установил[ао]?\s*:)"
+)
+_FILING_COMPLIANCE = re.compile(
+    r"\s*заявление\s+соответствует\s+требованиям\s*,?\s*предусмотренным\s+"
+    r"(?P<articles>(?:ст\.|[\w, \t\r\n]|(?<=\d)\.(?=[ \t]*\d)){1,230}?)\s+федерального\s+закона"
+    r"(?:\s+от\s+26\.10\.2002\s*(?:№|N[ºo]?)?\s*127\s*[-–]\s*ф[з3]\b"
+    r"|\s+[«\"]?о\s+несостоятельности\b)", re.I,
+)
+_CAPTION_DAY_QUOTE = re.compile(rf"^([ \t]*[(<]?\d{{1,2}})»(?=[ \t]+(?:{MONTHS_RE})[ \t]+\d{{4}}\b)", re.I | re.M)
+_SELF_FILING_ARTICLE = re.compile(r"(?<![\d.])213\s*\.\s*4(?!\d|\.\s*\d)")
+_CREDITOR_FILING_ARTICLE = re.compile(r"(?<![\d.])213\s*\.\s*5(?!\d|\.\s*\d)")
 _SELF_APPLICANT = re.compile(
     rf"(?P<name>{_NAME})\s*\([^\f()]{{0,65}}\b(?i:должник)\s*\)"
     rf"(?i:\s+обратил(?:ся|ась)\s+в\s+арбитражный\s+суд[^;.\f]{{0,100}}?\bс\s+заявлением\s+{_SELF_END})",
@@ -253,6 +267,44 @@ def _company_petition_parties(text, title, body, end):
         yield 'debtor_name', _name_value(debtor['name']), (start + debtor.start('name'), start + debtor.end('name'))
 
 
+def _citizen_own_filing(text, title, body, end):
+    """Bind the named filer to the court's finding about this same petition."""
+    if not title or not body or not (filing := _CITIZEN_FILING.match(text, body.start(), end)):
+        return None
+    preface = text[title.end():body.start()]
+    # Some photographed captions read «12» as (12». Ignore only a stray
+    # closing day quote on the caption's own date line, never in party text.
+    quote_check = text[:title.end()] + _CAPTION_DAY_QUOTE.sub(r'\1 ', preface) + text[body.start():]
+    if ('\f' in preface + filing[0] or preface.rsplit('\n', 1)[-1].strip()
+            or preface.rstrip().endswith(':') or not _outside_quotes(quote_check, filing.start())
+            or not _date_value(filing) or ROLE_BOUNDARY.search(filing['bio'])
+            or _FOREIGN_BIOGRAPHY_PERSON.search(filing['bio'])
+            or any(_PATRONYMIC_SHAPE.fullmatch(name[3]) for name in NAME_TRIPLE.finditer(filing['bio']))):
+        return None
+    finding = _FILING_COMPLIANCE.match(text, filing.end(), end)
+    if not finding or '\f' in finding[0] or not _outside_quotes(quote_check, finding.end('articles')):
+        return None
+    # An explicit finding under the citizen's filing provision is required.
+    # A generic citation, later discussion, or a joint recital with 213.5 is insufficient.
+    articles = finding['articles']
+    if _SELF_FILING_ARTICLE.search(articles) and not _CREDITOR_FILING_ARTICLE.search(articles):
+        return filing
+    return None
+
+
+def citizen_filing_conflicts(texts, candidate):
+    """An incomplete role result can still contain a conflicting named filing."""
+    for text in texts:
+        for filing in _CITIZEN_FILING.finditer(text, 0, min(len(text), 5000)):
+            if '\f' in filing[0]:
+                continue
+            finding = _FILING_COMPLIANCE.match(text, filing.end())
+            if not same_appointment_name(_name_value(filing['name']), candidate) or (
+                    finding and '\f' not in finding[0] and _CREDITOR_FILING_ARTICLE.search(finding['articles'])):
+                return True
+    return False
+
+
 def _debtor_biography_fields(text: str, start: int, end: int):
     bio = text[start:end]
     boundaries = [match.start() for pattern in (ROLE_BOUNDARY, _FOREIGN_BIOGRAPHY_PERSON)
@@ -374,10 +426,10 @@ def extract_appointment_fields(
         header = text[:header_end]
         title_petition = title and _DEBTOR_PETITION_TITLE.search(text, title.end(), header_end)
 
-        def add(key, value, start, end):
+        def add(key, value, start, end, *, source='appointment:text'):
             if value:
                 proposals[key].append({
-                    'value': value, 'source': 'appointment:text', 'source_variant': index,
+                    'value': value, 'source': source, 'source_variant': index,
                     'source_start': start, 'source_end': end, 'source_page': _source_page_at(text, start),
                 })
 
@@ -438,6 +490,9 @@ def extract_appointment_fields(
                     add('debtor_name', _name_value(match['debtor']), *match.span('debtor'))
         for field, name, span in _company_petition_parties(text, title, body, initial_end):
             add(field, name, *span)
+        if (filing := _citizen_own_filing(text, title, body, initial_end)):
+            name = _name_value(filing['name'])
+            add('_citizen_own_filing', name, *filing.span('name'), source='appointment:citizen-own-filing')
         for match in _PARTY_LABEL.finditer(text, 0, initial_end):
             raw = match['value'].strip(' \t,.')
             field = 'applicant' if match['label'].casefold() == 'заявитель' else 'debtor_name'
@@ -490,6 +545,11 @@ def extract_appointment_fields(
     title_authors = proposals.pop('_debtor_petition_author', [])
     if title_authors and 'debtor_name' not in proposals:
         proposals['debtor_name'] = title_authors
+    citizen_filings = proposals.pop('_citizen_own_filing', [])
+    if (citizen_filings and 'debtor_name' not in proposals and 'applicant' not in proposals
+            and not citizen_filing_conflicts([*variants, *captions], citizen_filings[0]['value'])):
+        proposals['debtor_name'] = citizen_filings
+        self_filers.update(row['value'] for row in citizen_filings)
     result = {}
     for key, rows in proposals.items():
         primary = [row for row in rows if row['source_variant'] < len(variants)]

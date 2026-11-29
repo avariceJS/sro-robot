@@ -13,6 +13,34 @@ OPERATIVE = '\nОПРЕДЕЛИЛ:\n'
 
 
 class AppointmentExtractionTests(unittest.TestCase):
+    def test_court_applies_self_filing_provision_to_the_named_citizens_petition(self):
+        literal = 'Примеровой Елены Максовны'
+        heading = 'ознакомившись с заявлением гражданки ' + literal
+        bio = ' (01.01.1980 года рождения, место рождения: г. Учебный)'
+        request = ' о признании гражданки несостоятельной (банкротом),\nУСТАНОВИЛ:\n'
+        finding = ('Заявление соответствует требованиям, предусмотренным статьями 125, 126\n'
+                   'Арбитражного процессуального кодекса Российской Федерации и ст. 37, 213.4\n'
+                   'Федерального закона о несостоятельности (банкротстве).\n')
+        text = CAPTION + heading + bio + request + finding
+        fields = extract_appointment_fields([text])
+        debtor = fields['debtor_name']
+        self.assertEqual(debtor['value'], 'Примерова Елена Максовна')
+        self.assertEqual(text[debtor['source_start']:debtor['source_end']], literal)
+        self.assertNotIn('applicant', fields)
+        for mutation in (
+            text.replace('213.4', '213.5'),
+            text.replace('213.4', '213.4, 213.5'),
+            text.replace('213.4', '213.45'),
+            text.replace('Заявление соответствует', 'Заявление не соответствует'),
+            text.replace(finding, 'Суд сослался на статью 213.4 Федерального закона.'),
+            text.replace(finding, 'Кредитор подал заявление.\n' + finding),
+            text.replace(finding, '\f' + finding),
+            text.replace(heading, '«\n' + heading) + '»',
+            text.replace('место рождения: г. Учебный', 'представитель Макетов Пётр Олегович'),
+        ):
+            with self.subTest(mutation=mutation):
+                self.assertNotIn('debtor_name', extract_appointment_fields([mutation]))
+
     def test_ocr_punctuation_in_act_caption_date_does_not_borrow_filing_or_birth_date(self):
         header = CAPTION.replace('5 мая 2099 г.', '24 октября.2099 года.')
         clause = ('Ознакомившись с заявлением\nПАО «Учебный банк»\n'

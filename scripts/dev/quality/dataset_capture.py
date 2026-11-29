@@ -25,7 +25,9 @@ import time
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT))
-from sro_robot.research.review_schema import APPOINTMENT_PHOTO_EXTENSIONS, CAPTION_RESCAN_PROTOCOL, HEARING_RESCAN_PROTOCOL
+from sro_robot.research.review_schema import (
+    APPOINTMENT_PHOTO_EXTENSIONS, CAPTION_RESCAN_PROTOCOL, HEARING_RESCAN_PROTOCOL, PARTY_RESCAN_PROTOCOL,
+)
 
 SOURCE_SCOPE = ("sro_robot", "scripts/dev/quality", "requirements.in", "requirements.txt", "pyproject.toml")
 STANDARD_PROTOCOL = "standard"
@@ -153,6 +155,8 @@ def capture_document(
                             if appointment_photo_caption else [])
         for reading in readings[caption_start:]:
             reading.update(purpose="appointment-caption", crop="top-three-fifths", transform="grayscale-autocontrast")
+        party_readings = (capture_appointment_party(path, accepted[0], budget)
+                          if appointment_photo_caption else [])
         hearing_readings = capture_appointment_hearing(path, accepted[0], budget) if appointment_photo_hearing else []
     finally:
         api.run_tesseract = original_run
@@ -185,6 +189,8 @@ def capture_document(
                 HEARING_RESCAN_PROTOCOL if appointment_photo_hearing else STANDARD_PROTOCOL)
     return {"input_sha256": original_hash, "variants": accepted[0], "observed_pipeline": snapshot,
             **hearing_evidence, **caption_evidence,
+            **({"appointment_party_rescan": {**party_readings, "source_sha256": original_hash}}
+               if party_readings else {}),
             "primary_pages": [{"page": i + 1, "text": text,
                                "origin": "ocr" if i + 1 in budget.ocr_pages else
                                          "embedded-text-weak" if i + 1 in text_pages else "unknown"}
@@ -212,6 +218,63 @@ def capture_appointment_caption(path: Path, budget=None, *, variants: list[str] 
             return []
     budget = budget or ocr.OcrBudget(deadline_seconds=50, tesseract_timeout_seconds=20, allow_native_tesseract=True)
     return ocr.read_appointment_photo_caption(path, budget, ocr.DEFAULT_MAX_IMAGE_PIXELS)
+
+
+def capture_appointment_party(path: Path, variants: list[str], budget) -> dict:
+    """Bounded Mac fallback for a spread where Tesseract left a self-filer unresolved."""
+    from PIL import Image, ImageOps
+    from sro_robot.core import ocr
+    from sro_robot.core.appointment_extract import _BANKRUPTCY, _TITLE, extract_appointment_fields
+
+    swift = Path('/usr/bin/swift')
+    if (sys.platform != 'darwin' or not swift.is_file()
+            or not any(_TITLE.search(text) and _BANKRUPTCY.search(text) for text in variants)
+            or 'debtor_name' in extract_appointment_fields(variants)):
+        return {}
+
+    def run(mode, *inputs):
+        output = subprocess.run([str(swift), str(Path(__file__).with_name('appointment_vision.swift')),
+                                 mode, *map(str, inputs)], check=True, stdout=subprocess.PIPE,
+                                stderr=subprocess.DEVNULL, text=True,
+                                timeout=budget.timeout(12, 'appointment party rescan')).stdout
+        return [text.strip() for text in output.split('\f')[:-1]]
+
+    try:
+        budget.timeout(1, 'appointment party rescan')
+        image, = ocr.load_pages(path, max_image_pixels=ocr.DEFAULT_MAX_IMAGE_PIXELS)
+        with closing(image), tempfile.TemporaryDirectory(prefix='appointment-party-') as directory:
+            if image.width < 1.5 * image.height:
+                return {}
+            directory = Path(directory)
+            full = directory / 'spread.png'
+            image.save(full)
+            titles, = run('titles', full)
+            centers = {float(value) for value in titles.splitlines()}
+            if len(centers) != 1:
+                return {}
+            center, = centers
+            paths, regions = [], []
+            for i, (left, right) in enumerate(((.36, .41), (.385, .367))):
+                x1 = max(0, round(center * image.width - left * image.height))
+                x2 = min(image.width, round(center * image.width + right * image.height))
+                if x2 - x1 < .5 * image.height:
+                    return {}
+                regions.append([x1, x2])
+                with closing(image.crop((x1, 0, x2, image.height))) as crop, closing(crop.convert('L')) as gray:
+                    with closing(ImageOps.autocontrast(gray)) as contrast:
+                        scale = min(3, 3400 / contrast.height)
+                        with closing(contrast.resize((round(contrast.width * scale), round(contrast.height * scale)),
+                                                     Image.Resampling.BICUBIC)) as raster:
+                            paths.append(directory / f'page-{i}.png')
+                            raster.save(paths[-1])
+            texts = run('text', *paths)
+            if len(texts) != 2 or not all(texts):
+                return {}
+            return {"protocol": PARTY_RESCAN_PROTOCOL, "engine": "macOS Vision", "platform": platform.mac_ver()[0],
+                    "photo_width": image.width, "completed_reads": 3,
+                    "crops": [{"x": region, "text": text} for region, text in zip(regions, texts)]}
+    except (OSError, ValueError, subprocess.SubprocessError, ocr.OcrProcessingTimeout):
+        return {}
 
 
 def capture_appointment_hearing(path: Path, variants: list[str], budget) -> list[str]:

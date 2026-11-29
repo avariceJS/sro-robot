@@ -4,7 +4,7 @@ from copy import deepcopy
 from unittest.mock import patch
 
 from sro_robot.research.review_projection import appointment_projection
-from sro_robot.research.review_schema import CAPTION_RESCAN_PROTOCOL, HEARING_RESCAN_PROTOCOL
+from sro_robot.research.review_schema import CAPTION_RESCAN_PROTOCOL, HEARING_RESCAN_PROTOCOL, PARTY_RESCAN_PROTOCOL
 
 
 PREFIX = ('ОПРЕДЕЛЕНИЕ\nДело № А99-4321/2099\n5 мая 2099 г.\n'
@@ -41,6 +41,40 @@ def caption_capture(captions=(CAPTION, CAPTION), **changes):
 class AutomatedAppointmentCaptionProjectionTests(unittest.TestCase):
     def setUp(self):
         self.baseline = appointment_projection({'variants': [PARTIAL]})
+
+    def test_layout_rescan_recovers_same_case_debtor_without_overriding_primary_conflicts(self):
+        missing = FULL.replace('Должник: Примерова Елена Максовна.\n', '')
+        caption = ('ОПРЕДЕЛЕНИЕ\nДело № А99-4321/2099\n<5» мая 2099 года\n'
+                   'ознакомившись с заявлением гражданки Примеровой Елены Максовны '
+                   '(01.01.1980 года рождения) о признании гражданки несостоятельной (банкротом),\n'
+                   'УСТАНОВИЛ:\nЗаявление соответствует требованиям, предусмотренным ст. 213.4 '
+                   'Федерального закона от 26.10.2002 Nº 127-Ф3 «О несостоятельности (банкротстве)».')
+        capture = {'variants': [missing], 'input_sha256': SOURCE_SHA, 'appointment_party_rescan': {
+            'source_sha256': SOURCE_SHA, 'protocol': PARTY_RESCAN_PROTOCOL, 'engine': 'macOS Vision',
+            'platform': 'test', 'completed_reads': 3, 'photo_width': 2000,
+            'crops': [{'x': [250, 1000], 'text': caption}, {'x': [240, 1010], 'text': caption}],
+        }}
+        result = appointment_projection(capture)
+        self.assertTrue(result['approval_allowed'])
+        field = result['fields']['debtor_name']
+        self.assertEqual(field['value'], 'Примерова Елена Максовна')
+        self.assertEqual(field['source_variant'], 1)
+        self.assertEqual(caption[field['source_start']:field['source_end']], 'Примеровой Елены Максовны')
+        for change in (
+            {'variants': [FULL, FULL.replace('Примерова Елена Максовна', 'Макетов Пётр Олегович')]},
+            {'variants': [caption.replace('Примеровой Елены Максовны', 'Макетовой Лидии Семёновны')
+                          .replace('213.4', '213.5')]},
+            {'variants': [caption.replace('213.4', '213.5')]},
+            {'variants': [missing.replace('4321', '7654')]},
+            {'variants': [missing.replace('Рассмотрев', 'Заявитель: Макетов Пётр Олегович.\nРассмотрев')]},
+            {'input_sha256': 'b' * 64},
+            {'appointment_party_rescan': None},
+        ):
+            with self.subTest(change=change):
+                self.assertNotIn('debtor_name', appointment_projection({**capture, **change})['fields'])
+        conflict = deepcopy(capture)
+        conflict['appointment_party_rescan']['crops'][1]['text'] = caption.replace('213.4', '213.5')
+        self.assertNotIn('debtor_name', appointment_projection(conflict)['fields'])
 
     def test_same_original_matching_crops_add_fields_and_preserve_every_prior_span(self):
         captured = caption_capture()
