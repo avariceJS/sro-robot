@@ -363,25 +363,39 @@ def _appointment_party_identity(text):
                 and not ROLE_BOUNDARY.search(text) and not _FOREIGN_BIOGRAPHY_PERSON.search(text))
 
 
+def _former_surname(text, field):
+    from sro_robot.core.appointment_extract import appointment_former_surname
+
+    if not _expert_evidence(field, [text], variant=0):
+        return None
+    return appointment_former_surname(text[field['source_start']:field['source_end']])
+
+
 def _appointment_page_fields(readings, proposed, evidence_variants, primary):
     """Only add values supported by both same-page reads and compatible with the stored act."""
     from sro_robot.core.appointment_extract import (
         APPOINTMENT_SELF_FILING_SOURCES, _CASE_LINE, _HEARING, _HEARING_REVISION, _PARTY_LABEL,
-        _operative, _operative_instructions,
+        _SHORT_CAPTION_CASE, _operative, _operative_instructions,
         _party_label_identity,
         citizen_filing_conflicts, extract_appointment_fields, same_appointment_name,
     )
     from sro_robot.core.extract import _case_candidate_locations
 
-    def cases(text):
-        return ({key for key, *_ in _case_candidate_locations(text)} |
-                {normalize_case_number(match['value']) for match in _CASE_LINE.finditer(text)})
+    def cases(text, fields=None):
+        found = ({key for key, *_ in _case_candidate_locations(text)} |
+                 {normalize_case_number(match['value']) for match in _CASE_LINE.finditer(text)})
+        evidence = (fields or {}).get('case_number', {})
+        if evidence.get('source') == 'appointment:case-year':
+            found.add(evidence['value'])
+        return found
 
     left, right = [extract_appointment_fields([text]) for text in readings]
     case = value(left.get('case_number'))
     if (not case or value(right.get('case_number')) != case
-            or any(cases(text) != {case} for text in readings)
-            or any(cases(text) - {case} for text in primary)
+            or any(cases(text, fields) != {case} for text, fields in zip(readings, (left, right)))
+            or any(cases(text, extract_appointment_fields([text])) - {case} for text in primary)
+            or any(normalize_case_number(m['value']) != case[:-4] + case[-2:]
+                   for text in (*primary, *readings) for m in _SHORT_CAPTION_CASE.finditer(text))
             or ('case_number' in proposed and value(proposed['case_number']) != case)):
         return {}, False
     for name in ('doc_date', 'hearing_date', 'debtor_name', 'applicant', 'practitioner'):
@@ -407,11 +421,13 @@ def _appointment_page_fields(readings, proposed, evidence_variants, primary):
                 or not _expert_evidence(right[name], readings[1:], variant=0)):
             continue
         if name in ('debtor_name', 'applicant', 'practitioner'):
+            aliases = {alias for text, evidence in zip(readings, (left[name], right[name]))
+                       if (alias := _former_surname(text, evidence))}
             other_roles = {'debtor_name', 'applicant', 'practitioner'} - {name}
             labels = {'должник': 'debtor_name', 'заявитель': 'applicant'}
             if name == 'debtor_name' and replace_applicant:
                 other_roles.remove('applicant')
-            if (not _appointment_party_identity(val)
+            if (len(aliases) > 1 or not _appointment_party_identity(val)
                     or any(field.get('source') != 'appointment:citizen-own-filing'
                            and not _outside_quotes(text, field['source_start'])
                            for field, text in ((left[name], readings[0]), (right[name], readings[1])))
@@ -680,6 +696,9 @@ def _spread_fields(reads, *, evidence_variant=0):
         if continuation and first['source_page'] == 2 and name != 'hearing_date':
             continue
         if name in ('applicant', 'debtor_name', 'practitioner') and not _appointment_party_identity(first['value']):
+            continue
+        if name in ('applicant', 'debtor_name', 'practitioner') and len({alias for text, field in zip(texts, (first, second))
+                                                                        if (alias := _former_surname(text, field))}) > 1:
             continue
         if name == 'hearing_date' and any(
             not (heading := _operative(text)) or field['source_start'] < heading.end()

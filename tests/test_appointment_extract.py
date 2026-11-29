@@ -41,6 +41,134 @@ class AppointmentExtractionTests(unittest.TestCase):
                                'Федерального закона от 26.10.2002 № 127-ФЗ.' + schedule)
         self.assertNotIn('debtor_name', extract_appointment_fields([text, adverse]))
 
+    def test_reported_party_statements_do_not_supply_current_appointment_roles(self):
+        petition = ('Рассмотрев заявление Образцова Марка Львовича о признании гражданки '
+                    'Примеровой Елены Максовны несостоятельной (банкротом).')
+        own = ('Примерова Елена Максовна (должник) обратилась в арбитражный суд '
+               'с заявлением о признании себя банкротом.')
+        labels = 'Должник: Примерова Елена Максовна\nЗаявитель: ООО «Учебный банк»\n'
+        hearing = OPERATIVE + 'Назначить судебное заседание на 21.06.2099 в 09:20.'
+        for report in ('«' + petition + '»', '«' + own + '»', '«\n' + labels + '»',
+                       'В другом деле ранее суд указал:\n' + petition,
+                       'Суд цитирует сведения из другого дела:\n' + labels):
+            with self.subTest(report=report):
+                fields = extract_appointment_fields([CAPTION + 'Дело о банкротстве.\n' + report + hearing])
+                self.assertFalse({'debtor_name', 'applicant'} & fields.keys())
+                self.assertEqual(fields['hearing_date']['value'], '21.06.2099')
+        acceptance = ('принять заявление Примеровой Елены Максовны '
+                      'о признании себя несостоятельной (банкротом).')
+        for report in ('Заявитель просит ' + acceptance, 'Не ' + acceptance, '«' + acceptance.rstrip('.') + '».'):
+            with self.subTest(report=report):
+                fields = extract_appointment_fields([CAPTION + 'Дело о банкротстве.\n' + OPERATIVE
+                                                     + report + '\nНазначить судебное заседание на 21.06.2099.'])
+                self.assertFalse({'debtor_name', 'applicant'} & fields.keys())
+                self.assertEqual(fields['hearing_date']['value'], '21.06.2099')
+
+    def test_first_current_finding_identifies_a_direct_reflexive_self_filer(self):
+        name = 'Примерова Елена Максовна'
+        clause = (name + ' обратилась в арбитражный суд Учебной области '
+                  'с заявлением о признании себя несостоятельной (банкротом).')
+        hearing = OPERATIVE + 'Назначить судебное заседание на 21.06.2099.'
+        for prefix in ('', 'Должник ', 'Гражданка '):
+            text = CAPTION + 'УСТАНОВИЛ:\n' + prefix + clause + hearing
+            fields = extract_appointment_fields([text])
+            debtor = fields['debtor_name']
+            self.assertEqual(debtor['value'], name)
+            self.assertEqual(text[debtor['source_start']:debtor['source_end']], name)
+            self.assertNotIn('applicant', fields)
+        for report in ('«' + clause + '»', 'В другом деле ранее суд указал:\n' + clause,
+                       clause.replace('себя', 'её'), clause.replace('с заявлением', 'в интересах другого лица с заявлением'),
+                       '\f' + clause):
+            with self.subTest(report=report):
+                fields = extract_appointment_fields([CAPTION + 'УСТАНОВИЛ:\n' + report + hearing])
+                self.assertNotIn('debtor_name', fields)
+
+    def test_current_finding_binds_single_debtor_role_and_optional_filing_date(self):
+        name = 'Примерова Елена Максовна'
+        clause = (name + ' (далее — должник) обратилась в арбитражный суд Учебной области '
+                  'с заявлением{date} о признании её несостоятельной (банкротом).')
+        for date in ('', ' от 01.05.2099'):
+            text = CAPTION + 'УСТАНОВИЛ:\n' + clause.format(date=date) + OPERATIVE
+            fields = extract_appointment_fields([text])
+            debtor = fields['debtor_name']
+            self.assertEqual(debtor['value'], name)
+            self.assertEqual(text[debtor['source_start']:debtor['source_end']], name)
+            self.assertNotIn('applicant', fields)
+        valid = clause.format(date=' от 01.05.2099')
+        for changed in (valid.replace('должник', 'кредитор'), valid.replace('01.05.2099', '31.02.2099'),
+                        valid.replace(' (далее — должник)', ''), '«' + valid + '»',
+                        'В другом деле ранее суд указал:\n' + valid, '\f\n' + valid,
+                        valid.replace('с заявлением', 'в интересах Образцова Марка Львовича с заявлением')):
+            with self.subTest(changed=changed):
+                self.assertNotIn('debtor_name', extract_appointment_fields([
+                    CAPTION + 'УСТАНОВИЛ:\n' + changed + OPERATIVE]))
+
+    def test_positive_debtor_submission_finding_binds_the_named_pronoun_filer(self):
+        title = CAPTION.replace('ОПРЕДЕЛЕНИЕ\n',
+                                'ОПРЕДЕЛЕНИЕ\nо принятии заявления о признании должника банкротом\n')
+        opening = ('УСТАНОВИЛ:\nВ Арбитражный суд Учебной области поступило заявление '
+                   'Примеровой Елены Максовны о признании её несостоятельной (банкротом).\n')
+        finding = ('Заявление подано должником в порядке {point}статьи 213.4 '
+                   'Федерального закона “О несостоятельности (банкротстве)”.\n')
+        for point in ('', 'пункта 1 ', 'п.1 '):
+            text = title + opening + finding.format(point=point) + OPERATIVE
+            fields = extract_appointment_fields([text])
+            debtor = fields['debtor_name']
+            self.assertEqual(debtor['value'], 'Примерова Елена Максовна')
+            self.assertEqual(text[debtor['source_start']:debtor['source_end']], 'Примеровой Елены Максовны')
+            self.assertNotIn('applicant', fields)
+        positive = finding.format(point='пункта 1 ')
+        for changed in (positive.replace('должником', 'кредитором'), positive.replace('213.4', '213.5'),
+                        positive.replace('213.4', '213.4, 213.5'), positive.replace('213.4', '213.45'),
+                        positive.replace('подано', 'не подано'), '«' + positive + '»',
+                        '\f' + positive, 'В другом деле ранее суд указал:\n' + positive,
+                        'Кредитор Образцов Марк Львович подал другое заявление.\n' + positive):
+            with self.subTest(changed=changed):
+                self.assertNotIn('debtor_name', extract_appointment_fields([title + opening + changed + OPERATIVE]))
+        good = title + opening + positive + OPERATIVE
+        adverse = good.replace('подано должником', 'подано кредитором')
+        self.assertNotIn('debtor_name', extract_appointment_fields([good, adverse]))
+        self.assertNotIn('debtor_name', extract_appointment_fields([title + opening + OPERATIVE]))
+
+    def test_debtor_submission_proof_allows_one_filing_date_and_standalone_page_marker(self):
+        lead = ('УСТАНОВИЛ:\n{date}В Арбитражный суд Учебной области{trailing} поступило заявление '
+                'Примеровой Елены Максовны о признании её несостоятельной (банкротом).\n')
+        proof = ('Заявление подано должником в порядке пункта 1 статьи 213.4 '
+                 'Федерального закона{gap}«О несостоятельности (банкротстве)».\n')
+        for date, trailing in (('', ''), ('01.05.2099 ', ''), ('01.05.2099 г. ', ''),
+                               ('', ' 01.05.2099')):
+            for gap in (' ', '\n1\n', '\r\n 12 \r\n'):
+                with self.subTest(date=date, trailing=trailing, gap=gap):
+                    text = CAPTION + lead.format(date=date, trailing=trailing) + proof.format(gap=gap) + OPERATIVE
+                    fields = extract_appointment_fields([text])
+                    self.assertEqual(fields['debtor_name']['value'], 'Примерова Елена Максовна')
+                    self.assertNotIn('applicant', fields)
+        for date, trailing in (('31.02.2099 ', ''), ('01.05.2099 ', ' 02.05.2099'),
+                               ('Дата обращения 01.05.2099 ', ''), ('01.05.2099\f\n', '')):
+            with self.subTest(date=date, trailing=trailing):
+                text = CAPTION + lead.format(date=date, trailing=trailing) + proof.format(gap='\n1\n') + OPERATIVE
+                self.assertNotIn('debtor_name', extract_appointment_fields([text]))
+        for gap in (' 1 ', '\n123\n', '\n1.\n', '\n1\nКредитор: иной заявитель\n', '\n1\f\n'):
+            with self.subTest(gap=gap):
+                text = CAPTION + lead.format(date='01.05.2099 ', trailing='') + proof.format(gap=gap) + OPERATIVE
+                self.assertNotIn('debtor_name', extract_appointment_fields([text]))
+        valid = CAPTION + lead.format(date='01.05.2099 ', trailing='') + proof.format(gap='\n1\n') + OPERATIVE
+        for changed in (valid.replace('подано должником', 'подано кредитором'),
+                        valid.replace('213.4', '213.5'), valid.replace('банкротстве)', 'банковстве)'),
+                        valid.replace('подано должником', 'не подано должником')):
+            with self.subTest(changed=changed):
+                self.assertNotIn('debtor_name', extract_appointment_fields([changed]))
+
+    def test_explicit_creditor_caption_keeps_both_named_parties(self):
+        text = (CAPTION + 'Рассмотрев заявление кредитора Образцова Марка Львовича '
+                'о признании гражданки Примеровой Елены Максовны несостоятельной (банкротом).'
+                + OPERATIVE + 'Назначить судебное заседание на 21.06.2099.')
+        fields = extract_appointment_fields([text])
+        self.assertEqual(fields['applicant']['value'], 'Образцов Марк Львович')
+        self.assertEqual(fields['debtor_name']['value'], 'Примерова Елена Максовна')
+        contradictory = text.replace('о признании гражданки Примеровой Елены Максовны', 'о признании себя')
+        self.assertNotIn('debtor_name', extract_appointment_fields([contradictory]))
+
     def test_court_requires_a_complete_literal_caption_and_respects_page_breaks(self):
         for clipped in ('Арбитражный суд Учебного к.',
                         'Арбитражный суд Учебного ка',

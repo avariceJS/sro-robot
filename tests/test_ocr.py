@@ -87,21 +87,57 @@ class OCRPathTests(unittest.TestCase):
         self.assertEqual(estimated_shapes, [(1000, 1400)])
         self.assertEqual(ocr_call.call_count, 2)
 
-    def test_photo_deskew_leaves_original_detail_recovery_in_place(self) -> None:
+    def test_aligned_photo_leaves_original_detail_recovery_in_place(self) -> None:
         page = Image.new("L", (500, 700), 255)
         baseline = "Достаточно длинный текст исходного чтения."
         with (
             patch.object(ocr, "load_pages", return_value=[page]),
-            patch.object(ocr, "_photo_deskew_angle", return_value=-17) as estimate,
+            patch.object(ocr, "_photo_deskew_angle", return_value=0) as estimate,
+            patch.object(ocr, "_deskew_photo") as deskew,
             patch.object(ocr, "_tesseract", side_effect=[baseline, "Деталь"]) as reading,
         ):
             variants = ocr.recognize(
                 Path("synthetic.jpg"), recovery_decider=lambda _: (6, True, "labelled_identifier_not_extracted"),
             )
-            estimate.assert_not_called()
+            estimate.assert_called_once_with(page)
+            deskew.assert_not_called()
             self.assertIs(reading.call_args.args[0], page)
             self.assertEqual(reading.call_args.args[1], "--psm 6")
         self.assertEqual(variants, [baseline, "Деталь"])
+
+    def test_skewed_photo_combines_original_detail_and_deskew_in_one_alternate(self) -> None:
+        baseline = "Достаточно длинный текст исходного чтения."
+        for reason in ("labelled_identifier_not_extracted", "apartment_token_without_number"):
+            with self.subTest(reason=reason), Image.new("L", (500, 700), 255) as page, \
+                    Image.new("L", (1000, 1400), 255) as original:
+                budget = ocr.OcrBudget()
+                collector = unittest.mock.Mock()
+                # Keep the real bounded rotation: the alternate must be drawn
+                # from the original, while its TSV must never label the preview.
+                with (
+                    patch.object(ocr, "_photo_deskew_angle", return_value=-5) as estimate,
+                    patch.object(ocr, "_deskew_photo", wraps=ocr._deskew_photo) as deskew,
+                    patch.object(ocr, "_tesseract_with_source", return_value=(baseline, "primary-tsv")) as primary,
+                    patch.object(ocr, "_tesseract", return_value="Исправленная деталь") as alternate,
+                    patch.object(ocr, "_photo_rotation") as orientation,
+                ):
+                    variants = ocr._recognize_pages(
+                        Path("synthetic.jpg"), [page], budget, photo=True,
+                        original_pages=[original], source_location_collector=collector,
+                        recovery_decider=lambda _: (6, True, reason),
+                    )
+                    estimate.assert_called_once_with(page)
+                    deskew.assert_called_once_with(original, -5)
+                    orientation.assert_not_called()
+                    primary.assert_called_once()
+                    alternate.assert_called_once()
+                    self.assertEqual(alternate.call_args.args[1], "--psm 6")
+                    corrected = alternate.call_args.args[0]
+                    self.assertLessEqual(corrected.width * corrected.height, original.width * original.height)
+                self.assertEqual(variants, [baseline, "Исправленная деталь"])
+                self.assertEqual(budget.recovery_reasons, ["photo_skew"])
+                self.assertEqual(collector.record_variant.call_args_list[0].args[1][0][1], "primary-tsv")
+                self.assertEqual(collector.record_variant.call_args_list[1].args[1][0][1], "")
 
     def test_tesseract_openmp_limit_defaults_to_one_and_preserves_override(self) -> None:
         code = "import os; import sro_robot.core.ocr; print(os.environ['OMP_THREAD_LIMIT'])"

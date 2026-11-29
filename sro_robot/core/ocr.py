@@ -590,13 +590,18 @@ def _recognize_pages(
             context = closing(processed.rotate(-rotation, expand=True)) if rotation else nullcontext(processed)
             with context as oriented:
                 use_original = choice is not None and choice[1]
-                tilt = _photo_deskew_angle(oriented if rotation else page) if photo and not use_original else 0
+                tilt = _photo_deskew_angle(oriented if rotation else page) if photo else 0
                 if tilt:
                     budget.timeout(1, "photo deskew")
                     budget.recovery_reasons.append("photo_skew")
-                    with closing(_deskew_photo(oriented, tilt)) as corrected:
+                    # An unread identifier/apartment must not suppress a clear
+                    # geometric defect. Combine both repairs in the one alternate:
+                    # retain original detail and its requested segmentation mode.
+                    detail = (original_pages or pages)[index] if use_original else oriented
+                    psm = choice[0] if use_original else PRIMARY_PSM
+                    with closing(_deskew_photo(detail, tilt)) as corrected:
                         # These boxes cannot be mapped to the unchanged preview.
-                        recovery_text, recovery_tsv = run(corrected, PRIMARY_PSM, boxes=False)
+                        recovery_text, recovery_tsv = run(corrected, psm, boxes=False)
                         recovery_size = corrected.size
                     rotation = 0
                 elif choice is not None:

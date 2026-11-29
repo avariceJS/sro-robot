@@ -38,7 +38,9 @@ thumbnail. It searches corrections through 75 degrees in either direction and
 rejects weak or ambiguous peaks. Reliable correction consumes the existing
 ordinary alternate slot. For sparse photos, a confident right-angle correction
 comes first; residual skew can be corrected in the same alternate. The
-original-detail identifier or address pass retains priority. The original
+original-detail identifier or address pass keeps the original raster and
+requested segmentation mode. A confident tilt is corrected in the same
+bounded alternate. The original
 image and primary OCR remain intact.
 The corrected raster is not cropped and its area is bounded by the input
 raster's area. Its text and spans remain available, while word boxes are omitted

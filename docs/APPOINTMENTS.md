@@ -117,6 +117,13 @@ They share the 50-second capture budget. The
 configurations, crop and source spans. Existing full-frame evidence has
 priority. A conflicting case in the crop is skipped.
 
+An explicitly labelled two-digit case year can expand only from the matching,
+unquoted act date in the same physical caption. Conflicting full or shortened
+case labels prevent recovery. When the issuer heading is unreadable, the direct
+issuing-judge statement immediately following the act metadata can supply the
+literal jurisdiction. A former surname remains in the raw source range and
+competing explicit aliases block the affected party proposal.
+
 On Mac, missing required appointment fields can trigger a local Vision
 rescan within the same budget. For a single page it reads the full frame and
 an inset contrast-adjusted image. For a wide photo the Mac capture first
