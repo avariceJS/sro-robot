@@ -10,7 +10,7 @@ from .extract import (
     CASE_NUMBER_TOKEN, MONTHS, MONTHS_RE, NAME_TRIPLE, WORD,
     ROLE_BOUNDARY, _FOREIGN_BIOGRAPHY_PERSON, _PATRONYMIC_SHAPE, _QUOTE_PAIRS,
     _case_candidate_locations, _court_candidates,
-    _operative_postal_address, _practitioner_identifiers, _role_identity_key, _source_page_at,
+    _operative_postal_address, _outside_quotes, _practitioner_identifiers, _role_identity_key, _source_page_at,
     extract_applicant_evidence,
 )
 from .entity_extract import LEGAL_PREFIX, _quoted_name_end
@@ -93,6 +93,7 @@ _NAME = rf"{WORD}(?:[ \t]*\({WORD}\))?\s+{WORD}\s+{WORD}"
 _PARTY_BIO = r"(?:\s*\([^\f()]{1,450}\))?"
 _BANKRUPT_STATE = r"(?:несостоятельн(?:ым|ой)(?:\s*\(?\s*банкротом)?|банкротом)\b"
 _SELF_END = rf"о\s+(?:признании\s+себя\s+{_BANKRUPT_STATE}|собственном\s+банкротстве\b)"
+_INSOLVENCY_PETITION = r"о\s+несостоятельности\s*\(\s*банкротстве\s*\)(?=[ \t]*(?:[.;]|\r?\n|\Z))"
 _DEBTOR_PETITION_TITLE = re.compile(r"^[ \t]*о\s+принятии\s+заявления\s+должника\s+к\s+производству\b", re.I | re.M)
 _APPLICATION = re.compile(
     rf"(?im:(?:\b(?:рассмотрев\s+|принять\s+|поступил[оа]\s+)|^[ \t]*\d{{1,2}}[.)][ \t]*)"
@@ -106,6 +107,14 @@ _APPLICATION = re.compile(
 _SELF_APPLICANT = re.compile(
     rf"(?P<name>{_NAME})\s*\([^\f()]{{0,65}}\b(?i:должник)\s*\)"
     rf"(?i:\s+обратил(?:ся|ась)\s+в\s+арбитражный\s+суд[^;.\f]{{0,100}}?\bс\s+заявлением\s+{_SELF_END})",
+)
+_SELF_BIO_FIELD = (r"(?:место\s+рождения\s*[:—-][ \t]*(?:(?:г|с|п|пос|д)\.[ \t]*)?[^.,;\r\n\f()]{2,100}"
+                   r"|(?:ИНН|СНИЛС)\s*[:№]?\s*\d[\d \t\r\n-]{8,22}\d)")
+_SELF_APPLICANT_WITH_BIO = re.compile(
+    rf"(?P<name>{_NAME})(?i:\s*,\s*(?:{_DATE.pattern})\s+года\s+рождения\b"
+    rf"(?P<bio>(?:\s*,\s*{_SELF_BIO_FIELD}){{0,4}})\s*\(\s*(?:далее\s*[-–—]\s*)?должник\s*\)"
+    rf"\s+обратил(?:ся|ась)\s+в\s+арбитражный\s+суд[^;.\f]{{0,100}}?\bс\s+заявлением\s+"
+    rf"(?:{_SELF_END}|{_INSOLVENCY_PETITION}))",
 )
 _PARTY_LABEL = re.compile(
     r"(?im)^[ \t]*(?P<label>заявитель|должник)[ \t]*[:—-][ \t]*(?P<value>[^\r\n\f;]{0,160})"
@@ -347,11 +356,20 @@ def extract_appointment_fields(
                     add('doc_date', _date_value(match), *match.span())
         matches = list(_APPLICATION.finditer(text, 0, min(len(text), initial_end + 800)))
         matches.extend(_SELF_APPLICANT.finditer(text, 0, initial_end))
+        matches.extend(_SELF_APPLICANT_WITH_BIO.finditer(text, 0, initial_end))
         for match in matches:
             if '\f' in match[0]:
                 continue
+            if match.re is _SELF_APPLICANT_WITH_BIO:
+                bio = match['bio']
+                if (not _outside_quotes(text, match.start('name'))
+                    or not _outside_quotes(text, match.end('bio')) or ROLE_BOUNDARY.search(bio)
+                    or _FOREIGN_BIOGRAPHY_PERSON.search(bio)
+                    or any(_PATRONYMIC_SHAPE.fullmatch(name[3]) for name in NAME_TRIPLE.finditer(bio))
+                ):
+                    continue
             name = _name_value(match['name'])
-            if match.re is _SELF_APPLICANT or match['self']:
+            if match.re is not _APPLICATION or match['self']:
                 self_filers.add(name)
                 add('debtor_name', name, *match.span('name'))
             elif title_petition and match['pronoun'] and '\f' not in title_petition[0]:

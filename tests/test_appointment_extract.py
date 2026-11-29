@@ -218,6 +218,36 @@ class AppointmentExtractionTests(unittest.TestCase):
         self.assertEqual(fields['debtor_name']['value'], 'Образцова Элина Максовна')
         self.assertNotIn('applicant', fields)
 
+    def test_debtor_label_after_personal_details_links_the_filer(self):
+        name = 'Образцова Елена Максовна'
+        bio = ', 01.01.1980 года рождения, место рождения: г. Учебный,\nИНН: 990014232035 '
+        petition = ('(далее — должник) обратилась в Арбитражный суд Учебной области\n'
+                    'с заявлением о несостоятельности (банкротстве).')
+        hearing = OPERATIVE + 'Назначить судебное заседание на 21.06.2099.'
+        text = CAPTION + 'Суд установил:\n' + name + bio + petition + hearing
+        fields = appointment_task_proposal([text])['fields']
+        debtor = fields['debtor_name']
+        self.assertEqual(debtor['value'], name)
+        self.assertEqual(text[debtor['source_start']:debtor['source_end']], name)
+        self.assertNotIn('applicant', fields)
+        self.assertNotIn('debtor_inn', fields)
+
+        clause = name + bio + petition
+        for uncertain in (
+            '«' + clause + '»',
+            name + bio + '\f' + petition,
+            name + bio + 'её представитель ' + petition,
+            name + bio + 'Макетов Пётр Олегович ' + petition,
+            name + ', 01.01.1980 года рождения. Макетов П. О. ' + petition,
+            name + ', 01.01.1980 года рождения. Макетов Пётр ' + petition,
+            name + ', 01.01.1980 года рождения, место рождения: г. Учебный\nМакетов Пётр ' + petition,
+            name + ', 01.01.1980 года рождения, место рождения:\nМакетов Пётр ' + petition,
+            clause.replace('о несостоятельности (банкротстве)', 'о банкротстве другого гражданина'),
+        ):
+            with self.subTest(clause=uncertain):
+                fields = appointment_task_proposal([CAPTION + 'Суд установил:\n' + uncertain + hearing])['fields']
+                self.assertNotIn('debtor_name', fields)
+
     def test_embedded_hearing_request_is_not_an_operative_appointment(self):
         for request in (
             'Отказать в удовлетворении ходатайства назначить судебное заседание',
