@@ -517,7 +517,8 @@ def extract_appointment_fields(
                 self_filers.add(name)
                 source = 'appointment:self-filing' if _outside_quotes(text, match.start()) else 'appointment:text'
                 add('debtor_name', name, *match.span('name'), source=source)
-            elif title_petition and match['pronoun'] and '\f' not in title_petition[0]:
+            elif (title_petition and match['pronoun'] and '\f' not in title_petition[0]
+                  and not citizen_filing_conflicts([*variants, *captions], name)):
                 self_filers.add(name)
                 source = 'appointment:self-filing' if _outside_quotes(text, match.start()) else 'appointment:text'
                 add('_debtor_petition_author', name, *match.span('name'), source=source)
