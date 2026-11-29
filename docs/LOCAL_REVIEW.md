@@ -4,7 +4,7 @@
 
 Use the `Назначения` link to open the separate appointment queue. The queue
 uses the same authentication, durable verdicts, and required rejection reason.
-See [appointment field and approval semantics](APPOINTMENTS.md#expert-review-of-appointment-acts).
+See [appointment field and approval semantics](APPOINTMENTS.md#expert-review).
 
 The owner authorized the replacement expert reviewer on Aeza service 671672 on
 2026-11-19. This is separate from the production SRO Office release workflow.
@@ -83,9 +83,22 @@ merged or overwritten.
 Server source is under `/opt/sro-review/<published-commit>`; durable queue and
 login key are under `/var/lib/sro-review`, outside releases. Code updates must
 preserve that state. The one-time bootstrap helper refuses existing deployments;
-never remove its refusal gates to update a live queue. Qualify an updated release
-separately before switching the service, and retain the previous release until
-readback succeeds. HTTPS certificate renewal uses
+its existing-install guard stays in place. The owner authorized a release to
+Aeza service 671672 for each verified change affecting the reviewer on
+2026-11-29. Use the exact published `develop` commit after verification.
+Stage the immutable source and pinned dependencies, check the candidate on a
+private SQLite backup, and switch only `sro-review.service`. Keep the existing
+queue root, authentication, HTTPS and service restrictions. Verify the running
+release, authenticated view and relevant original, and compare store identity,
+originals and immutable review history against the backup. Keep the previous
+release available for a source-only rollback. Rollback leaves the live store in
+place, including any feedback entered during the release.
+The release override is `sro-review.service.d/90-review-release.conf` under
+`/etc/systemd/system`. It sets `WorkingDirectory`, clears `ExecStart`, and
+sets `ExecStart` to the new release with the existing arguments. Inspect the
+effective unit and preserve the previous override before replacing it.
+
+HTTPS certificate renewal uses
 `sro-review-certificates.timer`, the maintained Certbot environment at
 `/opt/sro-review-acme`, the public challenge-only webroot and an nginx reload hook.
 No acquisition/OCR workers or main application are deployed by this reviewer.

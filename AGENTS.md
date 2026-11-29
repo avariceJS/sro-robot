@@ -23,8 +23,9 @@ or reports. Do not add cosmetic work unrelated to the requested outcome.
   consolidation can put `main` ahead of the deployed release; it is not deployment.
 - Never force-push or rewrite history to reduce size. Private `refs/archive/*`
   preserve historical recovery commits; they are not active branches and stay local.
-- Deployment remains a separate owner-authorized operation under
-  `docs/RELEASE_WORKFLOW.md`; never auto-deploy `develop` or bypass tag/checkpoint gates.
+- Main application deployment remains a separate owner-authorized operation
+  under `docs/RELEASE_WORKFLOW.md`. The isolated expert reviewer follows the
+  standing authorization below and the update procedure in `docs/LOCAL_REVIEW.md`.
 
 ## Data and external actions
 
@@ -71,9 +72,12 @@ locally on the Mac. Use the existing Ubuntu CI for functional checks. VPS use,
 final Ubuntu deployment and Ubuntu performance qualification are a separate final
 stage requiring owner authorization. Owner authorization (2026-11-19) permits a
 replacement expert-review deployment to Aeza service 671672, including private
-document/capture transfer and restoration of the local feedback mirror. This exception does not
-authorize deployment of the main SRO Office application, production database
-changes, SROArbitr writes or historical production acquisition jobs. Protect the
+document/capture transfer and restoration of the local feedback mirror. On
+2026-11-29 the owner authorized deploying every verified reviewer-affecting
+update to that service after publication to `develop`, with live readback and
+queue/feedback continuity. This exception does not authorize deployment of the
+main SRO Office application, production database changes, SROArbitr writes
+or historical production acquisition jobs. Protect the
 reviewer with HTTPS and authentication; keep private state outside source and
 retrieve feedback over authenticated transport. Mac-specific acceleration must
 retain a correct portable fallback.
