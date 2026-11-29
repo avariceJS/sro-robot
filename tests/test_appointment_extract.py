@@ -13,6 +13,45 @@ OPERATIVE = '\nОПРЕДЕЛИЛ:\n'
 
 
 class AppointmentExtractionTests(unittest.TestCase):
+    def test_ocr_punctuation_in_act_caption_date_does_not_borrow_filing_or_birth_date(self):
+        header = CAPTION.replace('5 мая 2099 г.', '24 октября.2099 года.')
+        clause = ('Ознакомившись с заявлением\nПАО «Учебный банк»\n'
+                  'к Примеровой Елене Максовне, дата рождения: 11.08.1980\n'
+                  'о несостоятельности (банкротстве), суд установил:\n')
+        fields = extract_appointment_fields([header + clause])
+        self.assertEqual(fields['doc_date']['value'], '24.10.2099')
+        date = fields['doc_date']
+        self.assertEqual(header[date['source_start']:date['source_end']], '24 октября.2099')
+        for caption in ('24 октября.2099 года. Дата поступления заявления',
+                        'Дата подачи заявления: 24 октября.2099', '32 октября.2099', '\f24 октября.2099', ''):
+            with self.subTest(caption=caption):
+                self.assertNotIn('doc_date', extract_appointment_fields([CAPTION.replace('5 мая 2099 г.', caption) + clause]))
+
+    def test_company_petition_names_applicant_and_distinct_debtor(self):
+        company = 'ПАО «Учебный банк»'
+        literal = 'Примеровой Елене Максовне'
+        clause = ('Ознакомившись с заявлением\n' + company + '\nк ' + literal
+                  + ', дата рождения: 11.08.1980, место рождения: г. Учебный, '
+                  'ИНН: 990014232035\nо несостоятельности (банкротстве), суд установил:\n')
+        text = CAPTION + clause
+        fields = extract_appointment_fields([text])
+        for key, value, span in (('applicant', company, company),
+                                 ('debtor_name', 'Примерова Елена Максовна', literal)):
+            field = fields[key]
+            self.assertEqual(field['value'], value)
+            self.assertEqual(text[field['source_start']:field['source_end']], span)
+        self.assertNotIn('debtor_inn', fields)
+        for bad in ('«' + clause + '»', clause.replace('»', ''), clause.replace('\nк ', '\fк '),
+                    clause.replace('\nк ', ' в лице Макетова Петра Олеговича к '),
+                    clause.replace(', дата рождения', ' и Макетову Петру Олеговичу, дата рождения'),
+                    clause.replace('несостоятельности (банкротстве)', 'банкротстве другого гражданина'),
+                    'В предыдущем определении суд указал: ' + clause,
+                    'Суд установил, что ранее подано заявление.\n' + clause):
+            with self.subTest(clause=bad):
+                rejected = extract_appointment_fields([CAPTION + bad])
+                self.assertNotIn('debtor_name', rejected)
+                self.assertNotIn('applicant', rejected)
+
     def test_operative_petition_check_sets_the_next_hearing(self):
         prefix = CAPTION + RECITAL + OPERATIVE
         clause = 'Назначить проверку обоснованности заявления на 21.06.2099 в 09:20.'

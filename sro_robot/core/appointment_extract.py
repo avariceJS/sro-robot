@@ -35,16 +35,20 @@ _QUOTED_HEADING = re.compile(
     re.I,
 )
 _CASE_LINE = re.compile(rf"\bдело\s*(?:№|N[оo]?|Мº)?\s*(?P<value>{CASE_NUMBER_TOKEN})\b", re.I)
-_BODY = re.compile(r"\b(?:рассмотрев|установил[ао]?|поступил[оа]?\s+заявление)\b", re.I)
+_BODY = re.compile(r"\b(?:рассмотрев|ознакомившись|установил[ао]?|поступил[оа]?\s+заявление)\b", re.I)
 _BANKRUPTCY = re.compile(r"банкрот\w*|несостоятельн\w*", re.I)
 _DATE = re.compile(
     rf"(?<!\d)(?:(?P<d>\d{{1,2}})[./-](?P<m>\d{{2}})[./-](?P<y>\d{{4}})"
     rf"|[«\"]?(?P<day>\d{{1,2}})[»\"]?\s+(?P<month>{MONTHS_RE})\s+(?P<year>\d{{4}}))(?!\d)",
     re.I,
 )
+_DOTTED_CAPTION_DATE = re.compile(
+    rf"(?<!\d)(?P<day>\d{{1,2}})[ \t]+(?P<month>{MONTHS_RE})[ \t]*\.[ \t]*(?P<year>\d{{4}})(?!\d)",
+    re.I,
+)
 _DATE_CAPTION_PREFIX = re.compile(r"\s*(?:дата\s+судебного\s+акта\s*:\s*|г\.\s*[А-ЯЁа-яё -]+\s+)?", re.I)
 _FILING_DATE_SUFFIX = re.compile(
-    r"^[\s.,:—–-]*(?:дата\s+(?:поступления|получения|регистрации|подачи)|"
+    r"^[\s.,:—–-]*(?:(?:года|г\.)[\s.,:—–-]*)?(?:дата\s+(?:поступления|получения|регистрации|подачи)|"
     r"(?:входящ[а-яё]+|поступивш[а-яё]+|зарегистрирован[а-яё]*)\b)", re.I,
 )
 _CLAUSE_START = r"(?:^[ \t]*(?P<clause_number>\d{1,2}[.)][ \t]*)?|(?<=[.;])[ \t]+)"
@@ -104,6 +108,17 @@ _APPLICATION = re.compile(
     rf"(?P<debtor>(?-i:{_NAME}))\s+{_BANKRUPT_STATE}"
     r"|(?=о\s+признании\b|к\s+производству\b)))",
 )
+_COMPANY_PETITION = re.compile(r"\b(?:ознакомившись\s+с\s+заявлением|рассмотрев\s+заявление)\b", re.I)
+_COMPANY_DEBTOR = re.compile(rf"(?i:\s+к\s+(?:гражданину\s+|гражданке\s+)?)(?P<name>{_NAME})")
+_DEBTOR_CAPTION_DOB = re.compile(rf"\s*,\s*дата\s+рождения\s*[:—-]\s*{_DATE.pattern}", re.I)
+_DEBTOR_CAPTION_DETAIL = re.compile(
+    r"\s*[,;]\s*(?:место\s+рождения|(?:почтовый\s+)?адрес(?:\s+(?:регистрации|проживания))?|"
+    r"место\s+жительства|ИНН|СНИЛС)\s*[:—-]\s*[^,;\f()]{2,100}?"
+    r"(?=\s*(?:[,;]|о\s+(?:несостоятельности|банкротстве)\b))", re.I,
+)
+_COMPANY_PETITION_END = re.compile(
+    r"\s*,?\s*о\s+(?:несостоятельности\s*\(\s*банкротстве\s*\)|банкротстве\b)(?=[ \t]*(?:[,.;]|\r?\n|\Z))", re.I,
+)
 _SELF_APPLICANT = re.compile(
     rf"(?P<name>{_NAME})\s*\([^\f()]{{0,65}}\b(?i:должник)\s*\)"
     rf"(?i:\s+обратил(?:ся|ась)\s+в\s+арбитражный\s+суд[^;.\f]{{0,100}}?\bс\s+заявлением\s+{_SELF_END})",
@@ -157,7 +172,7 @@ APPOINTMENT_SOURCE_FIELDS = frozenset({
 
 def _date_value(match: re.Match) -> str | None:
     try:
-        if match['y']:
+        if 'y' in match.re.groupindex and match['y']:
             value = date(int(match['y']), int(match['m']), int(match['d']))
         else:
             value = date(int(match['year']), MONTHS[match['month'].casefold()], int(match['day']))
@@ -201,6 +216,37 @@ def _party_label_identity(raw):
         if end and _PARTY_DETAILS.match(raw[end:]):
             return ' '.join(raw[:end].split()), 0, end
     return _name_value(raw), 0, len(raw)
+
+
+def _company_petition_parties(text, title, body, end):
+    if not title or not body or not (match := _COMPANY_PETITION.match(text, body.start(), end)):
+        return
+    preface = text[title.end():body.start()]
+    if ('\f' in preface + match[0] or preface.rsplit('\n', 1)[-1].strip()
+            or preface.rstrip().endswith(':') or not _outside_quotes(text, match.start())):
+        return
+    start = match.end()
+    rest = text[start:min(end, start + 700)].split('\f', 1)[0]
+    company = LEGAL_PREFIX.match(rest)
+    if not company or rest[company.end():].lstrip()[:1] not in _QUOTE_PAIRS:
+        return
+    company_end = _quoted_name_end(rest[:180])
+    if company_end is None or not (debtor := _COMPANY_DEBTOR.match(rest, company_end)):
+        return
+    tail = debtor.end()
+    if (dob := _DEBTOR_CAPTION_DOB.match(rest, tail)) and _date_value(dob):
+        tail = dob.end()
+        for _ in range(5):
+            if _COMPANY_PETITION_END.match(rest, tail) or not (detail := _DEBTOR_CAPTION_DETAIL.match(rest, tail)):
+                break
+            if (ROLE_BOUNDARY.search(detail[0]) or _FOREIGN_BIOGRAPHY_PERSON.search(detail[0])
+                    or any(_PATRONYMIC_SHAPE.fullmatch(name[3]) for name in NAME_TRIPLE.finditer(detail[0]))):
+                break
+            tail = detail.end()
+    if _COMPANY_PETITION_END.match(rest, tail):
+        company_start = start + len(rest) - len(rest.lstrip())
+        yield 'applicant', ' '.join(rest[:company_end].split()), (company_start, start + company_end)
+        yield 'debtor_name', _name_value(debtor['name']), (start + debtor.start('name'), start + debtor.end('name'))
 
 
 def _debtor_biography_fields(text: str, start: int, end: int):
@@ -352,12 +398,15 @@ def extract_appointment_fields(
         for match in _JUDGE.finditer(text, 0, min(initial_end, header_end + 280)):
             add('judge_name', ' '.join(match['name'].split()), *match.span('name'))
         if title:
-            for match in _DATE.finditer(header, title.end()):
-                line_start = max(title.end(), text.rfind('\n', title.end(), match.start()) + 1)
-                prefix = header[line_start:match.start()]
-                suffix = header[match.end():].split('\n', 1)[0]
-                if _DATE_CAPTION_PREFIX.fullmatch(prefix) and not _FILING_DATE_SUFFIX.search(suffix):
-                    add('doc_date', _date_value(match), *match.span())
+            for pattern in (_DATE, _DOTTED_CAPTION_DATE):
+                for match in pattern.finditer(header, title.end()):
+                    line_start = max(title.end(), text.rfind('\n', title.end(), match.start()) + 1)
+                    prefix = header[line_start:match.start()]
+                    suffix = header[match.end():].split('\n', 1)[0]
+                    valid_caption = (pattern is _DATE or ('\f' not in text[title.start():match.end()]
+                                        and _outside_quotes(text, match.start())))
+                    if valid_caption and _DATE_CAPTION_PREFIX.fullmatch(prefix) and not _FILING_DATE_SUFFIX.search(suffix):
+                        add('doc_date', _date_value(match), *match.span())
         matches = list(_APPLICATION.finditer(text, 0, min(len(text), initial_end + 800)))
         matches.extend(_SELF_APPLICANT.finditer(text, 0, initial_end))
         matches.extend(_SELF_APPLICANT_WITH_BIO.finditer(text, 0, initial_end))
@@ -383,6 +432,8 @@ def extract_appointment_fields(
                 add('applicant', name, *match.span('name'))
                 if match['debtor']:
                     add('debtor_name', _name_value(match['debtor']), *match.span('debtor'))
+        for field, name, span in _company_petition_parties(text, title, body, initial_end):
+            add(field, name, *span)
         for match in _PARTY_LABEL.finditer(text, 0, initial_end):
             raw = match['value'].strip(' \t,.')
             field = 'applicant' if match['label'].casefold() == 'заявитель' else 'debtor_name'

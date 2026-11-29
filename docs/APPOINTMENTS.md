@@ -73,6 +73,9 @@ The isolated `?queue=appointments` view presents source-bound case number,
 act date, court, next hearing date, debtor, applicant and practitioner.
 Personal-card identifiers, addresses, judge and hearing time are outside this
 appointment review. Internal office inputs and flags belong to draft editing.
+The act date comes from the caption. OCR punctuation inside a textual date
+does not make it a filing date. A company petition can supply separate parties
+when the introductory clause names the quoted applicant and its debtor.
 An operative instruction scheduling a check of the petition's merits can
 supply the next hearing date. A later cancellation or postponement holds
 that date for review.
