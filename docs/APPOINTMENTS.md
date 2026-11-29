@@ -111,6 +111,9 @@ debtor it locates one act title and reads two overlapping page crops.
 The capture records the original SHA, crop bounds and reader. A single-page
 rescan only adds source-bound fields on which both reads agree for the same
 case. It preserves existing proposals and checks party and schedule conflicts.
+If both reads explicitly prove a self-filing, the same already extracted
+person may move from applicant to debtor; an explicitly different applicant
+or conflicting role evidence prevents the change.
 The spread rescan is limited to the debtor and case. Linux capture continues to
 use Tesseract; Linux review can project recorded Mac evidence without re-running
 OCR.

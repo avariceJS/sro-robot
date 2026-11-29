@@ -16,7 +16,7 @@ from sqlalchemy import select, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
-from sro_robot.core.appointment_extract import APPOINTMENT_EVIDENCE_KEY, same_appointment_name
+from sro_robot.core.appointment_extract import APPOINTMENT_EVIDENCE_KEY, APPOINTMENT_SELF_FILING_SOURCES, same_appointment_name
 from sro_robot.core.models import card_to_fields, confidence_at_least
 from sro_robot.core.validators import (
     digits,
@@ -283,7 +283,9 @@ def appointment_source_fields(task: Task) -> dict[str, str]:
         if not isinstance(field, dict) or field.get("warning"):
             continue
         variant, start, end = (field.get(key) for key in ("source_variant", "source_start", "source_end"))
-        if (field.get("source") != "appointment:text"
+        source = field.get("source")
+        if ((source != "appointment:text"
+             and not (name == "debtor_name" and isinstance(source, str) and source in APPOINTMENT_SELF_FILING_SOURCES))
                 or type(variant) is not int or variant < 0
                 or type(start) is not int or type(end) is not int or not 0 <= start < end):
             continue

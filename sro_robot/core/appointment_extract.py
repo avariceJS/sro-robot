@@ -98,7 +98,17 @@ _PARTY_BIO = r"(?:\s*\([^\f()]{1,450}\))?"
 _BANKRUPT_STATE = r"(?:несостоятельн(?:ым|ой)(?:\s*\(?\s*банкротом)?|банкротом)\b"
 _SELF_END = rf"о\s+(?:признании\s+себя\s+{_BANKRUPT_STATE}|собственном\s+банкротстве\b)"
 _INSOLVENCY_PETITION = r"о\s+несостоятельности\s*\(\s*банкротстве\s*\)(?=[ \t]*(?:[.;]|\r?\n|\Z))"
-_DEBTOR_PETITION_TITLE = re.compile(r"^[ \t]*о\s+принятии\s+заявления\s+должника\s+к\s+производству\b", re.I | re.M)
+_DEBTOR_PETITION_TITLE = re.compile(
+    r"^[ \t]*о\s+принятии\s+заявления\s+должника"
+    r"(?=[ \t]*(?:$|\r?\n)|\s+(?:к\s+производству|о\s+(?:признании|несостоятельности)|и\s+назначении)\b)",
+    re.I | re.M,
+)
+_SELF_CAPTION_PERSON = re.compile(
+    rf"(?i:(?:ознакомившись\s+с\s+заявлением|рассмотрев\s+заявление)\s+"
+    rf"(?:(?P<role>должника)\s+|граждан(?:ина|ки)\s+)?)(?P<name>{_NAME})"
+    rf"(?i:(?:\s*\((?P<details>[^()\f]{{1,450}})\))?\s*,?\s*(?:"
+    rf"(?P<self>{_SELF_END})|о\s+признании\s+(?:е[её]|его)\s+{_BANKRUPT_STATE}))",
+)
 _APPLICATION = re.compile(
     rf"(?im:(?:\b(?:рассмотрев\s+|принять\s+|поступил[оа]\s+)|^[ \t]*\d{{1,2}}[.)][ \t]*)"
     r"заявлени[ея]\s+(?:граждан(?:ина|ки)\s+)?)"
@@ -188,6 +198,7 @@ APPOINTMENT_EVIDENCE_KEY = '_appointment_evidence_v1'
 APPOINTMENT_SOURCE_FIELDS = frozenset({
     'case_number', 'court', 'doc_date', 'hearing_date', 'debtor_name', 'applicant', 'practitioner',
 })
+APPOINTMENT_SELF_FILING_SOURCES = frozenset({'appointment:citizen-own-filing', 'appointment:self-filing'})
 
 
 def _date_value(match: re.Match) -> str | None:
@@ -504,16 +515,28 @@ def extract_appointment_fields(
             name = _name_value(match['name'])
             if match.re is not _APPLICATION or match['self']:
                 self_filers.add(name)
-                add('debtor_name', name, *match.span('name'))
+                source = 'appointment:self-filing' if _outside_quotes(text, match.start()) else 'appointment:text'
+                add('debtor_name', name, *match.span('name'), source=source)
             elif title_petition and match['pronoun'] and '\f' not in title_petition[0]:
                 self_filers.add(name)
-                add('_debtor_petition_author', name, *match.span('name'))
+                source = 'appointment:self-filing' if _outside_quotes(text, match.start()) else 'appointment:text'
+                add('_debtor_petition_author', name, *match.span('name'), source=source)
             else:
                 add('applicant', name, *match.span('name'))
                 if match['debtor']:
                     add('debtor_name', _name_value(match['debtor']), *match.span('debtor'))
         for field, name, span in _company_petition_parties(text, title, body, initial_end):
             add(field, name, *span)
+        if title and body and (own := _SELF_CAPTION_PERSON.match(text, body.start(), initial_end)):
+            preface = text[title.end():body.start()]
+            details = own['details'] or ''
+            if ((own['self'] or own['role'] or title_petition)
+                    and '\f' not in preface + own[0] and not preface.rsplit('\n', 1)[-1].strip()
+                    and not preface.rstrip().endswith(':') and _outside_quotes(text, own.start())
+                    and not ROLE_BOUNDARY.search(details) and not _FOREIGN_BIOGRAPHY_PERSON.search(details)
+                    and not any(_PATRONYMIC_SHAPE.fullmatch(n[3]) for n in NAME_TRIPLE.finditer(details))):
+                name = _name_value(own['name'])
+                add('_caption_self_filing', name, *own.span('name'), source='appointment:self-filing')
         if (filing := _citizen_own_filing(text, title, body, initial_end)):
             name = _name_value(filing['name'])
             add('_citizen_own_filing', name, *filing.span('name'), source='appointment:citizen-own-filing')
@@ -569,7 +592,7 @@ def extract_appointment_fields(
     title_authors = proposals.pop('_debtor_petition_author', [])
     if title_authors and 'debtor_name' not in proposals:
         proposals['debtor_name'] = title_authors
-    citizen_filings = proposals.pop('_citizen_own_filing', [])
+    citizen_filings = [*proposals.pop('_citizen_own_filing', []), *proposals.pop('_caption_self_filing', [])]
     if (citizen_filings and 'debtor_name' not in proposals
             and all(any(same_appointment_name(applicant['value'], filing['value']) for filing in citizen_filings)
                     for applicant in proposals.get('applicant', ()))

@@ -556,7 +556,7 @@ class AssignmentDraftServiceTests(unittest.TestCase):
                 "case_number": field("А40-123/2026"), "doc_date": field("20.11.2026"),
                 "court": field("Арбитражный суд Республики Дагестан"),
                 "hearing_date": field("20.12.2026"), "practitioner": field("Unselected name"),
-                "debtor_name": field("Образцов Пётр Сергеевич"),
+                "debtor_name": {**field("Образцов Пётр Сергеевич"), "source": "appointment:self-filing"},
                 "applicant": field("Образцова Петра Сергеевича"),
             }},
         })

@@ -68,6 +68,24 @@ class AutomatedAppointmentCaptionProjectionTests(unittest.TestCase):
             crop['text'] += '\nУтвердить финансовым управляющим Примерову Елену Максовну.'
         self.assertNotIn('practitioner', appointment_projection(wrong_roles)['fields'])
 
+    def test_whole_page_reassigns_only_a_demonstrated_self_filer(self):
+        prefix = ('ОПРЕДЕЛЕНИЕ\nДело № А99-4321/2099\n5 мая 2099 г.\n'
+                  'Рассмотрев заявление Примеровой Елены Максовны ')
+        old = prefix + 'о признании её несостоятельной (банкротом).'
+        own = prefix.replace('ОПРЕДЕЛЕНИЕ\n', 'ОПРЕДЕЛЕНИЕ\nо принятии заявления должника\n')
+        own += 'о признании её несостоятельной (банкротом).'
+        capture = {'variants': [old], 'input_sha256': SOURCE_SHA, 'appointment_party_rescan': {
+            'protocol': PAGE_RESCAN_PROTOCOL, 'source_sha256': SOURCE_SHA, 'engine': 'macOS Vision',
+            'platform': 'test', 'completed_reads': 2, 'photo_width': 1000,
+            'crops': [{'x': [0, 1000], 'text': own}, {'x': [10, 990], 'text': own}],
+        }}
+        self.assertIn('applicant', appointment_projection({'variants': [old]})['fields'])
+        fields = appointment_projection(capture)['fields']
+        self.assertEqual(fields['debtor_name']['value'], 'Примерова Елена Максовна')
+        self.assertNotIn('applicant', fields)
+        different = old.replace('Примеровой Елены Максовны', 'Макетовой Лидии Семёновны')
+        self.assertNotIn('debtor_name', appointment_projection({**capture, 'variants': [different]})['fields'])
+
     def test_layout_rescan_recovers_same_case_debtor_without_overriding_primary_conflicts(self):
         missing = FULL.replace('Должник: Примерова Елена Максовна.\n', '')
         caption = ('ОПРЕДЕЛЕНИЕ\nДело № А99-4321/2099\n<5» мая 2099 года\n'
