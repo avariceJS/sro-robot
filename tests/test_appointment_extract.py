@@ -13,6 +13,21 @@ OPERATIVE = '\nОПРЕДЕЛИЛ:\n'
 
 
 class AppointmentExtractionTests(unittest.TestCase):
+    def test_operative_petition_check_sets_the_next_hearing(self):
+        prefix = CAPTION + RECITAL + OPERATIVE
+        clause = 'Назначить проверку обоснованности заявления на 21.06.2099 в 09:20.'
+        fields = appointment_task_proposal([prefix + clause])['fields']
+        hearing = fields['hearing_date']
+        self.assertEqual(hearing['value'], '21.06.2099')
+        self.assertEqual((prefix + clause)[hearing['source_start']:hearing['source_end']], '21.06.2099')
+        unclosed_caption_quote = CAPTION + '«Описание источника.\n' + RECITAL + OPERATIVE
+        self.assertEqual(extract_appointment_fields([unclosed_caption_quote + clause])['hearing_date']['value'], '21.06.2099')
+        for text in (clause + '\n2. Отменить проверку обоснованности заявления.',
+                     'Принять заявление. Указать: «Ранее заявление принято.\n2. ' + clause + '»',
+                     'Не ' + clause.lower()):
+            with self.subTest(text=text):
+                self.assertNotIn('hearing_date', extract_appointment_fields([prefix + text]))
+
     def test_appointment_evidence_reaches_the_office_parser_with_date_only(self):
         text = (CAPTION + RECITAL + OPERATIVE
                 + 'Назначить судебное заседание на 21 июня 2099 года.\n')

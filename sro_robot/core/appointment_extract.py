@@ -51,7 +51,7 @@ _CLAUSE_START = r"(?:^[ \t]*(?P<clause_number>\d{1,2}[.)][ \t]*)?|(?<=[.;])[ \t]
 _HEARING = re.compile(
     rf"{_CLAUSE_START}(?:(?:принять\s+заявление\s+к\s+производству\s*,\s*)?"
     r"назначить\s+(?:(?:предварительное\s+)?судебное\s+заседание"
-    r"|рассмотрение\s+обоснованности\s+заявления)\b"
+    r"|(?:рассмотрение|(?P<petition_check>проверку))\s+обоснованности\s+заявления)\b"
     r"|рассмотрение\s+[«\"‘]?обоснованности\s+заявления"
     r"[^:;\f]{0,300}?\s+назначить\s+(?=на\b)"
     r"|(?:предварительное\s+)?судебное\s+заседание"
@@ -64,7 +64,7 @@ _SCHEDULE_SUBJECT = (r"(?:дат[аыуе]|врем(?:я|ени)|мест[оае
 _HEARING_REVISION = re.compile(
     rf"{_CLAUSE_START}(?:(?:перенести|отложить|отменить)\s+(?:ранее\s+)?(?:"
     r"(?:(?:назначенное|предварительное|судебное)\s+)*заседание"
-    r"|рассмотрение\s+обоснованности\s+заявления)\b"
+    r"|(?:рассмотрение|(?P<petition_check>проверку))\s+обоснованности\s+заявления)\b"
     r"|отменить\s+назначение\s+(?:судебного\s+)?заседания\b"
     r"|(?:назначенное\s+)?(?:предварительное\s+)?судебное\s+заседание\s+отменить\b"
     rf"|(?:изменить|исправить|уточнить)\b(?:(?<=\d)\.(?=\d)|[^.;:\f]){{0,200}}\b{_SCHEDULE_SUBJECT}"
@@ -243,6 +243,10 @@ def _operative(text):
 
 def _operative_instructions(pattern, text, start):
     for match in pattern.finditer(text, start):
+        # The added petition-check wording is also common in quoted requests.
+        if (match.groupdict().get('petition_check')
+                and not _outside_quotes(text[start:match.start()], match.start() - start)):
+            continue
         previous = match.start() - 1
         while previous >= start and text[previous].isspace():
             previous -= 1

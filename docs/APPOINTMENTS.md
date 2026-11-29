@@ -73,6 +73,9 @@ The isolated `?queue=appointments` view presents source-bound case number,
 act date, court, next hearing date, debtor, applicant and practitioner.
 Personal-card identifiers, addresses, judge and hearing time are outside this
 appointment review. Internal office inputs and flags belong to draft editing.
+An operative instruction scheduling a check of the petition's merits can
+supply the next hearing date. A later cancellation or postponement holds
+that date for review.
 Approval for a hearing act requires the case, act date, explicit debtor and
 hearing date. A practitioner-only act requires the case, act date, explicit
 debtor and operative practitioner. Partial proposals remain open for a reasoned
