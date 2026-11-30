@@ -40,8 +40,11 @@ ordinary alternate slot. For sparse photos, a confident right-angle correction
 comes first; residual skew can be corrected in the same alternate. The
 original-detail identifier or address pass keeps the original raster and
 requested segmentation mode. A confident tilt is corrected in the same
-bounded alternate. The original
-image and primary OCR remain intact.
+bounded alternate. If both readings of a single photo lack a supported case
+number, a useful deskewed reading and enough time allow one unrotated
+detail read. Only a reading with a supported case is retained from that
+extra pass. Its failure or expiration preserves the completed readings.
+The original image and primary OCR remain intact.
 The corrected raster is not cropped and its area is bounded by the input
 raster's area. Its text and spans remain available, while word boxes are omitted
 because they have not been mapped back to the original preview. The detector
@@ -55,8 +58,9 @@ readings is a review suggestion linked to page one and its excerpt. Its field
 warning is displayed beside the input. It carries no coordinates from the
 superseded reading.
 
-Timeouts in an optional alternate retain a usable primary result; the overall
-deadline still fails closed. Failed/corrupt later TIFF frames never produce a partial document.
+Timeouts in an optional alternate retain a usable primary result. A deadline
+that expires before required work completes still fails closed. Failed or
+corrupt later TIFF frames never produce a partial document.
 Primary and recovery variants keep independent page slots, including blanks; text
 from the primary is never copied to manufacture corroborating votes.
 

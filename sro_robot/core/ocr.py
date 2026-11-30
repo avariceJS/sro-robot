@@ -544,7 +544,7 @@ def _recognize_pages(
     source_location_collector=None, *, photo: bool = False,
     original_pages: list[Image.Image] | None = None, recovery_decider=None, allow_empty=False,
 ) -> list[str]:
-    """One primary pass; at most one problem-driven secondary pass per page.
+    """One primary and a selective secondary, with a narrow photo-detail fallback.
 
     No copied primary text is introduced as an independent corroborating vote.
     Original detail is read only for an identified damaged identifier/apartment.
@@ -554,6 +554,7 @@ def _recognize_pages(
     prepared = []
     outputs = []
     secondary = []
+    original_detail = []
     rotations = []
     successes = 0
     timeouts = 0
@@ -603,6 +604,24 @@ def _recognize_pages(
                         # These boxes cannot be mapped to the unchanged preview.
                         recovery_text, recovery_tsv = run(corrected, psm, boxes=False)
                         recovery_size = corrected.size
+                    if use_original and len(pages) == 1 and len(recovery_text.strip()) >= 32:
+                        from .extract import _case_candidate_locations
+
+                        # Resampling can erase a district glyph even when the
+                        # corrected body is useful. Keep that evidence and spend
+                        # one bounded original-detail read only if neither frame
+                        # contains any supported full case number.
+                        if (not _case_candidate_locations(text)
+                                and not _case_candidate_locations(recovery_text)):
+                            try:
+                                if budget.timeout(2, "photo original detail") >= 2:
+                                    budget.recovery_reasons.append("photo_original_detail_case_missing")
+                                    detail_text, detail_tsv = run(detail, psm)
+                                    if _case_candidate_locations(detail_text):
+                                        original_detail.append((detail_text, detail_tsv, detail.size))
+                            except OcrProcessingTimeout:
+                                # Two completed views remain useful when this optional read expires.
+                                pass
                     rotation = 0
                 elif choice is not None:
                     psm, _, reason = choice
@@ -613,7 +632,10 @@ def _recognize_pages(
             secondary.append((recovery_text, recovery_tsv, recovery_size))
             rotations.append(rotation)
         variants = []
-        for page_outputs, angles in ((outputs, [0] * len(pages)), (secondary, rotations)):
+        readings = [(outputs, [0] * len(pages)), (secondary, rotations)]
+        if original_detail:
+            readings.append((original_detail, [0]))
+        for page_outputs, angles in readings:
             text = "\n\f\n".join(output[0] for output in page_outputs).strip()
             if not text:
                 if allow_empty:

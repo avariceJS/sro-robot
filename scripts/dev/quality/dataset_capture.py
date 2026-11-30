@@ -379,6 +379,7 @@ def capture_appointment_party(path: Path, variants: list[str], budget) -> dict:
     from PIL import Image, ImageEnhance, ImageOps
     from sro_robot.core import ocr
     from sro_robot.core.appointment_extract import appointment_caption_subject, extract_appointment_fields
+    from sro_robot.research.review_photo_layout import photo_spread
 
     swift = Path('/usr/bin/swift')
     if sys.platform != 'darwin' or not swift.is_file():
@@ -401,8 +402,10 @@ def capture_appointment_party(path: Path, variants: list[str], budget) -> dict:
             if image.width >= 1.25 * image.height:
                 image.save(full)
                 layout, = run('layout', full)
-                if (gutter := spread_gutter(layout)) is not None:
-                    cut = round(gutter * image.width)
+                gutter = spread_gutter(layout)
+                visual = photo_spread(path) if gutter is None and image.width >= 1.8 * image.height else None
+                if gutter is not None or (visual and visual[0] == image.size):
+                    cut = round(gutter * image.width) if gutter is not None else visual[1]
                     inputs = []
                     pages = [{"x": [0, cut]}, {"x": [cut, image.width]}]
                     proof = {"protocol": SPREAD_RESCAN_PROTOCOL, "engine": "macOS Vision",
@@ -419,8 +422,16 @@ def capture_appointment_party(path: Path, variants: list[str], budget) -> dict:
                                 inputs.extend((png, gray_file))
                         texts = run('text', *inputs)
                     except (OSError, ValueError, subprocess.SubprocessError, ocr.OcrProcessingTimeout):
-                        return proof
+                        return proof if gutter is not None else {}
                     if len(texts) == 4 and all(texts):
+                        if gutter is None:
+                            # A pixel gutter is a crop suggestion. Only retain it
+                            # when two actual left-page reads identify one act.
+                            left_fields = [extract_appointment_fields([text]) for text in texts[:2]]
+                            if any(not left_fields[0].get(name, {}).get('value') or
+                                   left_fields[0][name]['value'] != left_fields[1].get(name, {}).get('value')
+                                   for name in ('case_number', 'court', 'doc_date')):
+                                return {}
                         for page, pair in zip(pages, (texts[:2], texts[2:])):
                             page["readings"] = pair
                         proof["completed_reads"] = 5
@@ -443,9 +454,31 @@ def capture_appointment_party(path: Path, variants: list[str], budget) -> dict:
                                 return proof
                             if len(extra) == 4 and all(extra):
                                 proof['wide_rescan'] = {'left_inset': inset, 'readings': [extra[:2], extra[2:]]}
+                            if 'debtor_name' not in fields and inset >= .30 * cut:
+                                # The wider inset keeps role lines starting to the
+                                # left of the principal court text block.
+                                scope = inset - round(.08 * cut)
+                                color, gray = directory / 'filing-left-color.png', directory / 'filing-left-gray.png'
+                                try:
+                                    with closing(image.crop((scope, 0, cut, image.height))) as crop:
+                                        size = (round(crop.width * 1.5), round(crop.height * 1.5))
+                                        with closing(crop.resize(size, Image.Resampling.BICUBIC)) as scaled:
+                                            with closing(ImageEnhance.Contrast(scaled).enhance(1.12)) as enhanced:
+                                                enhanced.save(color)
+                                            with closing(scaled.convert('L')) as flat, closing(ImageOps.autocontrast(flat)) as enhanced:
+                                                enhanced.save(gray)
+                                    filing = run('text', color, gray)
+                                except (OSError, ValueError, subprocess.SubprocessError, ocr.OcrProcessingTimeout):
+                                    return proof
+                                if len(filing) == 2 and all(filing):
+                                    proof['wide_filing_rescan'] = {
+                                        'protocol': 'appointment-wide-filing-v1', 'completed_reads': 2,
+                                        'left_inset': scope, 'principal_inset': inset, 'readings': filing,
+                                        'transforms': ['resize-1.5-contrast-1.12', 'resize-1.5-grayscale-autocontrast'],
+                                    }
                         if docket := capture_spread_docket(image, cut, texts, run, directory, budget):
                             proof['docket_rescan'] = docket
-                    return proof
+                    return proof if gutter is not None or proof['completed_reads'] == 5 else {}
             if set(APPOINTMENT_REQUIRED) <= fields.keys():
                 return {}
             if image.width < 1.5 * image.height:

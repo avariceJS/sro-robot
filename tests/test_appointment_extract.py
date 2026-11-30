@@ -1,7 +1,9 @@
 import unittest
 from unittest.mock import patch
 
-from sro_robot.core.appointment_extract import appointment_task_proposal, extract_appointment_fields, has_hearing_appointment
+from sro_robot.core.appointment_extract import (
+    appointment_requested_filer, appointment_task_proposal, extract_appointment_fields, has_hearing_appointment,
+)
 from sro_robot.core.extract import parse_file
 
 
@@ -189,6 +191,50 @@ class AppointmentExtractionTests(unittest.TestCase):
             with self.subTest(context=context):
                 fields = extract_appointment_fields([CAPTION + opening + context + proof + OPERATIVE])
                 self.assertNotIn('debtor_name', fields)
+
+    def test_named_current_relief_request_exposes_only_a_source_bound_review_candidate(self):
+        filing = ('УСТАНОВИЛ:\n01.05.2099 в Арбитражный суд Учебной области поступило заявление '
+                  'Примеровой Елены Максовны о признании её несостоятельной (банкротом).\n')
+        for number in ('1.', '1)'):
+            request = ('Заявитель просит:\n' + number
+                       + ' Признать Примерову Елену Максовну несостоятельной (банкротом).\n')
+            text = CAPTION + filing + request + OPERATIVE + 'Назначить судебное заседание на 21.06.2099.'
+            before = extract_appointment_fields([text])
+            candidate = appointment_requested_filer(text)
+            self.assertEqual(candidate['value'], 'Примерова Елена Максовна')
+            self.assertEqual(candidate['case'], 'А99-4321/2099')
+            self.assertEqual(text[candidate['source_start']:candidate['source_end']], 'Примерову Елену Максовну')
+            self.assertEqual(text[candidate['role_source_start']:candidate['role_source_end']], request.strip().rstrip('.'))
+            self.assertEqual(extract_appointment_fields([text]), before)
+            self.assertNotIn('debtor_name', before)
+            self.assertEqual(before['applicant']['value'], candidate['value'])
+
+    def test_named_relief_review_candidate_rejects_foreign_reported_and_unowned_requests(self):
+        filing = ('УСТАНОВИЛ:\nВ Арбитражный суд Учебной области поступило заявление '
+                  'Примеровой Елены Максовны о признании её несостоятельной (банкротом).\n')
+        request = ('Заявитель просит:\n1. Признать Примерову Елену Максовну '
+                   'несостоятельной (банкротом).\n')
+        text = CAPTION + filing + request + OPERATIVE + 'Назначить судебное заседание на 21.06.2099.'
+        for changed in (
+            text.replace('Примерову Елену Максовну', 'Образцову Анну Петровну'),
+            text.replace('Примерову Елену Максовну', 'её'),
+            text.replace('Заявитель просит:', 'Кредитор просит:'),
+            text.replace('1. Признать', '1. Не признать'),
+            text.replace('1. Признать', '2. Признать'),
+            text.replace(request, '«' + request + '»'),
+            text.replace(request, 'В другом деле ранее суд указал:\n' + request),
+            text.replace(request, 'Суд перешёл к другому заявлению.\n' + request),
+            text.replace(request, '\f' + request),
+            text.replace(request, request + 'Представитель Образцов Марк Львович представил документы.\n'),
+            text.replace(request, request + 'Дело № А99-7777/2099.\n'),
+            text.replace(filing, 'Заявитель: ООО «Учебный банк»\n' + filing),
+            text.replace(filing, 'Рассмотрев заявление ПАО «Учебный банк» о банкротстве.\n' + filing),
+            text.replace('поступило заявление', 'не поступило заявление'),
+            text.replace('о признании её', 'в интересах другого лица о признании её'),
+            text + '\nВозвратить заявление должнику.',
+        ):
+            with self.subTest(changed=changed):
+                self.assertIsNone(appointment_requested_filer(changed))
 
     def test_explicit_creditor_caption_keeps_both_named_parties(self):
         text = (CAPTION + 'Рассмотрев заявление кредитора Образцова Марка Львовича '

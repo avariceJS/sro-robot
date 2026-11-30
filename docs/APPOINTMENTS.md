@@ -145,6 +145,11 @@ page's docket is unreadable, a bounded recovery can rectify the docket line
 and read it with two Tesseract layouts. The serial and year must agree with
 both enlarged left-page readings. Existing left-side court, act date and
 owned debtor evidence and the right-side case banner still bind the pages.
+On broad photographs with a left sidebar, a bounded pair of enlarged left
+reads can recover an appointment wholly contained on the first page. The
+first current petition and its immediately stated relief must name the same
+debtor, and both readings must agree on the operative hearing. A conflicting
+act, participant or schedule in the other readings blocks approval.
 The capture records the original SHA, crop bounds and reader. A single-page
 rescan only adds source-bound fields on which both reads agree for the same
 case. It preserves existing proposals and checks party and schedule conflicts.

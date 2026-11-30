@@ -235,6 +235,77 @@ class AutomatedAppointmentCaptionProjectionTests(unittest.TestCase):
                 rejected['variants'][0] += '\nОПРЕДЕЛИЛ:\nОтложить судебное заседание.'
             self.assertFalse(appointment_projection(rejected)['approval_allowed'])
 
+    def test_wide_photo_reads_the_complete_left_order_and_the_named_debtor(self):
+        name = 'Примеровой Елены Максовны'
+        left = ('Арбитражный суд Учебной области\nОПРЕДЕЛЕНИЕ\n'
+                'Дело № А99-4321/2099\n5 мая 2099 года\nУСТАНОВИЛ:\n'
+                f'В Арбитражный суд Учебной области поступило заявление {name} (ИНН: 990014232035) '
+                'о признании её несостоятельной (банкротом).\nЗаявитель просит:\n'
+                '1. Признать Примерову Елену Максовну (ИНН: 990014232035) несостоятельной (банкротом).\n'
+                'ОПРЕДЕЛИЛ:\nНазначить судебное заседание на 21.06.2099 в 09:20.')
+        right = ('Разъяснить участникам дела право представлять доказательства и знакомиться с материалами.\n'
+                 'Лицам, участвующим в деле, надлежит заблаговременно уведомлять суд об изменении адреса.\n'
+                 'Представление документов осуществляется через электронную систему либо в канцелярию суда.\n'
+                 'Заявления, ходатайства и письменные пояснения подаются в порядке, установленном законом.')
+        capture = {'input_sha256': SOURCE_SHA, 'variants': [left], 'appointment_spread': {
+            'protocol': SPREAD_RESCAN_PROTOCOL, 'engine': 'macOS Vision', 'platform': 'test',
+            'source_sha256': SOURCE_SHA, 'completed_reads': 5, 'size': [2560, 1120],
+            'pages': [{'x': [0, 1380], 'readings': [left, left]},
+                      {'x': [1380, 2560], 'readings': [right, right]}],
+            'wide_filing_rescan': {'protocol': 'appointment-wide-filing-v1', 'completed_reads': 2,
+                                   'transforms': ['resize-1.5-contrast-1.12', 'resize-1.5-grayscale-autocontrast'],
+                                   'left_inset': 400, 'principal_inset': 510, 'readings': [left, left + '\n\n']},
+        }}
+        review = appointment_projection(capture)
+        self.assertTrue(review['approval_allowed'])
+        self.assertNotIn('applicant', review['fields'])
+        debtor = review['fields']['debtor_name']
+        self.assertEqual(debtor['source_variant'], 2)
+        self.assertEqual(left[debtor['source_start']:debtor['source_end']], 'Примерову Елену Максовну')
+        self.assertEqual(review['fields']['hearing_date']['source_page'], 1)
+        for change in ('foreign_inn', 'conflicting_inns', 'indirect_date', 'different_act', 'different_applicant',
+                       'wrong_profile', 'wrong_inset', 'other_date', 'company_petition', 'company_acceptance',
+                       'right_rejection', 'right_noise', 'dotted_date', 'lowercase_case', 'quoted_title'):
+            rejected = deepcopy(capture)
+            spread = rejected['appointment_spread']
+            proof = spread['wide_filing_rescan']
+            if change == 'foreign_inn':
+                proof['readings'][1] = proof['readings'][1].replace(
+                    'Признать Примерову Елену Максовну (ИНН: 990014232035)',
+                    'Признать Примерову Елену Максовну (ИНН: 990014232037)')
+            elif change == 'conflicting_inns':
+                proof['readings'][1] = proof['readings'][1].replace('990014232035', '123456789047')
+            elif change == 'indirect_date':
+                proof['readings'] = [text.replace('на 21.06', 'не ранее 21.06') for text in proof['readings']]
+            elif change == 'different_act':
+                spread['pages'][1]['readings'][0] = 'Дело № А99-5555/2099\n' + right
+            elif change == 'different_applicant':
+                rejected['variants'][0] = left.replace(name, 'Макетовой Лидии Семёновны')
+            elif change == 'wrong_profile':
+                proof['transforms'][0] = 'unknown'
+            elif change == 'wrong_inset':
+                proof['left_inset'] = 275
+            elif change == 'other_date':
+                spread['pages'][1]['readings'][0] = 'г. Учебный 6 мая 2099 года\n' + right
+            elif change == 'company_petition':
+                spread['pages'][1]['readings'][0] = 'Рассмотрев заявление о банкротстве ООО «Пример».\n' + right
+            elif change == 'company_acceptance':
+                proof['readings'] = [text.replace(
+                    'ОПРЕДЕЛИЛ:\n', 'ОПРЕДЕЛИЛ:\nПринять заявление о банкротстве ООО «Пример».\n',
+                ) for text in proof['readings']]
+            elif change == 'right_rejection':
+                spread['pages'][1]['readings'][0] += '\nЗаявление о признании банкротом возвратить должнику.'
+            elif change == 'right_noise':
+                spread['pages'][1]['readings'][0] = 'Кириллица ' * 40
+            elif change == 'dotted_date':
+                spread['pages'][1]['readings'][0] = 'Дата судебного акта: 6 мая. 2099 года\n' + right
+            elif change == 'lowercase_case':
+                spread['pages'][1]['readings'][0] = 'По делу а99-5555/2099.\n' + right
+            elif change == 'quoted_title':
+                proof['readings'] = [text.replace('ОПРЕДЕЛЕНИЕ', '«ОПРЕДЕЛЕНИЕ»') for text in proof['readings']]
+            with self.subTest(change=change):
+                self.assertFalse(appointment_projection(rejected)['approval_allowed'])
+
     def test_spread_recovers_hearing_on_unnumbered_operative_continuation(self):
         filer = 'Примеровой (Макетовой) Елены Максовны'
         left = ('Арбитражный суд Учебной области\nОПРЕДЕЛЕНИЕ\nДело № А99-4321/2099\n5 мая 2099 года\n'

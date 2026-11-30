@@ -476,6 +476,13 @@ def appointment_repeated_role_conflict(text):
                 or debtor_filing_contradicts(text))
 
 
+_FILING_REJECTED = re.compile(
+    r'\b(?:в\s+принятии\s+(?:этого\s+)?заявления\s+отказать|отказать\s+в\s+принятии|'
+    r'возвратить\s+заявление|заявление\b[^.;\f]{0,150}\bвозвратить|'
+    r'оставить\s+заявление\s+без\s+(?:движения|рассмотрения))\b', re.I,
+)
+
+
 def appointment_repeated_filer(text):
     """Locate a possible self-filer for comparison of independent review reads."""
     heading = _operative(text)
@@ -509,9 +516,7 @@ def appointment_repeated_filer(text):
         return None
     if appointment_repeated_role_conflict(text):
         return None
-    if re.search(r'\b(?:в\s+принятии\s+(?:этого\s+)?заявления\s+отказать|отказать\s+в\s+принятии|'
-                 r'возвратить\s+заявление|оставить\s+заявление\s+без\s+(?:движения|рассмотрения))\b',
-                 text[named.end():], re.I):
+    if _FILING_REJECTED.search(text, named.end()):
         return None
     if opening_intro := _COMPANY_PETITION.match(text, body.start(), findings.start()):
         opening_tail = text[opening_intro.end():findings.start()].lstrip()
@@ -541,6 +546,75 @@ def appointment_repeated_filer(text):
         return None
     return {'value': name, 'source_start': named.start('name'), 'source_end': named.end('name'),
             'identity': identity, 'former_surname': next(iter(aliases), None)}
+
+
+def appointment_requested_filer(text):
+    """Locate a review-only filer explicitly named in their immediate relief request.
+
+    The caller must qualify agreement between independent saved readings. This
+    helper neither interprets the request as an order nor changes extraction.
+    """
+    heading = _operative(text)
+    if not heading or '\f' in text:
+        return None
+    title = _TITLE.search(text, 0, min(1600, heading.start()))
+    findings = _COURT_FINDINGS.search(text, title.end(), heading.start()) if title else None
+    filing = _APPLICATION.search(text, findings.end(), heading.start()) if findings else None
+    cases = ({case for case, *_ in _case_candidate_locations(text)}
+             | {normalize_case_number(match['value']) for match in _CASE_LINE.finditer(text)})
+    if (len(cases) != 1 or not filing or not _outside_quotes(text, title.start())
+            or not filing['pronoun'] or filing['creditor']
+            or not re.match(r'поступил[оа]\s+заявление\b', filing[0], re.I)
+            or not _filed_with_court(text[findings.end():filing.start()])
+            or not _party_evidence_current(text, findings.start(), findings.end())
+            or not _party_evidence_current(text, filing.start(), filing.end())):
+        return None
+    request = re.compile(
+        rf"(?i:\s*\)?\s*\.\s*)(?P<role>(?i:заявитель\s+просит\s*:\s*1[.)]\s*признать\s+)"
+        rf"(?P<name>{_NAME})(?i:(?:\s*\(\s*ИНН\s*[:№]?\s*(?P<inn>\d{{12}})\s*\))?"
+        rf"\s+(?:несостоятельн(?:ым|ой)\s*\(\s*банкротом\s*\)|банкротом))"
+        rf")(?=[ \t]*(?:[.;,]|\r?\n|\Z|\s+и\b))",
+    ).match(text, filing.end(), heading.start())
+    name = _name_value(filing['name'])
+    if (not request or not same_appointment_name(name, _name_value(request['name']))
+            or not _outside_quotes(text, request.start('role')) or not _outside_quotes(text, request.end('role'))
+            or _CAPTION_CITIZEN_CONFLICT.search(text[:request.end()])
+            or _CAPTION_NAMED_ADVERSE_ROLE.search(text) or appointment_repeated_role_conflict(text)
+            or appointment_caption_subject_conflicts(text, name, next(iter(cases)))):
+        return None
+    opening = _BODY.search(text, title.end(), findings.start())
+    if opening and (intro := _COMPANY_PETITION.match(text, opening.start(), findings.start())):
+        if LEGAL_PREFIX.match(text[intro.end():findings.start()]):
+            return None
+    facts = detect_person_attributes(text, filing.end('name'), filing.end())
+    identity_fields = ('inn', 'snils', 'birth_date')
+    if ((request['inn'] and request['inn'] != facts.inn)
+            or any(field in facts.ambiguous_fields for field in identity_fields)):
+        return None
+    for label in _PARTY_LABEL.finditer(text):
+        value, *_ = _party_label_identity(label['value'].strip(' \t,.'))
+        if not same_appointment_name(name, value):
+            return None
+    for person in NAME_TRIPLE.finditer(text):
+        if _PATRONYMIC_SHAPE.fullmatch(person[3]) and not same_appointment_name(name, _name_value(person[0])):
+            return None
+    if _FILING_REJECTED.search(text, request.end()):
+        return None
+    for acceptance in re.finditer(
+            r'\bпринять\s+(?:к\s+производству\s+)?заявление\s+([^.;\n]+)', text[heading.end():], re.I):
+        subject = acceptance[1]
+        if re.match(r'(?:к\s+производству|о\s+признании\s+(?:е[её]|его)\b)', subject, re.I):
+            continue
+        named = re.match(_NAME, subject)
+        if not named or not same_appointment_name(name, _name_value(named[0])):
+            return None
+    aliases = {value for raw in (filing['name'], request['name']) if (value := appointment_former_surname(raw))}
+    if len(aliases) > 1:
+        return None
+    return {'value': name, 'case': next(iter(cases)), 'source_start': request.start('name'),
+            'source_end': request.end('name'), 'role_source_start': request.start('role'),
+            'role_source_end': request.end('role'), 'former_surname': next(iter(aliases), None),
+            'identity': {field: getattr(facts, field) for field in identity_fields if getattr(facts, field)}}
 
 
 def appointment_caption_subject(text):

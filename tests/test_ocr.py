@@ -139,6 +139,91 @@ class OCRPathTests(unittest.TestCase):
                 self.assertEqual(collector.record_variant.call_args_list[0].args[1][0][1], "primary-tsv")
                 self.assertEqual(collector.record_variant.call_args_list[1].args[1][0][1], "")
 
+    def test_photo_detail_fallback_retains_skew_evidence_and_original_frame_boxes(self) -> None:
+        primary = "Исходное синтетическое чтение с повреждённым номером дела."
+        corrected = "Исправленное синтетическое чтение с полезным текстом без номера дела."
+        detail = "Исходная деталь: Дело № А99-12345/2099, синтетический пример."
+        for reason in ("labelled_identifier_not_extracted", "apartment_token_without_number"):
+            with self.subTest(reason=reason), Image.new("L", (500, 700), 255) as page, \
+                    Image.new("L", (1000, 1400), 255) as original:
+                collector = unittest.mock.Mock()
+                budget = ocr.OcrBudget()
+                with (
+                    patch.object(ocr, "_photo_deskew_angle", return_value=-5),
+                    patch.object(ocr, "_tesseract_with_source", side_effect=[(primary, "primary-tsv"), (detail, "detail-tsv")]) as framed,
+                    patch.object(ocr, "_tesseract", return_value=corrected) as deskewed,
+                ):
+                    variants = ocr._recognize_pages(
+                        Path("synthetic.jpg"), [page], budget, photo=True, original_pages=[original],
+                        source_location_collector=collector, recovery_decider=lambda _: (6, True, reason),
+                    )
+                self.assertEqual(variants, [primary, corrected, detail])
+                self.assertEqual(framed.call_count, 2)
+                self.assertIs(framed.call_args.args[0], original)
+                self.assertEqual(framed.call_args.args[1], "--psm 6")
+                deskewed.assert_called_once()
+                self.assertEqual(budget.recovery_reasons, ["photo_skew", "photo_original_detail_case_missing"])
+                frames = collector.record_variant.call_args_list
+                self.assertEqual([call.args[1][0][1] for call in frames], ["primary-tsv", "", "detail-tsv"])
+                self.assertEqual(frames[2].args[1][0][2], original.size)
+
+    def test_photo_detail_fallback_requires_missing_case_useful_text_and_budget(self) -> None:
+        plain = "Достаточно длинное синтетическое чтение без номера дела."
+        numbered = plain + " Дело № А99-12345/2099."
+        examples = [(numbered, plain, True, 5), (plain, numbered, True, 5),
+                    (plain, "Короткое чтение", True, 5), (plain, plain, False, 5),
+                    (plain, plain, True, 1)]
+        for primary, corrected, use_original, remaining in examples:
+            with self.subTest(primary=primary, corrected=corrected, detail=use_original, remaining=remaining), \
+                    Image.new("L", (500, 700), 255) as page:
+                budget = ocr.OcrBudget()
+                with (
+                    patch.object(ocr, "_photo_deskew_angle", return_value=-5),
+                    patch.object(ocr, "_tesseract", side_effect=[primary, corrected]) as reading,
+                    patch.object(budget, "timeout", return_value=remaining),
+                ):
+                    self.assertEqual(ocr._recognize_pages(
+                        Path("synthetic.jpg"), [page], budget, photo=True,
+                        recovery_decider=lambda _: (6, use_original, "labelled_identifier_not_extracted"),
+                    ), [primary, corrected])
+                self.assertEqual(reading.call_count, 2)
+
+    def test_photo_detail_fallback_is_single_page_only_and_timeout_preserves_prior_reads(self) -> None:
+        primary = "Исходное синтетическое чтение без распознанного номера дела."
+        corrected = "Исправленное синтетическое чтение без распознанного номера дела."
+        with Image.new("L", (500, 700), 255) as page:
+            with patch.object(ocr, "_photo_deskew_angle", return_value=-5), \
+                    patch.object(ocr, "_tesseract", side_effect=[primary, corrected] * 2) as reading:
+                result = ocr._recognize_pages(
+                    Path("synthetic.jpg"), [page, page], photo=True,
+                    recovery_decider=lambda _: (6, True, "labelled_identifier_not_extracted"),
+                )
+                self.assertEqual(reading.call_count, 4)
+                self.assertEqual(result, [primary + "\n\f\n" + primary, corrected + "\n\f\n" + corrected])
+            with patch.object(ocr, "_photo_deskew_angle", return_value=-5), \
+                    patch.object(ocr, "_tesseract", side_effect=[primary, corrected, ocr.OcrProcessingTimeout("Tesseract OCR")]) as reading:
+                result = ocr._recognize_pages(
+                    Path("synthetic.jpg"), [page], photo=True,
+                    recovery_decider=lambda _: (6, True, "labelled_identifier_not_extracted"),
+                )
+                self.assertEqual(reading.call_count, 3)
+                self.assertEqual(result, [primary, corrected])
+            with patch.object(ocr, "_photo_deskew_angle", return_value=-5), \
+                    patch.object(ocr, "_tesseract", side_effect=[primary, corrected, primary + " Дополнение."]):
+                self.assertEqual(ocr._recognize_pages(
+                    Path("synthetic.jpg"), [page], photo=True,
+                    recovery_decider=lambda _: (6, True, "labelled_identifier_not_extracted"),
+                ), [primary, corrected])
+            budget = ocr.OcrBudget()
+            with patch.object(ocr, "_photo_deskew_angle", return_value=-5), \
+                    patch.object(ocr, "_tesseract", side_effect=[primary, corrected]) as reading, \
+                    patch.object(budget, "timeout", side_effect=[2, ocr.OcrProcessingTimeout("overall OCR")]):
+                self.assertEqual(ocr._recognize_pages(
+                    Path("synthetic.jpg"), [page], budget, photo=True,
+                    recovery_decider=lambda _: (6, True, "labelled_identifier_not_extracted"),
+                ), [primary, corrected])
+                self.assertEqual(reading.call_count, 2)
+
     def test_tesseract_openmp_limit_defaults_to_one_and_preserves_override(self) -> None:
         code = "import os; import sro_robot.core.ocr; print(os.environ['OMP_THREAD_LIMIT'])"
         for configured, expected in ((None, "1"), ("4", "4")):

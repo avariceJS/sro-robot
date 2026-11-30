@@ -651,10 +651,21 @@ def _continuation_hearings(text):
             yield when, date.span()
 
 
+def _spread_caption(text):
+    from sro_robot.core.appointment_extract import _DATE, _DATE_CAPTION_PREFIX, _DOTTED_CAPTION_DATE, _TITLE
+
+    return bool(any(_DATE_CAPTION_PREFIX.fullmatch(line[:date.start()])
+                    and re.fullmatch(r'[ \t]*(?:года|г\.)?[ \t.]*', line[date.end():], re.I)
+                    for line in text[:600].splitlines() for pattern in (_DATE, _DOTTED_CAPTION_DATE)
+                    for date in pattern.finditer(line))
+                or _TITLE.search(text, 0, 1200) or _OTHER_ACT_TITLE.search(text, 0, 750)
+                or _DECISION_TITLE.search(text, 0, 750))
+
+
 def _spread_fields(reads, *, evidence_variant=0, recovered_docket=None):
     """Keep each page separate and admit a continuation only on matching case evidence."""
     from sro_robot.core.appointment_extract import (
-        _CAPTION_CASE_ROW, _CASE_LINE, _DATE, _DATE_CAPTION_PREFIX, _DOTTED_CAPTION_DATE,
+        _CAPTION_CASE_ROW, _CASE_LINE,
         _HEADING, _HEARING, _HEARING_REVISION, _NAME, _TITLE,
         _case_candidate_locations, _debtor_filing_decision, _operative,
         extract_appointment_fields, has_hearing_appointment, same_appointment_name,
@@ -678,19 +689,11 @@ def _spread_fields(reads, *, evidence_variant=0, recovered_docket=None):
         return {normalize_case_number(match['value']) for match in _CAPTION_CASE_ROW.finditer(text, 0, end)
                 if _outside_quotes(text, match.start())}
 
-    def caption(text):
-        top = text[:600].splitlines()
-        return (any(_DATE_CAPTION_PREFIX.fullmatch(line[:date.start()])
-                    and re.fullmatch(r'[ \t]*(?:года|г\.)?[ \t.]*', line[date.end():], re.I)
-                    for line in top for pattern in (_DATE, _DOTTED_CAPTION_DATE) for date in pattern.finditer(line))
-                or _TITLE.search(text, 0, 1200) or _OTHER_ACT_TITLE.search(text, 0, 750)
-                or _DECISION_TITLE.search(text, 0, 750))
-
-    linked = case_bound and all(not caption(text) and cases(text) == header_cases(text)
+    linked = case_bound and all(not _spread_caption(text) and cases(text) == header_cases(text)
                                 and bool(header_cases(text)) and (recovered_docket or cases(text) == {case})
                                 for text in right)
     continuation = False
-    if case_bound and not linked and all(not cases(text) and not caption(text) and not _HEADING.search(text) for text in right):
+    if case_bound and not linked and all(not cases(text) and not _spread_caption(text) and not _HEADING.search(text) for text in right):
         filing_names = []
         for text, fields in zip(left, left_values):
             heading = _operative(text)
@@ -941,6 +944,91 @@ def _spread_rescan(captured, spread, baseline):
     return fields, hearing, linked
 
 
+def _wide_filing_fields(captured, spread, baseline):
+    """Use a complete order and an explicitly named petition subject on the left page."""
+    from sro_robot.core.appointment_extract import (
+        _CAPTION_CASE_ROW, _CASE_LINE, _COMPANY_PETITION, _FILING_REJECTED, _HEADING, _HEARING,
+        _HEARING_REVISION, _PARTY_LABEL, _SHORT_CAPTION_CASE, _operative,
+        _party_label_identity, _readings, appointment_requested_filer,
+        appointment_repeated_role_conflict, extract_appointment_fields, same_appointment_name,
+    )
+
+    (width, height), cut, (native_left, right) = spread
+    regions = captured['appointment_spread']
+    proof = regions.get('wide_filing_rescan')
+    if (not isinstance(proof, dict) or width < 1.8 * height or width * height > 4_000_000
+            or proof.get('protocol') != 'appointment-wide-filing-v1' or proof.get('completed_reads') != 2
+            or proof.get('transforms') != ['resize-1.5-contrast-1.12', 'resize-1.5-grayscale-autocontrast']
+            or type(proof.get('principal_inset')) is not int or not .30 * cut <= proof['principal_inset'] <= .65 * cut
+            or type(proof.get('left_inset')) is not int
+            or proof['left_inset'] != proof['principal_inset'] - round(.08 * cut)):
+        return None
+    principal = regions.get('wide_rescan')
+    if isinstance(principal, dict) and principal.get('left_inset') != proof['principal_inset']:
+        return None
+    readings = _readings(proof.get('readings'))
+    if len(readings) != 2 or readings[0] == readings[1] or any(not text or '\f' in text for text in readings):
+        return None
+    applicants = [appointment_requested_filer(text) for text in readings]
+    if not all(applicants):
+        return None
+    filer, other = applicants
+    case, name = filer['case'], filer['value']
+    if (case != other['case'] or not _appointment_party_identity(name)
+            or not same_appointment_name(name, other['value'])
+            or any(filer['identity'][key] != other['identity'][key]
+                   for key in filer['identity'].keys() & other['identity'].keys())
+            or len({p['former_surname'] for p in applicants if p['former_surname']}) > 1):
+        return None
+    values = [extract_appointment_fields([text]) for text in readings]
+    required = ('case_number', 'doc_date', 'court', 'hearing_date')
+    if any(not value(values[0].get(key)) or value(values[0].get(key)) != value(values[1].get(key)) for key in required):
+        return None
+    if value(values[0]['case_number']) != case or any(
+            not (heading := _operative(text)) or _HEARING_REVISION.search(text, heading.end())
+            or (_date := fields['hearing_date'])['source_start'] < heading.end()
+            or not _outside_quotes(text[heading.end():_date['source_start']], _date['source_start'] - heading.end())
+            or list(_continuation_hearings(text[heading.end():])) != [(_date['value'], (
+                _date['source_start'] - heading.end(), _date['source_end'] - heading.end()))]
+            for text, fields in zip(readings, values)):
+        return None
+    # Everything used for this card is on the left. The second crop must be
+    # readable and contain no conflicting act, participant or schedule.
+    if any(len(set(re.findall(r'\b[а-яё]{3,}\b', text.casefold()))) < 25
+           or _spread_caption(text) or _COMPANY_PETITION.search(text, 0, 750)
+           or _FILING_REJECTED.search(text) or _HEADING.search(text) or _HEARING.search(text)
+           or _HEARING_REVISION.search(text)
+           or {normalize_case_number(m[0].upper()) for m in re.finditer(rf'\b{CASE_NUMBER_TOKEN}\b', text, re.I)} - {case}
+           for text in right):
+        return None
+    prior = dict.fromkeys((*_readings(captured.get('variants')), *native_left, *right))
+    for text in prior:
+        existing = extract_appointment_fields([text])
+        if (appointment_repeated_role_conflict(text)
+                or any(normalize_case_number(match['value']) != case for pattern in (_CASE_LINE, _CAPTION_CASE_ROW)
+                       for match in pattern.finditer(text))
+                or any(normalize_case_number(match['value']) != case[:-4] + case[-2:]
+                       for match in _SHORT_CAPTION_CASE.finditer(text))
+                or any(value(existing.get(key)) not in (None, value(values[0].get(key))) for key in ('doc_date', 'hearing_date'))
+                or any((person := value(existing.get(role))) and not same_appointment_name(name, person)
+                       for role in ('debtor_name', 'applicant', 'practitioner'))
+                or any(not same_appointment_name(name, _party_label_identity(match['value'].strip(' \t,.'))[0])
+                       for match in _PARTY_LABEL.finditer(text))
+                or ((heading := _operative(text)) and (_HEARING_REVISION.search(text, heading.end())
+                    or _FILING_REJECTED.search(text, heading.end())
+                    or len(list(_HEARING.finditer(text, heading.end()))) > 1))):
+            return None
+    if any((person := value(baseline.get(role))) and not same_appointment_name(name, person)
+           for role in ('debtor_name', 'applicant', 'practitioner')):
+        return None
+    if any(key in baseline and value(baseline[key]) != value(values[0][key]) for key in required):
+        return None
+    return {**{key: {**values[0][key], 'source_variant': 2, 'source_page': 1, 'source': 'appointment:wide-filing'}
+               for key in required},
+            'debtor_name': {'value': name, 'source_variant': 2, 'source_page': 1, 'source': 'appointment:wide-filing',
+                            'source_start': filer['source_start'], 'source_end': filer['source_end']}}
+
+
 def _appointment_result(fields, hearing, *, linked=True):
     event = 'hearing' if hearing else 'practitioner' if 'practitioner' in fields else 'unknown'
     required = PRACTITIONER_APPOINTMENT_REQUIRED if event == 'practitioner' else APPOINTMENT_REQUIRED
@@ -1012,6 +1100,8 @@ def appointment_projection(captured):
             linked = False
         if not linked and (rescanned := _spread_rescan(captured, spread, fields)):
             fields, hearing, linked = rescanned
+        if not linked and (filing := _wide_filing_fields(captured, spread, fields)):
+            fields, hearing, linked = filing, True, True
         result = _appointment_result(fields, hearing, linked=linked)
         if not linked:
             result['appointment_block_reason'] = 'spread_case_unverified'
