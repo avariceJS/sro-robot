@@ -448,7 +448,9 @@
           : doc.review_projection.appointment_block_reason === "spread_layout_unverified"
           ? "На фото две страницы, но отдельное чтение не удалось. Откройте оригинал для проверки."
           : doc.fields?.debtor_name?.source === "appointment:repeated-filer"
-          ? "Подтверждение недоступно до сверки роли должника в оригинале."
+          ? (missing.includes("hearing_date")
+            ? "Сверьте роль должника. В распознанном тексте нет распоряжения с датой следующего заседания."
+            : "Подтверждение недоступно до сверки роли должника в оригинале.")
           : event === "unknown" && missing.length === 1 && missing[0] === "hearing_date"
           ? "Найдены реквизиты акта. В распознанном тексте нет распоряжения с датой следующего заседания."
           : missing.length

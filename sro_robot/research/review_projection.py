@@ -1086,6 +1086,52 @@ def _filing_caption_candidate(captured, proposed, evidence, *, page_readings):
             'source_start': left['source_start'], 'source_end': left['source_end']}, reads
 
 
+def _appointment_actor_candidate(captured, proposed, variants, evidence):
+    from sro_robot.core.appointment_extract import (
+        _SHORT_CAPTION_CASE, appointment_filing_actor, appointment_repeated_role_conflict,
+        extract_appointment_fields, same_appointment_name,
+    )
+
+    name, case = value(proposed.get('applicant')), value(proposed.get('case_number'))
+    metadata = captured.get('capture')
+    if (not case or not value(proposed.get('doc_date')) or not _appointment_party_identity(name)
+            or {'debtor_name', 'hearing_date', 'practitioner'} & proposed.keys()
+            or len(variants) < 2 or variants[0] == variants[1]
+            or not isinstance(metadata, dict) or metadata.get('protocol') != CAPTION_RESCAN_PROTOCOL):
+        return None
+    reads = captured.get('readings', [])
+    if not isinstance(reads, list) or len(reads) < 2 or any(
+            not isinstance(item, dict) or item.get('config') != config
+            or not isinstance(item.get('text'), str) or item['text'].strip() != text.strip()
+            for item, config, text in zip(reads, ('--psm 3', '--psm 6'), variants)):
+        return None
+    def raw_cases(text):
+        return {normalize_case_number(match[0].upper())
+                for match in re.finditer(rf'\b{CASE_NUMBER_TOKEN}\b', text, re.I)}
+
+    if any(raw_cases(text) != {case} for text in variants[:2]):
+        return None
+    proofs = [appointment_filing_actor(text, name, case) for text in variants[:2]]
+    if (not all(proofs) or proofs[0]['court_filing'] != proofs[1]['court_filing']
+            or len({p['former_surname'] for p in proofs if p['former_surname']}) > 1
+            or not any(p['unquoted'] for p in proofs)):
+        return None
+    for text in dict.fromkeys(evidence):
+        fields = extract_appointment_fields([text])
+        if (appointment_repeated_role_conflict(text)
+                or value(fields.get('case_number')) not in (None, case)
+                or raw_cases(text) - {case}
+                or any(normalize_case_number(m['value'].upper()) != case[:-4] + case[-2:]
+                       for m in _SHORT_CAPTION_CASE.finditer(text))
+                or any((person := value(fields.get(role))) and not same_appointment_name(name, person)
+                       for role in ('applicant', 'debtor_name', 'practitioner'))):
+            return None
+    index = 0 if proofs[0]['unquoted'] else 1
+    start, end = proofs[index]['span']
+    return {'value': proofs[index]['value'], 'source': 'appointment:repeated-filer',
+            'source_variant': index, 'source_page': 1, 'source_start': start, 'source_end': end}
+
+
 def appointment_projection(captured):
     """Project an explicitly classified intake, including visible extraction failure."""
     from sro_robot.core.appointment_extract import (
@@ -1165,6 +1211,9 @@ def appointment_projection(captured):
         if inferred:
             proposed['debtor_name'] = inferred
             evidence_variants.extend(filing_readings)
+        if actor := _appointment_actor_candidate(captured, proposed, variants, evidence_variants):
+            proposed.pop('applicant')
+            proposed['debtor_name'] = actor
     evidence_keys = {'value', 'source', 'source_variant', 'source_start', 'source_end', 'source_page'}
     fields = {name: {key: val for key, val in proposed[name].items() if key in evidence_keys}
               for name in APPOINTMENT_FIELDS

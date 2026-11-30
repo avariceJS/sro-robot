@@ -548,6 +548,64 @@ def appointment_repeated_filer(text):
             'identity': identity, 'former_surname': next(iter(aliases), None)}
 
 
+_DATED_PETITION = r"\d{1,2}[./-]\d{2}[./-]\d{4}"
+_NAMED_FILING_ACTOR = re.compile(
+    rf"(?im:\s*[|*_]*\s*заявитель\s*,\s*)(?P<name>{_NAME})"
+    rf"(?i:\s*,\s*(?P<received>{_DATED_PETITION})\s+обратил(?:ся|ась)\s+в\s+арбитражный\s+суд"
+    rf"(?:\s+[а-яё-]{{2,32}}){{0,5}}?\s+с\s+заявлением\s+от\s+(?P<filed>{_DATED_PETITION})"
+    rf"\s+о\s+признании\s+(?P<pronoun>его|е[её])\s+{_BANKRUPT_STATE})",
+)
+_DEBTOR_PETITION_GROUNDS = re.compile(
+    r'^[ \t]*в\s+обоснование\s+заявленных\s+требований\s+должник\s+'
+    r'(?:сослал(?:ся|ась)|ссылается)\s+на\s+(?P<articles>[^«"\f]{0,170}?)'
+    r'федерального\s+закона\s+(?:№?\s*127\s*[-–]\s*ф[з3]\b|[«"]?о\s+несостоятельности\b)', re.I | re.M,
+)
+
+
+def appointment_filing_actor(text, name, case):
+    """Trace the initial applicant to the court's description of the same debtor's petition."""
+    if '\f' in text or _operative(text) or appointment_repeated_role_conflict(text):
+        return None
+    title = _TITLE.search(text, 0, 1600)
+    findings = _COURT_FINDINGS.search(text, title.end(), min(len(text), title.end() + 1400)) if title else None
+    actor = _NAMED_FILING_ACTOR.match(text, findings.end()) if findings else None
+    if (not actor or not _outside_quotes(text, title.start())
+            or not same_appointment_name(name, _name_value(actor['name']))
+            or appointment_caption_subject_conflicts(text, name, case)):
+        return None
+    dates = tuple(_DATE.fullmatch(actor[key]) for key in ('received', 'filed'))
+    values = tuple(_date_value(match) if match else None for match in dates)
+    if not all(values) or values[1].split('.')[::-1] > values[0].split('.')[::-1]:
+        return None
+    grounds = _DEBTOR_PETITION_GROUNDS.search(text, actor.end(), actor.end() + 650)
+    if not grounds or not (_SELF_FILING_ARTICLE.search(grounds['articles'])
+                           and not _CREDITOR_FILING_ARTICLE.search(grounds['articles'])):
+        return None
+    between = text[actor.end():grounds.start()]
+    narrative = text[findings.start():grounds.end()]
+    if (_CAPTION_CITIZEN_CONFLICT.search(narrative) or _APPLICATION.search(between)
+            or re.search(r'\b(?:друг[а-яё]*|ин(?:ое|ого|ому|ом))\s+заявлени[а-яё]*\b', between, re.I)
+            or not _party_evidence_current(narrative, actor.start('name') - findings.start(),
+                                           grounds.end() - findings.start())):
+        return None
+    for label in _PARTY_LABEL.finditer(text):
+        if not same_appointment_name(name, _party_label_identity(label['value'].strip(' \t,.'))[0]):
+            return None
+    # The scan can insert one unmatched closing curly quote at the end of the
+    # caption petition. Only repair that isolated mark after an unquoted title.
+    caption = text[title.end():findings.start()]
+    quote_check = text
+    if caption.count('”') == 1:
+        clean = re.sub(r'(банкротом\)?[,.]?\s*)”', r'\1 ', caption, count=1, flags=re.I)
+        quote_check = text[:title.end()] + clean + text[findings.start():]
+    if not _party_evidence_current(quote_check, findings.start(), grounds.start()):
+        return None
+    return {'value': _name_value(actor['name']), 'span': actor.span('name'),
+            'court_filing': (values[0], actor['pronoun'].casefold().replace('ё', 'е')),
+            'former_surname': appointment_former_surname(actor['name']),
+            'unquoted': _party_evidence_current(text, findings.start(), grounds.start())}
+
+
 def appointment_requested_filer(text):
     """Locate a review-only filer explicitly named in their immediate relief request.
 

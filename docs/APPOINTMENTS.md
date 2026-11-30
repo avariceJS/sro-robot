@@ -96,6 +96,11 @@ When the court explicitly finds that the named citizen's current petition meets
 Article 213.4 of the Bankruptcy Law, the introductory party and that finding
 together identify the self-filing debtor. A naked citation, conflicting party
 evidence, Article 213.5 in that finding, or a page break breaks that link.
+An incomplete first-page photo can support a review-only debtor suggestion
+when two Tesseract layouts identify the same named filer and the court describes
+that filing's grounds as the debtor's under Article 213.4. The paired readings
+must agree on the case and the date the person applied to the court. The
+suggestion preserves the original name span and keeps approval gated.
 An operative instruction scheduling a check of the petition's merits can
 supply the next hearing date. A later cancellation or postponement holds
 that date for review.

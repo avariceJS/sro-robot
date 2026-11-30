@@ -46,6 +46,51 @@ class AutomatedAppointmentCaptionProjectionTests(unittest.TestCase):
     def setUp(self):
         self.baseline = appointment_projection({'variants': [PARTIAL]})
 
+    def test_initial_filing_grounds_show_a_debtor_candidate_without_an_order(self):
+        first = ('Арбитражный суд Учебной области\nОПРЕДЕЛЕНИЕ\nДело № А99-4321/2099\n5 мая 2099 года\n'
+                 'Рассмотрев заявление Примеровой Елены Максовны о признании её несостоятельной (банкротом),\n'
+                 'УСТАНОВИЛ:\nЗаявитель, Примерова Елена Максовна, 18.04.2099 обратилась в Арбитражный суд '
+                 'Учебной области с заявлением от 15.04.2099 о признании её несостоятельной (банкротом).\n'
+                 'В обоснование заявленных требований должник сослался на пункт 1 статьи 213.4 '
+                 'Федерального закона о несостоятельности (банкротстве).')
+        second = first.replace('пункт 1 статьи', 'пункты 1, 2 статьи')
+
+        def pair(a, b):
+            return {'variants': [a, b], 'input_sha256': SOURCE_SHA,
+                    'capture': {'protocol': CAPTION_RESCAN_PROTOCOL},
+                    'readings': [{'config': config, 'text': text + '\n'}
+                                 for config, text in zip(('--psm 3', '--psm 6'), (a, b))]}
+
+        review = appointment_projection(pair(first, second))
+        debtor = review['fields']['debtor_name']
+        self.assertEqual(first[debtor['source_start']:debtor['source_end']], 'Примерова Елена Максовна')
+        self.assertEqual(debtor['source'], 'appointment:repeated-filer')
+        self.assertNotIn('applicant', review['fields'])
+        self.assertNotIn('hearing_date', review['fields'])
+        self.assertFalse(review['approval_allowed'])
+        for changed in (second.replace('213.4', '213.5'),
+                        second.replace('должник сослался', 'кредитор сослался'),
+                        second.replace('18.04.2099', '19.04.2099'),
+                        second.replace('15.04.2099', '31.04.2099'),
+                        second.replace('15.04.2099', '19.04.2099'),
+                        second.replace('о несостоятельности (банкротстве).', 'о другой тематике.'),
+                        second.replace('Заявитель, Примерова Елена Максовна', 'Заявитель, Макетова Лидия Семёновна'),
+                        second.replace('В обоснование', 'В интересах кредитора.\nВ обоснование'),
+                        second.replace('В обоснование', 'Рассмотрев заявление Макетовой Лидии Семёновны.\nВ обоснование'),
+                        second.replace('В обоснование', '\f\nВ обоснование'),
+                        second + '\nДело № А99-4567/99',
+                        second + '\nМатериалы по делу а99-4567/2099.'):
+            with self.subTest(changed=changed):
+                self.assertNotIn('debtor_name', appointment_projection(pair(first, changed))['fields'])
+        quoted = first.replace('ОПРЕДЕЛЕНИЕ', '«Цитата:\nОПРЕДЕЛЕНИЕ')
+        self.assertNotIn('debtor_name', appointment_projection(pair(first, quoted + '\n»'))['fields'])
+        self.assertNotIn('debtor_name', appointment_projection(pair(quoted, quoted + '\n»'))['fields'])
+        conflicting_aliases = pair(
+            first.replace('Примерова Елена', 'Примерова (ранее — Макетова) Елена'),
+            second.replace('Примерова Елена', 'Примерова (ранее — Учебная) Елена'),
+        )
+        self.assertNotIn('debtor_name', appointment_projection(conflicting_aliases)['fields'])
+
     def test_repeated_person_is_a_debtor_suggestion_only_with_scoped_photo_agreement(self):
         name = 'Примеровой Елены Максовны'
         photo = ('Арбитражный суд Учебной области\nОПРЕДЕЛЕНИЕ\n'
