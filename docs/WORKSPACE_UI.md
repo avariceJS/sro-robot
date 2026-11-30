@@ -25,6 +25,12 @@ debtor identity, authorize external actions, or replace review of the source.
 
 ## Appointment drafts
 
+In the OCR review, **Подтвердить и подготовить назначение** confirms the
+debtor card and immediately opens the assignment linked to that card and act.
+The assignment waits for office data and can be resumed from the assignment
+list. See [Internal appointment preparation](APPOINTMENTS.md) for the required
+fields and completion action.
+
 Employees can start a separate internal appointment from a reviewed debtor
 card at `/assignments/new`. The page lists reviewed cards for explicit employee
 selection; it does not match by name or case automatically. The new appointment

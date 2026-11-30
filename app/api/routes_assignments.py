@@ -329,6 +329,7 @@ async def approve_internal_debtor_card(
         raise HTTPException(status_code=404, detail="Задание не найдено")
     form = await request.form()
     values = {spec.attr: str(form.get(spec.attr, "") or "") for spec in fields.scenario_of(task).fields}
+    prepare_assignment = form.get("prepare_assignment") == "1"
     try:
         tasks.assert_review_token(db, task, str(form.get("review_token", "")))
     except ValueError as exc:
@@ -339,8 +340,17 @@ async def approve_internal_debtor_card(
                 .with_for_update()
             )
             if existing_card is not None and existing_card.preparation_state == "reviewed":
-                db.commit()
-                return RedirectResponse(f"/debtors/{existing_card.id}?created=1", status_code=303)
+                if not prepare_assignment:
+                    db.commit()
+                    return RedirectResponse(f"/debtors/{existing_card.id}?created=1", status_code=303)
+                existing_assignment = db.scalar(select(AssignmentDraft).where(
+                    AssignmentDraft.source_task_id == task_id,
+                    AssignmentDraft.debtor_card_id == existing_card.id,
+                    AssignmentDraft.source_role == "debtor",
+                ))
+                if existing_assignment is not None:
+                    db.commit()
+                    return RedirectResponse(f"/assignments/{existing_assignment.id}", status_code=303)
         db.rollback()
         tasks.log_operator_action_not_applied(
             db,
@@ -355,6 +365,10 @@ async def approve_internal_debtor_card(
         tasks.save_values(db, task, values, user.id, request_id=request_id_from_scope(request.scope))
         tasks.approve(db, task, user.id, request_id=request_id_from_scope(request.scope))
         card = assignments.create_debtor_card_from_task(db, task_id, user.id)
+        draft = assignments.create_assignment_draft(
+            db, card.id, user.id, source_task_id=task.id,
+            initial_status="awaiting_information", office_handoff=True,
+        ) if prepare_assignment else None
         db.commit()
     except assignments.DuplicateDraft:
         # This domain conflict occurs before insertion and leaves the transaction
@@ -379,6 +393,8 @@ async def approve_internal_debtor_card(
     except (ValueError, IntegrityError) as exc:
         db.rollback()
         raise HTTPException(status_code=409, detail="Данные изменились или не готовы. Обновите страницу и проверьте поля") from exc
+    if draft is not None:
+        return RedirectResponse(f"/assignments/{draft.id}?created=1", status_code=303)
     return RedirectResponse(f"/debtors/{card.id}?created=1", status_code=303)
 
 
@@ -1524,6 +1540,8 @@ async def save_assignment_draft(
     except ValueError as exc:
         raise HTTPException(status_code=422, detail="Обновите страницу и повторите сохранение") from exc
     values = {name: str(form.get(name, "") or "") for name, _label in assignments.ASSIGNMENT_FIELDS}
+    form_status = str(form.get("status", "draft"))
+    status = "ready_for_review" if form.get("finish") == "1" else form_status
     try:
         assignments.update_assignment_draft(
             db,
@@ -1532,7 +1550,7 @@ async def save_assignment_draft(
             version,
             str(form.get("case_number", "")),
             values,
-            str(form.get("status", "draft")),
+            status,
         )
         db.commit()
     except assignments.DraftConflict as exc:
@@ -1540,7 +1558,7 @@ async def save_assignment_draft(
         submitted_values = {
             **values,
             "case_number": str(form.get("case_number", "")),
-            "status": str(form.get("status", "draft")),
+            "status": status,
         }
         response = _render_assignment_page(
             request, assignment_id, user, db,
@@ -1553,7 +1571,7 @@ async def save_assignment_draft(
         submitted_values = {
             **values,
             "case_number": str(form.get("case_number", "")),
-            "status": str(form.get("status", "draft")),
+            "status": form_status,
             "version": str(version),
         }
         response = _render_assignment_page(

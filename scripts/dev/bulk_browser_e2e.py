@@ -77,6 +77,33 @@ def wait_batch(operation_ids: list[int], expected_count: int, timeout: float = 1
     raise TimeoutError("Synthetic browser batch did not reach terminal OCR states")
 
 
+def complete_office_handoff(page, assignment_id: int) -> None:
+    form = page.locator("#assignment-edit-form")
+    finish = form.get_by_role("button", name="Завершить назначение")
+    finish.click()
+    page.get_by_role("alert").filter(has_text="Арбитражный управляющий").wait_for()
+    form.locator('[name="arbitration_court"]').fill("Арбитражный суд Учебной области")
+    form.locator('[name="case_date"]').fill("14.10.2099")
+    form.locator('[name="next_hearing"]').fill("")
+    form.locator('[name="outgoing_number"]').fill("Учебный-17")
+    form.locator('[name="protocol_number"]').fill("4")
+    form.locator('[name="protocol_item_number"]').fill("2")
+    form.locator('[name="protocol_date"]').fill("20.10.2099")
+    page.locator("#assignment-practitioner-query").fill("Учебный")
+    page.get_by_role("button", name="Найти управляющего").click()
+    form.locator('[name="practitioner_reference"]').select_option("synthetic-manager")
+    finish.click()
+    page.wait_for_url(f"**/assignments/{assignment_id}?saved=1")
+    with SessionLocal() as db:
+        draft = db.get(AssignmentDraft, assignment_id)
+        if (
+            draft.status != "ready_for_review"
+            or draft.values["practitioner_reference"] != "synthetic-manager"
+            or draft.values["outgoing_debtor_card_id"] != str(draft.debtor_card_id)
+        ):
+            raise AssertionError("The completed office assignment did not persist its ready state and links")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--corpus", type=Path, required=True)
@@ -88,6 +115,8 @@ def main() -> int:
                         help="also upload synthetic company/IP scans through review and internal assignment")
     parser.add_argument("--repeat-same-bytes", action="store_true",
                         help="verify explicit reprocessing creates a separate task but refuses a duplicate person card")
+    parser.add_argument("--complete-office-handoff", action="store_true",
+                        help="test completion with the local synthetic-manager catalogue entry named Учебный")
     parser.add_argument("--headed", action="store_true",
                         help="run Chromium with its PDF viewer enabled for visual preview checks")
     args = parser.parse_args()
@@ -257,8 +286,22 @@ def main() -> int:
         page.locator('#review-form [name="address"]').fill(
             "101000, вымышленный город Макетный, улица Учебная, дом 1, квартира 99"
         )
-        page.get_by_role("button", name="Подтвердить", exact=True).click()
-        page.wait_for_url(f"**/debtors/{prepared_card_id}?created=1")
+        page.get_by_role("button", name="Подтвердить и подготовить назначение", exact=True).click()
+        page.wait_for_url("**/assignments/*?created=1")
+        person_assignment_id = int(urlsplit(page.url).path.rsplit("/", 1)[1])
+        with SessionLocal() as db:
+            person_assignment = db.get(AssignmentDraft, person_assignment_id)
+            if (
+                person_assignment.debtor_card_id != prepared_card_id
+                or person_assignment.source_task_id != prepared_card_source_task_id
+                or person_assignment.status != "awaiting_information"
+                or person_assignment.values.get("practitioner_reference")
+            ):
+                raise AssertionError("Confirmed person card did not open a source-bound pending assignment")
+        if args.complete_office_handoff:
+            complete_office_handoff(page, person_assignment_id)
+        page.locator(f'a[href$="/debtors/{prepared_card_id}"]').first.click()
+        page.wait_for_url(f"**/debtors/{prepared_card_id}")
         empty_optional_after = {
             name: page.locator("#debtor-edit-form").locator(f'[name="{name}"]').input_value()
             for name in ("snils", "court")
@@ -504,18 +547,34 @@ def main() -> int:
                             "ООО «Исправлено сотрудником»"
                         )
                         entity_page.screenshot(path=str(args.screenshot_dir / "entity-review.png"), full_page=True)
-                    entity_page.get_by_role("button", name="Подтвердить", exact=True).click()
+                    entity_page.get_by_role("button", name="Подтвердить и подготовить назначение", exact=True).click()
                     if case["name"] == "legal_entity_duplicate":
                         entity_page.wait_for_url(f"**/tasks/{row.id}?internal_card=duplicate")
                         if "возможный дубль" not in entity_page.locator("body").inner_text().casefold():
                             raise AssertionError("Duplicate company identifier was not shown for employee review")
                         duplicate_refused = True
                         continue
-                    entity_page.wait_for_url("**/debtors/*?created=1")
-                    card_id = int(urlsplit(entity_page.url).path.rsplit("/", 1)[1])
+                    entity_page.wait_for_url("**/assignments/*?created=1")
+                    assignment_id = int(urlsplit(entity_page.url).path.rsplit("/", 1)[1])
+                    assignment_ids.append(assignment_id)
+                    with SessionLocal() as db:
+                        assignment = db.get(AssignmentDraft, assignment_id)
+                        if (
+                            assignment is None or assignment.source_task_id != row.id
+                            or assignment.status != "awaiting_information"
+                            or assignment.case_number != case["expected_case"]
+                            or assignment.values["case_date"] != case["expected_date"]
+                            or assignment.values.get("practitioner_reference")
+                        ):
+                            raise AssertionError("Entity confirmation did not open a source-bound pending assignment")
+                        card_id = assignment.debtor_card_id
+                        assignment_count = int(db.scalar(select(func.count()).select_from(AssignmentDraft)) or 0)
                     entity_card_ids.append(card_id)
                     if case["name"] == "legal_entity":
+                        entity_page.locator(f'a[href$="/debtors/{card_id}"]').first.click()
+                        entity_page.wait_for_url(f"**/debtors/{card_id}")
                         entity_page.screenshot(path=str(args.screenshot_dir / "entity-card.png"), full_page=True)
+                        entity_page.go_back(wait_until="domcontentloaded")
                     with SessionLocal() as db:
                         card = db.get(DebtorCardDraft, card_id)
                         if card is None or card.preparation_state != "reviewed" or card.entity_kind != case["expected_kind"]:
@@ -526,25 +585,10 @@ def main() -> int:
                             raise AssertionError("Employee correction was not applied to the internal card")
                         if case["name"] == "legal_entity":
                             corrected_company_saved = True
-                    entity_page.goto(f"{base}/tasks/{row.id}", wait_until="domcontentloaded")
-                    entity_page.get_by_role(
-                        "button", name="Создать отдельный внутренний черновик назначения"
-                    ).click()
-                    entity_page.wait_for_url("**/assignments/*?created=1")
-                    assignment_id = int(urlsplit(entity_page.url).path.rsplit("/", 1)[1])
-                    assignment_ids.append(assignment_id)
-                    with SessionLocal() as db:
-                        assignment = db.get(AssignmentDraft, assignment_id)
-                        if assignment is None or assignment.debtor_card_id != card_id or assignment.status != "draft":
-                            raise AssertionError("Internal assignment did not retain its chosen reviewed debtor card")
-                        if assignment.case_number != case["expected_case"]:
-                            raise AssertionError("Assignment did not inherit the confirmed case reference")
-                        assignment_count = int(db.scalar(
-                            select(func.count()).select_from(AssignmentDraft)
-                        ) or 0)
                     if case["name"] == "legal_entity":
                         applicant_address = "101000, учебный адрес заявителя, дом 7"
                         assignment_form = entity_page.locator("#assignment-edit-form")
+                        assignment_form.get_by_text("Дополнительные сведения назначения", exact=True).click()
                         assignment_form.locator('[name="applicant_address"]').fill(applicant_address)
                         assignment_form.locator('[name="comments"]').fill(
                             "Ожидаем сведения об управляющем"
@@ -559,9 +603,7 @@ def main() -> int:
                             f"**/assignments/{assignment_id}?saved=1"
                         )
                         entity_page.goto(f"{base}/assignments", wait_until="networkidle")
-                        assignment_link = entity_page.get_by_role(
-                            "link", name="Открыть", exact=True
-                        )
+                        assignment_link = entity_page.locator(f'a[href$="/assignments/{assignment_id}"]')
                         assignment_row = entity_page.locator("tbody tr").filter(
                             has=assignment_link
                         )
@@ -649,6 +691,8 @@ def main() -> int:
                             ):
                                 raise AssertionError("Assignment recovery navigation changed or duplicated the draft")
                         assignment_replay_after_navigation = True
+                        if args.complete_office_handoff:
+                            complete_office_handoff(entity_page, assignment_id)
                 if len(entity_card_ids) != 2 or len(assignment_ids) != 2 or not duplicate_refused:
                     raise AssertionError("Entity review did not produce two cards, two assignments, and one duplicate refusal")
                 ip_card_id = entity_card_ids[1]
@@ -748,6 +792,7 @@ def main() -> int:
         )
     result = {
         "synthetic_only": True,
+        "office_handoff_completion_checked": args.complete_office_handoff,
         "browser_mode": "headed" if args.headed else "headless",
         "base_url": base,
         "valid_document_count": args.count,

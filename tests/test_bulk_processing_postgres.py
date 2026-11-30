@@ -1122,24 +1122,31 @@ class BulkProcessingPostgresTests(unittest.TestCase):
                 self.assertIn('<option value="registration" selected>Регистрационный</option>', page_response.text)
                 self.assertNotIn("Заполнить форму СРО и показать скриншоты", page_response.text)
                 values["review_token"] = token
+                values["prepare_assignment"] = "1"
                 confirmed = client.post(
                     f"/tasks/{task_id}/approve-internal-card", data=values,
                     headers={"Origin": "http://testserver"}, follow_redirects=False,
                 )
                 self.assertEqual(confirmed.status_code, 303)
-                debtor_id = int(confirmed.headers["location"].split("/debtors/")[1].split("?")[0])
-                assignment_response = client.post(
-                    f"/debtors/{debtor_id}/assignments", data={"request_key": os.urandom(32).hex()},
+                assignment_id = int(confirmed.headers["location"].split("/assignments/")[1].split("?")[0])
+                replay = client.post(
+                    f"/tasks/{task_id}/approve-internal-card", data=values,
                     headers={"Origin": "http://testserver"}, follow_redirects=False,
                 )
-                self.assertEqual(assignment_response.status_code, 303)
-                assignment_id = int(assignment_response.headers["location"].split("/assignments/")[1].split("?")[0])
+                self.assertEqual(replay.status_code, 303)
+                self.assertEqual(replay.headers["location"], f"/assignments/{assignment_id}")
                 assignment_page = client.get(f"/assignments/{assignment_id}")
                 self.assertEqual(assignment_page.status_code, 200)
                 self.assertIn("Дата прекращения процедуры", assignment_page.text)
                 self.assertIn("Вознаграждение АУ", assignment_page.text)
                 with SessionLocal() as db:
                     draft = db.get(AssignmentDraft, assignment_id)
+                    self.assertEqual(draft.source_task_id, task_id)
+                    self.assertEqual(draft.status, "awaiting_information")
+                    self.assertEqual(draft.version, 1)
+                    self.assertEqual(draft.values["case_date"], "14.10.2099")
+                    self.assertFalse(draft.values["practitioner_reference"])
+                    debtor_id = draft.debtor_card_id
                     reviewed_card = db.get(DebtorCardDraft, debtor_id)
                     self.assertEqual(reviewed_card.values["address_kind"]["value"], "registration")
                     edit_values = {
@@ -1194,6 +1201,7 @@ class BulkProcessingPostgresTests(unittest.TestCase):
             duplicate_token = tasks.review_token(duplicate_task)
             duplicate_values = {field.attr: field.value for field in fields.review_fields(duplicate_task)}
         duplicate_values["review_token"] = duplicate_token
+        duplicate_values["prepare_assignment"] = "1"
         app.dependency_overrides[get_session] = db_override
         app.dependency_overrides[current_user] = lambda: SimpleNamespace(id=self.users[0])
         try:
@@ -1208,6 +1216,7 @@ class BulkProcessingPostgresTests(unittest.TestCase):
             app.dependency_overrides.pop(get_session, None)
             app.dependency_overrides.pop(current_user, None)
         with SessionLocal() as db:
+            self.assertIsNone(db.scalar(select(AssignmentDraft).where(AssignmentDraft.source_task_id == duplicate_id)))
             self.assertEqual(
                 db.scalar(select(func.count()).select_from(DebtorCardDraft).where(DebtorCardDraft.inn == company_inn)),
                 1,

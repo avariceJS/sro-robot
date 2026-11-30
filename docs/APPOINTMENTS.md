@@ -1,8 +1,24 @@
 # Internal appointment preparation
 
-`AssignmentDraft` is a separate record linked to an explicitly selected,
-reviewed `DebtorCardDraft`. Several acts may concern the same debtor or case.
+`AssignmentDraft` is a separate record linked to a reviewed
+`DebtorCardDraft`. Several acts may concern the same debtor or case.
 The exact source task is the idempotency key for a source-linked appointment.
+
+## From uploaded act to pending assignment
+
+Upload the act in the office workspace and open the OCR review. After checking
+the debtor fields, choose **Подтвердить и подготовить назначение**. This one
+action confirms a person, organization or sole-proprietor card and opens an
+assignment in **Ожидает информацию** in the same transaction. It links the
+reviewed card and the exact source task. A repeated confirmation reopens that
+assignment. **Подтвердить** remains available for card-only work.
+
+Check the case, act date and court. Keep a next hearing date when the act gives
+one. Select a practitioner from the office catalogue and enter the outgoing
+number and protocol details. Partial changes can be saved. **Завершить
+назначение** checks the required fields and moves the assignment to **Готово к
+проверке**. The refusal mode uses the same action with its existing refusal
+rules. These steps persist internal office records.
 
 ## From act to draft
 

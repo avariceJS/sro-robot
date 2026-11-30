@@ -412,10 +412,17 @@
     {% if alternate_inn and form_editable %}<script src="{{ url_for('static', path='review-suggestions.js') }}" defer></script>{% endif %}
 
     {% if review_editable %}
+    {% set review_action = (url_for('approve_internal_debtor_card', task_id=task.id) if task.scenario in ('person_card', 'entity_review') else url_for('task_approve', task_id=task.id)).include_query_params(**({'registry': request.query_params.get('registry')} if request.query_params.get('registry') else {})) %}
     <div class="actions">
+      {% set can_prepare_assignment = task.scenario in ('person_card', 'entity_review') and not internal_assignment %}
+      {% if can_prepare_assignment %}
+      <button type="submit" name="prepare_assignment" value="1" class="btn-primary"
+              formaction="{{ review_action }}"
+              formmethod="post">Подтвердить и подготовить назначение</button>
+      {% endif %}
       <button type="submit"
-              formaction="{{ (url_for('approve_internal_debtor_card', task_id=task.id) if task.scenario in ('person_card', 'entity_review') else url_for('task_approve', task_id=task.id)).include_query_params(**({'registry': request.query_params.get('registry')} if request.query_params.get('registry') else {})) }}"
-              formmethod="post" class="btn-primary">Подтвердить</button>
+              formaction="{{ review_action }}"
+              formmethod="post"{% if not can_prepare_assignment %} class="btn-primary"{% endif %}>Подтвердить</button>
       <a class="btn" href="{{ url_for('home_page') }}">Отмена</a>
     </div>
     {% elif preview_refresh_editable %}

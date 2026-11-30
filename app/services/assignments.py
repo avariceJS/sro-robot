@@ -103,6 +103,15 @@ ASSIGNMENT_STATUSES = {
     "awaiting_information": "Ожидает информацию",
     "ready_for_review": "Готово к проверке",
 }
+_OFFICE_HANDOFF = "_office_handoff"
+_OFFICE_REQUIRED_FIELDS = (
+    ("case_date", "Дата акта"),
+    ("arbitration_court", "Арбитражный суд"),
+    ("outgoing_number", "Исходящий номер"),
+    ("protocol_number", "Номер протокола"),
+    ("protocol_item_number", "Порядковый номер в протоколе"),
+    ("protocol_date", "Дата протокола"),
+)
 MAX_FIELD_CHARACTERS = 2000
 MAX_DISPLAY_NAME_CHARACTERS = 512
 MAX_CASE_NUMBER_CHARACTERS = 64
@@ -541,6 +550,7 @@ def create_assignment_draft(
     initial_status: str = "draft",
     source_review_token: str = "",
     require_appointment_source: bool = False,
+    office_handoff: bool = False,
 ) -> AssignmentDraft:
     if initial_status not in ASSIGNMENT_STATUSES:
         raise DraftNotReady("Недопустимый статус черновика")
@@ -566,6 +576,11 @@ def create_assignment_draft(
         raise DraftNotReady("Внутренняя карточка должника не найдена")
     if debtor.preparation_state != "reviewed":
         raise DraftNotReady("Сначала проверьте и сохраните внутреннюю карточку должника")
+    if office_handoff and (
+        source_task is None or debtor.source_task_id != source_task.id
+        or source_task.status != TaskStatus.approved
+    ):
+        raise DraftNotReady("Нужна проверенная карточка должника по этому акту")
     if source_task_id is not None:
         # Serialize concurrent staff/worker retries by the exact source task.
         # The same debtor and case can have independent assignments from other
@@ -574,7 +589,7 @@ def create_assignment_draft(
             select(AssignmentDraft).where(AssignmentDraft.source_task_id == source_task_id)
         )
         if existing is not None:
-            if existing.debtor_card_id != debtor.id:
+            if existing.debtor_card_id != debtor.id or (office_handoff and existing.source_role != "debtor"):
                 raise DraftConflict("Источник документа уже связан с другой карточкой должника")
             return existing
         if require_appointment_source and not appointment_source_fields(source_task):
@@ -611,7 +626,22 @@ def create_assignment_draft(
     initial_values["arbitration_court"] = court
     if source_task is not None:
         proposal = appointment_source_fields(source_task)
-        if proposal:
+        if office_handoff:
+            # The employee just reviewed this exact act and debtor. Their
+            # corrections and explicit blanks take precedence over OCR.
+            reviewed = source_task.values or {}
+            case_number = _checked_case_number(reviewed.get("case_number"))
+            if "court" in reviewed:
+                initial_values["arbitration_court"] = str(reviewed["court"] or "").strip()
+            initial_values["case_date"] = str(reviewed.get("doc_date") or "").strip()
+            initial_values[_OFFICE_HANDOFF] = True
+            if proposal and normalize_case_number(case_number) == normalize_case_number(proposal["case_number"]):
+                if "court" not in reviewed and proposal.get("court"):
+                    initial_values["arbitration_court"] = proposal["court"]
+                initial_values["next_hearing"] = proposal.get("hearing_date", "")
+                initial_values["applicant"] = proposal.get("applicant", "")
+                initial_values["_appointment_source_values"] = proposal
+        elif proposal:
             # This action chooses the debtor explicitly. OCR never supplies a
             # debtor/practitioner identity link or any office decision.
             case_number = _checked_case_number(proposal["case_number"])
@@ -1166,6 +1196,9 @@ def update_assignment_draft(
     # browser text fields. Keep their original capture across ordinary edits.
     if "_appointment_source_values" in current_values:
         normalized_values["_appointment_source_values"] = current_values["_appointment_source_values"]
+    office_handoff = current_values.get(_OFFICE_HANDOFF) is True
+    if office_handoff:
+        normalized_values[_OFFICE_HANDOFF] = True
     mode = normalized_values["workflow_mode"] or current_values.get("workflow_mode", "")
     if normalized_values["practitioner_reference"] and not mode:
         mode = "normal"
@@ -1208,6 +1241,28 @@ def update_assignment_draft(
         if debtor_card_id is None:
             raise DraftNotReady("Сначала свяжите назначение с карточкой должника для исходящего номера")
         normalized_values["outgoing_debtor_card_id"] = str(debtor_card_id)
+
+    if office_handoff and status == "ready_for_review":
+        missing = [] if normalized_case else ["Номер дела"]
+        debtor_state = db.scalar(
+            select(DebtorCardDraft.preparation_state)
+            .where(DebtorCardDraft.id == assignment.debtor_card_id)
+            .with_for_update(read=True)
+        )
+        if debtor_state != "reviewed":
+            raise DraftNotReady("Подтвердите связанную карточку должника перед завершением назначения")
+        required = _OFFICE_REQUIRED_FIELDS
+        if mode != "refusal":
+            required += (("practitioner_reference", "Арбитражный управляющий"),)
+        missing.extend(label for name, label in required if not normalized_values[name])
+        if missing:
+            raise DraftNotReady("Чтобы завершить назначение, заполните поля: " + ", ".join(missing))
+        for name, label in (("case_date", "Дата акта"), ("next_hearing", "Дата следующего заседания")):
+            if normalized_values[name]:
+                try:
+                    datetime.strptime(normalized_values[name], "%d.%m.%Y")
+                except ValueError as exc:
+                    raise DraftNotReady(f"{label}: укажите дату в формате ДД.ММ.ГГГГ") from exc
 
     unchanged = (
         assignment.case_number == normalized_case

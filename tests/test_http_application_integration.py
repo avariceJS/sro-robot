@@ -1115,12 +1115,13 @@ class HTTPApplicationIntegrationTests(unittest.TestCase):
         self.assertNotIn("Заполнить форму СРО и показать скриншоты", response.text)
         self.assertNotIn("Локальная проверка без СРО", response.text)
         self.assertNotIn("Сохранить и открыть следующее", response.text)
-        self.assertEqual(response.text.count('formaction='), 1)
+        self.assertIn('name="prepare_assignment" value="1"', response.text)
+        self.assertEqual(response.text.count('formaction="http://testserver/tasks/904/approve-internal-card"'), 2)
         self.assertIn("Роль должника не подтверждена автоматически", response.text)
         self.assertNotIn("Найден кандидат для ручной сверки", response.text)
         self.assertNotIn("Перенести в поле", response.text)
 
-    def test_batch_review_offers_one_confirmation_opening_the_internal_card(self) -> None:
+    def test_batch_review_offers_card_confirmation_and_assignment_handoff(self) -> None:
         task = SimpleNamespace(
             id=904, status=TaskStatus.needs_review, scenario="person_card",
             preview_mode="live_session", intake_item_id=None, intake_operation_id=None,
@@ -1140,7 +1141,10 @@ class HTTPApplicationIntegrationTests(unittest.TestCase):
         finally:
             app.dependency_overrides.pop(current_user, None)
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.text.count('formaction='), 1)
+        self.assertEqual(response.text.count(
+            'formaction="http://testserver/tasks/904/approve-internal-card?registry=persons"'
+        ), 2)
+        self.assertIn("Подтвердить и подготовить назначение", response.text)
         self.assertNotIn('name="continue_review"', response.text)
         self.assertNotIn("Подтвердить и перейти к следующему", response.text)
         self.assertIn('/tasks/904/approve-internal-card?registry=persons', response.text)
