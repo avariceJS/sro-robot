@@ -13,6 +13,17 @@ OPERATIVE = '\nОПРЕДЕЛИЛ:\n'
 
 
 class AppointmentExtractionTests(unittest.TestCase):
+    def test_hearing_takes_the_date_after_an_owned_identifier_in_the_order(self):
+        order = ('2. Рассмотрение ‘ обоснованности заявления Примеровой Елены Максовны '
+                 '(ИНН: 990014232035) о признании её несостоятельной (банкротом) '
+                 'назначить на 21 июня 2099 года на 09 час. 20 мин.')
+        prefix = CAPTION + RECITAL + OPERATIVE
+        fields = extract_appointment_fields([prefix + order])
+        self.assertEqual(fields['hearing_date']['value'], '21.06.2099')
+        for invalid in (order.replace('ИНН:', 'Срок:'), order.replace('назначить на', 'назначить после'),
+                        'В прежнем определении указано:\n«\n' + order + '\n»'):
+            self.assertNotIn('hearing_date', extract_appointment_fields([prefix + invalid]))
+
     def test_court_identifies_the_self_filer_as_both_applicant_and_debtor(self):
         name = 'Примерова Елена Максовна'
         clause = (f'{name} (далее по тексту заявитель, должник) обратилась в Арбитражный суд '
@@ -158,6 +169,26 @@ class AppointmentExtractionTests(unittest.TestCase):
                         valid.replace('подано должником', 'не подано должником')):
             with self.subTest(changed=changed):
                 self.assertNotIn('debtor_name', extract_appointment_fields([changed]))
+
+    def test_filing_proof_cannot_cross_another_petition_or_reported_applicant_assertion(self):
+        opening = ('УСТАНОВИЛ:\nВ Арбитражный суд Учебной области поступило заявление '
+                   'Примеровой Елены Максовны о признании её несостоятельной (банкротом).\n')
+        proof = ('Заявление подано должником в порядке статьи 213.4 '
+                 'Федерального закона «О несостоятельности (банкротстве)».\n')
+        for context in ('', 'Заявителем приложены необходимые документы.\n',
+                        'К заявлению приложены копии документов.\n',
+                        'Суд проверил доводы заявителя.\n'):
+            with self.subTest(context=context):
+                fields = extract_appointment_fields([CAPTION + opening + context + proof + OPERATIVE])
+                self.assertEqual(fields['debtor_name']['value'], 'Примерова Елена Максовна')
+        for context in ('Суд перешёл к другому заявлению.\n',
+                        'Суд рассмотрел обстоятельства иного заявления.\n',
+                        'Заявитель изложил своё утверждение.\n',
+                        'Заявитель ранее указывал на следующие обстоятельства.\n',
+                        'По мнению заявителя имелись следующие основания.\n'):
+            with self.subTest(context=context):
+                fields = extract_appointment_fields([CAPTION + opening + context + proof + OPERATIVE])
+                self.assertNotIn('debtor_name', fields)
 
     def test_explicit_creditor_caption_keeps_both_named_parties(self):
         text = (CAPTION + 'Рассмотрев заявление кредитора Образцова Марка Львовича '

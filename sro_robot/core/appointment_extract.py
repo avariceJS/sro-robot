@@ -65,8 +65,9 @@ _HEARING = re.compile(
     rf"{_CLAUSE_START}(?:(?:принять\s+заявление\s+к\s+производству\s*,\s*)?"
     r"назначить\s+(?:(?:предварительное\s+)?судебное\s+заседание"
     r"|(?:рассмотрение|(?P<petition_check>проверку))\s+обоснованности\s+заявления)\b"
-    r"|рассмотрение\s+[«\"‘]?обоснованности\s+заявления"
-    r"[^:;\f]{0,300}?\s+назначить\s+(?=на\b)"
+    r"|рассмотрение\s+[«\"‘]?[ \t]*обоснованности\s+заявления"
+    r"(?:[^:;\f()]|\([^:;\f()]{1,100}\)|"
+    r"\([ \t]*(?:ИНН|СНИЛС)[ \t]*:[ \t]*\d[\d \t\r\n-]{4,28}\)){0,300}?\s+назначить\s+(?=на\b)"
     r"|(?:предварительное\s+)?судебное\s+заседание"
     r"(?:\s+по\s+рассмотрению\s+(?:обоснованности\s+)?заявления(?:\s+должника)?)?"
     r"\s+назначить\s+(?=на\b))",
@@ -432,8 +433,15 @@ def _debtor_filing_decision(text, title, end):
         context = text[match.end():position]
         finding = (_FILING_COMPLIANCE.match(text, position, limit)
                    or _FILING_OWNER_SUBMISSION.match(text, position, limit))
+        diverted = re.search(
+            r"\b(?:друг[а-яё]*|ин(?:ое|ого|ому|ом|ые|ых))\s+заявлени[а-яё]*\b"
+            r"|\bзаявител[а-яё]*\b[^.;\f]{0,80}\b(?:утвержда[а-яё]*|полага[а-яё]*|"
+            r"указал[а-яё]*|указыва[а-яё]*|изложил[а-яё]*)\b"
+            r"|\b(?:по\s+(?:утверждению|мнению|словам)|со\s+слов)\s+заявител[а-яё]*\b",
+            context, re.I,
+        )
         if (len(context) > 350 or '\f' in context or _CAPTION_CITIZEN_CONFLICT.search(context)
-                or _APPLICATION.search(context)):
+                or _APPLICATION.search(context) or diverted):
             return None
         if (context.rstrip().endswith('.') and finding
                 and (finding['owner'] or '').casefold() in {'должника', 'должником'}
@@ -681,7 +689,7 @@ def _operative(text):
 def _operative_instructions(pattern, text, start):
     for match in pattern.finditer(text, start):
         # The added petition-check wording is also common in quoted requests.
-        if (match.groupdict().get('petition_check')
+        if ((pattern is _HEARING or match.groupdict().get('petition_check'))
                 and not _outside_quotes(text[start:match.start()], match.start() - start)):
             continue
         previous = match.start() - 1
