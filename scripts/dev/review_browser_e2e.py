@@ -38,6 +38,7 @@ def remote_native_login(browser, store, token):
     from playwright.sync_api import expect
     from sro_robot.core.extract import add_review_candidates, parse_variants_for_review
     from sro_robot.research.review_api import create_app, REMOTE_COOKIE
+    from sro_robot.research.review_schema import PAGE_RESCAN_PROTOCOL
 
     origin = 'https://synthetic.example.test'
     ready = ('Р Е Ш Е Н И Е\nДело № А99-914/2099\n25.11.2099\n'
@@ -160,6 +161,48 @@ def remote_native_login(browser, store, token):
                     'Подтверждение недоступно: в распознанном тексте нет даты следующего судебного заседания.')
             assert not review_requests
             expect(page.locator('#count-pending_review')).to_have_text('1')
+            page.click('#reject')
+            page.fill('#review-comment', 'В синтетическом акте отсутствует дата заседания')
+            page.click('#reject')
+            expect(page.locator('#count-rejected')).to_have_text('1')
+
+            name = 'Примеровой Елены Максовны'
+            hearing = ('Арбитражный суд Учебной области\nОПРЕДЕЛЕНИЕ\n'
+                       'о принятии заявления о признании должника банкротом\n'
+                       'Дело № А99-4321/2099\n5 мая 2099 года\n'
+                       f'Рассмотрев заявление {name} (дата рождения: 17.04.1970, ИНН 990014232035) '
+                       'о признании её несостоятельной (банкротом),\nУСТАНОВИЛ:\n'
+                       f'В Арбитражный суд Учебной области поступило заявление {name} '
+                       'о признании её несостоятельной (банкротом).\nОПРЕДЕЛИЛ:\n'
+                       f'Принять заявление {name} о признании её несостоятельной (банкротом) к производству.\n'
+                       'Назначить судебное заседание на 21 июня 2099 года в 09:20.')
+            photo = store.root.parent / 'synthetic-repeated-filer.png'
+            Image.new('RGB', (240, 340), (255, 255, 220)).save(photo)
+            key = hashlib.sha256(photo.read_bytes()).hexdigest()
+            store.import_capture(photo, {
+                'input_sha256': key,
+                'capture': {'accepted_parser_identity': True, 'revision': 'synthetic-strict', 'source_dirty': False,
+                            'dirty_sha256': 'synthetic-dirty', 'runtime': {}},
+                'variants': [hearing], 'observed_pipeline': asdict(parse_variants_for_review([hearing])),
+                'primary_pages': [{'page': 1}],
+                'appointment_party_rescan': {
+                    'protocol': PAGE_RESCAN_PROTOCOL, 'source_sha256': key, 'engine': 'macOS Vision',
+                    'platform': 'test', 'photo_width': 240, 'completed_reads': 2,
+                    'crops': [{'x': [0, 240], 'text': hearing}, {'x': [2, 238], 'text': hearing}],
+                },
+            }, {'expert_review_kind': 'appointment'})
+            review_requests.clear()
+            page.goto(origin + '/?queue=appointments')
+            approve_role = page.get_by_role('button', name='✓ Верно, роль сверена')
+            expect(approve_role).to_be_enabled()
+            page.keyboard.press('Control+Enter')
+            expect(page.locator('#notice')).to_contain_text('нажмите «Верно, роль сверена»')
+            assert not review_requests
+            approve_role.click()
+            expect(page.locator('#count-approved')).to_have_text('1')
+            with store.connection() as db:
+                row = db.execute('SELECT field_states_json FROM reviews WHERE document_id=?', (key,)).fetchone()
+                assert json.loads(row[0])['debtor_name'] == 'owner-confirmed-present-and-role'
     finally:
         context.close()
 

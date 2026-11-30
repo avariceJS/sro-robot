@@ -93,15 +93,17 @@
       corrected_fields: corrections, incorrect_fields: names, comment: String(comment), reviewed_fields: reviewed,
       ...(options.selectedCandidateId && decision === "rejected" ? { selected_candidate_id: options.selectedCandidateId } : {}) };
   }
-  function makeVerdictPayload(doc, decision, actionId, reason = "") {
+  function makeVerdictPayload(doc, decision, actionId, reason = "", confirmRoleOnClick = false) {
     const reviewed = doc && doc.review_projection && doc.review_projection.applicable_fields;
     if (!doc || !Array.isArray(reviewed) || !["approved", "rejected"].includes(decision)) throw new Error("invalid_verdict");
     if (!/^[0-9a-f]{64}$/.test(doc.snapshot_sha256 || "")) throw new Error("review_version_unavailable");
     const comment = decision === "rejected" ? reason.trim() : "";
-    if (decision === "approved" && doc.review_projection.approval_allowed === false) throw new Error("appointment_evidence_incomplete");
+    const confirmDebtorRole = confirmRoleOnClick && decision === "approved" && doc.review_projection.manual_debtor_confirmation_allowed === true;
+    if (decision === "approved" && doc.review_projection.approval_allowed === false && !confirmDebtorRole) throw new Error("appointment_evidence_incomplete");
     if (decision === "rejected" && !comment) throw new Error("rejection_reason_required");
     return { action_id: actionId, expected_revision: doc.revision, expected_snapshot_sha256: doc.snapshot_sha256,
-      decision, reviewed_fields: [...reviewed], corrected_fields: {}, incorrect_fields: [], comment };
+      decision, reviewed_fields: [...reviewed], corrected_fields: {}, incorrect_fields: [], comment,
+      ...(confirmDebtorRole ? { confirm_debtor_role: true } : {}) };
   }
   function shortcut(event) {
     if (event.isComposing || event.repeat || event.defaultPrevented) return null;
@@ -190,13 +192,15 @@
     byId("review-comment").readOnly = state.busy || Boolean(state.pending) || state.conflict;
     if (verdictMode) {
       byId("skip").hidden = true;
-      byId("approve").disabled = !enabled || state.rejectionOpen || state.current.review_projection.approval_allowed === false;
-      byId("approve").textContent = "✓ Верно";
+      const manualRole = state.current?.review_projection.manual_debtor_confirmation_allowed === true;
+      byId("approve").disabled = !enabled || state.rejectionOpen || (!manualRole && state.current.review_projection.approval_allowed === false);
+      byId("approve").textContent = manualRole ? "✓ Верно, роль сверена" : "✓ Верно";
       byId("reject").textContent = state.rejectionOpen ? "Сохранить отзыв" : "✕ Неверно";
       byId("cancel-rejection").hidden = !state.rejectionOpen;
       byId("cancel-rejection").disabled = !enabled;
       byId("conflict-next").textContent = "Очистить конфликт и перейти дальше";
-      byId("shortcut-hints").textContent = "⌘ / Ctrl + Enter — верно · + Shift — неверно";
+      byId("shortcut-hints").textContent = manualRole ? "⌘ / Ctrl + Shift + Enter — неверно"
+        : "⌘ / Ctrl + Enter — верно · + Shift — неверно";
     }
   }
   function changed(key) {
@@ -450,6 +454,8 @@
           ? "Фото разделено на две страницы, но номер дела на правой странице не подтверждён. Поля с неё не использованы."
           : doc.review_projection.appointment_block_reason === "spread_layout_unverified"
           ? "На фото две страницы, но отдельное чтение не удалось. Откройте оригинал для проверки."
+          : doc.review_projection.manual_debtor_confirmation_allowed === true
+          ? "Если указанное лицо действительно должник и реквизиты верны, нажмите «Верно, роль сверена»."
           : doc.fields?.debtor_name?.source === "appointment:repeated-filer"
           ? (missing.includes("hearing_date")
             ? "Сверьте роль должника. В распознанном тексте нет распоряжения с датой следующего заседания."
@@ -509,13 +515,13 @@
     } finally { state.busy = false; updateButtons(); }
     if (advance) { renderDocument(null); await loadNext(pending.documentId); }
   }
-  async function decide(decision) {
+  async function decide(decision, confirmRoleOnClick = false) {
     if (!state.current || state.busy || state.pending || state.conflict) return;
     if (verdictMode) {
       if (decision === "approved" && state.rejectionOpen) return;
       if (decision === "rejected" && !state.rejectionOpen) { openRejection(); return; }
       let payload;
-      try { payload = makeVerdictPayload(state.current, decision, root.crypto.randomUUID(), byId("review-comment").value); }
+      try { payload = makeVerdictPayload(state.current, decision, root.crypto.randomUUID(), byId("review-comment").value, confirmRoleOnClick); }
       catch (error) {
         if (error.message === "rejection_reason_required") {
           message("Укажите, что именно неверно.", true);
@@ -577,7 +583,7 @@
     }
     byId("apply-candidate").addEventListener("click", applyCandidate);
     byId("show-all-fields").addEventListener("change", (event) => { state.showAll = event.target.checked; applyVisibility(); });
-    byId("approve").addEventListener("click", () => decide("approved")); byId("reject").addEventListener("click", () => decide("rejected")); byId("skip").addEventListener("click", () => skip());
+    byId("approve").addEventListener("click", () => decide("approved", true)); byId("reject").addEventListener("click", () => decide("rejected")); byId("skip").addEventListener("click", () => skip());
     byId("retry-action").addEventListener("click", submitPending); byId("conflict-next").addEventListener("click", () => skip(true));
     byId("previous-page").addEventListener("click", () => setPage(state.page - 1)); byId("next-page").addEventListener("click", () => setPage(state.page + 1)); byId("page-number").addEventListener("change", (event) => setPage(Number(event.target.value)));
     byId("zoom-in").addEventListener("click", () => setZoom(state.zoom + 25)); byId("zoom-out").addEventListener("click", () => setZoom(state.zoom - 25)); byId("zoom-reset").addEventListener("click", () => setZoom(100));

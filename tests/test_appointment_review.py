@@ -101,6 +101,7 @@ class AppointmentReviewTests(ReviewFixture, unittest.TestCase):
     def test_optional_fields_stay_unreviewed_and_approved_feedback_replays_after_restart(self):
         payload = self.verdict()
         projection = self.document()['review_projection']
+        self.assertEqual(self.post(dict(payload, confirm_debtor_role=True)).status_code, 409)
         self.assertEqual(self.post(payload).status_code, 200)
         self.assertTrue(self.post(payload).json()['replayed'])
         restarted = ReviewStore(self.root)
@@ -116,6 +117,36 @@ class AppointmentReviewTests(ReviewFixture, unittest.TestCase):
         self.assertEqual(self.client.get('/api/stats?queue=appointments').json()['approved'], 1)
         self.assertEqual(self.store.get_document(self.key, expose=False), self.old_snapshot)
 
+    def test_manual_role_confirmation_is_bound_to_the_complete_proposal(self):
+        fields = source_fields()
+        fields['debtor_name']['source'] = 'appointment:repeated-filer'
+        with patch('sro_robot.core.appointment_extract.extract_appointment_fields', return_value=fields):
+            doc = self.document()
+            projection = doc['review_projection']
+            self.assertFalse(projection['approval_allowed'])
+            self.assertTrue(projection['manual_debtor_confirmation_allowed'])
+            self.assertEqual(self.post(self.verdict()).status_code, 409)
+            payload = self.verdict(confirm_debtor_role=True)
+            for invalid in (False, None, 1, 'true'):
+                with self.subTest(invalid=invalid):
+                    self.assertEqual(self.post(dict(payload, confirm_debtor_role=invalid)).status_code, 422)
+            self.assertEqual(self.post(dict(payload, decision='rejected', comment='Synthetic')).status_code, 422)
+            self.assertEqual(self.post(dict(payload, expected_snapshot_sha256='0' * 64)).status_code, 409)
+            self.assertEqual(self.post(dict(payload, expected_revision=doc['revision'] + 1)).status_code, 409)
+            self.assertEqual(self.post(dict(payload, reviewed_fields=['debtor_name'])).status_code, 409)
+            self.assertEqual(self.post(payload).status_code, 200)
+            recorded = self.store.get_document(self.appointment_key, expose=False)
+            self.assertEqual(recorded['review_projection']['subject_role'], 'debtor')
+            self.assertEqual(recorded['fields']['debtor_name']['source'], 'appointment:repeated-filer')
+        restarted = ReviewStore(self.root)
+        self.assertTrue(restarted.apply_review(self.appointment_key, payload, actor=EXPERT, expert=True)['replayed'])
+        with restarted.connection() as db:
+            states = json.loads(db.execute('SELECT field_states_json FROM reviews').fetchone()[0])
+            self.assertEqual(states['debtor_name'], 'owner-confirmed-present-and-role')
+            self.assertEqual(states['applicant'], 'unreviewed')
+            self.assertEqual(json.loads(db.execute('SELECT projection_json FROM review_projections').fetchone()[0]),
+                             projection)
+
     def test_empty_and_partial_results_remain_rejectable_but_cannot_be_approved(self):
         for fields in ({}, {'case_number': source_fields()['case_number']}):
             with self.subTest(fields=list(fields)), patch('sro_robot.core.appointment_extract.extract_appointment_fields', return_value=fields):
@@ -123,6 +154,7 @@ class AppointmentReviewTests(ReviewFixture, unittest.TestCase):
                 self.assertFalse(doc['review_projection']['approval_allowed'])
                 self.assertEqual(doc['review_projection']['applicable_fields'], list(fields))
                 self.assertEqual(self.post(self.verdict()).status_code, 409)
+                self.assertEqual(self.post(self.verdict(confirm_debtor_role=True)).status_code, 409)
                 rejected = self.verdict(decision='rejected', comment='Synthetic missing hearing evidence')
                 # A mismatched scope cannot confirm fields absent from the exact snapshot.
                 wrong_scope = dict(rejected, reviewed_fields=['hearing_date'])

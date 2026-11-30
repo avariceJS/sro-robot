@@ -112,7 +112,11 @@ An operative instruction scheduling a check of the petition's merits can
 supply the next hearing date. A later cancellation or postponement holds
 that date for review.
 Approval for a hearing act requires the case, act date, explicit debtor and
-hearing date. A practitioner-only act requires the case, act date, explicit
+hearing date. When all required hearing fields are present and the role was
+proposed from a repeated filer, the reviewer can explicitly attest the displayed
+debtor role using the labeled approval button. The decision records that manual
+attestation alongside the unchanged proposal and original OCR source. A
+practitioner-only act requires the case, act date, explicit
 debtor and operative practitioner. Partial proposals remain open for a reasoned
 rejection. Verdicts keep the exact displayed proposal and are office feedback,
 with any omitted fields left unverified.

@@ -30,3 +30,19 @@ test('appointment approval uses the exact partial displayed scope without invent
   assert.equal('debtor_inn' in ui.APPOINTMENT_LABELS, false);
   assert.equal(ui.FIELDS.length, 20);
 });
+
+test('an explicitly clicked complete hearing can attest its debtor role', () => {
+  const scope = ['case_number', 'doc_date', 'debtor_name', 'hearing_date'];
+  const doc = {revision: 4, snapshot_sha256: 'd'.repeat(64), review_projection: {
+    review_kind: 'appointment', applicable_fields: scope, approval_allowed: false,
+    manual_debtor_confirmation_allowed: true
+  }};
+  assert.throws(() => ui.makeVerdictPayload(doc, 'approved', 'synthetic-action'), /appointment_evidence_incomplete/);
+  const accepted = ui.makeVerdictPayload(doc, 'approved', 'synthetic-action', '', true);
+  assert.deepEqual(accepted.reviewed_fields, scope);
+  assert.equal(accepted.confirm_debtor_role, true);
+  const rejected = ui.makeVerdictPayload(doc, 'rejected', 'synthetic-action', 'Неверная роль', true);
+  assert.equal('confirm_debtor_role' in rejected, false);
+  doc.review_projection.manual_debtor_confirmation_allowed = false;
+  assert.throws(() => ui.makeVerdictPayload(doc, 'approved', 'synthetic-action', '', true), /appointment_evidence_incomplete/);
+});

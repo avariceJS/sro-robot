@@ -1045,12 +1045,14 @@ def _appointment_result(fields, hearing, *, linked=True, name_readings=None):
     event = 'hearing' if hearing else 'practitioner' if 'practitioner' in fields else 'unknown'
     required = PRACTITIONER_APPOINTMENT_REQUIRED if event == 'practitioner' else APPOINTMENT_REQUIRED
     missing = [name for name in required if name not in fields]
+    repeated_filer = fields.get('debtor_name', {}).get('source') == 'appointment:repeated-filer'
     return {'version': 'expert-appointment:v4', 'review_kind': 'appointment', 'entity_kind': None,
             'subject_role': None, 'subject_is_debtor': False, 'applicable_fields': list(fields),
             'fields': fields, 'appointment_event': event,
-            'approval_allowed': (linked and not missing
-                                 and fields.get('debtor_name', {}).get('source') != 'appointment:repeated-filer'),
-            'missing_required_fields': missing}
+            'approval_allowed': linked and not missing and not repeated_filer,
+            'missing_required_fields': missing,
+            **({'manual_debtor_confirmation_allowed': True}
+               if linked and not missing and repeated_filer and event == 'hearing' else {})}
 
 
 def _filing_caption_candidate(captured, proposed, evidence, *, page_readings):

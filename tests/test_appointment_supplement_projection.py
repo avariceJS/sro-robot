@@ -96,6 +96,7 @@ class AutomatedAppointmentCaptionProjectionTests(unittest.TestCase):
         self.assertNotIn('applicant', review['fields'])
         self.assertNotIn('hearing_date', review['fields'])
         self.assertFalse(review['approval_allowed'])
+        self.assertFalse(review.get('manual_debtor_confirmation_allowed'))
         for changed in (second.replace('213.4', '213.5'),
                         second.replace('должник сослался', 'кредитор сослался'),
                         second.replace('18.04.2099', '19.04.2099'),
@@ -140,6 +141,7 @@ class AutomatedAppointmentCaptionProjectionTests(unittest.TestCase):
         review = appointment_projection(captured)
         fields = review['fields']
         self.assertFalse(review['approval_allowed'])
+        self.assertTrue(review['manual_debtor_confirmation_allowed'])
         self.assertEqual(fields['debtor_name']['source'], 'appointment:repeated-filer')
         self.assertEqual(photo[fields['debtor_name']['source_start']:fields['debtor_name']['source_end']], name)
         self.assertNotIn('applicant', fields)

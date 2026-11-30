@@ -587,7 +587,7 @@ class ReviewStore:
     def apply_review(self, document_id, payload, *, actor=None, expert=False):
         if actor is not None and (not isinstance(actor, str) or not re.fullmatch(r'[A-Za-z0-9_.-]{1,80}', actor)):
             raise ReviewError('invalid_review_actor')
-        if not isinstance(payload, dict) or set(payload) - {'action_id','expected_revision','expected_snapshot_sha256','expected_projection_sha256','reviewed_fields','selected_candidate_id','decision','corrected_fields','incorrect_fields','comment'}:
+        if not isinstance(payload, dict) or set(payload) - {'action_id','expected_revision','expected_snapshot_sha256','expected_projection_sha256','reviewed_fields','selected_candidate_id','decision','corrected_fields','incorrect_fields','comment','confirm_debtor_role'}:
             raise ReviewError('invalid_review')
         action = payload.get('action_id'); expected = payload.get('expected_revision'); decision = payload.get('decision')
         corrections = payload.get('corrected_fields', {}); incorrect = payload.get('incorrect_fields', []); comment = payload.get('comment', '')
@@ -599,6 +599,9 @@ class ReviewStore:
             raise ReviewError('invalid_review')
         if decision == 'approved' and (incorrect or corrections):
             raise ReviewError('approval_cannot_correct')
+        confirm_debtor_role = 'confirm_debtor_role' in payload
+        if confirm_debtor_role and (payload['confirm_debtor_role'] is not True or decision != 'approved'):
+            raise ReviewError('invalid_debtor_role_confirmation')
         if not expert and decision == 'rejected' and not (incorrect or comment.strip()):
             raise ReviewError('rejection_needs_reason')
         if set(corrections) - set(incorrect):
@@ -639,7 +642,10 @@ class ReviewStore:
                 raise ReviewError('expert_verdict_only')
             if verdict_only and decision == 'rejected' and not comment.strip():
                 raise ReviewError('rejection_needs_reason')
-            if appointment and decision == 'approved' and not displayed['review_projection']['approval_allowed']:
+            projection = displayed['review_projection']
+            if confirm_debtor_role and not (appointment and projection.get('manual_debtor_confirmation_allowed') is True):
+                raise ReviewConflict('appointment_evidence_incomplete')
+            if appointment and decision == 'approved' and not (projection['approval_allowed'] or confirm_debtor_role):
                 raise ReviewConflict('appointment_evidence_incomplete')
             if decision == 'approved' and displayed['review_projection'].get('selection_required'):
                 raise ReviewConflict('subject_selection_required')
@@ -669,6 +675,8 @@ class ReviewStore:
             if not appointment and kind is None and set(scope) == set(FIELDS):
                 relevant = set(FIELDS)
             states = {name: ('owner-confirmed-present' if decision == 'approved' and name in scope and name in relevant and fields[name].get('value') not in {None, ''} else 'unreviewed') for name in schema}
+            if confirm_debtor_role:
+                states['debtor_name'] = 'owner-confirmed-present-and-role'
             for name, value in corrections.items():
                 fields[name] = {'value': value, 'confidence': 0.0, 'source': 'owner-feedback',
                                 'warning': 'owner-correction-not-independent-gold', 'source_variant': None,
@@ -705,7 +713,8 @@ class ReviewStore:
                        (decision, encoded(fields), revision, timestamp, document_id))
             metadata = json.loads(row['metadata_json'])
             metadata['owner_review_subject'] = {
-                'role': selected_subject.get('role') if selected_subject else displayed['review_projection'].get('subject_role'),
+                'role': 'debtor' if confirm_debtor_role else (
+                    selected_subject.get('role') if selected_subject else projection.get('subject_role')),
                 'role_location': deepcopy(selected_subject.get('role_location')) if selected_subject else displayed['review_projection'].get('subject_role_location'),
                 'warning': selected_subject.get('role_warning') if selected_subject else displayed['review_projection'].get('subject_warning'),
                 'selected_candidate_id': selected_id, 'action_id': action}
