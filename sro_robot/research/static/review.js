@@ -334,6 +334,9 @@
         if (field?.source === "appointment:caption-inferred") {
           row.append(element("div", "field-warning", "ФИО из вводной части. Сверьте роль должника."));
         }
+        if (field?.source === "appointment:repeated-filer") {
+          row.append(element("div", "field-warning", "ФИО заявителя найдено. Роль должника требует подтверждения по акту."));
+        }
         if (field?.source === "appointment:spread-continuation") {
           row.append(element("div", "field-warning", "Дата со второй страницы. Сверьте, что обе страницы относятся к одному делу."));
         }

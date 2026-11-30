@@ -46,6 +46,43 @@ class AutomatedAppointmentCaptionProjectionTests(unittest.TestCase):
     def setUp(self):
         self.baseline = appointment_projection({'variants': [PARTIAL]})
 
+    def test_repeated_person_is_a_debtor_suggestion_only_with_scoped_photo_agreement(self):
+        name = 'Примеровой Елены Максовны'
+        photo = ('Арбитражный суд Учебной области\nОПРЕДЕЛЕНИЕ\n'
+                 'о принятии заявления о признании должника банкротом\n'
+                 'Дело № А99-4321/2099\n5 мая 2099 года\n'
+                 f'Рассмотрев заявление {name} (дата рождения: 17.04.1970, ИНН 990014232035) '
+                 'о признании её несостоятельной (банкротом),\nУСТАНОВИЛ:\n'
+                 f'В Арбитражный суд Учебной области поступило заявление {name} '
+                 'о признании её несостоятельной (банкротом).\nОПРЕДЕЛИЛ:\n'
+                 f'Принять заявление {name} о признании её несостоятельной (банкротом) к производству.\n'
+                 'Назначить судебное заседание на 21 июня 2099 года в 09:20.')
+        self.assertNotIn('debtor_name', extract_appointment_fields([photo]))
+        proof = {
+            'protocol': PAGE_RESCAN_PROTOCOL, 'source_sha256': SOURCE_SHA, 'engine': 'macOS Vision',
+            'platform': 'test', 'photo_width': 1000, 'completed_reads': 2,
+            'crops': [{'x': [0, 1000], 'text': photo}, {'x': [10, 990], 'text': photo}],
+        }
+        captured = {'variants': [photo], 'input_sha256': SOURCE_SHA, 'appointment_party_rescan': proof}
+        review = appointment_projection(captured)
+        fields = review['fields']
+        self.assertFalse(review['approval_allowed'])
+        self.assertEqual(fields['debtor_name']['source'], 'appointment:repeated-filer')
+        self.assertEqual(photo[fields['debtor_name']['source_start']:fields['debtor_name']['source_end']], name)
+        self.assertNotIn('applicant', fields)
+        for alternate in (photo.replace('Принять заявление ' + name, 'Принять заявление Макетовой Лидии Семёновны'),
+                          photo.replace('Принять заявление', 'Не принять заявление'),
+                          photo.replace('поступило заявление', 'поступило заявление кредитора'),
+                          photo.replace('Учебной области поступило', 'Учебной области от представителя должника поступило'),
+                          photo.replace('к производству.', 'к производству отказать.'),
+                          photo.replace('ОПРЕДЕЛИЛ:', 'ОПРЕДЕЛИЛ:\n\f'),
+                          photo + '\nОтложить судебное заседание.',
+                          photo.replace('А99-4321/2099', 'А99-7777/2099'),
+                          photo.replace('ОПРЕДЕЛИЛ:', 'Цитата из прежнего акта:\n«ОПРЕДЕЛИЛ:') + '»'):
+            changed = deepcopy(captured)
+            changed['appointment_party_rescan']['crops'][1]['text'] = alternate
+            self.assertNotIn('debtor_name', appointment_projection(changed)['fields'])
+
     def test_biographical_filer_is_offered_only_in_review_with_two_same_act_reads(self):
         primary = FULL.replace('Должник: Примерова Елена Максовна.\n', '')
         caption = (
@@ -143,6 +180,60 @@ class AutomatedAppointmentCaptionProjectionTests(unittest.TestCase):
             result = appointment_projection({**capture, 'appointment_spread': bad_proof})
             self.assertFalse(result['approval_allowed'])
             self.assertFalse(result['fields'])
+
+    def test_rectified_docket_serial_can_resolve_one_ambiguous_ocr_digit(self):
+        left = ('Арбитражный суд Учебной области\nОПРЕДЕЛЕНИЕ\n5 мая 2099 года\n'
+                'Рассмотрев заявление Примеровой Елены Максовны о признании себя несостоятельной (банкротом),\n'
+                'УСТАНОВИЛ:\nПримерова Елена Максовна (должник) обратилась в Арбитражный суд Учебной области '
+                'с заявлением о признании себя несостоятельной (банкротом).')
+        right = 'А99-4321/2099\nОПРЕДЕЛИЛ:\nНазначить судебное заседание на 21.06.2099 в 09:20.'
+        repaired_header = left.replace('5 мая', 'Дело № А99-4321/2099\n5 мая')
+        proof = {'protocol': SPREAD_RESCAN_PROTOCOL, 'engine': 'macOS Vision', 'platform': 'test',
+                 'source_sha256': SOURCE_SHA, 'completed_reads': 5, 'size': [2200, 1200],
+                 'pages': [{'x': [0, 1100], 'readings': [left, left]},
+                           {'x': [1100, 2200], 'readings': [right, right.replace('4321', '4371')]}],
+                 'docket_rescan': {'protocol': 'appointment-spread-docket-v1', 'completed_reads': 5,
+                                   'vision_reads': 3, 'tesseract_reads': 2,
+                                   'right_quad': [[.6, .1], [.6, .12], [.85, .12], [.85, .1]],
+                                   'quad_frame': 'right-page-top-origin', 'right_language': 'eng', 'right_psm': [8, 13],
+                                   'right_vision_case': 'А99-4321/2099', 'right_whitelist': 'A0123456789-/',
+                                   'quad_order': ['top-left', 'bottom-left', 'bottom-right', 'top-right'],
+                                   'left_transforms': ['resize-1.25-contrast-1.10', 'resize-1.5-grayscale-autocontrast'],
+                                   'right_transform': 'quad-4x-grayscale-autocontrast-padding-16', 'right_padding_fill': 220,
+                                   'left_readings': [repaired_header, repaired_header + '\n\n'],
+                                   'right_readings': ['A98-4321/2099', 'A98-4321/2099']}}
+        capture = {'input_sha256': SOURCE_SHA, 'variants': [left], 'appointment_spread': proof}
+        review = appointment_projection(capture)
+        self.assertTrue(review['approval_allowed'])
+        case = review['fields']['case_number']
+        self.assertEqual(case['source'], 'appointment:spread-docket')
+        self.assertEqual(case['source_variant'], 2)
+        self.assertEqual(repaired_header[case['source_start']:case['source_end']], 'А99-4321/2099')
+        self.assertEqual(review['fields']['hearing_date']['source_page'], 2)
+        for change in ('other_serial', 'foreign_district', 'other_act', 'revision', 'wrong_abbreviation',
+                       'degenerate_quad', 'relative_date', 'other_debtor', 'multiple_prior_hearings'):
+            rejected = deepcopy(capture)
+            parts = rejected['appointment_spread']['pages']
+            if change == 'other_serial':
+                rejected['appointment_spread']['docket_rescan']['right_readings'][1] = 'A98-4371/2099'
+            elif change == 'foreign_district':
+                parts[1]['readings'][1] = parts[1]['readings'][1].replace('А99', 'А98')
+            elif change == 'other_act':
+                parts[1]['readings'][1] = 'РЕШЕНИЕ\n' + parts[1]['readings'][1]
+            elif change == 'wrong_abbreviation':
+                parts[0]['readings'] = [left.replace('5 мая', 'Дело № А99-4455/99\n5 мая')] * 2
+            elif change == 'degenerate_quad':
+                rejected['appointment_spread']['docket_rescan']['right_quad'] = [[.1, .1]] * 4
+            elif change == 'relative_date':
+                parts[1]['readings'] = [text.replace('на 21.06', 'не ранее 21.06') for text in parts[1]['readings']]
+            elif change == 'other_debtor':
+                parts[1]['readings'][0] += '\nДолжник: Макетов Пётр Олегович.'
+            elif change == 'multiple_prior_hearings':
+                rejected['variants'][0] += ('\nОПРЕДЕЛИЛ:\nНазначить судебное заседание на 21.06.2099.\n'
+                                            'Назначить судебное заседание на 23.06.2099.')
+            else:
+                rejected['variants'][0] += '\nОПРЕДЕЛИЛ:\nОтложить судебное заседание.'
+            self.assertFalse(appointment_projection(rejected)['approval_allowed'])
 
     def test_spread_recovers_hearing_on_unnumbered_operative_continuation(self):
         filer = 'Примеровой (Макетовой) Елены Максовны'

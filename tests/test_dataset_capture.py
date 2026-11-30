@@ -18,6 +18,128 @@ TEXT = "Должник: Иванов Иван Иванович. "
 
 
 class DatasetCaptureTests(unittest.TestCase):
+    def docket_inputs(self):
+        left = ('Арбитражный суд Московской области\nОПРЕДЕЛЕНИЕ\n30 ноября 2099 года\n'
+                'ознакомившись с заявлением\nИванова Ивана Ивановича о признании себя банкротом,\n'
+                'ОПРЕДЕЛИЛ:\nНазначить судебное заседание на 20 декабря 2099 года в 12:30.')
+        return [left, left, 'Дело № А99-12345/2099', 'Дело № А99-12346/2099']
+
+    def test_spread_docket_collects_two_scaled_left_and_two_rectified_line_reads(self):
+        import pytesseract
+        from sro_robot.core import ocr
+
+        quad = [[.10, .10], [.10, .14], [.70, .16], [.70, .12]]
+        observed, line_reads = [], []
+        budget = ocr.OcrBudget()
+
+        def run(mode, *paths):
+            with Image.open(paths[0]) as image:
+                observed.append((mode, image.size, image.mode))
+            if mode == 'text':
+                with Image.open(paths[1]) as image:
+                    observed.append((mode, image.size, image.mode))
+                return ['scaled color same-original', 'scaled gray same-original']
+            return [json.dumps([{'text': 'А99-12345/2099', 'quad': quad}])]
+
+        def read(path, **kwargs):
+            with Image.open(path) as image:
+                line_reads.append((image.size, image.mode, kwargs, image.getpixel((0, 0))))
+            return ' A99-12345/2099\n'
+
+        with tempfile.TemporaryDirectory() as directory, Image.new('RGB', (1200, 600), 'white') as source:
+            with patch.object(pytesseract, 'image_to_string', side_effect=read):
+                proof = capture.capture_spread_docket(source, 600, self.docket_inputs(), run, Path(directory), budget)
+        self.assertEqual(observed, [('text', (750, 750), 'RGB'), ('text', (900, 900), 'L'),
+                                    ('case-boxes', (600, 600), 'RGB')])
+        self.assertEqual(proof['left_readings'], ['scaled color same-original', 'scaled gray same-original'])
+        self.assertEqual(proof['right_readings'], ['A99-12345/2099'] * 2)
+        self.assertEqual(proof['right_quad'], quad)
+        self.assertEqual(proof['quad_frame'], 'right-page-top-origin')
+        self.assertEqual(proof['completed_reads'], 5)
+        self.assertEqual([row[2]['config'] for row in line_reads], [
+            '--psm 8 -c tessedit_char_whitelist=A0123456789-/',
+            '--psm 13 -c tessedit_char_whitelist=A0123456789-/',
+        ])
+        self.assertTrue(all(row[1] == 'L' and row[2]['lang'] == 'eng' and row[3] == 220 for row in line_reads))
+        self.assertTrue(all(row[0][0] * row[0][1] <= ocr.DEFAULT_MAX_IMAGE_PIXELS for row in line_reads))
+        self.assertTrue(all(0 < row[2]['timeout'] <= budget.tesseract_timeout_seconds for row in line_reads))
+
+    def test_spread_docket_requires_bounded_native_disagreement_and_complete_left_pair(self):
+        from sro_robot.core import ocr
+
+        good = self.docket_inputs()
+        examples = [good[:2] + good[2:3] * 2,
+                    good[:3] + [good[3].replace('А99-', 'А98-')],
+                    good[:3] + [good[3].replace('12346', '92346')],
+                    [good[0], good[1].replace('30 ноября', '29 ноября'), *good[2:]],
+                    [good[0], good[1].replace('Иванова Ивана Ивановича', 'Петрова Петра Петровича'), *good[2:]],
+                    [good[0] + '\nА99-12345/2099', *good[1:]],
+                    ['о банкротстве', *good[1:]]]
+        with tempfile.TemporaryDirectory() as directory, Image.new('L', (1200, 600), 'white') as source:
+            for texts in examples:
+                with self.subTest(texts=texts), patch('pytesseract.image_to_string') as read:
+                    run = unittest.mock.Mock()
+                    self.assertEqual(capture.capture_spread_docket(
+                        source, 600, texts, run, Path(directory), ocr.OcrBudget()), {})
+                    read.assert_not_called()
+                    run.assert_not_called()
+
+    def test_spread_docket_rejects_ambiguous_or_invalid_geometry_and_pixel_overflow(self):
+        import pytesseract
+        from sro_robot.core import ocr
+
+        valid = {'text': 'А99-12345/2099', 'quad': [[.1, .1], [.1, .14], [.7, .16], [.7, .12]]}
+        invalid = [[], [valid, valid], [{'text': 'А98-12345/2099', 'quad': valid['quad']}],
+                   [{'text': '', 'quad': valid['quad']}],
+                   [{'text': valid['text'], 'quad': [[-1, 0]] * 4}],
+                   [{'text': valid['text'], 'quad': [[.1, .6], [.1, .7], [.7, .7], [.7, .6]]}],
+                   [{'text': valid['text'], 'quad': [[.1, .1]] * 4}]]
+        with tempfile.TemporaryDirectory() as directory, Image.new('RGB', (1200, 600), 'white') as source:
+            for boxes in invalid:
+                with self.subTest(boxes=boxes), patch.object(pytesseract, 'image_to_string') as read:
+                    run = unittest.mock.Mock(side_effect=[['color', 'gray'], [json.dumps(boxes)]])
+                    self.assertEqual(capture.capture_spread_docket(
+                        source, 600, self.docket_inputs(), run, Path(directory), ocr.OcrBudget()), {})
+                    read.assert_not_called()
+            with patch.object(ocr, 'DEFAULT_MAX_IMAGE_PIXELS', 100), patch.object(pytesseract, 'image_to_string') as read:
+                run = unittest.mock.Mock()
+                self.assertEqual(capture.capture_spread_docket(
+                    source, 600, self.docket_inputs(), run, Path(directory), ocr.OcrBudget()), {})
+                read.assert_not_called()
+                run.assert_not_called()
+
+    def test_spread_docket_timeout_retains_optional_failure_without_retry(self):
+        import pytesseract
+        from sro_robot.core import ocr
+
+        box = {'text': 'А99-12345/2099', 'quad': [[.1, .1], [.1, .14], [.7, .16], [.7, .12]]}
+        with tempfile.TemporaryDirectory() as directory, Image.new('RGB', (1200, 600), 'white') as source:
+            run = unittest.mock.Mock(side_effect=[['color', 'gray'], [json.dumps([box])]])
+            with patch.object(pytesseract, 'image_to_string', side_effect=RuntimeError('Tesseract process timeout')) as read:
+                self.assertEqual(capture.capture_spread_docket(
+                    source, 600, self.docket_inputs(), run, Path(directory), ocr.OcrBudget()), {})
+                read.assert_called_once()
+
+    def test_capture_identity_includes_eng_model_after_number_line_read(self):
+        import pytesseract
+        from sro_robot.core import extract
+
+        def parse_file(path, *, budget):
+            budget.ocr_pages.add(1)
+            pytesseract.pytesseract.run_tesseract('input', 'output', 'txt', 'eng')
+            return extract.parse([TEXT])
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'synthetic.png'
+            path.write_bytes(b'synthetic')
+            with patch.object(extract, 'parse_file', side_effect=parse_file), \
+                    patch.object(capture, 'source_identity', return_value=IDENTITY), \
+                    patch.object(capture, 'runtime_identity', return_value={'synthetic': True}) as identity, \
+                    patch.object(pytesseract.pytesseract, 'run_tesseract'):
+                result = capture.capture_document(path)
+            self.assertEqual(result['capture']['completed_ocr'], 1)
+            self.assertEqual(set(identity.call_args.kwargs['model_names']), {'rus', 'osd', 'eng'})
+
     def test_spread_layout_finds_one_off_center_gap_and_refuses_other_layouts(self):
         def layout(columns):
             return '\n'.join(f'{x1} {x2} {y / 100}' for x1, x2 in columns for y in range(22, 82, 3))

@@ -21,6 +21,29 @@ for path in CommandLine.arguments.dropFirst(2) {
         print(boxes.joined(separator: "\n"), terminator: "\u{000c}")
         continue
     }
+    if mode == "case-boxes" {
+        // Token geometry follows the recognized glyphs, including a sloped
+        // baseline; the enclosing row rectangle would also include its label.
+        let pattern = #"\b(?:[АA]\s?\d{1,2}|СИП)\s?[-–—]\s?\d{1,7}\s?/\s?\d{4}\b"#
+        let regex = try NSRegularExpression(pattern: pattern, options: [.caseInsensitive])
+        var boxes: [[String: Any]] = []
+        for (_, row, candidate) in rows where row.boundingBox.midY >= 0.60 {
+            let text = candidate.string
+            for match in regex.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
+                guard let range = Range(match.range, in: text),
+                      let box = try? candidate.boundingBox(for: range) else { continue }
+                // Pillow QUAD uses top-origin TL, BL, BR, TR points.
+                let quad = [box.topLeft, box.bottomLeft, box.bottomRight, box.topRight].map {
+                    [Double($0.x), Double(1 - $0.y)]
+                }
+                guard quad.flatMap({ $0 }).allSatisfy({ $0.isFinite && $0 >= 0 && $0 <= 1 }) else { continue }
+                boxes.append(["text": String(text[range]), "quad": quad])
+            }
+        }
+        let data = try JSONSerialization.data(withJSONObject: boxes, options: [.sortedKeys])
+        print(String(decoding: data, as: UTF8.self), terminator: "\u{000c}")
+        continue
+    }
     let midpoint = rows.sorted {
         let a = $0.1.boundingBox.midY, b = $1.1.boundingBox.midY
         return a == b ? $0.0 < $1.0 : a > b

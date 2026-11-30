@@ -13,6 +13,7 @@ import hashlib
 import importlib.metadata
 import json
 import logging
+import math
 import os
 from pathlib import Path
 import platform
@@ -54,8 +55,8 @@ def source_identity() -> dict:
     return {"revision": revision, "source_dirty": bool(patch or untracked), "dirty_sha256": state.hexdigest()}
 
 
-def runtime_identity(commands: list[str]) -> dict:
-    """Identify actual invoked CLIs and only the two supported model files."""
+def runtime_identity(commands: list[str], *, model_names=("rus", "osd")) -> dict:
+    """Identify invoked CLIs and the models used by this capture."""
     executables = []
     for command in dict.fromkeys(commands):
         resolved = shutil.which(command)
@@ -70,8 +71,8 @@ def runtime_identity(commands: list[str]) -> dict:
             if match:
                 directory = Path(match.group(1))
                 entry["models"] = {name: digest(directory / (name + ".traineddata"))
-                                   for name in ("rus", "osd") if (directory / (name + ".traineddata")).is_file()}
-                entry["models_identified"] = set(entry["models"]) == {"rus", "osd"}
+                                   for name in model_names if (directory / (name + ".traineddata")).is_file()}
+                entry["models_identified"] = set(entry["models"]) == set(model_names)
         except (OSError, subprocess.SubprocessError):
             pass
         executables.append(entry)
@@ -111,6 +112,7 @@ def capture_document(
     original_hash = digest(path)
     identity = source_identity()
     attempts, readings, commands = [], [], []
+    used_models = {"rus", "osd"}
     completed = 0
     api = pytesseract.pytesseract
     original_run = api.run_tesseract
@@ -120,6 +122,9 @@ def capture_document(
     def counted(*args, **kwargs):
         nonlocal completed
         command = str(api.tesseract_cmd)
+        language = kwargs.get("lang") or (args[3] if len(args) > 3 else "")
+        if language == "eng":
+            used_models.add("eng")
         result = original_run(*args, **kwargs)
         completed += 1
         commands.append(command)
@@ -203,7 +208,7 @@ def capture_document(
                         "parser_attempts": len(attempts), "accepted_parser_identity": True,
                         "ocr_pages": sorted(budget.ocr_pages), "text_layer_pages": sorted(text_pages),
                         "recovery_reasons": list(budget.recovery_reasons), "reference": "unverified",
-                        **identity, "runtime": runtime_identity(commands)}}
+                        **identity, "runtime": runtime_identity(commands, model_names=tuple(sorted(used_models)))}}
 
 
 def capture_appointment_caption(path: Path, budget=None, *, variants: list[str] | None = None) -> list[str]:
@@ -262,6 +267,111 @@ def spread_left_inset(layout, cut, width):
     if len(left_edges) >= 8 and (edge := min(left_edges)) >= .20 * cut:
         return round(edge - .06 * cut)
     return 0
+
+
+def capture_spread_docket(image, cut, texts, run, directory, budget):
+    """Collect bounded same-original docket evidence, without choosing a case."""
+    from PIL import Image, ImageEnhance, ImageOps
+    import pytesseract
+    from sro_robot.core import ocr
+    from sro_robot.core.appointment_extract import extract_appointment_fields
+    from sro_robot.core.extract import _case_candidate_locations
+
+    if image.width < 1.25 * image.height or len(texts) != 4 or not 0 < cut < image.width:
+        return {}
+    left = [extract_appointment_fields([text]) for text in texts[:2]]
+    required = {'court', 'doc_date', 'debtor_name'}
+    if (any(_case_candidate_locations(text) for text in texts[:2])
+            or any(not required <= fields.keys() for fields in left)
+            or any(left[0][name]['value'].casefold() != left[1][name]['value'].casefold() for name in required)):
+        return {}
+    right = [list(_case_candidate_locations(text)) for text in texts[2:]]
+    if any(len(cases) != 1 for cases in right):
+        return {}
+    first, second = (cases[0][0] for cases in right)
+    district, _, serial_year = first.partition('-')
+    other_district, _, other_serial_year = second.partition('-')
+    # A bounded disagreement is the observable reason for the line rescan.
+    if (district != other_district or first == second or len(serial_year) != len(other_serial_year)
+            or serial_year.partition('/')[2] != other_serial_year.partition('/')[2]
+            or sum(a != b for a, b in zip(serial_year, other_serial_year)) != 1):
+        return {}
+    try:
+        budget.timeout(1, 'appointment docket rescan')
+        paths = []
+        with closing(image.crop((0, 0, cut, image.height))) as page:
+            for name, scale in (('color', 1.25), ('gray', 1.5)):
+                size = (max(1, round(page.width * scale)), max(1, round(page.height * scale)))
+                if size[0] * size[1] > ocr.DEFAULT_MAX_IMAGE_PIXELS:
+                    return {}
+                target = directory / ('docket-left-' + name + '.png')
+                with closing(page.resize(size, Image.Resampling.BICUBIC)) as enlarged:
+                    if name == 'color':
+                        with closing(ImageEnhance.Contrast(enlarged).enhance(1.10)) as prepared:
+                            prepared.save(target)
+                    else:
+                        with closing(enlarged.convert('L')) as gray, closing(ImageOps.autocontrast(gray)) as prepared:
+                            prepared.save(target)
+                paths.append(target)
+        left_readings = run('text', *paths)
+        if len(left_readings) != 2 or not all(left_readings):
+            return {}
+        with closing(image.crop((cut, 0, image.width, image.height))) as page:
+            target = directory / 'docket-right.png'
+            page.save(target)
+            encoded, = run('case-boxes', target)
+            boxes = json.loads(encoded)
+            if not isinstance(boxes, list) or len(boxes) != 1 or not isinstance(boxes[0], dict):
+                return {}
+            box = boxes[0]
+            identified = {case for case, *_ in _case_candidate_locations(box.get('text', ''))}
+            if len(identified) != 1 or not identified <= {first, second}:
+                return {}
+            quad = box.get('quad')
+            if (not isinstance(quad, list) or len(quad) != 4
+                    or any(not isinstance(point, list) or len(point) != 2
+                           or any(type(value) not in (int, float) or not math.isfinite(value) or not 0 <= value <= 1
+                                  for value in point) for point in quad)):
+                return {}
+            tl, bl, br, tr = [(x * page.width, y * page.height) for x, y in quad]
+            if (max(point[1] for point in quad) > .40 or tl[0] >= tr[0] or bl[0] >= br[0]
+                    or tl[1] >= bl[1] or tr[1] >= br[1]):
+                return {}
+            # Ordered glyph corners must form a convex quad, not a crossed or
+            # folded polygon that could rectify unrelated pixels.
+            for a, b, c in zip(quad, quad[1:] + quad[:1], quad[2:] + quad[:2]):
+                if (b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0]) >= 0:
+                    return {}
+            width = round(math.dist(tl, tr) * 4)
+            height = round(math.dist(tl, bl) * 4)
+            if min(width, height) < 4 or (width + 32) * (height + 32) > ocr.DEFAULT_MAX_IMAGE_PIXELS:
+                return {}
+            with closing(page.convert('L')) as gray:
+                with closing(gray.transform((width, height), Image.Transform.QUAD, (*tl, *bl, *br, *tr),
+                                            resample=Image.Resampling.BICUBIC)) as line:
+                    with closing(ImageOps.autocontrast(line)) as contrast, closing(
+                            ImageOps.expand(contrast, border=16, fill=220)) as padded:
+                        docket_file = directory / 'rectified-docket.png'
+                        padded.save(docket_file)
+            right_readings = []
+            for psm in (8, 13):
+                text = pytesseract.image_to_string(
+                    str(docket_file), lang='eng', config=f'--psm {psm} -c tessedit_char_whitelist=A0123456789-/',
+                    timeout=budget.timeout(budget.tesseract_timeout_seconds, 'appointment docket rescan'),
+                ).strip()
+                if not text:
+                    return {}
+                right_readings.append(text)
+        return {'protocol': 'appointment-spread-docket-v1', 'completed_reads': 5,
+                'vision_reads': 3, 'tesseract_reads': 2,
+                'left_readings': left_readings, 'right_readings': right_readings, 'right_quad': quad,
+                'right_vision_case': next(iter(identified)),
+                'quad_frame': 'right-page-top-origin', 'quad_order': ['top-left', 'bottom-left', 'bottom-right', 'top-right'],
+                'left_transforms': ['resize-1.25-contrast-1.10', 'resize-1.5-grayscale-autocontrast'],
+                'right_transform': 'quad-4x-grayscale-autocontrast-padding-16', 'right_padding_fill': 220,
+                'right_language': 'eng', 'right_psm': [8, 13], 'right_whitelist': 'A0123456789-/'}
+    except (OSError, ValueError, TypeError, RuntimeError, subprocess.SubprocessError, ocr.OcrProcessingTimeout):
+        return {}
 
 
 def capture_appointment_party(path: Path, variants: list[str], budget) -> dict:
@@ -333,6 +443,8 @@ def capture_appointment_party(path: Path, variants: list[str], budget) -> dict:
                                 return proof
                             if len(extra) == 4 and all(extra):
                                 proof['wide_rescan'] = {'left_inset': inset, 'readings': [extra[:2], extra[2:]]}
+                        if docket := capture_spread_docket(image, cut, texts, run, directory, budget):
+                            proof['docket_rescan'] = docket
                     return proof
             if set(APPOINTMENT_REQUIRED) <= fields.keys():
                 return {}

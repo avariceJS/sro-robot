@@ -140,6 +140,11 @@ available without a new OCR run or a new capture generation, and works on
 Ubuntu. A visual split cannot associate case evidence with a physical page,
 so source-page shortcuts stay hidden for that view. `appointment:spread`
 spans address the split reading pair, not the original full-frame variant slots.
+When two native right-page readings differ by one serial digit and the left
+page's docket is unreadable, a bounded recovery can rectify the docket line
+and read it with two Tesseract layouts. The serial and year must agree with
+both enlarged left-page readings. Existing left-side court, act date and
+owned debtor evidence and the right-side case banner still bind the pages.
 The capture records the original SHA, crop bounds and reader. A single-page
 rescan only adds source-bound fields on which both reads agree for the same
 case. It preserves existing proposals and checks party and schedule conflicts.
