@@ -92,10 +92,13 @@ record workflow.
 Labeled personal details with OCR spacing and address commas can remain within
 that same clause. The reviewer always shows the required debtor row. Its empty
 state stays outside the verdict's captured field scope and keeps approval gated.
-For a bound debtor with a simple feminine surname ending in a consonant,
-expert review may normalize dictionary-confirmed genitives of the given name
-and patronymic while preserving the surname and literal evidence span. This
-formatting runs after role and conflict checks.
+Expert review formats bound personal names from their literal evidence spans
+after role and conflict checks. It uses the installed pymorphy3 dictionary
+with case and gender agreement, including supported noun-like, adjectival and
+hyphenated surnames. Unresolved components keep their source spelling. A
+possible alternative nominative is marked for the reviewer in the field.
+This formatting does not supply identity evidence to the extractor or a
+stored appointment draft.
 When the court explicitly finds that the named citizen's current petition meets
 Article 213.4 of the Bankruptcy Law, the introductory party and that finding
 together identify the self-filing debtor. A naked citation, conflicting party

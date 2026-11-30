@@ -331,6 +331,9 @@
         row.append(element("div", "field-label", label));
         const empty = appointment && key === "debtor_name" ? "Не распознан" : "—";
         row.append(element("div", "verdict-value", stringValue(field) || empty));
+        if (field?.name_case_uncertain) {
+          row.append(element("div", "field-warning", "У ФИО возможны разные формы. Сверьте именительный падеж по документам."));
+        }
         if (field?.source === "appointment:caption-inferred") {
           row.append(element("div", "field-warning", "ФИО из вводной части. Сверьте роль должника."));
         }

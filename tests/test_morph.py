@@ -1,7 +1,7 @@
 """Synthetic personal-name agreement, including dictionary indeclinable surnames."""
 import unittest
 
-from sro_robot.core.morph import normalize_fio, person_triplet
+from sro_robot.core.morph import normalize_fio, person_triplet, review_person_triplet
 
 
 class PersonTripletTests(unittest.TestCase):
@@ -37,3 +37,30 @@ class PersonTripletTests(unittest.TestCase):
         ):
             with self.subTest(source=source):
                 self.assertIsNone(person_triplet(source))
+
+    def test_review_recovers_noun_adjective_and_compound_surnames(self):
+        for source, expected in (
+            ('Кочерги Алины Петровны', 'Кочерга Алина Петровна'),
+            ('Кочерги Фомы Мамедовича', 'Кочерга Фома Мамедович'),
+            ('Садовым Евгением Эдуардовичем', 'Садовый Евгений Эдуардович'),
+            ('Воронцова-Дашкова Николая Владиславовича', 'Воронцов-Дашков Николай Владиславович'),
+            ('Крандиевской-Толстой Ие Эдуардовне', 'Крандиевская-Толстая Ия Эдуардовна'),
+            ('Лебедевой-Кумач Лидии Яковлевне', 'Лебедева-Кумач Лидия Яковлевна'),
+        ):
+            with self.subTest(source=source):
+                self.assertEqual(review_person_triplet(tuple(source.split())).parts, tuple(expected.split()))
+
+    def test_review_keeps_inconsistent_slots_and_flags_competing_readings(self):
+        for source in ('Кочерги Ивана Кирпича', 'Кочерги Плана Графича', 'Новикову Романа Антиповичу'):
+            with self.subTest(source=source):
+                self.assertIsNone(review_person_triplet(tuple(source.split())))
+        for source in ('Москвы Фомы Камаловича', 'Кочерги-Пробникову Фому Петровича',
+                       'Гавальда Ивана Петровича'):
+            with self.subTest(source=source):
+                literal = tuple(source.split())
+                result = review_person_triplet(literal)
+                self.assertTrue(result.uncertain)
+                self.assertEqual(result.parts[0], literal[0])
+        self.assertTrue(review_person_triplet(('Луговскому', 'Родиону', 'Савватиевичу')).uncertain)
+        self.assertTrue(review_person_triplet(('Рощи', 'Фомы', 'Камаловича')).uncertain)
+        self.assertEqual(review_person_triplet(('Пробниковой', 'Лидие', 'Михайловне')).parts[1], 'Лидие')

@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 import functools
-from typing import Optional
+from typing import NamedTuple, Optional
 
 import pymorphy3
 
@@ -145,27 +145,175 @@ def person_triplet(
     return tuple(_titlecase(value.word) for value in nominative)
 
 
+_MASC_PATRONYMIC = {
+    "ич": ("nomn",), "ича": ("gent", "accs"), "ичу": ("datv",),
+    "ичем": ("ablt",), "ичом": ("ablt",), "иче": ("loct",),
+}
+_FEMN_PATRONYMIC = {
+    "а": ("nomn",), "ы": ("gent",), "е": ("datv", "loct"), "у": ("accs",),
+    "ой": ("ablt",), "ою": ("ablt",),
+}
+_CONSONANTS = "бвгджзйклмнпрстфхцчшщь"
+_POSSESSIVE = ("ов", "ев", "ёв", "ин", "ын")
+_NOUN_ENDINGS = {
+    "gent": ("а", "я"), "datv": ("у", "ю"), "accs": ("а", "я"),
+    "ablt": ("ом", "ем", "ём"), "loct": ("е", "и"),
+}
+
+
+class ReviewName(NamedTuple):
+    parts: tuple[str, str, str]
+    uncertain: bool = False
+
+
+def _patronymic_case(word: str):
+    lower = word.lower()
+    for ending, cases in _MASC_PATRONYMIC.items():
+        if lower.endswith(ending) and len(lower) > len(ending):
+            return "masc", set(cases), _titlecase(lower.removesuffix(ending) + "ич")
+    for ending, cases in _FEMN_PATRONYMIC.items():
+        stem = lower.removesuffix(ending)
+        if lower != stem and stem.endswith(("овн", "евн", "ёвн", "чн")):
+            return "femn", set(cases), _titlecase(stem + "а")
+    return None
+
+
+def _nominatives(parses):
+    return {_titlecase(form.word) for item in parses if (form := item.inflect({"nomn", "sing"}))}
+
+
+def _regular_given_name(word, gender, cases):
+    if gender != "femn":
+        return set()
+    lower = word.lower()
+    # Short names on -ия can keep -е in the dative/prepositional.
+    # A longer form on -ие needs dictionary or explicit source evidence.
+    if len(lower) > 3 or not lower.endswith("ие") or not cases & {"datv", "loct"}:
+        return set()
+    lemma = lower[:-1] + "я"
+    return {_titlecase(lemma)} if any(
+        p.is_known and {"Name", "femn", "sing", "nomn"} <= p.tag.grammemes for p in _analyzer().parse(lemma)
+    ) else set()
+
+
+def _review_surname(word, gender, cases):
+    if "-" in word:
+        parts = [_review_surname(part, gender, cases) for part in word.split("-")]
+        if not parts[0] and all(parts[1:]):
+            first = word.split("-", 1)[0]
+            if any(p.tag.POS == "NOUN" and p.tag.number == "sing" and p.tag.case == "nomn"
+                   and p.word == first.lower() for p in _analyzer().parse(first)):
+                parts[0] = first
+        return "-".join(parts) if all(parts) else None
+    lower = word.lower()
+    if lower.endswith(("ых", "их")):
+        return word
+    parsed = _analyzer().parse(word)
+    parses = [p for p in parsed if p.tag.number == "sing" and p.tag.case in cases]
+    proper = [p for p in parses if "Surn" in p.tag and (p.tag.gender in (gender, None)
+              or any(n.lower().endswith(("а", "я")) and not n.lower()[:-1].endswith(_POSSESSIVE + ("ск", "цк"))
+                     for n in _nominatives([p])))]
+    if known := _nominatives(p for p in proper if p.is_known):
+        return known.pop() if len(known) == 1 else None
+    predicted = _nominatives(p for p in proper if "Fixd" not in p.tag)
+    if "ё" not in lower:
+        predicted = {word.replace("ё", "е").replace("Ё", "Е") for word in predicted}
+    if predicted:
+        return predicted.pop() if len(predicted) == 1 else None
+    if gender == "masc" and "loct" in cases and lower.endswith(("ове", "еве", "ёве", "ине", "ыне")):
+        # Possessive surnames take -е in the prepositional despite their
+        # adjectival instrumental. Require a compatible parsed stem.
+        stem = lower[:-1]
+        if _titlecase(stem) in _nominatives(p for p in parses if p.tag.gender == gender and p.tag.POS == "NOUN"):
+            return _titlecase(stem)
+    candidates = set()
+    for p in parses:
+        if p.tag.POS == "ADJF" and p.tag.gender == gender:
+            candidates.update(_nominatives([p]))
+        if (p.tag.POS != "NOUN" or (p.is_known and ("Geox" in p.tag or "Orgn" in p.tag))
+                or not (form := p.inflect({"nomn", "sing"}))):
+            continue
+        if "Name" in p.tag and (p.is_known or not form.word.endswith(("ова", "ева", "ёва", "ина", "ына"))):
+            continue
+        if p.tag.gender != gender and form.word.endswith("а") and form.word[:-1].endswith(_POSSESSIVE):
+            continue
+        # The gender of a noun-like surname does not determine its owner's
+        # gender. A consonant-ending noun can decline for a male surname.
+        simple_noun = form.word.endswith("а") or (
+            form.word.endswith("я") and (p.is_known or "Geox" not in p.tag)
+        )
+        masculine_noun = (gender == "masc" and p.tag.gender == "masc" and form.word[-1] in _CONSONANTS
+                          and (p.is_known or any(
+                              lower in (form.word + ending, form.word.rstrip("йь") + ending)
+                              for ending in _NOUN_ENDINGS.get(p.tag.case, ())
+                          )))
+        if form.word != lower and (simple_noun or masculine_noun):
+            candidates.add(_titlecase(form.word))
+    if "ё" not in lower:
+        candidates = {candidate.replace("ё", "е").replace("Ё", "Е") for candidate in candidates}
+    if (gender == "femn" and lower.endswith("ой") and lower[:-2].endswith(_POSSESSIVE)
+            and candidates == {_titlecase(lower[:-2] + "ая")}):
+        # The same literal can be the inflection of a possessive surname.
+        return None
+    if len(candidates) == 1:
+        return candidates.pop()
+    if not candidates and gender == "femn" and lower[-1] in _CONSONANTS and any(
+            p.tag.number == "sing" and p.tag.case == "nomn" and p.word == lower for p in parsed):
+        return word
+    if not candidates and any(p.is_known and p.tag.POS == "NOUN" and p.tag.number == "sing"
+                              and p.tag.case != "nomn" and "Fixd" not in p.tag
+                              and (p.tag.case not in cases or "Geox" in p.tag) for p in parsed):
+        return None
+    if not candidates and lower[-1] in "оыэю":
+        return word
+    return None
+
+
 @functools.lru_cache(maxsize=2048)
-def feminine_consonant_triplet(parts: tuple[str, str, str]) -> tuple[str, str, str] | None:
-    """Format a bound debtor's indeclinable surname with dictionary-known genitives."""
-    surname, given, patronymic = parts
-    lower = surname.lower()
-    if (not lower.isalpha() or lower[-1] not in "бвгджзклмнпрстфхцчшщ"
-            or lower.endswith(("их", "ых")) or person_triplet(parts)):
+def review_person_triplet(parts: tuple[str, str, str]) -> ReviewName | None:
+    """Normalize a person already selected for display; leave role comparison to strict parses."""
+    surname, given, patronymic = (part.translate(_ORTHOGRAPHIC_HYPHENS) for part in parts)
+    if not (pattern := _patronymic_case(patronymic)):
+        return ReviewName(agreed) if (agreed := person_triplet(parts)) else None
+    gender, cases, normalized_patronymic = pattern
+    if not any({"Patr", gender, "sing"} <= p.tag.grammemes and p.tag.case in cases
+               for p in _analyzer().parse(patronymic)):
         return None
-    analyzer = _analyzer()
-    if not any(p.tag.POS == "NOUN" and p.tag.case == "nomn" and p.tag.number == "sing"
-               and p.word == p.normal_form == lower for p in analyzer.parse(lower)):
-        return None
-    result = [surname]
-    for word, grammeme in ((given, "Name"), (patronymic, "Patr")):
-        nominatives = {_titlecase(inflected.word) for p in analyzer.parse(word)
-                       if p.is_known and {grammeme, "femn", "sing", "gent"} <= p.tag.grammemes
-                       and (inflected := p.inflect({"nomn", "sing"}))}
-        if len(nominatives) != 1:
-            return None
-        result.append(nominatives.pop())
-    return tuple(result)
+    names = [p for p in _analyzer().parse(given) if "Name" in p.tag and p.tag.number == "sing"]
+    compatible_gender = [p for p in names if p.tag.gender == gender]
+    compatible = [p for p in compatible_gender if p.tag.case in cases]
+    normalized_names = _nominatives([p for p in compatible if p.is_known] or compatible)
+    if not normalized_names and not any(p.is_known for p in names):
+        normalized_names = _regular_given_name(given, gender, cases)
+    if not normalized_names:
+        return None if names else ReviewName((surname, given, normalized_patronymic), True)
+    if compatible:
+        cases &= {p.tag.case for p in compatible}
+    normalized_surname = surname if cases == {"nomn"} else _review_surname(surname, gender, cases)
+    if len(normalized_names) == 1:
+        normalized_given = normalized_names.pop()
+        ambiguous_given = False
+    else:
+        # Preserve an existing dictionary spelling when it already resolved
+        # this triplet, while flagging the competing readings for the reviewer.
+        agreed = person_triplet(parts)
+        normalized_given = agreed[1] if agreed and agreed[1] in normalized_names else given
+        ambiguous_given = True
+    ambiguous_surname = normalized_surname is None
+    if normalized_surname and normalized_surname != surname:
+        ambiguous_surname = not any(
+            p.is_known and "Surn" in p.tag and p.tag.case in cases
+            and (form := p.inflect({"nomn", "sing"})) and _titlecase(form.word) == normalized_surname
+            for p in _analyzer().parse(surname)
+        )
+    if gender == "masc" and normalized_surname and normalized_surname.lower().endswith("ской"):
+        alternative = normalized_surname.lower()[:-2] + "ий"
+        ambiguous_surname = ambiguous_surname or any(p.tag.case == "nomn" and "Surn" in p.tag and any(
+            form.tag.case in cases and form.tag.number == "sing" and form.word == surname.lower()
+            for form in p.lexeme
+        ) for p in _analyzer().parse(alternative))
+    return ReviewName((normalized_surname or surname, normalized_given, normalized_patronymic),
+                      ambiguous_surname or ambiguous_given or not compatible)
 
 
 def guess_sex(middle_name: str, first_name: str = "") -> str:

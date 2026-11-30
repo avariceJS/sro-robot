@@ -61,12 +61,18 @@ class AutomatedAppointmentCaptionProjectionTests(unittest.TestCase):
         for conflicting in ('Тестовчик Алины Петровны', 'Зоривник Алина Петровна'):
             variants = [text, text.replace(raw, conflicting)]
             self.assertNotIn('debtor_name', appointment_projection({'variants': variants})['fields'])
-        for name in ('Зоривником Алины Петровны', 'Зоривник Алины Петровича', 'Зоривник Алину Петровны',
-                     'Зоривник-Пробник Алины Петровны', 'Зоривник (ранее — Макетова) Алины Петровны'):
+        for name, expected in (
+            ('Кочерги Алины Петровны', 'Кочерга Алина Петровна'),
+            ('Зоривником Алины Петровны', 'Зоривником Алина Петровна'),
+            ('Зоривник-Пробник Алины Петровны', 'Зоривник-Пробник Алина Петровна'),
+            ('Зоривник Алины Петровича', 'Зоривник Алины Петровича'),
+            ('Зоривник Алину Петровны', 'Зоривник Алину Петровны'),
+            ('Зоривник (ранее — Макетова) Алины Петровны', 'Зоривник (ранее — Макетова) Алины Петровны'),
+        ):
             with self.subTest(name=name):
                 modified = text.replace(raw, name)
                 fields = appointment_projection({'variants': [modified]})['fields']
-                self.assertEqual(fields['debtor_name']['value'], name)
+                self.assertEqual(fields['debtor_name']['value'], expected)
 
     def test_initial_filing_grounds_show_a_debtor_candidate_without_an_order(self):
         first = ('Арбитражный суд Учебной области\nОПРЕДЕЛЕНИЕ\nДело № А99-4321/2099\n5 мая 2099 года\n'

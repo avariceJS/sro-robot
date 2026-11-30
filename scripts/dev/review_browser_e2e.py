@@ -134,7 +134,7 @@ def remote_native_login(browser, store, token):
             # A partial appointment can be rejected with feedback, but using
             # the approval shortcut must explain the missing date.
             appointment = ('Арбитражный суд Учебной области\nОПРЕДЕЛЕНИЕ\nДело № А99-917/2099\n'
-                           '25 ноября 2099 года\nДолжник: Макетова Анна Петровна.\n'
+                           '25 ноября 2099 года\nДолжник: Кочерги Алины Петровны.\n'
                            'Рассмотрев заявление о признании гражданина банкротом.')
             photo = store.root.parent / 'synthetic-partial-appointment.png'
             Image.new('RGB', (240, 340), (255, 255, 240)).save(photo)
@@ -149,7 +149,9 @@ def remote_native_login(browser, store, token):
             page.on('request', lambda request: review_requests.append(request)
                     if request.method == 'POST' and request.url.endswith('/review') else None)
             page.goto(origin + '/?queue=appointments')
-            expect(page.get_by_text('Должник', exact=True)).to_be_visible()
+            debtor = page.locator('.field-row').filter(has=page.get_by_text('Должник', exact=True))
+            expect(debtor.locator('.verdict-value')).to_have_text('Кочерга Алина Петровна')
+            expect(debtor.locator('.field-warning')).to_contain_text('возможны разные формы')
             expect(page.locator('#approve')).to_be_disabled()
             expect(page.locator('#reject')).to_be_enabled()
             for shortcut in ('Control+Enter', 'Meta+Enter'):

@@ -1029,13 +1029,19 @@ def _wide_filing_fields(captured, spread, baseline):
                             'source_start': filer['source_start'], 'source_end': filer['source_end']}}
 
 
-def _appointment_result(fields, hearing, *, linked=True):
-    from sro_robot.core.morph import feminine_consonant_triplet
+def _appointment_result(fields, hearing, *, linked=True, name_readings=None):
+    from sro_robot.core.morph import review_person_triplet
 
-    if ((debtor := fields.get('debtor_name')) and '(' not in debtor['value']
-            and (name := NAME_TRIPLE.fullmatch(debtor['value']))
-            and (nominative := feminine_consonant_triplet(name.groups()))):
-        fields = {**fields, 'debtor_name': {**debtor, 'value': ' '.join(nominative)}}
+    fields = fields.copy()
+    for role in ('debtor_name', 'applicant', 'practitioner'):
+        if (field := fields.get(role)) and name_readings:
+            evidence = name_readings.get(field['source_variant'], '')
+            spelling = evidence[field['source_start']:field['source_end']]
+            if ('(' not in spelling and (name := NAME_TRIPLE.fullmatch(spelling))
+                    and (nominative := review_person_triplet(name.groups()))):
+                fields[role] = {**field, 'value': ' '.join(nominative.parts)}
+                if nominative.uncertain:
+                    fields[role]['name_case_uncertain'] = True
     event = 'hearing' if hearing else 'practitioner' if 'practitioner' in fields else 'unknown'
     required = PRACTITIONER_APPOINTMENT_REQUIRED if event == 'practitioner' else APPOINTMENT_REQUIRED
     missing = [name for name in required if name not in fields]
@@ -1150,11 +1156,15 @@ def appointment_projection(captured):
                 and _spread_conflicts(fields, spread[2][0][0], _readings(captured.get('variants')))):
             fields.pop('hearing_date')
             linked = False
+        name_readings = {0: '\n\f\n'.join(page[0] for page in spread[2])}
+        details = captured['appointment_spread']
         if not linked and (rescanned := _spread_rescan(captured, spread, fields)):
             fields, hearing, linked = rescanned
+            name_readings = {2: '\n\f\n'.join(page[0] for page in details['wide_rescan']['readings'])}
         if not linked and (filing := _wide_filing_fields(captured, spread, fields)):
             fields, hearing, linked = filing, True, True
-        result = _appointment_result(fields, hearing, linked=linked)
+            name_readings = {2: details['wide_filing_rescan']['readings'][0]}
+        result = _appointment_result(fields, hearing, linked=linked, name_readings=name_readings)
         if not linked:
             result['appointment_block_reason'] = 'spread_case_unverified'
         return result
@@ -1226,7 +1236,7 @@ def appointment_projection(captured):
               if isinstance(proposed.get(name), dict) and _expert_evidence(proposed[name], evidence_variants)}
     # A partial hearing must never be approved through the practitioner path.
     hearing = 'hearing_date' in fields or has_hearing_appointment(variants)
-    return _appointment_result(fields, hearing)
+    return _appointment_result(fields, hearing, name_readings=dict(enumerate(evidence_variants)))
 
 
 def _expert_caption_metadata(variants, case_field, date_field):
