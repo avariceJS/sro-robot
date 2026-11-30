@@ -285,6 +285,11 @@ def review_person_triplet(parts: tuple[str, str, str]) -> ReviewName | None:
     normalized_names = _nominatives([p for p in compatible if p.is_known] or compatible)
     if not normalized_names and not any(p.is_known for p in names):
         normalized_names = _regular_given_name(given, gender, cases)
+        if (not normalized_names and gender == "femn" and given and given[-1].lower() in _CONSONANTS
+                and any(p.tag.case == "nomn" and p.word == given.lower() for p in names)):
+            # A predicted masculine parse does not establish the gender of an
+            # unlisted consonant-ending given name in an already bound triplet.
+            normalized_names = {given}
     if not normalized_names:
         return None if names else ReviewName((surname, given, normalized_patronymic), True)
     if compatible:

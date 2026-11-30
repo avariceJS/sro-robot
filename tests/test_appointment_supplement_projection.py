@@ -67,12 +67,27 @@ class AutomatedAppointmentCaptionProjectionTests(unittest.TestCase):
             ('Зоривник-Пробник Алины Петровны', 'Зоривник-Пробник Алина Петровна'),
             ('Зоривник Алины Петровича', 'Зоривник Алины Петровича'),
             ('Зоривник Алину Петровны', 'Зоривник Алину Петровны'),
-            ('Зоривник (ранее — Макетова) Алины Петровны', 'Зоривник (ранее — Макетова) Алины Петровны'),
+            ('Зоривник (ранее — Макетова) Алины Петровны', 'Зоривник Алина Петровна'),
+            ('Пробниковой (ранее - Макетова) Лорзат Петровны', 'Пробникова Лорзат Петровна'),
+            ('Зоривник (Макетова) Алины Петровны', 'Зоривник Алина Петровна'),
+            ('Зоривник (ранее: Макетова) Алину Петровны', 'Зоривник Алину Петровны'),
         ):
             with self.subTest(name=name):
                 modified = text.replace(raw, name)
                 fields = appointment_projection({'variants': [modified]})['fields']
-                self.assertEqual(fields['debtor_name']['value'], expected)
+                field = fields['debtor_name']
+                self.assertEqual(field['value'], expected)
+                self.assertEqual(modified[field['source_start']:field['source_end']], name)
+        former = text.replace(raw, 'Зоривник (ранее — Макетова) Алины Петровны')
+        other_former = former.replace('Макетова)', 'Примерова)')
+        self.assertNotIn('debtor_name', appointment_projection({'variants': [former, other_former]})['fields'])
+        for annotation in ('Должник', 'ИНН', 'представитель кредитора'):
+            with self.subTest(annotation=annotation):
+                literal = f'Зоривник ({annotation}) Алины Петровны'
+                labeled = (PREFIX.replace('Примерова Елена Максовна', literal)
+                           + 'ОПРЕДЕЛИЛ:\nНазначить судебное заседание на 21.06.2099.')
+                result = appointment_projection({'variants': [labeled]})
+                self.assertEqual(result['fields']['debtor_name']['value'], literal)
 
     def test_initial_filing_grounds_show_a_debtor_candidate_without_an_order(self):
         first = ('Арбитражный суд Учебной области\nОПРЕДЕЛЕНИЕ\nДело № А99-4321/2099\n5 мая 2099 года\n'

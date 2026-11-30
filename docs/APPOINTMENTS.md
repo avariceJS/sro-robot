@@ -95,7 +95,9 @@ state stays outside the verdict's captured field scope and keeps approval gated.
 Expert review formats bound personal names from their literal evidence spans
 after role and conflict checks. It uses the installed pymorphy3 dictionary
 with case and gender agreement, including supported noun-like, adjectival and
-hyphenated surnames. Unresolved components keep their source spelling. A
+hyphenated surnames. A recognized former surname stays in the original span
+and in conflict checks. The displayed name includes the current surname only.
+Unresolved components keep their source spelling. A
 possible alternative nominative is marked for the reviewer in the field.
 This formatting does not supply identity evidence to the extractor or a
 stored appointment draft.

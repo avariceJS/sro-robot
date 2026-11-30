@@ -1030,6 +1030,7 @@ def _wide_filing_fields(captured, spread, baseline):
 
 
 def _appointment_result(fields, hearing, *, linked=True, name_readings=None):
+    from sro_robot.core.appointment_extract import _NAME, _PARTY_DETAILS
     from sro_robot.core.morph import review_person_triplet
 
     fields = fields.copy()
@@ -1037,11 +1038,19 @@ def _appointment_result(fields, hearing, *, linked=True, name_readings=None):
         if (field := fields.get(role)) and name_readings:
             evidence = name_readings.get(field['source_variant'], '')
             spelling = evidence[field['source_start']:field['source_end']]
-            if ('(' not in spelling and (name := NAME_TRIPLE.fullmatch(spelling))
-                    and (nominative := review_person_triplet(name.groups()))):
-                fields[role] = {**field, 'value': ' '.join(nominative.parts)}
-                if nominative.uncertain:
-                    fields[role]['name_case_uncertain'] = True
+            if not (name := NAME_TRIPLE.fullmatch(spelling)) or not re.fullmatch(_NAME, spelling):
+                continue
+            annotation = spelling[name.end(1):name.start(2)]
+            if _PARTY_DETAILS.match(annotation) or re.fullmatch(
+                    r'\s*\(\s*(?:должник|заявитель|кредитор|представитель|управляющий|судья|гражданин|гражданка)\s*\)\s*',
+                    annotation, re.I):
+                continue
+            nominative = review_person_triplet(name.groups())
+            if not nominative and '(' not in spelling:
+                continue
+            fields[role] = {**field, 'value': ' '.join(nominative.parts if nominative else name.groups())}
+            if not nominative or nominative.uncertain:
+                fields[role]['name_case_uncertain'] = True
     event = 'hearing' if hearing else 'practitioner' if 'practitioner' in fields else 'unknown'
     required = PRACTITIONER_APPOINTMENT_REQUIRED if event == 'practitioner' else APPOINTMENT_REQUIRED
     missing = [name for name in required if name not in fields]
