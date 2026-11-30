@@ -145,6 +145,29 @@ def person_triplet(
     return tuple(_titlecase(value.word) for value in nominative)
 
 
+@functools.lru_cache(maxsize=2048)
+def feminine_consonant_triplet(parts: tuple[str, str, str]) -> tuple[str, str, str] | None:
+    """Format a bound debtor's indeclinable surname with dictionary-known genitives."""
+    surname, given, patronymic = parts
+    lower = surname.lower()
+    if (not lower.isalpha() or lower[-1] not in "бвгджзклмнпрстфхцчшщ"
+            or lower.endswith(("их", "ых")) or person_triplet(parts)):
+        return None
+    analyzer = _analyzer()
+    if not any(p.tag.POS == "NOUN" and p.tag.case == "nomn" and p.tag.number == "sing"
+               and p.word == p.normal_form == lower for p in analyzer.parse(lower)):
+        return None
+    result = [surname]
+    for word, grammeme in ((given, "Name"), (patronymic, "Patr")):
+        nominatives = {_titlecase(inflected.word) for p in analyzer.parse(word)
+                       if p.is_known and {grammeme, "femn", "sing", "gent"} <= p.tag.grammemes
+                       and (inflected := p.inflect({"nomn", "sing"}))}
+        if len(nominatives) != 1:
+            return None
+        result.append(nominatives.pop())
+    return tuple(result)
+
+
 def guess_sex(middle_name: str, first_name: str = "") -> str:
     """Возвращает значение для списка «Пол» в СРО: «M», «Ж» или пустую строку."""
     mid = (middle_name or "").lower()

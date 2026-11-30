@@ -1030,6 +1030,12 @@ def _wide_filing_fields(captured, spread, baseline):
 
 
 def _appointment_result(fields, hearing, *, linked=True):
+    from sro_robot.core.morph import feminine_consonant_triplet
+
+    if ((debtor := fields.get('debtor_name')) and '(' not in debtor['value']
+            and (name := NAME_TRIPLE.fullmatch(debtor['value']))
+            and (nominative := feminine_consonant_triplet(name.groups()))):
+        fields = {**fields, 'debtor_name': {**debtor, 'value': ' '.join(nominative)}}
     event = 'hearing' if hearing else 'practitioner' if 'practitioner' in fields else 'unknown'
     required = PRACTITIONER_APPOINTMENT_REQUIRED if event == 'practitioner' else APPOINTMENT_REQUIRED
     missing = [name for name in required if name not in fields]

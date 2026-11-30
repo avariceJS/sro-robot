@@ -46,6 +46,28 @@ class AutomatedAppointmentCaptionProjectionTests(unittest.TestCase):
     def setUp(self):
         self.baseline = appointment_projection({'variants': [PARTIAL]})
 
+    def test_debtor_display_declines_given_name_without_changing_role_or_source(self):
+        raw = 'Зоривник Алины Петровны'
+        text = ('Арбитражный суд Учебной области\nОПРЕДЕЛЕНИЕ\nДело № А99-4321/2099\n5 мая 2099 года\n'
+                f'Рассмотрев заявление гражданки {raw} о признании себя несостоятельной (банкротом).\n'
+                'ОПРЕДЕЛИЛ:\nНазначить судебное заседание на 21.06.2099 в 09:20.')
+        literal = extract_appointment_fields([text])['debtor_name']
+        self.assertEqual(literal['value'], raw)
+        review = appointment_projection({'variants': [text]})
+        self.assertTrue(review['approval_allowed'])
+        self.assertEqual(review['fields']['debtor_name'], {**literal, 'value': 'Зоривник Алина Петровна'})
+        self.assertEqual(text[literal['source_start']:literal['source_end']], raw)
+        self.assertNotIn('applicant', review['fields'])
+        for conflicting in ('Тестовчик Алины Петровны', 'Зоривник Алина Петровна'):
+            variants = [text, text.replace(raw, conflicting)]
+            self.assertNotIn('debtor_name', appointment_projection({'variants': variants})['fields'])
+        for name in ('Зоривником Алины Петровны', 'Зоривник Алины Петровича', 'Зоривник Алину Петровны',
+                     'Зоривник-Пробник Алины Петровны', 'Зоривник (ранее — Макетова) Алины Петровны'):
+            with self.subTest(name=name):
+                modified = text.replace(raw, name)
+                fields = appointment_projection({'variants': [modified]})['fields']
+                self.assertEqual(fields['debtor_name']['value'], name)
+
     def test_initial_filing_grounds_show_a_debtor_candidate_without_an_order(self):
         first = ('Арбитражный суд Учебной области\nОПРЕДЕЛЕНИЕ\nДело № А99-4321/2099\n5 мая 2099 года\n'
                  'Рассмотрев заявление Примеровой Елены Максовны о признании её несостоятельной (банкротом),\n'
