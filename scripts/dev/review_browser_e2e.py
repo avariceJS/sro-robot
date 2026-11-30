@@ -130,6 +130,34 @@ def remote_native_login(browser, store, token):
             expect(page.locator('#count-approved')).to_have_text('1')
             expect(page.locator('#placeholder-title')).to_have_text('Нет готовых карточек')
             assert store.stats(expert=True)['needs_extraction'] == 1
+
+            # A partial appointment can be rejected with feedback, but using
+            # the approval shortcut must explain the missing date.
+            appointment = ('Арбитражный суд Учебной области\nОПРЕДЕЛЕНИЕ\nДело № А99-917/2099\n'
+                           '25 ноября 2099 года\nДолжник: Макетова Анна Петровна.\n'
+                           'Рассмотрев заявление о признании гражданина банкротом.')
+            photo = store.root.parent / 'synthetic-partial-appointment.png'
+            Image.new('RGB', (240, 340), (255, 255, 240)).save(photo)
+            store.import_capture(photo, {
+                'input_sha256': hashlib.sha256(photo.read_bytes()).hexdigest(),
+                'capture': {'accepted_parser_identity': True, 'revision': 'synthetic-strict', 'source_dirty': False,
+                            'dirty_sha256': 'synthetic-dirty', 'runtime': {}},
+                'variants': [appointment], 'observed_pipeline': asdict(parse_variants_for_review([appointment])),
+                'primary_pages': [{'page': 1}],
+            }, {'expert_review_kind': 'appointment'})
+            review_requests = []
+            page.on('request', lambda request: review_requests.append(request)
+                    if request.method == 'POST' and request.url.endswith('/review') else None)
+            page.goto(origin + '/?queue=appointments')
+            expect(page.get_by_text('Должник', exact=True)).to_be_visible()
+            expect(page.locator('#approve')).to_be_disabled()
+            expect(page.locator('#reject')).to_be_enabled()
+            for shortcut in ('Control+Enter', 'Meta+Enter'):
+                page.keyboard.press(shortcut)
+                expect(page.locator('#notice')).to_have_text(
+                    'Подтверждение недоступно: в распознанном тексте нет даты следующего судебного заседания.')
+            assert not review_requests
+            expect(page.locator('#count-pending_review')).to_have_text('1')
     finally:
         context.close()
 
