@@ -281,7 +281,7 @@ def assignment_prefill_preview(field: dict) -> dict[str, str]:
 def appointment_source_fields(task: Task) -> dict[str, str]:
     """Read bounded suggestions from this task without resolving party links."""
     evidence = (getattr(task, "recognized", None) or {}).get(APPOINTMENT_EVIDENCE_KEY)
-    if not isinstance(evidence, dict) or evidence.get("source") != "appointment-ocr:v1":
+    if not isinstance(evidence, dict) or evidence.get("source") not in ("appointment-ocr:v1", "appointment-photo:v1"):
         return {}
     fields = evidence.get("fields")
     if not isinstance(fields, dict):
@@ -293,7 +293,14 @@ def appointment_source_fields(task: Task) -> dict[str, str]:
             continue
         variant, start, end = (field.get(key) for key in ("source_variant", "source_start", "source_end"))
         source = field.get("source")
-        if ((source != "appointment:text"
+        photo_source = evidence["source"] == "appointment-photo:v1" and isinstance(source, str) and (
+            source in {"appointment:spread", "appointment:spread-rescan", "appointment:wide-filing", "appointment:photo-page"}
+            or source == "appointment:photo-date" and name == "doc_date"
+            or source == "appointment:spread-continuation" and name == "hearing_date"
+            or source in {"appointment:case-year", "appointment:spread-docket"} and name == "case_number"
+            or source == "appointment:issuing-judge" and name == "court"
+        )
+        if ((not photo_source and source != "appointment:text"
              and not (name == "debtor_name" and isinstance(source, str) and source in APPOINTMENT_SELF_FILING_SOURCES))
                 or type(variant) is not int or variant < 0
                 or type(start) is not int or type(end) is not int or not 0 <= start < end):
@@ -303,6 +310,9 @@ def appointment_source_fields(task: Task) -> dict[str, str]:
             result[name] = value.strip()
     case = result.get("case_number", "")
     if not case or normalize_case_number(case) != normalize_case_number(str(getattr(task, "case_number", "") or "")):
+        return {}
+    reviewed = getattr(task, "values", None) or {}
+    if "case_number" in reviewed and normalize_case_number(str(reviewed["case_number"] or "")) != normalize_case_number(case):
         return {}
     try:
         datetime.strptime(result.get("doc_date", ""), "%d.%m.%Y")
@@ -642,12 +652,14 @@ def create_assignment_draft(
                 initial_values["applicant"] = proposal.get("applicant", "")
                 initial_values["_appointment_source_values"] = proposal
         elif proposal:
+            reviewed = source_task.values or {}
             # This action chooses the debtor explicitly. OCR never supplies a
             # debtor/practitioner identity link or any office decision.
             case_number = _checked_case_number(proposal["case_number"])
             for source, target in (("court", "arbitration_court"), ("doc_date", "case_date"),
                                    ("hearing_date", "next_hearing"), ("applicant", "applicant")):
-                initial_values[target] = proposal.get(source, "")
+                initial_values[target] = (str(reviewed[source] or "").strip() if source in {"court", "doc_date"}
+                                          and source in reviewed else proposal.get(source, ""))
             initial_values["_appointment_source_values"] = proposal
     initial_values["workflow_region"] = appointment_court_region(initial_values["arbitration_court"])
     assignment = AssignmentDraft(

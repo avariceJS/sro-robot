@@ -41,6 +41,7 @@ from ..services.artifacts import (
     read_document,
     read_screenshot,
     render_heic_preview,
+    render_photo_page,
 )
 from ..services.tiff_preview import (
     TIFF_PREVIEW_MAX_INPUT_BYTES,
@@ -652,6 +653,25 @@ def task_document_preview(
                 detail="Предпросмотр TIFF недоступен из-за формата или размера. Скачайте оригинал.",
             ) from None
         raise HTTPException(status_code=404, detail="Исходный документ недоступен") from None
+    if raster is True and suffix.casefold() in {".jpg", ".jpeg", ".png", ".heic"}:
+        if not TIFF_PREVIEW_SLOTS.acquire(blocking=False):
+            raise HTTPException(status_code=503, detail="Предпросмотр занят", headers={"Retry-After": "2"})
+        try:
+            preview, mime, count = render_photo_page(content, suffix.casefold(), page, settings.ocr_max_image_pixels,
+                                                    (task.recognized or {}).get("_photo_turn_v1", 0))
+        except IndexError:
+            raise HTTPException(status_code=416, detail="Страница фотографии не найдена") from None
+        except (OSError, ValueError, ImagePixelLimitExceeded, UnsupportedMultiFrameImage,
+                Image.DecompressionBombError, Image.DecompressionBombWarning):
+            raise HTTPException(status_code=415, detail="Предпросмотр фотографии недоступен") from None
+        finally:
+            TIFF_PREVIEW_SLOTS.release()
+        return Response(preview, media_type=mime, headers={
+            "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff",
+            "Content-Security-Policy": "default-src 'none'; sandbox",
+            "X-Document-Page": str(page), "X-Document-Page-Count": str(count),
+            "X-Photo-Spread": "1" if count == 2 else "0",
+        })
     if suffix.casefold() == ".pdf" and raster is True:
         from ..services.pdf_preview import render_pdf_preview
         if not TIFF_PREVIEW_SLOTS.acquire(blocking=False):

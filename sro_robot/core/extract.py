@@ -18,7 +18,7 @@ from typing import Callable, Iterator, Optional
 
 from . import morph, person_attributes, validators
 from .address import STREET_RE, UNIT_NUMBER_PATTERN
-from .person_attributes import detect_person_attributes
+from .person_attributes import REGISTRATION_LABEL, detect_person_attributes
 from .models import DebtorCard, Field
 
 MONTHS = {
@@ -553,7 +553,7 @@ _OPERATIVE_RESIDENCE_LABEL = (
 )
 _OPERATIVE_ADDRESS_LABEL = re.compile(
     _OPERATIVE_FIELD_SEPARATOR
-    + rf"(?:(?P<registration>адрес\s+регистрации|зарегистрирован(?:а)?\s+по\s+адресу)|"
+    + rf"(?:(?P<registration>{REGISTRATION_LABEL})|"
     rf"{_OPERATIVE_RESIDENCE_LABEL}|адрес)"
     r"\s*:\s*", re.I,
 )
@@ -2599,6 +2599,9 @@ def parse_file(
     )
 
     budget = budget or OcrBudget()
+    office_photo = appointment_caption and path.suffix.lower() in APPOINTMENT_PHOTO_EXTENSIONS | {".heic"} and path.is_file()
+    if office_photo:
+        budget.photo_records = []
     from .source_locations import SourceLocationCollector
     locations = SourceLocationCollector() if path.suffix.lower() in {".jpg", ".jpeg", ".png", ".heic", ".pdf"} else None
     location_options = {"source_location_collector": locations} if locations is not None else {}
@@ -2620,16 +2623,40 @@ def parse_file(
     caption_reader = None
     if appointment_caption and path.suffix.lower() in APPOINTMENT_PHOTO_EXTENSIONS:
         caption_reader = lambda: read_appointment_photo_caption(path, budget, max_image_pixels)
+    caption_readings = []
+    if office_photo:
+        from .appointment_extract import extract_appointment_fields
+        baseline = extract_appointment_fields(variants)
+        if "case_number" in baseline and not {"applicant", "judge_name"} & baseline.keys():
+            try:
+                caption_readings = read_appointment_photo_caption(path, budget, max_image_pixels)
+            except (OSError, ValueError):
+                pass
+        caption_reader = lambda: caption_readings
     appointment = appointment_task_proposal(variants, caption_reader)
-    if isinstance(card, EntityDebtorCard):
+
+    def finish(card):
+        original_card = card
         card.appointment_evidence = appointment
-        _cross_check_low_resolution_date(
-            path, card, budget, max_pdf_pages, max_image_pixels,
-        )
-        if locations is not None:
+        if office_photo:
+            from .office_photo import recover_office_photo
+            import pytesseract
+            from .ocr import OcrProcessingTimeout
+            try:
+                card = recover_office_photo(path, card, variants, budget, max_image_pixels, caption_readings)
+            except (OSError, ValueError, OcrProcessingTimeout, pytesseract.TesseractError) as exc:
+                logger.warning("Optional photo evidence unavailable error_type=%s", type(exc).__name__)
+            card.photo_turn = budget.photo_turn
+        if locations is not None and card is original_card:
             locations.bind_card(card)
         _retain_ocr_review_gate(card, budget)
         return card
+
+    if isinstance(card, EntityDebtorCard):
+        _cross_check_low_resolution_date(
+            path, card, budget, max_pdf_pages, max_image_pixels,
+        )
+        return finish(card)
     if (
         card.fio_raw.value
         and not card.inn.value
@@ -2680,11 +2707,7 @@ def parse_file(
         _recover_photo_petition_fields(
             card, variants, lambda: read_person_biography_caption(path, budget, max_image_pixels),
         )
-    card.appointment_evidence = appointment
-    if locations is not None:
-        locations.bind_card(card)
-    _retain_ocr_review_gate(card, budget)
-    return card
+    return finish(card)
 
 
 def _recover_photo_petition_fields(card: DebtorCard, variants: list[str], read_caption) -> None:

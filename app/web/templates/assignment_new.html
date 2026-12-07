@@ -7,7 +7,8 @@
   <p class="muted">Найдено карточек: {{ total }} · показывается {{ cards|length }} за раз · новые подтверждённые карточки сверху.</p>
   {% if source_task_id|default(none) %}
   <div class="notice info"><strong>Акт по делу {{ appointment_source_values.get('case_number') }}</strong>
-    <span>{{ appointment_source_values.get('doc_date') }}{% if appointment_source_values.get('debtor_name') %} · Должник в акте: {{ appointment_source_values.get('debtor_name') }}{% endif %}</span></div>
+    <span>{{ appointment_source_values.get('doc_date') }}{% if appointment_source_values.get('debtor_name') %} · Должник в акте: {{ appointment_source_values.get('debtor_name') }}{% if uncertain_debtor_name %} · Сверьте написание ФИО в именительном падеже.{% endif %}{% endif %}</span>
+    {% if filing_actor_for_review %}<span>В заявлении указано ФИО: {{ filing_actor_for_review }}. Сверьте по акту, является ли этот человек должником.</span>{% endif %}</div>
   {% else %}
   <div class="notice info"><strong>Импорт сведений из карточки</strong><span>Номер дела и суд переносятся из подтверждённых данных. Арбитражный управляющий выбирается отдельно.</span></div>
   {% endif %}

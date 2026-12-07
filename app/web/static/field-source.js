@@ -17,6 +17,7 @@
   const palette = ["#2457a7", "#a13e83", "#16805d", "#b45c12", "#6741a5", "#087e8b"];
 
   function boxesFor(marker) {
+    if (image.dataset.photoSpread === "1") return [];
     try {
       const boxes = JSON.parse(marker.dataset.sourceBoxes || "[]");
       return Array.isArray(boxes) ? boxes.filter((box) => Number(box.page) === loadedPage

@@ -212,3 +212,34 @@ def read_screenshot(path: str, screenshot_dir: Path | None = None) -> bytes:
     finally:
         if descriptor >= 0:
             os.close(descriptor)
+
+
+def render_photo_page(content: bytes, suffix: str, page: int, max_pixels: int, turn: int = 0) -> tuple[bytes, str, int]:
+    """Use the verified photo bytes and the same oriented geometry as the OCR worker."""
+    from PIL import ImageOps
+    from sro_robot.core.photo_layout import spread_cut
+
+    with Image.open(BytesIO(content)) as source:
+        if suffix == ".heic":
+            image = decode_heic_page(source, max_image_pixels=max_pixels)
+        else:
+            if (source.format != {".png": "PNG", ".jpeg": "JPEG", ".jpg": "JPEG"}[suffix]
+                    or source.width * source.height > min(MAX_INLINE_IMAGE_PIXELS, max_pixels)
+                    or getattr(source, "n_frames", 1) != 1):
+                raise ValueError("Unsupported photograph")
+            image = ImageOps.exif_transpose(source)
+    if turn in (90, 180, 270):
+        with image:
+            image = image.rotate(-turn, expand=True)
+    with image:
+        cut = spread_cut(image)
+        count = 2 if cut else 1
+        if not 1 <= page <= count:
+            raise IndexError("Photo page outside document")
+        if not cut and not turn and suffix != ".heic":
+            return content, DOCUMENT_SUFFIX_MIME_TYPES[suffix], count
+        bounds = (0, 0, cut or image.width, image.height) if page == 1 else (cut, 0, image.width, image.height)
+        with image.crop(bounds) as crop, crop.convert("RGB") as rgb, BytesIO() as output:
+            rgb.info.clear()
+            rgb.save(output, format="JPEG", quality=90)
+            return output.getvalue(), "image/jpeg", count

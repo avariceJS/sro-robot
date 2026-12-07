@@ -41,10 +41,13 @@ _SNILS_SEPARATOR = r"(?:[ \t]*-[ \t]*(?:\r?\n[ \t]*)?|[ \t]+)"
 _SNILS = re.compile(rf"(?<!\d)\d{{3}}{_SNILS_SEPARATOR}\d{{3}}{_SNILS_SEPARATOR}\d{{3}}{_SNILS_SEPARATOR}\d{{2}}(?!\d)")
 _LABELED_SNILS = re.compile(r"\bСНИЛС\s*[:-]?\s*№?\s*(\d{11})(?!\d)", re.I)
 
+REGISTRATION_LABEL = (r"(?:(?:адрес(?:а)?|место)\s+регистрации|"
+                      r"место\s+жительств[ао]\s+по\s+регистрации|"
+                      r"зарегистрирован(?:а)?\s+по\s+адресу)")
 _LABEL = re.compile(
-    r"\b(?P<registration>адрес(?:а)?\s+регистрации)\s*[:—-]?\s*"
-    r"|\b(?P<actual>адрес(?:\s+проживания)?|прожива\w*\s*(?:по\s+адресу)?|"
-    r"фактическ\w*\s+адрес)\s*[:—-]\s*",
+    rf"\b(?P<registration>{REGISTRATION_LABEL})\s*[:—-]?\s*"
+    r"|\b(?P<actual>место\s+(?:жительства|проживания)|адрес(?:\s+проживания)?|"
+    r"прожива\w*\s*(?:по\s+адресу)?|фактическ\w*\s+адрес)\s*[:—-]\s*",
     re.I,
 )
 _CITY = re.compile(r"\b(?:г\.|город|пос\.|поселок|посёлок|с\.|село|дер\.|деревня)\s*[А-ЯЁа-яё][^,;\n()]{1,55}", re.I)
@@ -94,6 +97,7 @@ def _administrative_start(raw: str, city_start: int) -> int:
         without_postcode = re.sub(r"^\d{6}\b\s*", "", value)
         valid = (
             not without_postcode
+            or (start < city_start and re.fullmatch(r"[А-ЯЁ]{2,5}", without_postcode) is not None)
             or without_postcode.casefold() in {"россия", "рф", "российская федерация"}
             or _ADMINISTRATIVE.fullmatch(without_postcode) is not None
         )

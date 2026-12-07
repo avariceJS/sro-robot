@@ -81,6 +81,29 @@ removed. Both layouts must agree on case, name, identifiers, address and the
 explicit address type. The original readings and role gate remain in force.
 The recovered values are review suggestions with a page and source excerpt.
 
+In the office photo workflow, the worker checks text orientation at two
+resolutions before applying a right-angle correction. The preview uses the same
+orientation. A visual gutter between independent text bands enables page
+navigation in JPEG, PNG and HEIC previews. The original remains downloadable.
+Whole-frame word rectangles are suppressed on split previews.
+
+On macOS the worker can reread a physical page with local Vision and Tesseract,
+using the same capture and appointment rules as the expert reviewer. Other
+platforms retain Tesseract and a pixel-based left-page recovery pass. A review
+suggestion can include a checksum-valid personal identifier or an address when
+two readings agree on the case, the named person and the value. Conflicting
+identifiers hold the supplemental identity. An untyped address can be shown
+without selecting its type. Two matching corporate bankruptcy captions can
+select the organization form even when its legal name is illegible.
+
+The assignment form uses a hearing or practitioner appointment from the same
+act. A different hearing or cancellation across readings prevents reuse of
+the disputed schedule. Localized date recovery requires a unique docket line
+and a date above the first body clause, corroborated by two OCR layouts.
+A person inferred only from a filing is displayed for staff to assess separately
+from the debtor field. Corrections and explicit clears take precedence. No past
+review, sample list or file-specific lookup participates in recognition.
+
 Personal form preparation and readback use a checksum-valid 12-digit INN.
 An absent or invalid INN leaves that form field empty. The case number remains
 in the comment field, including in the close-only browser session.

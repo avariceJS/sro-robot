@@ -1,0 +1,149 @@
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from PIL import Image, ImageDraw, ImageFont
+
+from sro_robot.core import ocr, photo_rescan
+from sro_robot.core.models import DebtorCard, Field
+from sro_robot.core.office_photo import _page_event_detail, _wide_left_event, recover_office_photo
+from sro_robot.research.review_schema import SPREAD_RESCAN_PROTOCOL
+
+
+CASE = 'А99-4321/2099'
+HEARING = (
+    'Арбитражный суд Учебной области\nОПРЕДЕЛЕНИЕ\n'
+    f'Дело № {CASE}\n5 мая 2099 г.\nДело о банкротстве.\nОПРЕДЕЛИЛ:\n'
+    'Назначить судебное заседание на 21.06.2099.\n'
+)
+CANCELLATION = HEARING + 'Назначенное судебное заседание отменить.\n'
+DIFFERENT_HEARING = HEARING.replace('21.06.2099', '22.06.2099')
+CONTINUATION = 'Копию определения направить лицам, участвующим в деле.\n'
+SWIFT = Path('/usr/bin/swift')
+CYRILLIC_FONT = Path('/System/Library/Fonts/Supplemental/Arial.ttf')
+
+
+def spread(left):
+    return (1800, 1000), 900, [left, [CONTINUATION, CONTINUATION]]
+
+
+class OfficePhotoEventTests(unittest.TestCase):
+    def test_detail_rejects_cancellation_or_different_hearing_in_full_frame(self):
+        card = DebtorCard(case_number=Field(CASE, .9))
+        layout = spread([HEARING, HEARING])
+        with patch('sro_robot.core.office_photo.read_event_detail', return_value={}) as detail:
+            proposal = _page_event_detail(Path('synthetic.png'), card, [HEARING], {}, layout,
+                                          ocr.OcrBudget(), 12_000_000)
+            self.assertEqual(proposal['fields']['hearing_date']['value'], '21.06.2099')
+            detail.reset_mock()
+            self.assertIsNone(_page_event_detail(Path('synthetic.png'), card, [CANCELLATION], {}, layout,
+                                                 ocr.OcrBudget(), 12_000_000))
+            detail.assert_not_called()
+            self.assertIsNone(_page_event_detail(Path('synthetic.png'), card, [DIFFERENT_HEARING], {}, layout,
+                                                 ocr.OcrBudget(), 12_000_000))
+
+    def test_wide_event_rejects_cancellation_or_different_hearing_on_original_left(self):
+        wide = {'wide_rescan': {'left_inset': 240, 'readings': spread([HEARING, HEARING])[2]}}
+        proposal, _ = _wide_left_event(spread([HEARING, HEARING]), wide)
+        hearing = proposal['fields']['hearing_date']
+        self.assertEqual(hearing['value'], '21.06.2099')
+        self.assertEqual(hearing['source'], 'appointment:spread-rescan')
+        self.assertEqual(hearing['left_inset'], 240)
+        self.assertEqual(hearing['source_excerpt'], '21.06.2099')
+        for conflict in (CANCELLATION, DIFFERENT_HEARING):
+            with self.subTest(case='cancellation' if conflict == CANCELLATION else 'different hearing'):
+                self.assertIsNone(_wide_left_event(spread([HEARING, conflict]), wide))
+
+    def test_linked_spread_does_not_override_full_frame_event_conflict(self):
+        right = CASE + '\n' + CONTINUATION
+        proof = {
+            'protocol': SPREAD_RESCAN_PROTOCOL,
+            'engine': 'macOS Vision',
+            'platform': 'test',
+            'size': [1800, 1000],
+            'completed_reads': 5,
+            'pages': [{'x': [0, 900], 'readings': [HEARING, HEARING]},
+                      {'x': [900, 1800], 'readings': [right, right]}],
+        }
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            patch('sro_robot.core.office_photo.capture_appointment_party', return_value=proof),
+            patch('sro_robot.core.office_photo._left_page_readings', return_value=[]),
+            patch('sro_robot.core.office_photo.read_event_detail', return_value={}),
+        ):
+            photo = Path(directory) / 'synthetic.png'
+            photo.write_bytes(b'synthetic photo bytes')
+            for reading, should_offer in ((HEARING, True), (CANCELLATION, False), (DIFFERENT_HEARING, False)):
+                card = DebtorCard(case_number=Field(CASE, .9))
+                recovered = recover_office_photo(photo, card, [reading], ocr.OcrBudget(), 12_000_000, [])
+                evidence = (recovered.appointment_evidence or {}).get('fields', {})
+                self.assertEqual('hearing_date' in evidence, should_offer)
+
+    def test_date_detail_requires_one_valid_crop_and_agreeing_literal_reads(self):
+        row = '0.10 0.20 0.40 0.25'
+        cases = (
+            ('agreeing', row, ['5 мая 2099 г.', '5 мая 2099 г.'], True),
+            ('disagreement', row, ['5 мая 2099 г.', '6 мая 2099 г.'], False),
+            ('prose in crop', row, ['Назначено на 5 мая 2099 г.'] * 2, False),
+            ('ambiguous crop', row + '\n0.10 0.32 0.40 0.36', [], False),
+            ('missing crop', '', [], False),
+            ('out of bounds crop', '0.10 0.20 1.10 0.25', [], False),
+        )
+        for label, rows, readings, expected in cases:
+            with (
+                self.subTest(label=label),
+                patch.object(ocr, 'oriented_photo_page', return_value=Image.new('RGB', (600, 800))),
+                patch.object(photo_rescan.subprocess, 'run', return_value=SimpleNamespace(stdout=rows)),
+                patch.object(ocr, '_tesseract', side_effect=readings) as tesseract,
+            ):
+                detail = photo_rescan.read_event_detail(Path('synthetic.png'), ocr.OcrBudget(),
+                                                       12_000_000, 420, 50, hearing_needed=False,
+                                                       party_needed=False)
+                self.assertEqual(tesseract.call_count, len(readings))
+                if expected:
+                    date = detail['doc_date']
+                    self.assertEqual(date['value'], '05.05.2099')
+                    self.assertEqual(date['source'], 'appointment:photo-date')
+                    self.assertEqual(date['left_inset'], 50)
+                    self.assertEqual(date['source_excerpt'][date['source_start']:date['source_end']],
+                                     '5 мая 2099')
+                else:
+                    self.assertNotIn('doc_date', detail)
+
+    @unittest.skipUnless(sys.platform == 'darwin' and SWIFT.is_file() and CYRILLIC_FONT.is_file(),
+                         'Apple Vision and a Cyrillic system font are required')
+    def test_vision_selects_only_the_date_above_a_detected_body_clause(self):
+        script = Path(photo_rescan.__file__).with_name('appointment_vision.swift')
+        font = ImageFont.truetype(str(CYRILLIC_FONT), 36)
+        with tempfile.TemporaryDirectory() as directory:
+            page = Path(directory) / 'synthetic.png'
+            for label, include_body, include_other_case in (
+                ('unique caption', True, False), ('body missing', False, False),
+                ('multiple dockets', True, True),
+            ):
+                with self.subTest(label=label), Image.new('RGB', (1100, 1300), 'white') as image:
+                    draw = ImageDraw.Draw(image)
+                    draw.text((90, 120), 'ОПРЕДЕЛЕНИЕ', fill='black', font=font)
+                    draw.text((550, 240), f'Дело № {CASE}', fill='black', font=font)
+                    draw.text((90, 260), '5 мая 2099 г.', fill='black', font=font)
+                    if include_body:
+                        draw.text((90, 320), 'Судья Учебного суда', fill='black', font=font)
+                    draw.text((90, 365), '7 мая 2099 г.', fill='black', font=font)
+                    if include_other_case:
+                        draw.text((550, 185), 'Дело № А99-8888/2099', fill='black', font=font)
+                    image.save(page)
+                    result = subprocess.run([str(SWIFT), str(script), 'caption-date', str(page)],
+                                            capture_output=True, check=True, text=True, timeout=30)
+                    rows = result.stdout.splitlines()
+                    if include_body and not include_other_case:
+                        self.assertEqual(len(rows), 1)
+                        coordinates = [float(value) for value in rows[0].split()]
+                        self.assertEqual(len(coordinates), 4)
+                        self.assertGreater(coordinates[1], .19)
+                        self.assertLess(coordinates[3], .25)
+                    else:
+                        self.assertEqual(rows, [])

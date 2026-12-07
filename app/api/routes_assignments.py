@@ -1186,6 +1186,8 @@ def new_assignment_page(
     db: Session = Depends(get_session),
 ):
     source_task = None
+    proposal = {}
+    evidence = {}
     source_id_raw = request.query_params.get("task_id", "")
     if source_id_raw:
         source_id = _positive_int(source_id_raw)
@@ -1197,6 +1199,7 @@ def new_assignment_page(
         proposal = assignments.appointment_source_fields(source_task)
         if source_task.status != TaskStatus.needs_review or not proposal:
             raise HTTPException(status_code=409, detail="Нужен текущий акт с номером дела и датой")
+        evidence = source_task.recognized[assignments.APPOINTMENT_EVIDENCE_KEY]
     query = request.query_params.get("q", "").strip()[:120]
     statement = select(DebtorCardDraft).where(DebtorCardDraft.preparation_state == "reviewed")
     if query:
@@ -1216,7 +1219,9 @@ def new_assignment_page(
         "source_task": source_task,
         "source_task_id": source_task.id if source_task is not None else None,
         "source_review_token": tasks.review_token(source_task) if source_task is not None else "",
-        "appointment_source_values": assignments.appointment_source_fields(source_task) if source_task is not None else {},
+        "appointment_source_values": proposal,
+        "filing_actor_for_review": evidence.get("filing_actor_for_review", {}).get("value", ""),
+        "uncertain_debtor_name": evidence.get("fields", {}).get("debtor_name", {}).get("name_case_uncertain"),
         "assignment_prefill_previews": {
             card.id: {
                 name: assignments.assignment_prefill_preview((card.values or {}).get(name) or {})

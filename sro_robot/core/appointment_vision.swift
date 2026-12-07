@@ -12,6 +12,31 @@ for path in CommandLine.arguments.dropFirst(2) {
         guard let candidate = row.topCandidates(1).first else { return nil }
         return (index, row, candidate)
     }
+    if mode == "caption-date" {
+        // Restrict the isolated line to the docket row's vicinity and above
+        // the first judge/body clause. Other dates in the act cannot qualify.
+        let cases = rows.filter { _, row, text in
+            row.boundingBox.midY >= 0.53 && text.string.range(
+                of: #"(?i)(?:[АA]\s?\d{1,2}|СИП)\s?[-–—]\s?\d{1,7}\s?/\s?\d{4}"#,
+                options: .regularExpression) != nil
+        }
+        let body = rows.filter { _, _, text in
+            text.string.range(of: #"(?i)судья|рассмотрев|ознакомившись|в составе"#,
+                              options: .regularExpression) != nil
+        }.map { $0.1.boundingBox.midY }.max()
+        if cases.count == 1, let body = body {
+            let docket = cases[0].1.boundingBox.midY
+            for (_, row, text) in rows where row.boundingBox.midY > body
+                    && abs(row.boundingBox.midY - docket) < 0.12 {
+                if text.string.range(of: #"(?i)января|февраля|марта|апреля|мая|июня|июля|августа|сентября|октября|ноября|декабря"#,
+                                     options: .regularExpression) != nil {
+                    let r = row.boundingBox
+                    print("\(Double(r.minX)) \(Double(1-r.maxY)) \(Double(r.maxX)) \(Double(1-r.minY))")
+                }
+            }
+        }
+        continue
+    }
     if mode == "layout" {
         let boxes = rows.compactMap { _, row, candidate -> String? in
             let rect = row.boundingBox

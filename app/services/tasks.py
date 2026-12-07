@@ -873,6 +873,8 @@ def save_recognized(db: Session, task: Task, card) -> bool:
         task.recognized[APPLICANT_EVIDENCE_KEY] = applicant_evidence
     from sro_robot.core.appointment_extract import APPOINTMENT_EVIDENCE_KEY
     appointment_evidence = getattr(card, "appointment_evidence", None)
+    if getattr(card, "photo_turn", 0) in (90, 180, 270):
+        task.recognized["_photo_turn_v1"] = card.photo_turn
     if isinstance(appointment_evidence, dict):
         task.recognized[APPOINTMENT_EVIDENCE_KEY] = appointment_evidence
     task.recognized[MIXED_ROUTE_KEY] = classify_card(

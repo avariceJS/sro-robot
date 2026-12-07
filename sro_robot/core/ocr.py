@@ -223,6 +223,8 @@ class OcrBudget:
     ocr_pages: set[int] = field(default_factory=set, init=False)
     text_layer_pages: set[int] = field(default_factory=set, init=False)
     recovery_reasons: list[str] = field(default_factory=list, init=False)
+    photo_turn: int = field(default=0, init=False)
+    photo_records: list[dict] | None = field(default=None, repr=False)
     _native_tesseract_ready: bool = field(default=False, init=False)
 
     def __post_init__(self) -> None:
@@ -571,6 +573,8 @@ def _recognize_pages(
                     else:
                         result = _tesseract(image, f"--psm {psm}", budget), ""
                     successes += 1
+                    if budget.photo_records is not None:
+                        budget.photo_records.append({"config": f"--psm {psm}", "text": result[0]})
                     return result
                 except pytesseract.TesseractError:
                     return "", ""
@@ -786,7 +790,7 @@ def read_person_biography_caption(path: Path, budget: OcrBudget, max_image_pixel
 def _read_photo_caption(path: Path, budget: OcrBudget, max_image_pixels: int, *, inset: bool) -> list[str]:
     try:
         budget.timeout(1, "photo caption rescan")
-        image, = load_pages(path, max_image_pixels=max_image_pixels)
+        image = oriented_photo_page(path, budget, max_image_pixels)
     except (OcrProcessingTimeout, pytesseract.TesseractError):
         return []
     with closing(image):
@@ -809,6 +813,10 @@ def _caption_layouts(image: Image.Image, budget: OcrBudget, *, left: int, layout
                     reading = _tesseract(caption, f"--psm {psm}", budget).strip()
                 except (OcrProcessingTimeout, pytesseract.TesseractError):
                     break
+                if budget.photo_records is not None and layouts == (6, 11):
+                    budget.photo_records.append({"config": f"--psm {psm}", "text": reading,
+                                                "purpose": "appointment-caption", "crop": "top-three-fifths",
+                                                "transform": "grayscale-autocontrast"})
                 if reading:
                     readings.append(reading)
     return readings
@@ -969,6 +977,11 @@ def recognize(
         )
 
     pages = load_pages(path, dpi=dpi, max_image_pixels=max_image_pixels)
+    if budget.photo_records is not None:
+        budget.photo_turn = _office_photo_turn(pages[0], budget)
+        if budget.photo_turn:
+            with pages[0] as original:
+                pages = [original.rotate(-budget.photo_turn, expand=True)]
     ocr_pages = pages
     if path.suffix.lower() == ".heic":
         # The bounded 12-MP decoder retains detail for previews. The current
@@ -1236,3 +1249,30 @@ def recover_role_bound_inn(
                     gray.close()
                 image.close()
     return ["\n".join(recovered)] if recovered else []
+
+
+def _office_photo_turn(image: Image.Image, budget: OcrBudget) -> int:
+    """Confirm a sideways text direction on two independently scaled views."""
+    if min(image.size) < 1000:
+        return 0
+    votes = []
+    for side in (1900, 2400):
+        with closing(ImageOps.contain(image, (min(side, max(image.size)),) * 2)) as view:
+            try:
+                result = pytesseract.image_to_osd(view, timeout=budget.timeout(6, "photo orientation"))
+            except (OSError, RuntimeError, pytesseract.TesseractError):
+                return 0
+        angle = re.search(r"(?m)^Rotate:\s*(90|180|270)\s*$", result)
+        confidence = re.search(r"(?m)^Orientation confidence:\s*([\d.]+)\s*$", result)
+        if not angle or not confidence or float(confidence[1]) < 6:
+            return 0
+        votes.append((int(angle[1]), view.size))
+    return votes[0][0] if votes[0][0] == votes[1][0] and votes[0][1] != votes[1][1] else 0
+
+
+def oriented_photo_page(path, budget, max_image_pixels):
+    image, = load_pages(path, max_image_pixels=max_image_pixels)
+    if getattr(budget, "photo_turn", 0):
+        with image:
+            return image.rotate(-budget.photo_turn, expand=True)
+    return image

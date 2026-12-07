@@ -28,7 +28,7 @@
       if (loading || page < 1 || (pageCount > 0 && page > pageCount)) return;
       loading = true;
       const thisRequest = ++requestId;
-      const previousPage = Number(image.dataset.loadedPage || currentPage || 0);
+      const previousPage = Number(image.dataset.loadedPage || 0);
       announcePageChange(0);
       previousButton.disabled = true;
       nextButton.disabled = true;
@@ -54,13 +54,14 @@
         const count = Number(response.headers.get("X-Document-Page-Count"));
         const blob = await response.blob();
         if (thisRequest !== requestId) return;
-        if (!Number.isInteger(count) || count < 1 || blob.type !== "image/png") {
+        if (!Number.isInteger(count) || count < 1 || !["image/png", "image/jpeg"].includes(blob.type)) {
           throw new Error("Invalid preview response");
         }
         const nextObjectUrl = URL.createObjectURL(blob);
         const onPageLoad = () => {
           image.removeEventListener?.("error", onPageError);
           if (thisRequest !== requestId) { URL.revokeObjectURL(nextObjectUrl); return; }
+          image.dataset.photoSpread = response.headers.get("X-Photo-Spread") || "0";
           announcePageChange(page);
           if (objectUrl) URL.revokeObjectURL(objectUrl);
           objectUrl = nextObjectUrl;
