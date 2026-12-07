@@ -16,6 +16,7 @@ from hashlib import sha256
 import json
 import os
 from pathlib import Path
+import re
 import secrets
 import shutil
 import sys
@@ -283,7 +284,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base-url", default="http://127.0.0.1:64622")
     parser.add_argument("--evidence-dir", default="/tmp/sro-kad-seamless-demo/browser-e2e")
-    parser.add_argument("--wait-for-ocr", action="store_true", help="Verify the worker created both local drafts")
+    parser.add_argument("--wait-for-ocr", action="store_true", help="Verify local drafts, wrong-date stop, and source replay")
     parser.add_argument("--keep-browser", action="store_true", help="Leave the headed production-extension window open")
     args = parser.parse_args()
     require_safe_runtime(args.base_url)
@@ -487,25 +488,15 @@ def main() -> int:
             results["screenshots"].append(str(candidate_1280))
             selected.click()
             try:
-                deadline = time.monotonic() + 35
-                task_ready = False
-                while time.monotonic() < deadline:
-                    current_path = urlsplit(prod_page.url).path
-                    if current_path.startswith("/tasks/") and current_path.rsplit("/", 1)[1].isdigit():
-                        task_ready = True
-                        break
-                    current_status = prod_page.locator("#kad-browser-status").inner_text().casefold()
-                    if any(term in current_status for term in (
-                        "потеряна связь", "передача остановлена", "не подтверждён", "ошибка", "недоступно",
-                    )):
-                        break
-                    prod_page.wait_for_timeout(500)
-                if not task_ready:
-                    raise TimeoutError("Selected PDF did not reach the local task receipt")
+                prod_page.wait_for_url(
+                    re.compile(r"^https://sro-office\.ru/tasks/\d+(?:\?.*)?$"),
+                    wait_until="domcontentloaded",
+                    timeout=35000,
+                )
             except Exception:
                 diagnostic = {
                     "service_url": prod_page.url,
-                    "service_status": prod_page.locator("#kad-browser-status").inner_text(),
+                    "service_status": prod_page.locator("#kad-browser-status").all_text_contents(),
                     "fixture_counts": fixture_counts,
                     "console_errors": console_errors,
                     "unexpected_requests": unexpected_requests[:12],
@@ -585,6 +576,28 @@ def main() -> int:
             prod_page.screenshot(path=str(evidence / "task-receipt-desktop.png"), full_page=True)
             results["screenshots"].append(str(evidence / "task-receipt-desktop.png"))
 
+            if args.wait_for_ocr:
+                # Exercise a wrong date and a separate explicit replay through the same form.
+                for requested_date in ("2026-02-11", ACT_DATE):
+                    prod_page.goto(OFFICE_ORIGIN + "/debtors/intake", wait_until="domcontentloaded")
+                    wait_for_status(prod_page, "Помощник подключён и совместим")
+                    case_input.fill(CASE)
+                    date_input.fill(requested_date)
+                    submit.click()
+                    if requested_date != ACT_DATE:
+                        wait_for_status(prod_page, "нет PDF с указанной датой")
+                        if fixture_counts["pdf"] != 1:
+                            raise AssertionError("A different requested date opened a PDF")
+                    else:
+                        selected_row.get_by_role("button", name="Выбрать этот PDF для распознавания").click(timeout=45000)
+                        prod_page.wait_for_url(f"**/tasks/{task_id}", timeout=35000)
+                        with SessionLocal() as db:
+                            for model in (Document, Task, KadSourceRun, DebtorCardDraft, AssignmentDraft):
+                                if db.scalar(select(func.count()).select_from(model)) != 1:
+                                    raise AssertionError(f"Exact-source replay duplicated {model.__name__}")
+                results["wrong_date"] = "stopped before opening a PDF"
+                results["exact_replay"] = "same task and linked drafts"
+
             # Test the real update-required UI with the production artifact's
             # source unchanged apart from a deliberately stale manifest version.
             legacy_user_data = profile_root / "legacy"
@@ -626,7 +639,10 @@ def main() -> int:
 
             if unexpected_requests:
                 raise AssertionError(f"Unexpected external or fixture requests: {unexpected_requests[:12]}")
-            if fixture_counts != {"search": 1, "card": 1, "pdf": 1}:
+            expected_counts = (
+                {"search": 3, "card": 3, "pdf": 2} if args.wait_for_ocr else {"search": 1, "card": 1, "pdf": 1}
+            )
+            if fixture_counts != expected_counts:
                 raise AssertionError(f"Synthetic KAD fixture sequence was not exact: {fixture_counts}")
             if any(status >= 500 for status in app_statuses):
                 raise AssertionError(f"Local app returned a server error: {app_statuses}")
