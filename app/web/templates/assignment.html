@@ -45,6 +45,11 @@
   </form>
   {% endif %}
   <div class="assignment-evidence-workspace">
+  {% if draft.values.get('_kad_source_rejected') %}
+  <p>Исходное задание КАД отклонено. Черновик сохранён в истории.</p>
+  {% elif draft.values.get('_kad_prepared') %}
+  <p>Проверьте должника и дату акта перед заполнением назначения. <a href="{{ url_for('task_page', task_id=draft.source_task_id) }}">Открыть исходное задание КАД</a></p>
+  {% endif %}
   <form id="assignment-edit-form" method="post" action="{{ url_for('save_assignment_draft', assignment_id=draft.id) }}" class="form-grid" data-unsaved-guard data-unsaved-initially-dirty="{{ 'true' if form_initially_dirty else 'false' }}">
     <input type="hidden" name="version" value="{{ form_values.get('version', draft.version) }}">
     <p><label for="assignment-case-number">Номер дела</label><input id="assignment-case-number" type="text" name="case_number" maxlength="64" value="{{ form_values.get('case_number', draft.case_number) }}"></p>
@@ -107,6 +112,7 @@
     <details><summary>Дополнительные сведения назначения</summary>
       {% for name, label in fields %}{% if name not in ['case_date', 'arbitration_court', 'next_hearing', 'applicant', 'practitioner', 'practitioner_reference', 'outgoing_number', 'protocol_number', 'protocol_item_number', 'protocol_date', 'workflow_mode', 'publication', 'archive', 'refusal', 'comments', 'workflow_region'] %}<p><label>{{ label }}<br><textarea name="{{ name }}" rows="2" maxlength="2000">{{ form_values.get(name, draft.values.get(name, '')) }}</textarea></label></p>{% endif %}{% endfor %}
     </details>
+    {% if not draft.values.get('_kad_prepared') %}
     <div class="form-actions">
       <a class="btn" href="{{ url_for('assignments_page') }}">Закрыть</a>
       {% if draft.values.get('_office_handoff') and draft.status != 'ready_for_review' %}
@@ -116,6 +122,7 @@
       <button class="btn-primary" type="submit">Сохранить назначение</button>
       {% endif %}
     </div>
+    {% endif %}
   </form>
   <section class="assignment-source panel" aria-labelledby="assignment-source-heading">
     <h2 id="assignment-source-heading">Судебный акт для сверки</h2>

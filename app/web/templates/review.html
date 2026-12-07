@@ -414,11 +414,11 @@
     {% if review_editable %}
     {% set review_action = (url_for('approve_internal_debtor_card', task_id=task.id) if task.scenario in ('person_card', 'entity_review') else url_for('task_approve', task_id=task.id)).include_query_params(**({'registry': request.query_params.get('registry')} if request.query_params.get('registry') else {})) %}
     <div class="actions">
-      {% set can_prepare_assignment = task.scenario in ('person_card', 'entity_review') and not internal_assignment %}
+      {% set can_prepare_assignment = task.scenario in ('person_card', 'entity_review') and (not internal_assignment or (internal_assignment.values|default({})).get('_kad_prepared')) %}
       {% if can_prepare_assignment %}
       <button type="submit" name="prepare_assignment" value="1" class="btn-primary"
               formaction="{{ review_action }}"
-              formmethod="post">Подтвердить и подготовить назначение</button>
+              formmethod="post">{{ "Подтвердить и открыть назначение" if internal_assignment else "Подтвердить и подготовить назначение" }}</button>
       {% endif %}
       <button type="submit"
               formaction="{{ review_action }}"

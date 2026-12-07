@@ -25,7 +25,7 @@ _FILING = re.compile(r"\b(?:заявлени[яею]|заявлением|дол
                      r"(?:\s+(?:должника|гражданина|гражданки))*\s*$", re.I)
 _BIRTH = re.compile(r"\s*(?:дата\s+рождения\s*[:–—-]?\s*)?\d{2}\.\d{2}\.\d{4}\b", re.I)
 _RESIDENCE = re.compile(
-    rf"\b(?P<registration>{REGISTRATION_LABEL})\s*[:–—-]\s*"
+    rf"\b(?P<registration>{REGISTRATION_LABEL})\s*[:–—-]?\s*"
     r"|\b(?P<actual>место\s+(?:жительства|проживания)|фактический\s+адрес|адрес\s+проживания)\s*[:–—-]\s*"
     r"|\b(?P<untyped>адрес)\s*[:–—-]\s*", re.I,
 )

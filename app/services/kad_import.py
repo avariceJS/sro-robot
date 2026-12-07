@@ -16,6 +16,14 @@ UUID = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
 class KadDocumentMismatch(ValueError):
     """The local parser did not confirm the requested case or act date."""
 
+    def __init__(self, field: str):
+        self.employee_message = (
+            "Номер дела в PDF не совпал с запросом КАД. Проверьте выбранный судебный акт."
+            if field == "case"
+            else "Дата акта в PDF не совпала с запросом КАД. Проверьте дату акта и выбранный документ."
+        )
+        super().__init__(f"KAD document {field} mismatch")
+
 
 def validate_source(value: dict) -> dict:
     if not isinstance(value, dict):
@@ -98,7 +106,7 @@ def check_case(source: dict | None, card) -> None:
     expected = validated["caseNumber"]
     actual = getattr(getattr(card, "case_number", None), "value", None)
     if not actual or normalize_case_number(str(actual)) != expected:
-        raise KadDocumentMismatch("Document case does not match the browser request")
+        raise KadDocumentMismatch("case")
 
     requested_date = validated.get("actDate")
     if requested_date:
@@ -108,4 +116,4 @@ def check_case(source: dict | None, card) -> None:
         except (ValueError, TypeError):
             parsed_date = None
         if parsed_date != requested_date:
-            raise KadDocumentMismatch("Document act date does not match the browser request")
+            raise KadDocumentMismatch("act date")

@@ -71,6 +71,26 @@ class PersonAttributeTests(unittest.TestCase):
         self.assertIsNone(found.snils)
         self.assertIsNone(found.address)
 
+    def test_registered_compound_number_is_preserved_in_the_address(self):
+        address = "Россия 123456, г. Учебный, Учебный край, ул. Синтетическая 12-84"
+        for label in ("адрес регистрации ", "адрес регистрации: "):
+            text = label + address + ")"
+            found = detect_person_attributes(text, 0, len(text))
+            self.assertEqual(found.address, address)
+            self.assertEqual(found.address_kind, "registration")
+            self.assertEqual(text[slice(*found.address_location)], address)
+            self.assertFalse(found.address_partial)
+        for text in (
+            "адрес: " + address,
+            "прежний адрес регистрации " + address,
+            "не зарегистрирован по адресу " + address,
+            "адрес регистрации " + address + " либо ул. Другая",
+            "адрес регистрации г. Учебный, представитель должника, ул. Синтетическая 12-84",
+            "адрес регистрации " + address.replace("12-84", "1234567-82"),
+        ):
+            result = detect_person_attributes(text, 0, len(text))
+            self.assertTrue(not result.address or result.address_partial)
+
     def test_city_only_is_partial_and_kind_comes_only_from_label(self):
         for label, kind in (("Адрес: ", "actual"), ("Адрес регистрации: ", "registration")):
             with self.subTest(label=label):

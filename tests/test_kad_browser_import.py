@@ -458,6 +458,73 @@ class KadBrowserImportHttpTests(unittest.TestCase):
 
 
 class KadTaskProvenanceTests(unittest.TestCase):
+    def test_dated_kad_recognition_stages_assignment_only_from_qualified_debtor(self):
+        from app.services import assignments
+        from sro_robot.core.extract import parse
+
+        date = "2026-02-10"
+        provenance = kad_import.validate_source(source_payload(
+            actDate=date, candidates=[{"url": PDF_URL, "label": "Synthetic act", "actDate": date}],
+        ))
+        card = parse(["Арбитражный суд Учебной области\nОПРЕДЕЛЕНИЕ\n"
+                      f"Дело № {CASE_NUMBER}\n10 февраля 2026 г.\n"
+                      "Должник: Иванов Иван Иванович (ИНН 990000000041)\nУСТАНОВИЛ:\n"])
+        self.assertIsNone(assignments.automatic_preparation_reason(card))
+        for prepared in (None, SimpleNamespace(id=1)):
+            task = SimpleNamespace(id=70, status=TaskStatus.recognizing,
+                                   recognized={kad_import.SOURCE_KEY: provenance},
+                                   assignee_id=4, scenario="person_card")
+            db = MagicMock()
+            with (patch.object(tasks, "lock_task_for_update"),
+                  patch.object(assignments, "prepare_debtor_card_from_ocr", return_value=prepared),
+                  patch.object(assignments, "prepare_kad_assignment") as create):
+                self.assertTrue(tasks.save_recognized(db, task, card))
+            if prepared is None:
+                create.assert_not_called()
+            else:
+                create.assert_called_once_with(db, task, prepared)
+            self.assertEqual(task.status, TaskStatus.needs_review)
+
+    def test_draft_does_not_copy_appointment_hints_for_different_dates_or_people(self):
+        from app.services import assignments
+
+        task = SimpleNamespace(id=61, case_number=CASE_NUMBER, assignee_id=7)
+        debtor = SimpleNamespace(id=62, display_name="Иванов Иван Иванович",
+                                 values={"doc_date": {"value": "10.02.2026"}})
+        for date, name, hearing in (
+            ("10.02.2026", debtor.display_name, "21.03.2026"),
+            ("09.02.2026", debtor.display_name, ""),
+            ("10.02.2026", "Петров Пётр Петрович", ""),
+        ):
+            db = MagicMock()
+            db.scalar.return_value = None
+            with patch.object(assignments, "appointment_source_fields", return_value={
+                "case_number": CASE_NUMBER, "doc_date": date, "debtor_name": name, "hearing_date": "21.03.2026",
+            }):
+                draft = assignments.prepare_kad_assignment(db, task, debtor)
+            self.assertEqual(draft.values["next_hearing"], hearing)
+            self.assertFalse(draft.values.get("practitioner"))
+            self.assertEqual(draft.status, "awaiting_information")
+            self.assertTrue(draft.values[assignments._KAD_PREPARED])
+            db.add.assert_called_once_with(draft)
+
+    def test_rejected_unreviewed_pair_keeps_evidence_and_releases_reserved_inn(self):
+        from app.services import assignments
+
+        db = MagicMock()
+        debtor = SimpleNamespace(id=12, inn="990000000041", values={"inn": {"value": "990000000041"}},
+                                 version=1)
+        draft = SimpleNamespace(id=13, version=1, status="awaiting_information",
+                                values={assignments._KAD_PREPARED: True, "case_date": "10.02.2026"})
+        db.scalar.side_effect = [debtor, draft]
+        assignments.retire_unreviewed_kad_pair(db, SimpleNamespace(id=9), 23)
+        self.assertIsNone(debtor.inn)
+        self.assertEqual(debtor.values["inn"]["value"], "990000000041")
+        self.assertEqual(draft.status, "draft")
+        self.assertTrue(draft.values[assignments._KAD_PREPARED])
+        self.assertTrue(draft.values["_kad_source_rejected"])
+        self.assertEqual((debtor.version, draft.version), (2, 2))
+
     def test_recognition_preserves_import_provenance_on_task_not_shared_document(self) -> None:
         from sro_robot.core.models import DebtorCard, Field
 

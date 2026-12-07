@@ -104,6 +104,8 @@ ASSIGNMENT_STATUSES = {
     "ready_for_review": "Готово к проверке",
 }
 _OFFICE_HANDOFF = "_office_handoff"
+_KAD_PREPARED = "_kad_prepared"
+_KAD_SOURCE_REVIEW = "_kad_source_review"
 _OFFICE_REQUIRED_FIELDS = (
     ("case_date", "Дата акта"),
     ("arbitration_court", "Арбитражный суд"),
@@ -425,6 +427,66 @@ def prepare_debtor_card_from_ocr(db: Session, task: Task, card) -> DebtorCardDra
     return None
 
 
+def prepare_kad_assignment(db: Session, task: Task, debtor: DebtorCardDraft) -> AssignmentDraft:
+    """Stage office work from the same exact act and newly prepared debtor."""
+    existing = db.scalar(select(AssignmentDraft).where(AssignmentDraft.source_task_id == task.id))
+    if existing is not None:
+        if existing.debtor_card_id != debtor.id or existing.source_role != "debtor":
+            raise DraftConflict("Исходный документ уже связан с другим назначением")
+        return existing
+    proposal = appointment_source_fields(task)
+    act_date = debtor.values["doc_date"]["value"]
+    named_debtor = proposal.get("debtor_name")
+    if proposal.get("doc_date") != act_date or (
+        named_debtor and not same_appointment_name(named_debtor, debtor.display_name)
+    ):
+        proposal = {}
+    values = _new_assignment_values()
+    values[_OFFICE_HANDOFF] = True
+    values[_KAD_PREPARED] = True
+    values["case_date"] = act_date
+    values["arbitration_court"] = proposal.get("court") or assignment_prefill_preview(
+        debtor.values.get("court") or {}
+    )["value"]
+    if proposal:
+        values["next_hearing"] = proposal.get("hearing_date", "")
+        values["applicant"] = proposal.get("applicant", "")
+        values["_appointment_source_values"] = proposal
+    values["workflow_region"] = appointment_court_region(values["arbitration_court"])
+    assignment = AssignmentDraft(
+        debtor_card_id=debtor.id, source_role="debtor", source_task_id=task.id,
+        case_number=task.case_number, status="awaiting_information", values=values,
+        version=1, created_by_id=task.assignee_id, updated_by_id=task.assignee_id,
+    )
+    db.add(assignment)
+    db.flush()
+    return assignment
+
+
+def retire_unreviewed_kad_pair(db: Session, task: Task, user_id: int) -> None:
+    """Keep the rejected draft and its evidence while releasing an unverified INN."""
+    debtor = db.scalar(select(DebtorCardDraft).where(
+        DebtorCardDraft.source_task_id == task.id,
+        DebtorCardDraft.preparation_state == "prepared",
+    ).with_for_update().execution_options(populate_existing=True))
+    if debtor is None:
+        return
+    draft = db.scalar(select(AssignmentDraft).where(
+        AssignmentDraft.source_task_id == task.id,
+        AssignmentDraft.debtor_card_id == debtor.id,
+    ).with_for_update().execution_options(populate_existing=True))
+    if draft is None or not (draft.values or {}).get(_KAD_PREPARED):
+        return
+    debtor.inn = None
+    debtor.updated_by_id = user_id
+    debtor.version += 1
+    draft.status = "draft"
+    draft.values = {**draft.values, "_kad_source_rejected": True}
+    draft.updated_by_id = user_id
+    draft.version += 1
+    db.flush()
+
+
 def create_debtor_card_from_task(
     db: Session,
     task_id: int,
@@ -520,12 +582,32 @@ def create_debtor_card_from_task(
     if existing_source is not None:
         if existing_source.version != 1:
             raise DraftConflict("Карточка уже исправлена; откройте её для дальнейшей проверки")
+        draft = db.scalar(
+            select(AssignmentDraft).where(AssignmentDraft.source_task_id == task_id)
+            .with_for_update().execution_options(populate_existing=True)
+        )
         updated_fields = card_to_fields(card)
         existing_source.values = updated_fields
         existing_source.display_name = display_name
         existing_source.inn = inn
         existing_source.ogrn = str((updated_fields.get("ogrn") or {}).get("value") or "") or None
         existing_source.ogrnip = str((updated_fields.get("ogrnip") or {}).get("value") or "") or None
+        if draft is not None and (draft.values or {}).get(_KAD_PREPARED) is True:
+            if draft.debtor_card_id != existing_source.id:
+                raise DraftConflict("Исходный документ уже связан с другой карточкой должника")
+            values = dict(draft.values)
+            values.pop(_KAD_PREPARED)
+            values[_KAD_SOURCE_REVIEW] = True
+            values["case_date"] = str(card.doc_date.value or "")
+            values["arbitration_court"] = str(card.court.value or "")
+            values["workflow_region"] = appointment_court_region(values["arbitration_court"])
+            if draft.case_number != card.case_number.value or draft.values["case_date"] != values["case_date"]:
+                for key in ("next_hearing", "applicant", "_appointment_source_values"):
+                    values.pop(key, None)
+            draft.case_number = card.case_number.value
+            draft.values = values
+            draft.updated_by_id = user_id
+            draft.version += 1
         existing_source.preparation_state = "reviewed"
         existing_source.updated_by_id = user_id
         existing_source.version += 1
@@ -933,6 +1015,14 @@ def update_debtor_card(
     if debtor is None:
         raise DraftNotReady("Внутренняя карточка должника не найдена")
 
+    if getattr(debtor, "preparation_state", None) == "prepared" and getattr(debtor, "source_task_id", None) is not None:
+        source_assignment = db.scalar(select(AssignmentDraft).where(
+            AssignmentDraft.source_task_id == debtor.source_task_id,
+            AssignmentDraft.debtor_card_id == debtor.id,
+        ))
+        if source_assignment is not None and (source_assignment.values or {}).get(_KAD_PREPARED) is True:
+            raise DraftNotReady("Проверьте карточку в исходном задании КАД")
+
     entity_kind = getattr(debtor, "entity_kind", "person")
     field_names = ENTITY_CARD_FIELDS.get(entity_kind)
     if field_names is None:
@@ -1185,6 +1275,15 @@ def update_assignment_draft(
     values: dict[str, str],
     status: str,
 ) -> AssignmentDraft:
+    source = None
+    if status == "ready_for_review":
+        # Match the confirmation transaction's task → card → draft lock order.
+        source = db.execute(
+            select(Task).join(AssignmentDraft, AssignmentDraft.source_task_id == Task.id)
+            .where(AssignmentDraft.id == assignment_id,
+                   AssignmentDraft.values[_KAD_SOURCE_REVIEW].astext == "true")
+            .with_for_update(of=Task).execution_options(populate_existing=True)
+        ).scalar_one_or_none()
     assignment = db.scalar(
         select(AssignmentDraft)
         .where(AssignmentDraft.id == assignment_id)
@@ -1204,10 +1303,22 @@ def update_assignment_draft(
         normalized_values[name] = value
 
     current_values = assignment.values or {}
+    if current_values.get(_KAD_PREPARED) is True:
+        raise DraftNotReady("Сначала подтвердите должника в исходном задании КАД")
     # Protected source hints and association receipts are never accepted from
     # browser text fields. Keep their original capture across ordinary edits.
     if "_appointment_source_values" in current_values:
         normalized_values["_appointment_source_values"] = current_values["_appointment_source_values"]
+    if current_values.get(_KAD_SOURCE_REVIEW) is True:
+        normalized_values[_KAD_SOURCE_REVIEW] = True
+        if status == "ready_for_review":
+            if (source is None or source.status != TaskStatus.approved
+                    or not task_service.approval_matches(db, source)):
+                raise DraftNotReady("Сначала подтвердите актуальные данные в исходном задании КАД")
+            reviewed = source.values or {}
+            if (normalized_case != reviewed.get("case_number")
+                    or normalized_values["case_date"] != reviewed.get("doc_date")):
+                raise DraftNotReady("Номер дела и дата акта должны совпадать с проверенным заданием КАД")
     office_handoff = current_values.get(_OFFICE_HANDOFF) is True
     if office_handoff:
         normalized_values[_OFFICE_HANDOFF] = True
@@ -1263,6 +1374,12 @@ def update_assignment_draft(
         )
         if debtor_state != "reviewed":
             raise DraftNotReady("Подтвердите связанную карточку должника перед завершением назначения")
+        if source is not None and current_values.get(_KAD_SOURCE_REVIEW) is True:
+            debtor = db.get(DebtorCardDraft, assignment.debtor_card_id, populate_existing=True)
+            reviewed_card = card_of(source)
+            if (debtor is None or debtor.display_name != reviewed_card.fio
+                    or (debtor.inn or "") != digits(reviewed_card.inn.value or "")):
+                raise DraftNotReady("Данные должника в карточке и исходном задании КАД расходятся")
         required = _OFFICE_REQUIRED_FIELDS
         if mode != "refusal":
             required += (("practitioner_reference", "Арбитражный управляющий"),)

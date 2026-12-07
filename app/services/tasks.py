@@ -888,16 +888,21 @@ def save_recognized(db: Session, task: Task, card) -> bool:
     transition_task_status(task, TaskStatus.needs_review)
     log(db, task, "recognized", "Документ распознан")
     db.flush()
-    if appointment_evidence:
-        # The appointment workflow starts with an explicit existing debtor
-        # selection. Neither person records nor appointment drafts are inferred.
-        return True
-    # Preparation is in the same fenced transaction as OCR completion. It does
-    # not approve the task and cannot dispatch an external operation.
-    from .assignments import prepare_debtor_card_from_ocr
-    prepare_debtor_card_from_ocr(db, task, card)
     route = (task.recognized or {}).get(MIXED_ROUTE_KEY)
     actor_id = getattr(task, "assignee_id", None)
+    if source and source.get("actDate") and type(actor_id) is int:
+        # The exact KAD case and act date were checked above. A role-qualified
+        # person can now have an internal draft without choosing an existing card.
+        from .assignments import prepare_debtor_card_from_ocr, prepare_kad_assignment
+        prepared = prepare_debtor_card_from_ocr(db, task, card)
+        if prepared is not None:
+            prepare_kad_assignment(db, task, prepared)
+            return True
+    elif not appointment_evidence:
+        from .assignments import prepare_debtor_card_from_ocr
+        prepare_debtor_card_from_ocr(db, task, card)
+    if appointment_evidence:
+        return True
     if (isinstance(route, dict) and route.get("registry") == "assignments"
             and route.get("reason") == "explicit_applicant" and type(actor_id) is int):
         # The OCR transaction creates only an internal, reviewable draft.
@@ -1002,6 +1007,13 @@ def reject(
         task,
         (TaskStatus.new, TaskStatus.needs_review, TaskStatus.approved),
     )
+    from .assignments import PREPARATION_KEY
+    from .kad_import import SOURCE_KEY
+    recognized = getattr(task, "recognized", None) or {}
+    if ((recognized.get(SOURCE_KEY) or {}).get("actDate")
+            and (recognized.get(PREPARATION_KEY) or {}).get("state") == "prepared"):
+        from .assignments import retire_unreviewed_kad_pair
+        retire_unreviewed_kad_pair(db, task, user_id)
     transition_task_status(task, TaskStatus.rejected)
     task.approved_by_id = None
     payload = {"request_id": request_id} if request_id else None

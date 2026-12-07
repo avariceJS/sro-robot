@@ -10,6 +10,11 @@
     Инициатор: {{ card.created_by.full_name or card.created_by.login }}. Последняя правка: {{ card.updated_by.full_name or card.updated_by.login }}.</p>
   {% endif %}
   <p>ИНН: {{ card.inn or "не указан / не подтверждён" }} · {% if card.source_task_id %}Источник: <a href="{{ url_for('task_page', task_id=card.source_task_id) }}">задание {{ card.source_task_id }}</a>{% else %}Источник: ручной ввод{% endif %} · Связь с СРОАрбитр: {% if card.entity_kind == 'person' and card_progress.record_url %}<a href="{{ card_progress.record_url }}" target="_blank" rel="noopener">подтверждена</a>{% else %}<strong>не установлена</strong>{% endif %}</p>
+  {% if source_assignment and (source_assignment.values|default({})).get('_kad_source_rejected') %}
+  <p>Исходное задание КАД отклонено. Сведения карточки доступны для сверки с актом.</p>
+  {% elif source_assignment and (source_assignment.values|default({})).get('_kad_prepared') %}
+  <p>Карточка и черновик назначения подготовлены из одного акта. <a href="{{ url_for('task_page', task_id=card.source_task_id) }}">Проверить поля в задании КАД</a></p>
+  {% endif %}
   {% if error == "conflict" %}
   <div class="panel panel-preview" role="alert">
     <strong>Карточка успела измениться. Новые значения сохранены ниже в актуальной версии, а ваши отправленные значения показаны отдельно.</strong>
@@ -36,7 +41,9 @@
       </label>{% set field_warning = (card.values.get(name) or {}).get("warning") %}{% if field_warning %}<span class="field-warning" role="note">Предупреждение распознавания: {{ field_warning }}. Сверьте поле с исходным документом.</span>{% endif %}</p>
     {% endfor %}
     <div class="form-actions">
-      {% if card.entity_kind == 'person' %}
+      {% if source_assignment and (source_assignment.values|default({})).get('_kad_prepared') %}
+      <a class="btn btn-primary" href="{{ url_for('task_page', task_id=card.source_task_id) }}">Проверить поля в задании КАД</a>
+      {% elif card.entity_kind == 'person' %}
       <button type="submit" name="action" value="close">Закрыть</button>
       <button type="submit" name="action" value="assignment">Создать назначение</button>
       {% set preview_label = 'Заполнить форму СРО' if source_task_approved else 'Открыть карточку СРО' if card_progress.record_url else 'Открыть результат СРО' %}

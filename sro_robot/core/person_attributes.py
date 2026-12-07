@@ -53,6 +53,14 @@ _LABEL = re.compile(
 _CITY = re.compile(r"\b(?:г\.|город|пос\.|поселок|посёлок|с\.|село|дер\.|деревня)\s*[А-ЯЁа-яё][^,;\n()]{1,55}", re.I)
 _STREET = re.compile(r"\b(?:ул\.|улица|проспект|пр\.|пер\.|переулок|ш\.|шоссе|наб\.|набережная)\s*[А-ЯЁа-яё0-9][^,;\n()]{1,65}", re.I)
 _HOUSE = re.compile(r"\b(?:д\.|дом|домовладение)\s*№?\s*\d+[а-яёa-z]?(?:[/\-]\d+[а-яёa-z]?)?\b", re.I)
+# Some source acts end a registered address with a literal compound number.
+# It identifies the address as printed without resolving house versus unit.
+_COMPACT_STREET_NUMBER = re.compile(
+    r"(?i:\b(?:ул\.|улица|проспект|пр\.|пер\.|переулок|ш\.|шоссе|наб\.|набережная))"
+    r"[ \t]+[А-ЯЁа-яё][А-ЯЁа-яё-]*(?:[ \t]+[А-ЯЁа-яё][А-ЯЁа-яё-]*){0,6}"
+    r"[ \t\r\n]+(?P<number>\d{1,4}[а-яёА-ЯЁ]?[-–]\d{1,4}[а-яёА-ЯЁ]?)"
+    r"(?=[ \t\r\n,.]*\Z)"
+)
 _UNIT_MARKER = r"(?:кв\.(?:[ \t]*:)?|квартира(?:[ \t]*:)?|корп\.|корпус|стр\.|строение|пом\.|помещение)"
 _UNIT_LABEL = re.compile(rf"\s*,?\s*{_UNIT_MARKER}", re.I)
 _UNIT = re.compile(rf"\s*,?\s*(?P<label>{_UNIT_MARKER})\s*№?\s*(?P<number>{UNIT_NUMBER_PATTERN})", re.I)
@@ -98,7 +106,7 @@ def _administrative_start(raw: str, city_start: int) -> int:
         valid = (
             not without_postcode
             or (start < city_start and re.fullmatch(r"[А-ЯЁ]{2,5}", without_postcode) is not None)
-            or without_postcode.casefold() in {"россия", "рф", "российская федерация"}
+            or re.fullmatch(r"(?:россия|рф|российская федерация)(?:[ \t]+\d{6})?", without_postcode, re.I) is not None
             or _ADMINISTRATIVE.fullmatch(without_postcode) is not None
         )
         if not valid:
@@ -180,6 +188,17 @@ def _address_candidates(section: str, offset: int) -> list[tuple[str, str | None
                         break
                 local_end = unit.end()
             partial = city is None or _UNIT_LABEL.match(raw, local_end) is not None
+        elif kind == "registration" and city and not house and (compact := _COMPACT_STREET_NUMBER.search(raw)):
+            prefix = section[:label_start].rstrip()
+            if prefix and prefix[-1] not in ",;(":
+                continue
+            if not 0 <= compact.start() - city.end() <= 75:
+                continue
+            between = raw[city.end():compact.start()]
+            if any(not _ADMINISTRATIVE.fullmatch(part.strip()) for part in between.split(",") if part.strip()):
+                continue
+            local_start = _administrative_start(raw, city.start())
+            local_end, partial = compact.end("number"), False
         elif kind is not None and city and not street and not house:
             local_start, local_end, partial = city.start(), city.end(), True
         else:

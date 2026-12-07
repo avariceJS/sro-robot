@@ -20,6 +20,14 @@ number and protocol details. Partial changes can be saved. **Завершить
 проверке**. The refusal mode uses the same action with its existing refusal
 rules. These steps persist internal office records.
 
+A browser-imported KAD act selected by exact date can stage a local person
+card and linked assignment together. This requires a role-bound identity and
+validated INN under the existing automatic card preparation policy. The OCR
+task stays in review and the appointment awaits information. Confirm the
+debtor from the source task before editing the appointment. The same imported
+source reopens the existing task. The workflow retains uncertain identities
+for employee review and the usual one-action handoff.
+
 ## From act to draft
 
 1. Open an OCR task that has a source-supported case number, act date and
