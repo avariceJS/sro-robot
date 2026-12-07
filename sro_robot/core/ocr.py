@@ -36,8 +36,10 @@ os.environ.setdefault("OMP_THREAD_LIMIT", "1")
 PRIMARY_PSM = 3
 LOW_RESOLUTION_SCAN_PPI = 150
 HEIC_OCR_MAX_SIDE = 3400
-IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".tif", ".tiff", ".bmp", ".webp", ".heic"}
-APPOINTMENT_PHOTO_EXTENSIONS = frozenset({'.jpg', '.jpeg', '.png'})
+OFFICE_PHOTO_FORMATS = {
+    ".jpg": "JPEG", ".jpeg": "JPEG", ".png": "PNG", ".heic": "HEIF", ".bmp": "BMP", ".webp": "WEBP",
+}
+IMAGE_SUFFIXES = {*OFFICE_PHOTO_FORMATS, ".tif", ".tiff"}
 
 # The defaults are tied to the current worker envelope, not to legal document
 # semantics: a four-page synthetic 300-DPI scan took 17.1s locally, so 80 pages
@@ -385,6 +387,9 @@ def load_pages(
                 pixels = source.width * source.height
                 if pixels > max_image_pixels:
                     raise ImagePixelLimitExceeded(pixels, max_image_pixels)
+                expected = OFFICE_PHOTO_FORMATS.get(path.suffix.lower())
+                if expected and source.format != expected:
+                    raise ValueError("Photograph does not match its format")
                 oriented = ImageOps.exif_transpose(source)
                 return [oriented]
         except Image.DecompressionBombError:
@@ -1000,7 +1005,7 @@ def recognize(
         return _recognize_pages(
             path, ocr_pages, budget,
             source_location_collector=(source_location_collector
-                                       if path.suffix.lower() in {".jpg", ".jpeg", ".png", ".heic"}
+                                       if path.suffix.lower() in OFFICE_PHOTO_FORMATS
                                        else None),
             photo=True,
             original_pages=pages if ocr_pages is not pages else None,
@@ -1253,11 +1258,12 @@ def recover_role_bound_inn(
 
 def _office_photo_turn(image: Image.Image, budget: OcrBudget) -> int:
     """Confirm a sideways text direction on two independently scaled views."""
-    if min(image.size) < 1000:
+    if min(image.size) < 300:
         return 0
     votes = []
-    for side in (1900, 2400):
-        with closing(ImageOps.contain(image, (min(side, max(image.size)),) * 2)) as view:
+    large = min(2400, max(image.size))
+    for side in (round(large * 19 / 24), large):
+        with closing(ImageOps.contain(image, (side, side))) as view:
             try:
                 result = pytesseract.image_to_osd(view, timeout=budget.timeout(6, "photo orientation"))
             except (OSError, RuntimeError, pytesseract.TesseractError):
@@ -1266,8 +1272,8 @@ def _office_photo_turn(image: Image.Image, budget: OcrBudget) -> int:
         confidence = re.search(r"(?m)^Orientation confidence:\s*([\d.]+)\s*$", result)
         if not angle or not confidence or float(confidence[1]) < 6:
             return 0
-        votes.append((int(angle[1]), view.size))
-    return votes[0][0] if votes[0][0] == votes[1][0] and votes[0][1] != votes[1][1] else 0
+        votes.append(int(angle[1]))
+    return votes[0] if votes[0] == votes[1] else 0
 
 
 def oriented_photo_page(path, budget, max_image_pixels):

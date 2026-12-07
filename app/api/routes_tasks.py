@@ -57,6 +57,7 @@ from ..services.assignments import PREPARATION_KEY, appointment_source_fields
 from ..observability import request_id_from_scope
 from ..web.templates import templates
 from sro_robot.core.ocr import (
+    OFFICE_PHOTO_FORMATS,
     IMAGE_SUFFIXES,
     ImagePixelLimitExceeded,
     MAX_CONFIGURED_TIFF_FRAMES,
@@ -653,7 +654,7 @@ def task_document_preview(
                 detail="Предпросмотр TIFF недоступен из-за формата или размера. Скачайте оригинал.",
             ) from None
         raise HTTPException(status_code=404, detail="Исходный документ недоступен") from None
-    if raster is True and suffix.casefold() in {".jpg", ".jpeg", ".png", ".heic"}:
+    if suffix in OFFICE_PHOTO_FORMATS and (raster is True or suffix in {".bmp", ".webp"}):
         if not TIFF_PREVIEW_SLOTS.acquire(blocking=False):
             raise HTTPException(status_code=503, detail="Предпросмотр занят", headers={"Retry-After": "2"})
         try:

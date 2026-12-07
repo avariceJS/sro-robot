@@ -11,7 +11,7 @@ from .extract import (
     ROLE_BOUNDARY, _FOREIGN_BIOGRAPHY_PERSON, _PATRONYMIC_SHAPE, _QUOTE_PAIRS,
     _case_candidate_locations, _court_candidates,
     _operative_postal_address, _outside_quotes, _practitioner_identifiers, _role_identity_key, _source_page_at,
-    extract_applicant_evidence,
+    extract_applicant_evidence, _party_context_current,
 )
 from .entity_extract import LEGAL_PREFIX, _quoted_name_end
 from .models import Field
@@ -214,17 +214,6 @@ _DIRECT_SELF_FILER = re.compile(
     rf"(?i:\s+обратил(?:ся|ась)\s+в\s+арбитражный\s+суд"
     rf"(?:[ \t\r\n]+[а-яё-]{{2,32}}){{0,5}}?\s+с\s+заявлением\s+{_SELF_END})",
 )
-_PARTY_REPORTED_CONTEXT = re.compile(
-    r"\b(?:(?:в|из|по)\s+(?:другом|другого|иному|иного)\s+дел[еау]\b"
-    r"|(?:ранее|предыдущ[а-яё]+|цитир[а-яё]*)\b[^:\f]{0,220}:"
-    r"|(?:определением|решением)\s+(?:арбитражного\s+)?суда[^:\f]{0,150}"
-    r"\b(?:постановлено|решено|определено)\s*:)", re.I,
-)
-_PARTY_REQUEST_CONTEXT = re.compile(
-    r"\b(?:не|просит|просил[ао]?|просили|предлагает|ходатайствует)\b[^.;\f]{0,180}\Z", re.I,
-)
-
-
 _SELF_BIO_FIELD = (r"(?:место\s+рождения\s*[:—-][ \t]*(?:(?:г|с|п|пос|д)\.[ \t]*)?[^.,;\r\n\f()]{2,100}"
                    r"|(?:ИНН|СНИЛС)\s*[:№]?\s*\d[\d \t\r\n-]{8,22}\d)")
 _SELF_APPLICANT_WITH_BIO = re.compile(
@@ -325,8 +314,7 @@ def _party_evidence_current(text, start, end):
     quote_check = _CAPTION_DAY_QUOTE.sub(r'\1 ', text)
     if not _outside_quotes(quote_check, start) or not _outside_quotes(quote_check, end):
         return False
-    prefix = text[max(0, start - 500):start]
-    return not (_PARTY_REPORTED_CONTEXT.search(prefix) or _PARTY_REQUEST_CONTEXT.search(prefix))
+    return _party_context_current(quote_check, start)
 
 
 def _party_label_identity(raw):

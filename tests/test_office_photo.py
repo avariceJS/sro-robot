@@ -52,6 +52,49 @@ class PhotoPersonReviewTests(unittest.TestCase):
             with self.subTest(count=len(reads)):
                 self.assertFalse(self.form(reads)["address"])
 
+    def test_biography_cannot_cross_a_page_case_or_explicit_debtor(self):
+        reading = self.reading(self.identities[0])
+        for primary, candidate in (
+            (["Должник: Петров Петр Петрович"], reading),
+            ([f"Дело № {self.case} и дело № А99-2222/2025"], reading),
+            ([], reading.replace("\n", "\f", 1)),
+            ([], reading.replace("\n", "\nВ другом деле ранее суд указал:\n", 1)),
+        ):
+            card = DebtorCard(case_number=Field(self.case, .9))
+            _review_person(card, primary, [candidate, candidate + "."])
+            self.assertFalse(card.review_suggestions)
+
+    def test_bankruptcy_request_requires_the_same_named_filer_and_full_tax_id_in_the_court_caption(self):
+        identifier, other = self.identities[:2]
+        case = f"Дело № {self.case}\n"
+        caption = (case + f"Рассмотрев заявление Иванова Ивана Ивановича ИНН {identifier}, "
+                   "о признании его несостоятельным (банкротом),\nУСТАНОВИЛ:\n")
+        reading = (case + "Заявитель просит:\n- признать несостоятельным (банкротом) Иванова Ивана Ивановича "
+                   f"(12.01.1980 года рождения, место рождения: г. Учебный, ИНН {identifier}, "
+                   f"адрес регистрации: {self.address})")
+        for primary, candidate, allowed in (
+            (caption, reading, True),
+            (caption + "Упомянут также А99-2222/2025.", reading, True),
+            (caption.replace("Рассмотрев", "Суд установил:\nРассмотрев"), reading, False),
+            (caption.replace("Рассмотрев", "Суд определил:\nРассмотрев"), reading, False),
+            (caption.replace(identifier, other), reading, False),
+            (caption.replace("Иванова Ивана", "Петрова Петра"), reading, False),
+            (caption, reading.replace("Заявитель просит", "В другом деле ранее суд указал:\nЗаявитель просит"), False),
+            (caption, reading.replace("признать несостоятельным (банкротом)", "считать участником"), False),
+        ):
+            card = DebtorCard(case_number=Field(self.case, .9))
+            _review_person(card, [primary], [candidate, candidate + "."])
+            self.assertEqual(bool(card.review_suggestions), allowed)
+
+        card = DebtorCard(case_number=Field(self.case, .9))
+        for disputed in (reading.replace(identifier, other),
+                         reading.replace(identifier, f"{identifier}, ИНН {other}")):
+            _review_person(card, [caption], [reading, reading + ".", disputed])
+            self.assertFalse(card.review_suggestions)
+        ordinary = self.reading(identifier).replace(f"ИНН {identifier}, ", "")
+        _review_person(card, [caption], [reading, ordinary])
+        self.assertFalse(card.review_suggestions)
+
     def test_conflicting_homonym_ids_withhold_even_the_shared_address(self):
         reads = [self.reading(identifier) for identifier in self.identities[:2]]
         self.assertFalse(self.form(reads)["address"])
@@ -108,6 +151,9 @@ class CorporatePhotoReviewTests(unittest.TestCase):
         result = _corporate_case_caption(card, [], [self.caption, self.caption + "."])
         self.assertIsInstance(result, EntityDebtorCard)
         self.assertEqual(result.entity_kind.value, "legal_entity")
+        self.assertEqual(result.legal_form.value, "закрытого акционерного общества")
+        self.assertEqual(self.caption[result.legal_form.source_start:result.legal_form.source_end],
+                         result.legal_form.value)
         self.assertFalse(result.legal_name.value)
         self.assertFalse(result.inn.value)
         self.assertFalse(result.ogrn.value)
@@ -177,3 +223,46 @@ class FilingHeaderReadTests(unittest.TestCase):
                 self.assertEqual(low, high)
                 self.assertEqual(photo_rescan.read_spread_biography(path, budget, 1_000_000, 900, 0), [])
                 self.assertEqual(len(seen), 2)
+
+
+class OfficePhotoOrientationTests(unittest.TestCase):
+    def test_reduced_photo_requires_two_different_sizes_and_agreeing_votes(self):
+        from unittest.mock import patch
+        from sro_robot.core import ocr
+
+        with Image.new("RGB", (850, 1200)) as image:
+            for angles, expected in (((270, 270), 270), ((90, 270), 0)):
+                sizes = []
+                def orientation(view, **kwargs):
+                    sizes.append(view.size)
+                    return f"Rotate: {angles[len(sizes) - 1]}\nOrientation confidence: 12"
+                with patch.object(ocr.pytesseract, "image_to_osd", side_effect=orientation):
+                    self.assertEqual(ocr._office_photo_turn(image, ocr.OcrBudget()), expected)
+                self.assertEqual(len(set(sizes)), 2)
+                self.assertTrue(all(max(size) <= 1200 for size in sizes))
+
+    def test_static_bmp_and_webp_share_oriented_preview_and_input_checks(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from sro_robot.core.ocr import load_pages, UnsupportedMultiFrameImage
+
+        with TemporaryDirectory() as directory, Image.new("RGB", (880, 540), "white") as page:
+            for fmt in ("BMP", "WEBP"):
+                path = Path(directory) / ("page." + fmt.lower())
+                page.save(path, format=fmt)
+                with load_pages(path)[0] as decoded:
+                    self.assertEqual(decoded.size, page.size)
+                preview, mime, count = render_photo_page(path.read_bytes(), path.suffix, 1, 500000, 90)
+                with Image.open(BytesIO(preview)) as decoded:
+                    self.assertEqual((mime, count, decoded.size), ("image/jpeg", 1, (540, 880)))
+                page.save(path, format="PNG")
+                with self.assertRaises(ValueError):
+                    load_pages(path)
+                with self.assertRaises(ValueError):
+                    render_photo_page(path.read_bytes(), path.suffix, 1, 500000)
+            with Image.new("RGB", page.size, "black") as second:
+                page.save(path, format="WEBP", save_all=True, append_images=[second])
+            with self.assertRaises(UnsupportedMultiFrameImage):
+                load_pages(path)
+            with self.assertRaises(ValueError):
+                render_photo_page(path.read_bytes(), path.suffix, 1, 500000)

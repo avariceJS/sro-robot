@@ -1,6 +1,6 @@
 """Recover review evidence from separate readings of the same original photograph."""
 from contextlib import closing
-from dataclasses import replace
+from dataclasses import dataclass, replace
 import hashlib
 import re
 import subprocess
@@ -31,7 +31,42 @@ _RESIDENCE = re.compile(
 )
 
 
-def biographies(text):
+_PETITION_SUBJECT = re.compile(
+    r"\bпросит[ \t]*:[ \t\r\n]*(?:[-–—•][ \t]*)?признать\s+"
+    r"(?:несостоятельн[а-яё]*\s*\(\s*банкрот[а-яё]*\s*\)|банкрот[а-яё]*)\s+$", re.I,
+)
+
+
+_SELF_PETITION_CAPTION = re.compile(
+    r"(?i:\b(?:при\s+рассмотрении(?:\s+вопроса\s+о\s+принятии)?|рассмотрев)\s+заявлени[ея]\s+)"
+    + _NAME + r"(?i:[ \t\r\n]+ИНН[ \t:№]*(?P<inn>\d{12})\s*,\s*о\s+признании\s+"
+    r"(?:его\s+несостоятельным|е[её]\s+несостоятельной|себя\s+несостоятельн(?:ым|ой))"
+    r"\s*\(\s*банкротом\s*\))",
+)
+
+
+def _self_petition_identity(variants, case):
+    identities = set()
+    for text in variants:
+        header = text[:4000].split("\f", 1)[0]
+        header = re.split(r"(?im)^[ \t]*(?:суд[ \t]+)?(?:установил[ао]?|определил[ао]?|решил[ао]?)\s*:",
+                          header, maxsplit=1)[0]
+        if extract._case_candidates(header) != {case}:
+            continue
+        for match in _SELF_PETITION_CAPTION.finditer(header):
+            if (extract.valid_person_inn(match["inn"]) and extract._outside_quotes(header, match.start())
+                    and extract._party_context_current(header, match.start())):
+                identities.add((" ".join(match["name"].split()).casefold(), match["inn"]))
+    return identities.pop() if len(identities) == 1 else None
+
+
+@dataclass(frozen=True)
+class _PhotoBiography(extract._ApplicationCandidate):
+    requested: bool = False
+    conflicting_ids: bool = False
+
+
+def biographies(text, *, petition_identity=None):
     from itertools import chain
     page = text[:40_000].replace("_", " ")
     for match in chain(_BIO.finditer(page), _INLINE_BIO.finditer(page)):
@@ -39,6 +74,15 @@ def biographies(text):
             continue
         name = extract.NAME_TRIPLE.fullmatch(match["name"])
         normalized = morph.review_person_triplet(name.groups()) if name else None
+        requested = not extract._party_context_current(text, match.start(), filing_order=True)
+        if requested:
+            # A request to declare the already identified debtor bankrupt may
+            # describe that same person's biography. It cannot establish a role.
+            petition = _PETITION_SUBJECT.search(text, max(0, match.start() - 150), match.start())
+            if (not petition or not petition_identity or not normalized
+                    or not same_appointment_name(petition_identity[0], match["name"])
+                    or not extract._party_context_current(text, petition.start())):
+                continue
         start, end = match.span("bio")
         bio = text[start:end]
         if (not normalized
@@ -53,7 +97,13 @@ def biographies(text):
         if extract._OTHER_PERSON_CONTEXT.search(re.split(r"[,.;\f]", prefix.rstrip(" ,:\t\r\n–—-"))[-1]):
             continue
         facts = detect_person_attributes(text, start, end)
+        candidate = _PhotoBiography(
+            name=" ".join(name.groups()), name_location=match.span("name"), normalized_name=normalized.parts,
+            anchor_kind="petition_biography", requested=requested,
+        )
         if facts.ambiguous_fields:
+            if requested and {"inn", "snils"}.intersection(facts.ambiguous_fields):
+                yield replace(candidate, conflicting_ids=True)
             continue
         attrs = {}
         for attr, label in (("inn", extract._PETITION_INN_LABEL), ("snils", extract._PETITION_SNILS_LABEL)):
@@ -61,6 +111,8 @@ def biographies(text):
             if loc and label.search(text, start, loc[0]):
                 attrs[attr] = getattr(facts, attr)
                 attrs[attr + "_location"] = loc
+        if requested and "inn" not in attrs:
+            continue
         labels = list(_RESIDENCE.finditer(bio))
         if len(labels) == 1 and not extract._COMPETING_ADDRESS_LABEL.search(bio, labels[0].end()):
             label = labels[0]
@@ -89,10 +141,7 @@ def biographies(text):
             address, kind, (left, right), _ = postal
             attrs.update(address=address, address_kind=None if labels[0]["untyped"] else kind, address_location=(start + left, start + right))
         if attrs:
-            yield extract._ApplicationCandidate(
-                name=" ".join(name.groups()), name_location=match.span("name"), normalized_name=normalized.parts,
-                anchor_kind="petition_biography", **attrs,
-            )
+            yield replace(candidate, **attrs)
 
 
 def _field_key(attr, value):
@@ -102,25 +151,45 @@ def _field_key(attr, value):
     return value
 
 
+def _conflicting_debtor_label(readings, name):
+    from .appointment_extract import _PARTY_LABEL, _party_evidence_current, _party_label_identity
+    for text in dict.fromkeys(readings):
+        for match in _PARTY_LABEL.finditer(text):
+            if match["label"].casefold() == "должник" and _party_evidence_current(text, match.start(), match.end()):
+                literal = _party_label_identity(match["value"].strip(" ,."))[0]
+                if not same_appointment_name(literal, name):
+                    return True
+    return False
+
+
 def _review_person(card, variants, readings):
     if (not isinstance(card, DebtorCard) or not card.case_number.value
             or not card.review_suggestions_complete or len(card.review_suggestions) >= 8):
         return
     case = card.case_number.value
-    if any(extract_appointment_fields([text]).get("case_number", {}).get("value", case) != case
+    from .appointment_extract import _CASE_LINE
+    if any(any(extract.validators.normalize_case_number(m["value"]) != case for m in _CASE_LINE.finditer(text))
+           or extract_appointment_fields([text]).get("case_number", {}).get("value", case) != case
            for text in variants):
         return
     readings = [extract._clean(text) for text in readings]
+    petition_identity = _self_petition_identity(variants, case) if any("просит" in t.casefold() for t in readings) else None
     occurrences = []
     for index, text in enumerate(readings):
+        if "\f" in text:
+            continue
         cases = extract._case_candidates(text) or {extract_appointment_fields([text]).get("case_number", {}).get("value")}
         if cases == {case}:
-            occurrences.extend((index, option) for option in biographies(text))
+            occurrences.extend((index, option) for option in biographies(text, petition_identity=petition_identity))
 
+    if any(option.conflicting_ids for _, option in occurrences):
+        return
     names = {option.normalized_name for _, option in occurrences}
     if len(names) != 1 or len({index for index, _ in occurrences}) < 2:
         return
     name, = names
+    if _conflicting_debtor_label([*variants, *readings], " ".join(name)):
+        return
     bound = (card.appointment_evidence or {}).get("fields", {}).get("debtor_name", {}).get("value")
     if bound and not any(same_appointment_name(bound, spelling) for spelling in
                          (" ".join(name), *(item.name for _, item in occurrences))):
@@ -132,6 +201,8 @@ def _review_person(card, variants, readings):
     # bundle, including an otherwise plausible address.
     for attr in ("inn", "snils"):
         known = {extract.validators.digits(getattr(card, attr).value or "")}
+        if attr == "inn" and petition_identity and same_appointment_name(petition_identity[0], " ".join(name)):
+            known.add(petition_identity[1])
         for item in card.review_suggestions:
             fields = item.get("fields", {})
             old_name = tuple(fields.get(key, {}).get("value", "").casefold()
@@ -141,6 +212,11 @@ def _review_person(card, variants, readings):
         observed = {extract.validators.digits(getattr(option, attr) or "") for _, option in occurrences}
         if len((known | observed) - {""}) > 1:
             return
+
+    if any(option.requested for _, option in occurrences):
+        id_votes = {index for index, option in occurrences if option.inn == petition_identity[1]}
+        if len(id_votes) < 2:
+            occurrences = [(index, option) for index, option in occurrences if not option.requested]
 
     agreed = {}
     for attr in ("inn", "snils", "address", "address_kind"):
@@ -191,16 +267,10 @@ def _review_event_name(card, primary, readings):
     if (evidence.get("source") != "appointment-photo:v1" or not name
             or fields.get("case_number", {}).get("value") != card.case_number.value):
         return
-    from .appointment_extract import _PARTY_LABEL, _party_evidence_current, _party_label_identity
     supplemental = list({" ".join(text.split()): extract._clean(text)
                          for text in readings if "\f" not in text and text.strip()}.values())
-    for text in dict.fromkeys([*primary, *supplemental]):
-        for match in _PARTY_LABEL.finditer(text):
-            if match["label"].casefold() != "должник" or not _party_evidence_current(text, match.start(), match.end()):
-                continue
-            literal = _party_label_identity(match["value"].strip(" ,."))[0]
-            if not same_appointment_name(literal, name["value"]):
-                return
+    if _conflicting_debtor_label([*primary, *supplemental], name["value"]):
+        return
     occurrences = []
     for index, text in enumerate(supplemental):
         if extract._case_candidates(text) - {card.case_number.value}:
@@ -263,11 +333,14 @@ def _corporate_case_caption(card, primary, pair):
         matches.append((form[0].strip().casefold(), lines[0].start(), lines[0].end() + form.end()))
     if matches[0][0] != matches[1][0]:
         return card
-    _, start, end = matches[0]
+    form_text, start, end = matches[0]
+    form_start = end - len(form_text)
     return EntityDebtorCard(
         case_number=card.case_number, court=card.court, doc_type=card.doc_type, doc_date=card.doc_date,
         entity_kind=Field("legal_entity", .65, "photo_caption", "Сверьте наименование организации по акту",
                           len(primary), start, end, pair[0][start:end], 1),
+        legal_form=Field(pair[0][form_start:end], .65, "photo_caption", "Сверьте форму по фотографии",
+                         len(primary), form_start, end, pair[0][form_start:end], 1),
         review_suggestions_complete=False,
     )
 

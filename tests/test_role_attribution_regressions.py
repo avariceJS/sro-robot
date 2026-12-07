@@ -253,5 +253,46 @@ class EntityPageAttributionRegressions(unittest.TestCase):
         self.assertEqual(len(isolated_review_candidates([text.replace("\f", " ")])), 1)
 
 
+
+
+class ReportedCompanyDebtorTests(unittest.TestCase):
+    def test_reported_and_requested_roles_do_not_replace_current_person(self):
+        header = "ОПРЕДЕЛЕНИЕ\nДело № А99-1234/2099\nДолжник: Иванов Иван Иванович\n"
+        for context in ("В другом деле ранее суд указал:", "Заявитель просит считать следующим участником:",
+                        "Заявитель просит:\n1. Назначить рассмотрение вопроса.",
+                        "Заявитель просит\n1. Назначить рассмотрение вопроса.",
+                        "В другом деле ранее суд указал:\nТекст продолжается. В настоящем деле",
+                        "В другом деле ранее суд указал:\nООО «Другая фирма»\nУСТАНОВИЛ:"):
+            for role in ("Должник: ООО «Учебное общество»", "ООО «Учебное общество» (далее — должник)"):
+                text = header + context + "\n" + role
+                card = parse_variants_for_review([text, text])
+                self.assertEqual(card.fio, "Иванов Иван Иванович")
+
+    def test_return_to_court_order_after_numbered_request(self):
+        from sro_robot.core.extract import _party_context_current
+
+        request = "Заявитель просит:\n1. Назначить заседание.\n2. Направить документы.\n"
+        finding = "Заявление подано должником в порядке пункта 1 статьи 213.4 Федерального закона «О несостоятельности (банкротстве)».\n"
+        heading = "Руководствуясь статьями 120, 185 Кодекса, арбитражный суд\nОПРЕДЕЛИЛ:\n"
+        order = finding + heading
+        for text, expected in ((request + order, True), (request + heading, False), (request + "ОПРЕДЕЛИЛ:\n", False),
+                               (request + "3. Признать, что " + order, False),
+                               (request + "Суд отклонил довод о том, что\n" + order, False),
+                               (request + "3.\n" + order, False),
+                               (request + "Приложен проект определения.\n" + order, False),
+                               ("В другом деле ранее суд указал:\n" + request + order, False),
+                               (request + "«" + order + "»\n", False),
+                               (request + order + "Заявитель повторно просит:\n", False)):
+            self.assertEqual(_party_context_current(text, len(text), filing_order=True), expected)
+
+    def test_current_finding_after_closed_quote_retains_organization(self):
+        for resumption in ("УСТАНОВИЛ:", "Суд установил:", "В настоящем деле"):
+            text = ('Дело № А99-1234/2099\nВ другом деле ранее суд указал:\n«Приведена выдержка.»\n\n'
+                    + resumption + '\nДолжник: ООО «Учебное общество»\n')
+            card = parse_variants_for_review([text, text])
+            self.assertEqual(card.entity_kind.value, "legal_entity")
+            self.assertIn("Учебное", card.legal_name.value)
+
+
 if __name__ == "__main__":
     unittest.main()

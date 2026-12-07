@@ -21,6 +21,7 @@ from .extract import (
     _QUOTE_MARK,
     _advance_quote,
     _outside_quotes,
+    _party_context_current,
     _inside_operative_quote,
     _court_field,
     _attach_field_source,
@@ -336,7 +337,8 @@ class EntityDebtorCard:
 def _debtor_sections_with_offsets_and_truncation(text: str) -> list[tuple[str, int, bool]]:
     sections: list[tuple[str, int, bool]] = []
     for marker in re.finditer(r"\bдолжник(?:а|у|ом|е|и|ов|ами|ах)?\b\s*[:—-]?", text, re.I):
-        if "\f" in marker[0] or not _outside_quotes(text, marker.start()):
+        if ("\f" in marker[0] or not _outside_quotes(text, marker.start())
+                or not _party_context_current(text, marker.start())):
             continue
         prefix = text[max(0, marker.start() - 100):marker.start()].rsplit("\f", 1)[-1]
         if re.search(
@@ -359,7 +361,8 @@ def _debtor_sections_with_offsets_and_truncation(text: str) -> list[tuple[str, i
     # role: "ООО «... » (далее — должник)". The exact role is explicit evidence;
     # later OCR disagreement can still limit the result to a review candidate.
     for marker in REVERSE_DEBTOR_ROLE.finditer(text):
-        if "\f" in marker[0] or not _outside_quotes(text, marker.start()):
+        if ("\f" in marker[0] or not _outside_quotes(text, marker.start())
+                or not _party_context_current(text, marker.start())):
             continue
         window_start = max(0, marker.start() - 650)
         window_start = max(window_start, text.rfind("\f", window_start, marker.start()) + 1)

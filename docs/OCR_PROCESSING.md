@@ -82,9 +82,10 @@ explicit address type. The original readings and role gate remain in force.
 The recovered values are review suggestions with a page and source excerpt.
 
 In the office photo workflow, the worker checks text orientation at two
-resolutions before applying a right-angle correction. The preview uses the same
-orientation. A visual gutter between independent text bands enables page
-navigation in JPEG, PNG and HEIC previews. The original remains downloadable.
+distinct resolutions scaled to the input before applying a right-angle
+correction. Both orientation votes must agree. The preview uses the same orientation. A visual gutter between independent text bands enables page
+navigation in JPEG, PNG, HEIC, BMP and WebP previews. Single-frame BMP
+and WebP render as JPEG. The original remains downloadable.
 Whole-frame word rectangles are suppressed on split previews.
 
 On macOS the worker can reread a physical page with local Vision and Tesseract,
@@ -97,7 +98,11 @@ filing and identifier labels but leave the person form empty, a higher-resolutio
 crop of the filing header is read with two OCR passes and subjected to the same
 case, participant and field checks. An untyped address can be shown
 without selecting its type. Two matching corporate bankruptcy captions can
-select the organization form even when its legal name is illegible.
+select the organization form and retain the literal legal-form wording even
+when the full name is illegible. Reported acts and party requests do not
+establish the current debtor. Biographical details from a request to declare a
+person bankrupt require a matching filer name and valid personal INN in the
+court’s opening description of that person’s own petition.
 
 The assignment form uses a hearing or practitioner appointment from the same
 act. A different hearing or cancellation across readings prevents reuse of

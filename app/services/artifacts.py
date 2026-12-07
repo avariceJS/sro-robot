@@ -13,6 +13,7 @@ from PIL import Image
 
 from sro_robot.core.ocr import (
     DEFAULT_MAX_IMAGE_PIXELS,
+    OFFICE_PHOTO_FORMATS,
     decode_heic_page,
 )
 
@@ -223,7 +224,7 @@ def render_photo_page(content: bytes, suffix: str, page: int, max_pixels: int, t
         if suffix == ".heic":
             image = decode_heic_page(source, max_image_pixels=max_pixels)
         else:
-            if (source.format != {".png": "PNG", ".jpeg": "JPEG", ".jpg": "JPEG"}[suffix]
+            if (source.format != OFFICE_PHOTO_FORMATS.get(suffix)
                     or source.width * source.height > min(MAX_INLINE_IMAGE_PIXELS, max_pixels)
                     or getattr(source, "n_frames", 1) != 1):
                 raise ValueError("Unsupported photograph")
@@ -236,7 +237,7 @@ def render_photo_page(content: bytes, suffix: str, page: int, max_pixels: int, t
         count = 2 if cut else 1
         if not 1 <= page <= count:
             raise IndexError("Photo page outside document")
-        if not cut and not turn and suffix != ".heic":
+        if not cut and not turn and suffix in {".jpg", ".jpeg", ".png"}:
             return content, DOCUMENT_SUFFIX_MIME_TYPES[suffix], count
         bounds = (0, 0, cut or image.width, image.height) if page == 1 else (cut, 0, image.width, image.height)
         with image.crop(bounds) as crop, crop.convert("RGB") as rgb, BytesIO() as output:

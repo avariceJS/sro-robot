@@ -387,7 +387,7 @@ def _role_evidence(text: str) -> _RoleEvidence:
     for start, search_from, nominative_label, name_only, role_start in sorted(set(anchors)):
         # Literal quoted text can name a person without establishing a current
         # debtor role. Check the role, not quotation inside the person's name.
-        if not _outside_quotes(text, role_start):
+        if not _outside_quotes(text, role_start) or not _party_context_current(text, role_start):
             continue
         end = search_from if name_only else _personal_section_end(text, search_from, min(len(text), start + 500))
         section, direct, boundary_warning, relative_map = _bounded_personal_continuation(text[start:end])
@@ -1292,6 +1292,69 @@ def _application_candidate(
         ) if birth_date_match else None,
         birth_place_location=(match.end() + birth_place_match.start(1), match.end() + birth_place_match.end(1)) if birth_place_match else None,
     )
+
+_PARTY_REPORTED_CONTEXT = re.compile(
+    r"\b(?:(?:в|из|по)\s+(?:другом|другого|иному|иного)\s+дел[еау]\b"
+    r"|(?:ранее|предыдущ[а-яё]+|цитир[а-яё]*)\b[^:\f]{0,220}:"
+    r"|(?:определением|решением)\s+(?:арбитражного\s+)?суда[^:\f]{0,150}"
+    r"\b(?:постановлено|решено|определено)\s*:"
+    r"|(?P<request>просит|просил[ао]?|просили|предлагает|ходатайствует)\b(?:[^:.;\r\n\f]{0,120}:|[ \t]*\r?\n\s*(?=\d{1,2}[.)]\s|[-–—•]\s)))", re.I,
+)
+_PARTY_REQUEST_CONTEXT = re.compile(
+    r"\b(?:не|просит|просил[ао]?|просили|предлагает|ходатайствует)\b[^.;\f]{0,180}\Z", re.I,
+)
+_REPORTED_QUOTE = re.compile(r'[^:.;«„“"\f]{0,220}:\s*(?P<opening>[«„“"])')
+_CURRENT_PARTY_RESUMPTION = re.compile(
+    r"\s*\.?[ \t]*\r?\n\s*(?:(?:суд[ \t]+)?(?:установил[ао]?|определил[ао]?|решил[ао]?)\s*:|в\s+настоящем\s+деле\b)", re.I,
+)
+
+
+_COURT_ORDER_AFTER_REQUEST = re.compile(
+    r"(?im)^[ \t]*руководствуясь\s+(?:стать[а-яё]*|ст\.)\s*\d"
+    r"[^:;\f]{0,450}?,\s*арбитражный\s+суд\s+"
+    r"(?:определил[ао]?|решил[ао]?)\s*:[ \t]*\r?$"
+)
+_PROPOSED_ORDER = re.compile(r"\b(?:проект[а-яё]*|следующего\s+содержания|в\s+редакции)\b", re.I)
+
+
+def _party_context_current(text: str, start: int, *, filing_order: bool = False) -> bool:
+    page = text.rfind("\f", 0, start) + 1
+    prefix = text[page:start]
+    for request in _PARTY_REQUEST_CONTEXT.finditer(prefix):
+        if _outside_quotes(prefix, request.start()):
+            return False
+    for marker in _PARTY_REPORTED_CONTEXT.finditer(prefix):
+        if not _outside_quotes(prefix, marker.start()):
+            continue
+        if filing_order and marker["request"]:
+            from .appointment_extract import _FILING_OWNER_SUBMISSION, _FILING_COMPLIANCE
+            order = _COURT_ORDER_AFTER_REQUEST.search(prefix, marker.end())
+            if (order and _outside_quotes(prefix, order.start()) and _outside_quotes(prefix, order.end())
+                    and not _PROPOSED_ORDER.search(prefix, 0, order.end())):
+                findings = (found for pattern in (_FILING_OWNER_SUBMISSION, _FILING_COMPLIANCE)
+                            for found in pattern.finditer(prefix, marker.end(), order.start()))
+                # Discard "просит признать, что заявление подано ..." and
+                # reported or negated arguments. The court finding starts its
+                # own unnumbered sentence on a new line after completed prose.
+                if any("\n" in found[0][:len(found[0]) - len(found[0].lstrip())]
+                       and re.search(r"(?<!\d)[.!?]\s*$", prefix[:found.start()].rstrip())
+                       and _outside_quotes(prefix, found.start()) for found in findings):
+                    continue
+        # A heading inside an unquoted reported act cannot prove a return to
+        # the current court. Require closure of the report's own opening quote.
+        lead = marker.end() - 1 if marker[0].endswith(":") else marker.end()
+        quote = _REPORTED_QUOTE.match(prefix, lead)
+        if not quote:
+            return False
+        stack = [_QUOTE_PAIRS[quote["opening"]]]
+        for mark in _QUOTE_MARK.finditer(prefix, quote.end()):
+            _advance_quote(stack, mark[0])
+            if not stack:
+                break
+        if stack or not _CURRENT_PARTY_RESUMPTION.match(prefix, mark.end()):
+            return False
+    return True
+
 
 def _clean(text: str) -> str:
     text = text.replace("\u00a0", " ")
@@ -2590,7 +2653,7 @@ def parse_file(
 ) -> DebtorCard:
     path = Path(path)
     from .ocr import (
-        APPOINTMENT_PHOTO_EXTENSIONS,
+        OFFICE_PHOTO_FORMATS,
         OcrBudget,
         read_appointment_photo_caption,
         read_person_biography_caption,
@@ -2599,11 +2662,11 @@ def parse_file(
     )
 
     budget = budget or OcrBudget()
-    office_photo = appointment_caption and path.suffix.lower() in APPOINTMENT_PHOTO_EXTENSIONS | {".heic"} and path.is_file()
+    office_photo = appointment_caption and path.suffix.lower() in OFFICE_PHOTO_FORMATS and path.is_file()
     if office_photo:
         budget.photo_records = []
     from .source_locations import SourceLocationCollector
-    locations = SourceLocationCollector() if path.suffix.lower() in {".jpg", ".jpeg", ".png", ".heic", ".pdf"} else None
+    locations = SourceLocationCollector() if path.suffix.lower() in {*OFFICE_PHOTO_FORMATS, ".pdf"} else None
     location_options = {"source_location_collector": locations} if locations is not None else {}
     variants = recognize(
         path,
@@ -2621,7 +2684,7 @@ def parse_file(
     from .entity_extract import EntityDebtorCard
     card = parse_variants_for_review(variants)
     caption_reader = None
-    if appointment_caption and path.suffix.lower() in APPOINTMENT_PHOTO_EXTENSIONS:
+    if appointment_caption and path.suffix.lower() in OFFICE_PHOTO_FORMATS:
         caption_reader = lambda: read_appointment_photo_caption(path, budget, max_image_pixels)
     caption_readings = []
     if office_photo:
@@ -2703,7 +2766,7 @@ def parse_file(
     _cross_check_low_resolution_date(
         path, card, budget, max_pdf_pages, max_image_pixels,
     )
-    if path.suffix.lower() in APPOINTMENT_PHOTO_EXTENSIONS | {".heic"}:
+    if path.suffix.lower() in OFFICE_PHOTO_FORMATS:
         _recover_photo_petition_fields(
             card, variants, lambda: read_person_biography_caption(path, budget, max_image_pixels),
         )
