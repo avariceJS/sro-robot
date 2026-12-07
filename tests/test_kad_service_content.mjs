@@ -140,6 +140,7 @@ test('incompatible or unpermitted helpers fail closed before a KAD search', asyn
       assert.equal(h.messages.some(message => message.type === 'bridge-start'), false);
       assert.match(h.status.textContent, /несовместима|не подтвердил доступ|отключена/);
       assert.equal(h.form.dataset.kadBridge, 'unavailable');
+      assert.equal(h.button.disabled, true);
     });
   }
 });
@@ -181,6 +182,26 @@ test('Firefox PDF permission is rechecked when returning from the extension popu
   assert.equal(h.form.dataset.kadBridge, 'ready');
   assert.equal(h.status.dataset.state, 'ready');
   assert.equal(h.button.disabled, false);
+});
+
+test('returning from a Firefox permission popup without changing window focus preserves the entered query', async () => {
+  const capabilities = {
+    protocol: 1, version: '0.3.0',
+    capabilities: ['https-origin', 'explicit-document-choice', 'receipt-reconciliation'],
+    pdfPermissionReady: false, pdfPermissionMode: 'user-enable',
+  };
+  const h = await harness({capabilities});
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.equal(h.button.disabled, true);
+  h.form.elements.act_date.value = '2099-05-06';
+
+  h.setCapabilities({...capabilities, pdfPermissionReady: true});
+  h.windowListeners.get('pointerdown')();
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.equal(h.button.disabled, false);
+  assert.equal(h.form.elements.case_number.value, CASE);
+  assert.equal(h.form.elements.act_date.value, '2099-05-06');
+  assert.equal(h.messages.some(message => message.type === 'bridge-start'), false);
 });
 
 test('unknown POST retains the run; explicit retry checks receipt and reuses its idempotency key', async () => {

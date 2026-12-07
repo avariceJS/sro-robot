@@ -32,6 +32,9 @@
     });
     checkConnection();
     window.addEventListener('focus', checkConnection);
+    window.addEventListener('pointerdown', () => {
+      if (connectionStatus.dataset.state === 'permission') checkConnection();
+    });
     return;
   }
   if (!status || !choices) return;
@@ -177,6 +180,10 @@
   window.addEventListener('focus', () => {
     if (!busy && form.dataset.kadBridge !== 'ready') initialized = checkConnection();
   });
+  // Closing Firefox's toolbar popup may leave the page focused throughout.
+  window.addEventListener('pointerdown', () => {
+    if (!busy && status.dataset.state === 'permission') initialized = checkConnection();
+  });
   form.addEventListener('submit', async event => {
     event.preventDefault(); event.stopImmediatePropagation();
     if (busy) return;
@@ -274,7 +281,7 @@
       }
     } finally {
       busy = false;
-      if (button) button.disabled = false;
+      if (button) button.disabled = form.dataset.kadBridge !== 'ready';
     }
   }, true);
 })();
