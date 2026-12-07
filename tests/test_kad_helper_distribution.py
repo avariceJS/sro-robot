@@ -92,6 +92,22 @@ class KadHelperDistributionTests(unittest.TestCase):
         with patch.object(routes_kad_helper.settings, 'debug', False):
             self.assertEqual(self.client.get('/kad-helper/download').status_code, 404)
 
+    def test_local_setup_link_matches_the_development_package_origins(self):
+        self.app.dependency_overrides[current_user] = lambda: SimpleNamespace(display_name='Synthetic employee')
+        cases = (
+            (True, 'http://127.0.0.1:8000', True),
+            (True, 'http://localhost:8000', True),
+            (True, 'http://127.0.0.1:8001', False),
+            (True, 'https://127.0.0.1:8000', False),
+            (True, STORE_ORIGIN, False),
+            (False, 'http://127.0.0.1:8000', False),
+        )
+        for debug, url, expected in cases:
+            with self.subTest(debug=debug, url=url), patch.object(routes_kad_helper.settings, 'debug', debug):
+                page = self.client.get(f'{url}/kad-helper')
+                self.assertEqual(page.status_code, 200)
+                self.assertEqual('Скачать локальную сборку помощника' in page.text, expected)
+
     def test_development_archive_is_deterministic_and_explicitly_local(self):
         raw = development_archive()
         self.assertEqual(raw, development_archive())

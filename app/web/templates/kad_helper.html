@@ -24,6 +24,13 @@
       </div>
     </section>
 
+    {% if local_development %}
+    <div class="mt-5">
+      <a href="{{ url_for('kad_helper_download') }}" class="kad-helper-primary inline-flex items-center rounded-lg bg-blue-700 px-5 py-3 text-sm font-semibold text-white hover:bg-blue-800">Скачать локальную сборку помощника</a>
+      <p class="mt-2 text-sm text-slate-600">Сборка подключается к этому стенду из тестового профиля Chromium.</p>
+    </div>
+    {% endif %}
+
     {% if install_store_url %}
     <div id="kad-helper-install" class="mt-5" hidden>
       <a data-kad-store-link href="{{ install_store_url }}" target="_blank" rel="noopener noreferrer" class="kad-helper-primary inline-flex items-center rounded-lg bg-blue-700 px-5 py-3 text-sm font-semibold text-white hover:bg-blue-800">Установить помощник</a>

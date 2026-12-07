@@ -11,7 +11,7 @@ from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 HELPER_ROOT = Path(__file__).resolve().parents[1] / "browser-extension" / "kad-helper"
 FILES = (
     "manifest.json", "protocol.js", "native-pdf.js", "automation.js", "background.js",
-    "content.js", "bridge.js", "service.js", "popup.html", "popup.js", "README.md",
+    "content.js", "kad-runtime.js", "bridge.js", "service.js", "popup.html", "popup.js", "README.md",
     "icons/icon-16.png", "icons/icon-32.png", "icons/icon-48.png", "icons/icon-128.png",
 )
 STORE_FILES = tuple(filename for filename in FILES if filename != "README.md")

@@ -67,7 +67,9 @@
   const sleep = () => send('tick');
   let opening = false;
   function documentIsCurrent(candidate, automatic) {
-    if (abort.signal.aborted || location.href !== job.cardUrl || A.inspectPage(document).state !== 'ok') return false;
+    if (abort.signal.aborted || location.href !== job.cardUrl) return false;
+    const {state} = A.inspectPage(document);
+    if (state !== 'ok') throw Object.assign(new Error(state), {code: state});
     const scopes = A.chronologySections(document, job.caseNumber)
       .filter(section => section.expanded && section.items).map(section => section.items);
     const current = A.collectPdfCandidates(document, job.caseNumber, job.cardUrl, scopes);

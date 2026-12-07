@@ -48,6 +48,7 @@ from app.db.models import (
     KadSourceRun,
     LoginSession,
     Task,
+    TaskStatus,
     User,
 )
 from app.services import auth
@@ -158,11 +159,14 @@ def synthetic_pdf() -> bytes:
     page.setTitle("Synthetic KAD act for local OCR only")
     page.setFont(font_name, 16)
     for y, line in zip(
-        (780, 748, 716, 684),
+        (780, 748, 716, 684, 652, 622, 592),
         (
-            "ОПРЕДЕЛЕНИЕ О ПРИНЯТИИ ЗАЯВЛЕНИЯ",
+            "Арбитражный суд Учебной области",
+            "ОПРЕДЕЛЕНИЕ",
             "Дело № А41-12345/2026",
-            "Дата судебного акта: 10.02.2026",
+            "10 февраля 2026 года",
+            "Должник: Иванов Иван Иванович (ИНН 990000000041)",
+            "УСТАНОВИЛ:",
             "СИНТЕТИЧЕСКИЙ ДОКУМЕНТ. ДАННЫЕ ВЫМЫШЛЕНЫ.",
         ),
     ):
@@ -279,6 +283,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base-url", default="http://127.0.0.1:64622")
     parser.add_argument("--evidence-dir", default="/tmp/sro-kad-seamless-demo/browser-e2e")
+    parser.add_argument("--wait-for-ocr", action="store_true", help="Verify the worker created both local drafts")
     parser.add_argument("--keep-browser", action="store_true", help="Leave the headed production-extension window open")
     args = parser.parse_args()
     require_safe_runtime(args.base_url)
@@ -540,6 +545,8 @@ def main() -> int:
                 persisted_metadata = receipt.source_metadata
                 if persisted_metadata.get("selectedUrl", "").endswith(SELECTED_PDF_PATH) is False:
                     raise AssertionError("The backend receipt lost the explicitly selected PDF provenance")
+                if persisted_metadata.get("actDate") != ACT_DATE:
+                    raise AssertionError("The backend receipt lost the requested act date")
                 if persisted_metadata.get("selectionReason") != "employee_selected_visible_document":
                     raise AssertionError("The backend receipt lost the employee selection reason")
                 task_status = task.status.value if hasattr(task.status, "value") else str(task.status)
@@ -554,6 +561,27 @@ def main() -> int:
                 "backend_receipt": "persisted",
                 "ocr_dispatch": "local task admitted; worker completion not asserted",
             }
+            if args.wait_for_ocr:
+                deadline = time.monotonic() + 30
+                while time.monotonic() < deadline:
+                    with SessionLocal() as db:
+                        task = db.get(Task, task_id)
+                        if task.status is TaskStatus.failed:
+                            raise AssertionError("The exact browser-selected act failed local recognition")
+                        if task.status is TaskStatus.needs_review:
+                            card = db.scalar(select(DebtorCardDraft).where(DebtorCardDraft.source_task_id == task_id))
+                            draft = db.scalar(select(AssignmentDraft).where(AssignmentDraft.source_task_id == task_id))
+                            assert card and draft and draft.debtor_card_id == card.id
+                            assert card.preparation_state == "prepared"
+                            assert draft.case_number == CASE and draft.values["case_date"] == "10.02.2026"
+                            assert draft.status == "awaiting_information" and not draft.values.get("practitioner")
+                            results["import_receipt"]["ocr_dispatch"] = "case and date verified; linked local drafts prepared"
+                            break
+                    prod_page.wait_for_timeout(300)
+                else:
+                    raise TimeoutError("The browser-selected PDF did not reach the local OCR worker")
+                prod_page.reload(wait_until="domcontentloaded")
+                prod_page.get_by_role("link", name="Открыть назначение по этому документу").wait_for()
             prod_page.screenshot(path=str(evidence / "task-receipt-desktop.png"), full_page=True)
             results["screenshots"].append(str(evidence / "task-receipt-desktop.png"))
 

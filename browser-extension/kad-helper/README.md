@@ -49,3 +49,7 @@ from the approved official browser listing.
 See `docs/KAD_STORE_PUBLICATION.md`, `docs/KAD_HELPER_ADMIN.md`, and the public
 `/kad-helper/privacy` page for store review, permission disclosures, managed
 deployment, and data handling.
+
+The local development package connects to the configured loopback origin. The
+store package uses the office HTTPS origin. A page-owned KAD WebAssembly
+failure stops the run and reports the site error before any document import.

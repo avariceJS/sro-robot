@@ -23,7 +23,7 @@
         : result.pdfPermissionReady
           ? 'Помощник подключён и готов к поиску и передаче выбранного PDF.'
           : result.pdfPermissionMode === 'user-enable'
-            ? 'Помощник подключён. Откройте меню расширения и включите передачу PDF, затем вернитесь сюда.'
+            ? 'Помощник подключён. Включите передачу PDF в меню расширения и обновите страницу, если статус не изменился.'
             : 'Помощник подключён, но браузер не подтвердил доступ для передачи PDF. Проверьте доступ расширения в настройках браузера.';
       connectionStatus.dataset.state = !compatible ? 'unavailable' : result.pdfPermissionReady ? 'ready' : 'permission';
     }).catch(() => {
@@ -140,7 +140,7 @@
     if (!capabilities.pdfPermissionReady) {
       form.dataset.kadBridge = 'unavailable';
       status.textContent = capabilities.pdfPermissionMode === 'user-enable'
-        ? 'Помощник подключён, но передача PDF отключена. Откройте меню расширения и включите передачу PDF.'
+        ? 'Помощник подключён, но передача PDF отключена. Включите её в меню расширения и обновите страницу, если поиск ещё отключён.'
         : 'Помощник подключён, но браузер не подтвердил доступ для передачи PDF. Проверьте настройки расширения.';
       status.dataset.state = 'permission';
       if (submitButton) submitButton.disabled = true;

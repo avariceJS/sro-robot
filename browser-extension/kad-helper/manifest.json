@@ -38,6 +38,13 @@
   },
   "content_scripts": [
     {
+      "matches": ["https://kad.arbitr.ru/*"],
+      "js": ["kad-runtime.js"],
+      "run_at": "document_start",
+      "world": "MAIN",
+      "all_frames": false
+    },
+    {
       "matches": [
         "https://kad.arbitr.ru/*"
       ],

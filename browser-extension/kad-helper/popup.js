@@ -42,7 +42,7 @@ if (enablePdf) {
           const granted = await extensionApi.permissions.request(requested);
           enablePdf.style.display = granted ? 'none' : 'block';
           status.textContent = granted
-            ? 'Передача PDF включена. Вернитесь в СРО Робот; страница обновится.'
+            ? 'Передача PDF включена. Вернитесь в СРО Робот и обновите страницу, если поиск ещё отключён.'
             : 'Без разрешения автоматическая передача PDF остановлена.';
         } catch { status.textContent = 'Не удалось включить передачу PDF. Проверьте разрешения расширения.'; }
       });

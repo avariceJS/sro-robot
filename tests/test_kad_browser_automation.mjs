@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
 
 const require = createRequire(import.meta.url);
 const kad = require('../browser-extension/kad-helper/automation.js');
@@ -367,6 +369,24 @@ test('runSearch stops on visible rate limit, explicit WebAssembly failure, and n
   assert.equal(result.state, 'ambiguous');
   assert.equal(result.resultCount, 2);
   assert.deepEqual(result.links, []);
+});
+
+test('a page-owned WebAssembly failure stops the isolated helper before search', async () => {
+  const { doc } = searchDoc();
+  const attributes = new Set();
+  doc.documentElement = {
+    hasAttribute: name => attributes.has(name),
+    setAttribute: name => attributes.add(name),
+  };
+  const handlers = {};
+  runInNewContext(readFileSync(new URL('../browser-extension/kad-helper/kad-runtime.js', import.meta.url), 'utf8'), {
+    location: { pathname: '/' }, document: doc, WebAssembly,
+    window: { addEventListener: (type, handler) => { handlers[type] = handler; } },
+  });
+  handlers.unhandledrejection({ reason: new Error('an unrelated page error') });
+  assert.equal(kad.inspectPage(doc).state, 'ok');
+  handlers.unhandledrejection({ reason: new WebAssembly.RuntimeError('unreachable') });
+  await assert.rejects(kad.runSearch(doc, CASE, quickOptions()), error => error.code === 'wasm-error');
 });
 
 test('a bare gateway error stops before search or chronology clicks', async () => {

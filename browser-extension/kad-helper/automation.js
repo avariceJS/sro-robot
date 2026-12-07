@@ -154,8 +154,10 @@
       return { state: "rate-limited" };
     if (["captcha", "капча", "проверка, что вы не робот", "доступ ограничен", "access denied"].some(x => visible.includes(x)))
       return { state: "challenge" };
+    // The marker is advisory and stops a run. It cannot authorize any action.
+    if (scriptErrors.includes("wasm") || doc.documentElement?.hasAttribute("data-sro-kad-wasm-failed"))
+      return { state: "wasm-error" };
     if (gatewayUnavailable(doc, visible)) return { state: "gateway-unavailable" };
-    if (scriptErrors.includes("wasm")) return { state: "wasm-error" };
     if (scriptErrors.length) return { state: "script-error" };
     return { state: "ok" };
   }

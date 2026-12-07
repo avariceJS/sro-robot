@@ -18,6 +18,12 @@ def kad_helper_page(request: Request, user: User = Depends(current_user)):
     return templates.TemplateResponse(
         request, "kad_helper.html", {
             "user": user,
+            "local_development": (
+                settings.debug
+                and request.url.scheme == "http"
+                and request.url.hostname in {"127.0.0.1", "localhost"}
+                and request.url.port == 8000
+            ),
             "public_app_origin": settings.public_app_origin,
             "chrome_store_url": settings.kad_chrome_store_url,
             "edge_store_url": settings.kad_edge_store_url,
