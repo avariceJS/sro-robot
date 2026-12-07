@@ -11,7 +11,7 @@ from .appointment_extract import (APPOINTMENT_SOURCE_FIELDS, _HEARING, _HEARING_
 from .models import DebtorCard, Field
 from .person_attributes import REGISTRATION_LABEL, detect_person_attributes
 from .photo_layout import spread_cut
-from .photo_rescan import capture_appointment_party, read_event_detail
+from .photo_rescan import capture_appointment_party, read_event_detail, read_spread_biography
 from sro_robot.research.review_schema import CAPTION_RESCAN_PROTOCOL, SPREAD_RESCAN_PROTOCOL
 
 # A named filing and its own closed biography. Physical page and role boundaries
@@ -50,7 +50,7 @@ def biographies(text):
         self_filer = re.match(r"\s*обратил(?:ся|ась)\s+в\s+арбитражный\s+суд", text[match.end():], re.I)
         if not _FILING.search(prefix) and not (_BIRTH.match(bio) and (extract._BIRTHPLACE_SPAN.search(bio) or self_filer)):
             continue
-        if extract._OTHER_PERSON_CONTEXT.search(re.split(r"[,.;\f]", prefix)[-1]):
+        if extract._OTHER_PERSON_CONTEXT.search(re.split(r"[,.;\f]", prefix.rstrip(" ,:\t\r\n–—-"))[-1]):
             continue
         facts = detect_person_attributes(text, start, end)
         if facts.ambiguous_fields:
@@ -530,6 +530,18 @@ def recover_office_photo(path, card, variants, budget, max_pixels, captions):
         elif not pair and not spread:
             readings.extend(variants)
     _review_person(card, variants, readings)
+    if (layout and not card.fio and not card.review_suggestions and card.review_suggestions_complete
+            and all(re.search(r"\bИНН\b", t, re.I) and re.search(r"\bСНИЛС\b", t, re.I)
+                    and re.search(r"\bзаявлен", t, re.I) for t in pair)):
+        # Labels on the first page justify a bounded reread; they do not prove
+        # ownership. Both engines must independently produce the named biography.
+        try:
+            headers = read_spread_biography(path, budget, max_pixels, layout[1],
+                                            proof.get("wide_rescan", {}).get("left_inset", 0))
+        except (OSError, ValueError, subprocess.SubprocessError, ocr.OcrProcessingTimeout, ocr.pytesseract.TesseractError):
+            headers = []
+        if len(headers) == 2 and all(next(biographies(extract._clean(t)), None) for t in headers):
+            _review_person(card, variants, [*readings, *headers])
     name_readings = readings if spread or readings == variants else [*variants, *readings]
     _review_event_name(card, variants, [*name_readings, *event_readings])
     return card

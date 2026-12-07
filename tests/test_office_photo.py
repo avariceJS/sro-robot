@@ -46,7 +46,9 @@ class PhotoPersonReviewTests(unittest.TestCase):
     def test_single_read_or_other_actor_cannot_supply_a_person(self):
         reading = self.reading(self.identities[0])
         manager = self.reading(self.identities[0], role="финансового управляющего")
-        for reads in ([reading], [manager, manager], ['«' + reading + '»'] * 2):
+        punctuated_manager = self.reading(self.identities[0], role="от финансового управляющего,").replace(
+            "года рождения, ИНН", "года рождения, место рождения: г. Учебный, ИНН")
+        for reads in ([reading], [manager, manager], [punctuated_manager] * 2, ['«' + reading + '»'] * 2):
             with self.subTest(count=len(reads)):
                 self.assertFalse(self.form(reads)["address"])
 
@@ -147,3 +149,31 @@ class AppointmentNameReviewTests(unittest.TestCase):
         self.assertEqual(fields["last_name"]["value"], "Иванов")
         self.assertNotIn("inn", fields)
         self.assertFalse(card.last_name.value)
+
+
+class FilingHeaderReadTests(unittest.TestCase):
+    def test_reads_use_the_left_page_only_and_keep_the_same_crop(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from unittest.mock import patch
+        from sro_robot.core import ocr, photo_rescan
+
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "spread.png"
+            with Image.new("RGB", (800, 500), "red") as image:
+                ImageDraw.Draw(image).rectangle((400, 0, 799, 499), fill="blue")
+                image.save(path)
+            seen = []
+            def read(view, config, budget):
+                seen.append((config, view.size, view.getextrema()))
+                return config
+
+            with patch.object(photo_rescan.sys, "platform", "linux"), patch.object(ocr, "_tesseract", side_effect=read):
+                budget = ocr.OcrBudget()
+                self.assertEqual(photo_rescan.read_spread_biography(path, budget, 1_000_000, 400, 0),
+                                 ["--psm 4", "--psm 6"])
+                self.assertEqual(seen[0][1:], seen[1][1:])
+                low, high = seen[0][2]
+                self.assertEqual(low, high)
+                self.assertEqual(photo_rescan.read_spread_biography(path, budget, 1_000_000, 900, 0), [])
+                self.assertEqual(len(seen), 2)

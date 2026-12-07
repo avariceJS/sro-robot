@@ -345,6 +345,44 @@ def capture_appointment_party(path: Path, variants: list[str], budget, *, max_pi
         return {}
 
 
+def _filing_header(page, budget, directory, *, include_tesseract=False):
+    """Read the upper text block of one already isolated physical page."""
+    from PIL import Image, ImageOps
+    from . import ocr
+
+    with page.copy() as bounded:
+        bounded.thumbnail((2600, 2600))
+        with bounded.crop((0, 0, bounded.width, int(.63 * bounded.height))) as top:
+            scale = min(2.5, 3400 / top.width, 4000 / top.height)
+            size = tuple(max(1, round(edge * scale)) for edge in top.size)
+            with top.resize(size, Image.Resampling.BICUBIC) as large, large.convert("L") as gray:
+                with ImageOps.autocontrast(gray) as view:
+                    path = Path(directory) / "filing-header.png"
+                    view.save(path)
+                    reads = []
+                    if sys.platform == "darwin" and Path("/usr/bin/swift").is_file():
+                        raw = subprocess.run(
+                            ["/usr/bin/swift", str(Path(__file__).with_name("appointment_vision.swift")),
+                             "text", str(path)], capture_output=True, check=True, text=True,
+                            timeout=budget.timeout(12, "filing header"),
+                        ).stdout.partition("\f")[0].strip()
+                        if raw:
+                            reads.append(raw)
+                    if include_tesseract:
+                        for mode in ((6,) if reads else (4, 6)):
+                            reads.append(ocr._tesseract(view, f"--psm {mode}", budget).strip())
+                    return [t for t in reads if t]
+
+
+def read_spread_biography(path, budget, max_pixels, cut, inset):
+    from . import ocr
+    with ocr.oriented_photo_page(path, budget, max_pixels) as image:
+        if not 0 <= inset < cut < image.width:
+            return []
+        with image.crop((inset, 0, cut, image.height)) as page, tempfile.TemporaryDirectory() as tmp:
+            return _filing_header(page, budget, tmp, include_tesseract=True)
+
+
 def read_event_detail(path, budget, max_pixels, cut, inset, *, hearing_needed, party_needed):
     """Read the printed caption date and, when needed, the entire event page."""
     from PIL import Image, ImageOps
@@ -382,20 +420,8 @@ def read_event_detail(path, budget, max_pixels, cut, inset, *, hearing_needed, p
                                                   'source_variant': 0, 'source_start': matches[0].start('date'),
                                                   'source_end': matches[0].end('date'), 'source_excerpt': texts[0],
                                                   'crop': list(box), 'left_inset': inset}
-            if party_needed:
-                page.thumbnail((2600, 2600))
-                with page.crop((0, 0, page.width, int(.63 * page.height))) as top:
-                    scale = min(2.5, 3400/top.width, 4000/top.height)
-                    size = tuple(max(1, round(edge * scale)) for edge in top.size)
-                    with top.resize(size, Image.Resampling.BICUBIC) as large, large.convert("L") as gray:
-                        with ImageOps.autocontrast(gray) as view:
-                            view.save(source)
-                output = subprocess.run(
-                    ['/usr/bin/swift', str(Path(__file__).with_name('appointment_vision.swift')), 'text', str(source)],
-                    capture_output=True, check=True, text=True, timeout=budget.timeout(12, 'caption party'),
-                ).stdout.partition("\f")[0].strip()
-                if output:
-                    result["caption"] = output
+            if party_needed and (header := _filing_header(page, budget, tmp)):
+                result["caption"] = header[0]
             if hearing_needed:
                 page.thumbnail((2600, 2600))
                 scale = min(2.5, 3400/page.width, 4000/page.height)

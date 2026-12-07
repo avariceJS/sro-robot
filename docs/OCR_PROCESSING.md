@@ -92,7 +92,10 @@ using the same capture and appointment rules as the expert reviewer. Other
 platforms retain Tesseract and a pixel-based left-page recovery pass. A review
 suggestion can include a checksum-valid personal identifier or an address when
 two readings agree on the case, the named person and the value. Conflicting
-identifiers hold the supplemental identity. An untyped address can be shown
+identifiers hold the supplemental identity. When both left-page readings show
+filing and identifier labels but leave the person form empty, a higher-resolution
+crop of the filing header is read with two OCR passes and subjected to the same
+case, participant and field checks. An untyped address can be shown
 without selecting its type. Two matching corporate bankruptcy captions can
 select the organization form even when its legal name is illegible.
 
