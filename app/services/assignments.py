@@ -373,7 +373,7 @@ def automatic_preparation_reason(card) -> str | None:
     if (len(inn) != 12 or not inn.isascii() or not inn.isdigit()
             or len(set(inn)) < 2 or not valid_inn(inn)):
         return "person_inn_uncertain"
-    if not re.fullmatch(r"А\d{1,2}-\d{3,7}/\d{4}", card.case_number.value or ""):
+    if not re.fullmatch(r"А\d{1,2}-\d{1,7}/\d{4}", card.case_number.value or ""):
         return "case_uncertain"
     try:
         datetime.strptime(card.doc_date.value, "%d.%m.%Y")

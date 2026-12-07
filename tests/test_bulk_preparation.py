@@ -16,6 +16,17 @@ def candidate():
 
 
 class BulkPreparationTests(unittest.TestCase):
+    def test_short_case_serials_do_not_block_preparation(self):
+        for serial in ("8", "58"):
+            with self.subTest(serial=serial):
+                docket = f"А41-{serial}/2099"
+                card = parse([
+                    f"ОПРЕДЕЛЕНИЕ 14 октября 2099 года\nДело № {docket}\n"
+                    "Должник: Макетова Анна Петровна, ИНН 772881234508"
+                ])
+                self.assertEqual(card.case_number.value, docket)
+                self.assertIsNone(automatic_preparation_reason(card))
+
     def test_unrelated_ocr_page_does_not_disable_text_layer_card_preparation(self):
         from sro_robot.core import ocr
         from sro_robot.core.extract import parse_file

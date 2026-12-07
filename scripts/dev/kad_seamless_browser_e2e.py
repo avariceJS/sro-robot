@@ -60,7 +60,7 @@ from sro_robot.core.extract import parse_file
 
 OFFICE_ORIGIN = "https://sro-office.ru"
 KAD_ORIGIN = "https://kad.arbitr.ru"
-CASE = "А41-12345/2026"
+CASE = "А41-58/2026"
 CARD_ID = "11111111-2222-4333-8444-555555555555"
 ACT_ID_EARLIER = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
 ACT_ID_SELECTED = "99999999-8888-4777-8666-555555555555"
@@ -164,7 +164,7 @@ def synthetic_pdf() -> bytes:
         (
             "Арбитражный суд Учебной области",
             "ОПРЕДЕЛЕНИЕ",
-            "Дело № А41-12345/2026",
+            f"Дело № {CASE}",
             "10 февраля 2026 года",
             "Должник: Иванов Иван Иванович (ИНН 990000000041)",
             "УСТАНОВИЛ:",
