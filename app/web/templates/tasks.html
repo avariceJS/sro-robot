@@ -53,8 +53,8 @@
       </div>
     </aside>
   </div>
-  <script src="{{ url_for('static', path='kad-helper-launch.js') }}" defer></script>
-  <script src="{{ url_for('static', path='kad-helper-status.js') }}" defer></script>
+  <script src="{{ url_for('static', path='kad-helper-launch.js') }}?v={{ review_asset_versions['kad-helper-launch.js'] }}" defer></script>
+  <script src="{{ url_for('static', path='kad-helper-status.js') }}?v={{ review_asset_versions['kad-helper-status.js'] }}" defer></script>
 </section>
 {% endif %}
 

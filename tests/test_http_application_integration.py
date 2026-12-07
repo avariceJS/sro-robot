@@ -982,7 +982,8 @@ class HTTPApplicationIntegrationTests(unittest.TestCase):
         self.assertRegex(response.text, r'src="http://testserver/static/staff-controls\.js\?v=[a-f0-9]{16}" defer')
         self.assertNotRegex(response.text, r"<script>\s*[^<]")
         self.assertIn('action="http://testserver/debtors/intake"', response.text)
-        self.assertIn('kad-helper-launch.js', response.text)
+        self.assertRegex(response.text, r'kad-helper-launch\.js\?v=[a-f0-9]{16}" defer')
+        self.assertRegex(response.text, r'kad-helper-status\.js\?v=[a-f0-9]{16}" defer')
         self.assertNotIn('action="http://testserver/case-search"', response.text)
 
     def test_upload_form_matches_server_supported_ocr_extensions(self) -> None:
