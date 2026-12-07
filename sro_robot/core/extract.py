@@ -1404,6 +1404,16 @@ def _chosen_doc_date(text: str) -> tuple[str, int, int] | None:
     candidates = _date_candidates(text)
     if not candidates:
         return None
+    # In a decision's two-date caption the date printed beside the case is
+    # supporting evidence. If the caption failed validation, retain the
+    # original tentative reading from the explicit date statements.
+    decision = _DECISION_TITLE.search(text, 0, 650)
+    column = (_DECISION_CASE_LINE.search(text, decision.end(),
+                                         _page_window_end(text, decision.end(), decision.end() + 250))
+              if decision else None)
+    if column and column["column_quote"]:
+        column_span = column.span("column_quote")[0], column.end("column_year")
+        candidates = [item for item in candidates if item[1:] != column_span] or candidates
     heading = re.search(r"\b(?:ОПРЕДЕЛЕНИЕ|РЕШЕНИЕ|ПОСТАНОВЛЕНИЕ)\b", text[:600], re.I)
     if heading is not None:
         boundary = ROLE_BOUNDARY.search(text, heading.end())
@@ -1436,15 +1446,20 @@ def _case_candidate_locations(text: str) -> tuple[tuple[str, int, int], ...]:
 def _date_candidates(text: str) -> list[tuple[str, int, int]]:
     header = _header(text)
     found: list[tuple[str, int, int]] = []
-    for match in re.finditer(rf"(\d{{1,2}})\s+({MONTHS_RE})\s+(\d{{4}})", header):
-        found.append((f"{int(match.group(1)):02d}.{MONTHS[match.group(2)]:02d}.{match.group(3)}", match.start(), match.end()))
-    for match in re.finditer(r"\b(\d{2})[.\-/](\d{2})[.\-/](\d{4})\b", header):
+    for match in re.finditer(
+        rf"(?<![\d«])(?P<quote>«)?(?P<day>\d{{1,2}})(?(quote)»)[ \t\r\n]+"
+        rf"(?P<month>{MONTHS_RE})[ \t\r\n]+(?P<year>\d{{4}})",
+        header, re.I,
+    ):
+        stamp = f"{int(match['day']):02d}.{MONTHS[match['month'].lower()]:02d}.{match['year']}"
+        found.append((stamp, match.start(), match.end()))
+    for match in re.finditer(r"\b(\d{2})[.\-/](\d{2})[.\-/](\d{4})(?=\b|г(?:\.|ода\b))", header, re.I):
         found.append((f"{match.group(1)}.{match.group(2)}.{match.group(3)}", match.start(), match.end()))
     return sorted(found, key=lambda item: item[1])
 
 
-_CAPTION_DATE = rf"(?:\d{{2}}[./-]\d{{2}}[./-]\d{{4}}|\d{{1,2}}[ \t]+(?:{MONTHS_RE})[ \t]+\d{{4}})"
-_CAPTION_DATE_END = r"(?:[ \t]+(?:г\.?|года))?[ \t]*\.?[ \t]*\r?\n"
+_CAPTION_DATE = rf"(?:\d{{2}}[./-]\d{{2}}[./-]\d{{4}}|(?:«\d{{1,2}}»|\d{{1,2}})[ \t]+(?:{MONTHS_RE})[ \t]+\d{{4}})"
+_CAPTION_DATE_END = r"(?:[ \t]*(?:г\.?|года))?[ \t]*\.?[ \t]*\r?\n"
 _DECISION_DATE_PAIR = re.compile(
     r"(?:[ \t]*\r?\n)*"
     rf"[ \t]*резолютивная[ \t]+часть[ \t]+решения[ \t]+(?:оглашена|объявлена)[ \t]+"
@@ -1473,6 +1488,41 @@ _REFERENCED_DECISION_TITLE = re.compile(
 )
 
 
+_DECISION_ANNOUNCEMENT_CAPTION = re.compile(
+    r"[ \t\r\n]*\([ \t]*резолютивная[ \t]+часть(?:[ \t]+решения)?[ \t]+"
+    rf"(?:объявлена|оглашена)[ \t]+(?P<announced>{_CAPTION_DATE})[ \t]*(?:г\.?|года)?[ \t]*\)"
+    r"[ \t]*\r?\n(?:[ \t]*\r?\n)*"
+    r"[ \t]*(?:г\.[ \t]*[а-яё-]+(?:[ \t]+[а-яё-]+){0,3}[ \t]+)?"
+    rf"дело[ \t]+[№N][ \t]*(?P<case>{CASE_NUMBER_TOKEN})[ \t]*\r?\n"
+    rf"[ \t]*(?P<issued>{_CAPTION_DATE}){_CAPTION_DATE_END}", re.I,
+)
+
+
+def _decision_subtitle_date(text, title, caption_limit, expected_case):
+    if "\f" in text[:title.start()] or not _party_context_current(text, title.start()):
+        return None
+    pair = _DECISION_ANNOUNCEMENT_CAPTION.match(text, title.end(), caption_limit)
+    if not pair or (expected_case
+                    and validators.normalize_case_number(pair["case"]) != validators.normalize_case_number(expected_case)):
+        return None
+    if not re.search(r"\bарбитражный[ \t]+суд\b", text[:title.start()], re.I):
+        return None
+    following = text[pair.end():caption_limit]
+    body = re.search(r"\bрассмотрев\b", following, re.I)
+    if not body:
+        return None
+    caption_end = pair.end() + body.start()
+    observed = [item for item in _date_candidates(text) if title.end() <= item[1] < caption_end]
+    spans = [pair.span("announced"), pair.span("issued")]
+    if [item[1:] for item in observed] != spans or len(_case_candidates(text[title.end():caption_end])) != 1:
+        return None
+    try:
+        announced, issued = (date(*reversed([int(part) for part in item[0].split(".")])) for item in observed)
+    except ValueError:
+        return None
+    return observed[1] if announced <= issued else None
+
+
 def _decision_full_text_date(text: str, expected_case: str | None = None) -> tuple[str, int, int] | None:
     """Read exact decision-caption statements across formatting-only blanks."""
     title = _DECISION_TITLE.search(text, 0, 650)
@@ -1484,6 +1534,8 @@ def _decision_full_text_date(text: str, expected_case: str | None = None) -> tup
     if _REFERENCED_DECISION_TITLE.search(text[prefix_start:title.start()]):
         return None
     caption_limit = _page_window_end(text, title.end(), min(len(text), title.end() + 650))
+    if subtitle_date := _decision_subtitle_date(text, title, caption_limit, expected_case):
+        return subtitle_date
     case = _DECISION_CASE_LINE.search(text, title.end(), min(title.end() + 250, caption_limit))
     if not case or (
         expected_case and validators.normalize_case_number(case['number']) != validators.normalize_case_number(expected_case)
@@ -1503,7 +1555,8 @@ def _decision_full_text_date(text: str, expected_case: str | None = None) -> tup
     if case['column_day']:
         # A dated case row may repeat the full-text date in a separate span.
         # Its value is checked against the declared full-text date below.
-        allowed_spans.add((case.start('column_day'), case.end('column_year')))
+        column_start = case.start('column_quote') if case['column_quote'] else case.start('column_day')
+        allowed_spans.add((column_start, case.end('column_year')))
     if any(item is None for item in selected) or any(
         title.end() <= start < caption_end and (start, end) not in allowed_spans
         for _value, start, end in dates
@@ -1563,6 +1616,10 @@ def _metadata_warnings(card: DebtorCard, variants: list[str], *, date_variants: 
             or heading is None
             or abs(candidates[0][1] - heading.start()) > 250
             or role_before_date
+            or (text.startswith("«", date_offset) and "\f" in text[:date_offset])
+            or not _outside_quotes(text, heading.start())
+            or not _outside_quotes(text, date_offset)
+            or not _party_context_current(text, date_offset)
             or referenced_act
             or re.search(r"дата\s+рождения|заседани\w*\s+назначено", preceding, re.I)
         ):

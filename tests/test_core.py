@@ -198,6 +198,56 @@ class ExtractionTests(unittest.TestCase):
 
         self.assertEqual(find_doc_date(text), "14.08.2026")
 
+    def test_document_date_keeps_the_quoted_day_from_the_caption(self) -> None:
+        text = "ОПРЕДЕЛЕНИЕ\nДело № А99-123/2099\n«14» АВГУСТА 2099 г.\nУСТАНОВИЛ:\n"
+        card = parse([text])
+        self.assertEqual(card.doc_date.value, "14.08.2099")
+        self.assertEqual(text[card.doc_date.source_start:card.doc_date.source_end], "«14» АВГУСТА 2099")
+        self.assertIsNone(card.doc_date.warning)
+
+    def test_quoted_day_cannot_establish_a_date_in_a_quote_or_across_pages(self) -> None:
+        text = "ОПРЕДЕЛЕНИЕ\nДело № А99-123/2099\n«14» августа 2099 г."
+        for altered in (
+            "«" + text + "»",
+            text.replace("» августа", "»\fавгуста"),
+            text.replace("«14»", "«14"),
+            "Первая страница\f" + text,
+            "В другом деле суд указал:\n" + text,
+            text.replace("«14»", "В другом деле суд указал:\n«14»"),
+        ):
+            card = parse([altered])
+            self.assertTrue(not card.doc_date.value or card.doc_date.warning)
+
+    def test_decision_date_prefers_the_caption_date_to_an_announcement_subtitle(self) -> None:
+        text = (
+            "Арбитражный суд Учебной области\nРЕШЕНИЕ\n"
+            "(резолютивная часть объявлена 24.11.2099 г.)\n\n"
+            "г. Учебный             Дело № А99-433/2099\n"
+            "                       25 ноября 2099 года\n"
+            "Арбитражный суд, рассмотрев заявление гражданина.\nУСТАНОВИЛ:\n"
+        )
+        card = parse([text])
+        self.assertEqual(card.doc_date.value, "25.11.2099")
+        self.assertIsNone(card.doc_date.warning)
+        self.assertEqual(text[card.doc_date.source_start:card.doc_date.source_end], "25 ноября 2099")
+        compact = text.replace("24.11.2099 г.", "24.11.2099г.").replace("25 ноября 2099 года", "«25» ноября 2099г.")
+        compact_card = parse([compact])
+        self.assertEqual(compact_card.doc_date.value, "25.11.2099")
+        self.assertIsNone(compact_card.doc_date.warning)
+        self.assertEqual(compact[compact_card.doc_date.source_start:compact_card.doc_date.source_end],
+                         "«25» ноября 2099")
+        for changed in (
+            text.replace("25 ноября", "23 ноября"),
+            text.replace("влена 24", "влена 27"),
+            text.replace("25 ноября", "\f25 ноября"),
+            text.replace("РЕШЕНИЕ", "ОПРЕДЕЛЕНИЕ"),
+            text.replace("рассмотрев", "не рассматривая"),
+            text.replace("резолютивная часть", "предыдущее решение"),
+            "В другом деле суд указал:\n" + text,
+            "Первая страница\f" + text,
+        ):
+            self.assertTrue(parse([changed]).doc_date.warning)
+
     def test_date_of_a_previously_cited_act_requires_review(self) -> None:
         text = (
             "РЕШЕНИЕ. Ранее принятое решение от 14 августа 2025 года упомянуто в споре. "
