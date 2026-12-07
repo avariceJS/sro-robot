@@ -73,6 +73,14 @@ also appears in an explicit named practitioner appointment, hold it for manual
 attribution and omit it from copyable person suggestions. That source conflict
 does not by itself trigger another OCR pass.
 
+For a named petition with a parenthesized biography, field review can use a
+valid labeled INN and SNILS from that same block even when the debtor role is
+unresolved. If the photo has a single matching case and identity but no usable
+address, the worker can reread its upper portion with the outer left margin
+removed. Both layouts must agree on case, name, identifiers, address and the
+explicit address type. The original readings and role gate remain in force.
+The recovered values are review suggestions with a page and source excerpt.
+
 Personal form preparation and readback use a checksum-valid 12-digit INN.
 An absent or invalid INN leaves that form field empty. The case number remains
 in the comment field, including in the close-only browser session.

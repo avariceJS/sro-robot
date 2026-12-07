@@ -489,6 +489,14 @@ _OPERATIVE_NAME = rf"{WORD}(?:[ \t]*\({WORD}\))?[ \t\r\n]+{WORD}[ \t\r\n]+{WORD}
 _REGISTRATION_RESIDENCE_LABEL = r"\bадрес[ \t]+регистрации[ \t]*(?P<adjunct>\([ \t]*проживания[ \t]*\))(?=[ \t]*:)"
 _REGISTRATION_RESIDENCE_ADJUNCT = re.compile(_REGISTRATION_RESIDENCE_LABEL, re.I)
 _OPERATIVE_BIOGRAPHY = rf"(?:[^()\f«»\"“”]|\([ \t]*(?:ИНН|СНИЛС)[ \t]*\)|{_REGISTRATION_RESIDENCE_LABEL}){{1,500}}"
+_PETITION_BIOGRAPHY = re.compile(
+    rf"\bзаявлени[ея][ \t]+(?:граждан(?:ина|ки)[ \t]+)?"
+    rf"(?P<name>{WORD}[ \t]+{WORD}[ \t]+{WORD})[ \t]*"
+    r"\((?P<bio>[ \t]*\d{2}\.\d{2}\.\d{4}[^()\f«»\"“”]{1,460})\)",
+    re.I,
+)
+_PETITION_INN_LABEL = re.compile(r"\bИНН\s*[:№–—-]?\s*$", re.I)
+_PETITION_SNILS_LABEL = re.compile(r"\bСНИЛС\s*[:–—-]?\s*№?\s*$", re.I)
 _OPERATIVE_APPLICATION_RULING = re.compile(
     rf"[ \t\r\n]*(?:\d{{1,2}}[.)][ \t]*)?заявление\s+"
     rf"(?:(?P<person_kind>гражданки|гражданина)\s+)?(?P<name>{_OPERATIVE_NAME})\s+"
@@ -850,6 +858,38 @@ def _operative_person_candidate(text: str) -> _ApplicationCandidate | None:
         birth_place=fields.birth_place, birth_place_location=absolute(fields.birth_place_location),
         normalized_name=normalized_name,
     )
+
+
+def _petition_biographies(text: str) -> Iterator[_ApplicationCandidate]:
+    # Underlined form text can introduce underscores beside name components.
+    # Match on a same-length copy so every source span still addresses the OCR.
+    for match in _PETITION_BIOGRAPHY.finditer(text[:40_000].replace("_", " ")):
+        if not _outside_quotes(text, match.start()):
+            continue
+        parts = tuple(match["name"].split())
+        normalized = morph.person_triplet(parts)
+        start, end = match.span("bio")
+        biography = text[start:end]
+        if (not normalized or not _BIRTHPLACE_SPAN.search(biography)
+                or _personal_section_end(text, start, end, after_name=True) != end
+                or _FOREIGN_BIOGRAPHY_PERSON.search(biography)
+                or any(_PATRONYMIC_SHAPE.fullmatch(name[3]) for name in NAME_TRIPLE.finditer(biography))):
+            continue
+        attrs = detect_person_attributes(text, start, end)
+        if (not attrs.inn_location or not attrs.snils_location
+                or not _PETITION_INN_LABEL.search(text, start, attrs.inn_location[0])
+                or not _PETITION_SNILS_LABEL.search(text, start, attrs.snils_location[0])):
+            continue
+        address, kind, warning = _scoped_address(biography)
+        address_agrees = bool(address and kind and not warning and not attrs.address_partial
+                              and kind == attrs.address_kind and address == attrs.address)
+        yield _ApplicationCandidate(
+            name=" ".join(parts), name_location=match.span("name"), anchor_kind="petition_biography",
+            normalized_name=normalized, inn=attrs.inn, snils=attrs.snils,
+            inn_location=attrs.inn_location, snils_location=attrs.snils_location,
+            address=address if address_agrees else None, address_kind=kind if address_agrees else None,
+            address_location=attrs.address_location if address_agrees else None,
+        )
 
 
 def _application_candidates(text: str) -> tuple[list[_ApplicationCandidate], bool]:
@@ -2088,6 +2128,16 @@ def _collect_application_candidate(
     # uncertain and outside authoritative card fields.
     for index, text in enumerate(variants[:5]):
         variant_candidates, truncated = _application_candidates(text)
+        if not role_evidence[index].fio:
+            for candidate in _petition_biographies(text):
+                already_covered = any(
+                    existing.name_location == candidate.name_location
+                    and existing.inn == candidate.inn and existing.snils == candidate.snils
+                    and (existing.address or not candidate.address)
+                    for existing in variant_candidates
+                )
+                if not already_covered:
+                    variant_candidates.append(candidate)
         if truncated:
             card.review_suggestions_complete = False
         for candidate in variant_candidates:
@@ -2147,6 +2197,8 @@ def _person_review_suggestion(
             "source_end": end,
             "source_excerpt": source[max(0, start - 45):min(len(source), end + 45)][:180],
         }
+        if source_candidate.anchor_kind == "petition_biography":
+            suggestion_fields[attr]["source_page"] = _source_page_at(source, start)
 
     add("fio", source_candidate.name, source_index, source_candidate.name_location)
     literal_only = source_candidate.anchor_kind == "operative_literal"
@@ -2541,6 +2593,7 @@ def parse_file(
         APPOINTMENT_PHOTO_EXTENSIONS,
         OcrBudget,
         read_appointment_photo_caption,
+        read_person_biography_caption,
         recognize,
         recover_role_bound_inn,
     )
@@ -2623,11 +2676,53 @@ def parse_file(
     _cross_check_low_resolution_date(
         path, card, budget, max_pdf_pages, max_image_pixels,
     )
+    if path.suffix.lower() in APPOINTMENT_PHOTO_EXTENSIONS | {".heic"}:
+        _recover_photo_petition_fields(
+            card, variants, lambda: read_person_biography_caption(path, budget, max_image_pixels),
+        )
     card.appointment_evidence = appointment
     if locations is not None:
         locations.bind_card(card)
     _retain_ocr_review_gate(card, budget)
     return card
+
+
+def _recover_photo_petition_fields(card: DebtorCard, variants: list[str], read_caption) -> None:
+    """Keep the original OCR and add a single corroborated review occurrence."""
+    case = card.case_number.value
+    if (not case or card.case_number.warning or card.address.value or card.fio_raw.value
+            or card.fio_raw.warning != "Не установлена явная роль должника-физлица"
+            or not card.review_suggestions_complete or len(card.review_suggestions) >= 8):
+        return
+    if any("address" in suggestion["copyable_fields"] for suggestion in card.review_suggestions):
+        return
+    primary = [_clean(text) for text in variants]
+    candidates = [candidate for text in primary if _case_candidates(text) == {case}
+                  for candidate in _petition_biographies(text)]
+    identities = {(candidate.normalized_name, candidate.inn, candidate.snils) for candidate in candidates}
+    if len(identities) != 1:
+        return
+    principal, inn, snils = next(iter(identities))
+    readings = [_clean(text) for text in read_caption()]
+    if len(readings) != 2 or any(_case_candidates(text) != {case} for text in readings):
+        return
+    occurrences = [list(_petition_biographies(text)) for text in readings]
+    if any(len(options) != 1 for options in occurrences):
+        return
+    first, second = (options[0] for options in occurrences)
+    if (not first.address or first.address != second.address or first.address_kind != second.address_kind
+            or any((item.normalized_name, item.inn, item.snils) != (principal, inn, snils)
+                   for item in (first, second))):
+        return
+    practitioner_ids = _practitioner_identifiers([*primary, *readings])
+    if inn in practitioner_ids["inn"] or validators.digits(snils) in practitioner_ids["snils"]:
+        return
+    suggestion = _person_review_suggestion(
+        [*primary, readings[0]], len(primary), first, 0.65, practitioner_ids=practitioner_ids,
+    )
+    for field in suggestion["fields"].values():
+        field["source_page"] = 1
+    card.review_suggestions.append(suggestion)
 
 
 def _cross_check_low_resolution_date(

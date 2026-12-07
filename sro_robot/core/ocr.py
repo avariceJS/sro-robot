@@ -771,17 +771,41 @@ def _recognize_tiff(
 
 def read_appointment_photo_caption(path: Path, budget: OcrBudget, max_image_pixels: int) -> list[str]:
     """Read the upper part of the same photo within the existing OCR budget."""
+    return _read_photo_caption(path, budget, max_image_pixels, inset=False)
+
+
+def read_person_biography_caption(path: Path, budget: OcrBudget, max_image_pixels: int) -> list[str]:
+    """Re-read biography lines without outer margin text joining wrapped fields."""
     try:
-        budget.timeout(1, "appointment caption rescan")
+        return _read_photo_caption(path, budget, max_image_pixels, inset=True)
+    except OSError:
+        # An optional reread cannot discard the already captured full photo.
+        return []
+
+
+def _read_photo_caption(path: Path, budget: OcrBudget, max_image_pixels: int, *, inset: bool) -> list[str]:
+    try:
+        budget.timeout(1, "photo caption rescan")
         image, = load_pages(path, max_image_pixels=max_image_pixels)
     except (OcrProcessingTimeout, pytesseract.TesseractError):
         return []
+    with closing(image):
+        if inset:
+            if max(image.size) <= HEIC_OCR_MAX_SIDE:
+                return _caption_layouts(image, budget, left=image.width // 10, layouts=(4, 6))
+            fit = (HEIC_OCR_MAX_SIDE, HEIC_OCR_MAX_SIDE)
+            with closing(ImageOps.contain(image, fit, Image.Resampling.LANCZOS)) as scaled:
+                return _caption_layouts(scaled, budget, left=scaled.width // 10, layouts=(4, 6))
+        return _caption_layouts(image, budget, left=0, layouts=(6, 11))
+
+
+def _caption_layouts(image: Image.Image, budget: OcrBudget, *, left: int, layouts: tuple[int, int]) -> list[str]:
     readings = []
-    with closing(image), closing(image.crop((0, 0, image.width, max(1, image.height * 3 // 5)))) as top:
+    with closing(image.crop((left, 0, image.width, max(1, image.height * 3 // 5)))) as top:
         with closing(top.convert("L")) as grayscale, closing(ImageOps.autocontrast(grayscale)) as caption:
-            for psm in (6, 11):
+            for psm in layouts:
                 try:
-                    budget.timeout(1, "appointment caption rescan")
+                    budget.timeout(1, "photo caption rescan")
                     reading = _tesseract(caption, f"--psm {psm}", budget).strip()
                 except (OcrProcessingTimeout, pytesseract.TesseractError):
                     break
