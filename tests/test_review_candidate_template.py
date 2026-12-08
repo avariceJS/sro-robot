@@ -3,12 +3,44 @@ from types import SimpleNamespace
 import unittest
 
 from jinja2 import DictLoader, Environment
+from starlette.datastructures import URL
 
 from app.db.models import TaskStatus
 from app.web.templates import templates
 
 
 class ReviewCandidateTemplateTests(unittest.TestCase):
+    def test_kad_receipt_describes_employee_choice_when_two_pdfs_share_a_date(self) -> None:
+        template_text = (Path(__file__).parents[1] / "app/web/templates/review.html").read_text()
+        template = Environment(loader=DictLoader({
+            "base.html": "{% block content %}{% endblock %}",
+            "review.html": template_text,
+        }), autoescape=True).get_template("review.html")
+        source = {
+            "caseNumber": "А99-1234/2099",
+            "actDate": "2099-07-07",
+            "cardUrl": "https://example.test/card",
+            "selectedUrl": "https://example.test/second.pdf",
+            "selectionReason": "employee_selected_visible_document",
+            "candidates": [
+                {"url": "https://example.test/first.pdf", "label": "Первый акт", "actDate": "2099-07-07"},
+                {"url": "https://example.test/second.pdf", "label": "Второй акт", "actDate": "2099-07-07"},
+            ],
+        }
+        rendered = template.render(
+            task=SimpleNamespace(
+                id=1, status=TaskStatus.approved, scenario="person_card", document=None,
+                recognized={"_kad_source_v1": source},
+            ),
+            fields=[], TaskStatus=TaskStatus, request=SimpleNamespace(query_params={}),
+            url_for=lambda *_args, **_kwargs: URL("/synthetic"),
+            ocr_retry_context=SimpleNamespace(incoming_run=None, outgoing_run=None),
+        )
+        self.assertIn("Выбран PDF с датой акта 07.07.2099.", rendered)
+        self.assertIn("Документ выбрал сотрудник в списке найденных PDF.", rendered)
+        self.assertRegex(rendered, r'<strong>Выбран для обработки:</strong>\s*<a href="https://example\.test/second\.pdf"')
+        self.assertNotIn("единственный PDF", rendered)
+
     def test_inline_field_warning_uses_fixed_copy_and_links_to_input(self) -> None:
         template_text = (Path(__file__).parents[1] / "app/web/templates/review.html").read_text()
         template = Environment(loader=DictLoader({

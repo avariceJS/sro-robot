@@ -225,9 +225,9 @@
     {% endif %}
     <p>Дело {{ kad_source.caseNumber }}.
       {% if kad_source.get('actDate') %}
-        Выбран единственный PDF с датой акта {{ kad_source.actDate[8:10] }}.{{ kad_source.actDate[5:7] }}.{{ kad_source.actDate[0:4] }}.
+        Выбран PDF с датой акта {{ kad_source.actDate[8:10] }}.{{ kad_source.actDate[5:7] }}.{{ kad_source.actDate[0:4] }}.
       {% else %}
-        Единственный PDF в раскрытой хронологии.
+        Выбран PDF из раскрытой хронологии.
       {% endif %}
       Тип акта требует проверки.
     </p>
