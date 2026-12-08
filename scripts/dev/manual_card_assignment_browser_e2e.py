@@ -82,8 +82,8 @@ def main() -> int:
         debtor_card_id = int(urlsplit(page.url).path.rsplit("/", 1)[1])
         if "Синтетическая Проверка" not in page.locator("h1").inner_text():
             raise AssertionError("Confirmed manual card did not preserve the employee's values")
-        if page.locator(".panel").first.locator(".section-heading .badge").inner_text() != "Черновик":
-            raise AssertionError("Manual person card did not show its current internal-work state")
+        if page.locator(".panel").first.locator(".section-heading .badge").inner_text() != "Данные подтверждены":
+            raise AssertionError("Manual person card did not show its confirmed internal data")
 
         page.goto(base + "/assignments/new", wait_until="networkidle")
         if page.get_by_role("heading", name="Выберите карточку должника").count() != 1:

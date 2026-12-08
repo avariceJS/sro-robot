@@ -13,6 +13,7 @@ import argparse
 import base64
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
+from http.client import HTTPConnection, HTTPException
 import json
 import os
 from pathlib import Path
@@ -55,6 +56,7 @@ from app.db.models import (
 from app.services import auth
 from app.services.kad_import import check_case
 from app.settings import settings
+from scripts.dev.manual_card_assignment_browser_e2e import allow_loopback
 from sro_robot.core.extract import parse_file
 
 
@@ -229,13 +231,35 @@ def card_fixture() -> str:
 <body><h1>{CASE} · Арбитражный суд</h1><section>
 <div class="b-chrono-item-header"><span class="b-case-instance-number">{CASE}</span><button class="b-collapse js-collapse" type="button">Развернуть</button></div>
 <div class="js-chrono-items-container" style="display:none">
-<article class="js-chrono-item" data-date="09.02.2026"><span class="case-date">09.02.2026</span>
-<a href="{KAD_ORIGIN}/Kad/PdfDocument/{CARD_ID}/{ACT_ID_EARLIER}/earlier.pdf">Ранее опубликованный акт.pdf</a></article>
-<article class="js-chrono-item" data-date="10.02.2026"><span class="case-date">10.02.2026</span>
-<a href="{KAD_ORIGIN}{SELECTED_PDF_PATH}">{SELECTED_LABEL}</a></article></div></section>
-<script>document.querySelector('.b-collapse.js-collapse').addEventListener('click',event=>{{
+<div class="js-chrono-items-wrapper"><article class="js-chrono-item" data-date="13.02.2026">Событие без PDF</article></div>
+<div class="js-chrono-pagination">
+  <button class="js-chrono-pagination-pager-item js-chrono-pagination-pager-item--active" data-page_num="1">1</button>
+  <button class="js-chrono-pagination-pager-item" data-page_num="2">2</button>
+  <button class="js-chrono-pagination-pager-item" data-page_num="3">3</button>
+</div></div></section>
+<template id="older-documents">
+  <article class="js-chrono-item" data-date="10.02.2026"><span class="case-date">10.02.2026</span>
+  <a href="{KAD_ORIGIN}{SELECTED_PDF_PATH}">{SELECTED_LABEL}</a></article>
+  <article class="js-chrono-item" data-date="09.02.2026"><span class="case-date">09.02.2026</span>
+  <a href="{KAD_ORIGIN}/Kad/PdfDocument/{CARD_ID}/{ACT_ID_EARLIER}/earlier.pdf">Ранее опубликованный акт.pdf</a></article>
+</template>
+<script>
+document.querySelector('.b-collapse.js-collapse').addEventListener('click',event=>{{
  const header=event.currentTarget.closest('.b-chrono-item-header');header.classList.add('b-chrono-item-header-expanded');
- header.nextElementSibling.style.display='block';}});</script></body></html>"""
+ header.nextElementSibling.style.display='block';
+}});
+document.querySelector('.js-chrono-pagination').addEventListener('click', event => {{
+ const page = event.target.dataset.page_num;
+ if (!page) return;
+ document.querySelector('.js-chrono-pagination-pager-item--active').classList.remove('js-chrono-pagination-pager-item--active');
+ event.target.classList.add('js-chrono-pagination-pager-item--active');
+ const events = document.querySelector('.js-chrono-items-wrapper');
+ setTimeout(() => {{
+   if (page === '2') events.innerHTML = '<article class="js-chrono-item" data-date="12.02.2026">Другое событие без PDF</article>';
+   if (page === '3') events.replaceChildren(document.querySelector('#older-documents').content.cloneNode(true));
+ }}, 400);
+}});
+</script></body></html>"""
 
 
 def inspect_package(directory: Path, *, legacy: bool = False) -> dict[str, object]:
@@ -290,6 +314,7 @@ def main() -> int:
     require_safe_runtime(args.base_url)
     require_empty_database()
     base_url = args.base_url.rstrip("/")
+    local_port = urlsplit(base_url).port
     evidence = Path(args.evidence_dir)
     evidence.mkdir(parents=True, exist_ok=True)
     extension_root = evidence / "production-chrome-extension"
@@ -303,6 +328,8 @@ def main() -> int:
     unexpected_requests: list[str] = []
     app_statuses: list[int] = []
     fixture_counts = {"search": 0, "card": 0, "pdf": 0}
+    gateway_loads = 0
+    gateway_unavailable = False
     console_errors: list[str] = []
     results: dict[str, object] = {
         "synthetic_only": True,
@@ -328,6 +355,7 @@ def main() -> int:
 
     def make_interceptor(pdf_bytes: bytes):
         def intercept(route) -> None:
+            nonlocal gateway_loads
             request = route.request
             parsed = urlsplit(request.url)
             if parsed.scheme in {"http", "https"} and parsed.hostname == "sro-office.ru":
@@ -339,22 +367,33 @@ def main() -> int:
                 headers["host"] = "sro-office.ru"
                 headers["x-forwarded-proto"] = "https"
                 headers["x-forwarded-host"] = "sro-office.ru"
+                connection = HTTPConnection("127.0.0.1", local_port, timeout=30)
                 try:
-                    response = route.fetch(
-                        url=base_url + parsed.path + (("?" + parsed.query) if parsed.query else ""),
+                    connection.request(
+                        request.method,
+                        parsed.path + (("?" + parsed.query) if parsed.query else ""),
                         headers=headers,
-                        timeout=30000,
+                        body=request.post_data_buffer,
                     )
+                    response = connection.getresponse()
                     app_statuses.append(response.status)
-                    route.fulfill(response=response)
-                except PlaywrightError:
+                    forwarded = {name: value for name, value in response.getheaders()
+                                 if name.lower() != "transfer-encoding"}
+                    route.fulfill(status=response.status, headers=forwarded, body=response.read())
+                except (HTTPException, OSError, PlaywrightError):
                     unexpected_requests.append("office:local-forward-failed")
                     route.abort()
+                finally:
+                    connection.close()
                 return
             if parsed.scheme == "https" and parsed.hostname == "kad.arbitr.ru":
                 if request.is_navigation_request and parsed.path == "/":
-                    fixture_counts["search"] += 1
-                    route.fulfill(status=200, content_type="text/html; charset=utf-8", body=search_fixture())
+                    if gateway_unavailable:
+                        gateway_loads += 1
+                        route.fulfill(status=503, content_type="text/html", body="<h1>503 Service Unavailable</h1>")
+                    else:
+                        fixture_counts["search"] += 1
+                        route.fulfill(status=200, content_type="text/html; charset=utf-8", body=search_fixture())
                 elif request.is_navigation_request and parsed.path == f"/Card/{CARD_ID}":
                     fixture_counts["card"] += 1
                     route.fulfill(status=200, content_type="text/html; charset=utf-8", body=card_fixture())
@@ -477,11 +516,11 @@ def main() -> int:
                 )
                 print(json.dumps(diagnostic, ensure_ascii=False, indent=2))
                 raise
-            candidate_buttons = candidates.locator("button")
+            candidate_buttons = candidates.locator("article button")
             if candidate_buttons.count() != 2:
                 raise AssertionError("Expected both visible synthetic chronology documents")
             candidate_copy = candidates.inner_text()
-            if CASE not in candidate_copy or "10.02.2026" not in candidate_copy or "полнота списка страниц не подтверждена" not in candidate_copy.casefold():
+            if CASE not in candidate_copy or "10.02.2026" not in candidate_copy or "из открытой хронологии" not in candidate_copy.casefold():
                 raise AssertionError("Candidate list did not show explicit title/date and partial-inventory note")
             other_dates = candidates.get_by_text("PDF без совпадения по дате (1)", exact=True)
             if earlier_row.is_visible():
@@ -636,6 +675,59 @@ def main() -> int:
                                     raise AssertionError(f"Exact-source replay duplicated {model.__name__}")
                 results["wrong_date"] = "stopped before opening a PDF"
                 results["exact_replay"] = "same task and linked drafts"
+
+                # The extension requires the store origin. Use the actual
+                # loopback origin for the subsequent HTML form and redirect.
+                staff_context = browser.new_context(viewport={"width": 1280, "height": 800})
+                staff_context.route("**/*", allow_loopback)
+                staff_context.add_cookies([{"name": "session", "value": staff_cookie, "url": base_url}])
+                staff_page = staff_context.new_page()
+                staff_page.goto(f"{base_url}/tasks/{task_id}", wait_until="domcontentloaded")
+                staff_page.locator('#review-form button[name="prepare_assignment"]').click()
+                staff_page.wait_for_url("**/assignments/*")
+                assignment_url = staff_page.url
+                with SessionLocal() as db:
+                    draft = db.scalar(select(AssignmentDraft))
+                    debtor = db.get(DebtorCardDraft, draft.debtor_card_id)
+                    if debtor.preparation_state != "reviewed" or draft.status != "awaiting_information":
+                        raise AssertionError("Staff confirmation failed to unlock the linked pending assignment")
+                    if draft.values.get("practitioner_reference"):
+                        raise AssertionError("The source must not select a practitioner on behalf of staff")
+                    debtor_url = f"/debtors/{debtor.id}"
+
+                for name, url in (
+                    ("assignment", assignment_url), ("debtor-card", base_url + debtor_url),
+                    ("appointments", base_url + "/assignments"),
+                    ("people", base_url + "/debtors"),
+                    ("businesses", base_url + "/debtors?registry=organizations"),
+                    ("mixed-upload", base_url + "/debtors/intake?registry=mixed"),
+                ):
+                    staff_page.goto(url, wait_until="domcontentloaded")
+                    staff_page.locator("main h1").wait_for()
+                    screenshot = evidence / f"{name}-desktop.png"
+                    assert_no_overflow(staff_page, 1280)
+                    staff_page.screenshot(path=str(screenshot))
+                    results["screenshots"].append(str(screenshot))
+                    staff_page.set_viewport_size({"width": 390, "height": 844})
+                    assert_no_overflow(staff_page, 390)
+                    staff_page.set_viewport_size({"width": 1280, "height": 800})
+                staff_context.close()
+                results["staff_confirmation"] = "reviewed debtor and same linked pending assignment"
+
+                gateway_unavailable = True
+                prod_page.goto(OFFICE_ORIGIN + "/debtors/intake", wait_until="domcontentloaded")
+                wait_for_status(prod_page, "Помощник подключён и совместим")
+                case_input.fill(CASE)
+                date_input.fill(ACT_DATE)
+                submit.click()
+                wait_for_status(prod_page, "КАД временно недоступен. Повторная загрузка страницы не помогла", timeout_ms=30000)
+                prod_page.locator('#kad-browser-search button[type="submit"]:enabled').wait_for()
+                if gateway_loads != 3 or fixture_counts["pdf"] != 2:
+                    raise AssertionError("Gateway failure did not stop after the bounded reloads")
+                if case_input.input_value() != CASE or date_input.input_value() != ACT_DATE:
+                    raise AssertionError("Gateway failure did not restore the populated search form")
+                results["unavailable_kad"] = "two page reloads, no PDF, query retained"
+                gateway_unavailable = False
 
             # Test the real update-required UI with the production artifact's
             # source unchanged apart from a deliberately stale manifest version.

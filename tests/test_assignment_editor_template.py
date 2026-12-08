@@ -58,9 +58,9 @@ class AssignmentEditorTemplateTests(unittest.TestCase):
         parser.feed(self.render_editor())
         self.assertFalse(parser.nested_forms)
         names = [name for form, name in parser.controls if form == "assignment-edit-form"]
-        ordered = ["case_number", "case_date", "arbitration_court", "next_hearing", "applicant",
+        ordered = ["case_number", "case_date", "arbitration_court", "next_hearing", "workflow_mode", "applicant",
                    "practitioner_reference", "outgoing_number", "protocol_number", "protocol_item_number",
-                   "protocol_date", "workflow_mode", "publication", "archive", "refusal", "comments"]
+                   "protocol_date", "publication", "archive", "refusal", "comments"]
         positions = [names.index(name) for name in ordered]
         self.assertEqual(positions, sorted(positions))
         self.assertEqual(len(names), len(set(names)))

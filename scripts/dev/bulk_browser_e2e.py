@@ -47,7 +47,7 @@ def counts() -> tuple[int, int, int]:
 
 
 def assert_active_section(page, expected: str) -> None:
-    current_links = page.locator("nav.sidebar a.current")
+    current_links = page.locator("nav.app-nav a[aria-current=page]")
     labels = [label.strip() for label in current_links.all_text_contents()]
     if labels != [expected]:
         raise AssertionError(

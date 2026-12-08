@@ -586,8 +586,8 @@ def recover_intake_operation_route(
 
 @router.get("/", name="home_page")
 def home_page(user: User = Depends(current_user)):
-    """Start staff on the debtor worklist rather than the technical queue."""
-    return RedirectResponse("/debtors", status_code=303)
+    """Open the court act search after sign-in."""
+    return RedirectResponse("/debtors/intake", status_code=303)
 
 
 @router.get("/tasks/{task_id}/document", name="task_document")

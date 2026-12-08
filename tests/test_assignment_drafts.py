@@ -811,7 +811,7 @@ class AssignmentDraftRouteTests(unittest.TestCase):
         self.assertIn("Физические лица", response.text)
         self.assertIn("Создать карточку вручную", response.text)
         self.assertIn("/debtors/intake?registry=persons#document-upload", response.text)
-        self.assertIn("не создаёт запись в СРОАрбитр", response.text)
+        self.assertIn("/debtors/intake?registry=persons#kad-search", response.text)
 
     def test_registry_filters_card_types_and_retains_navigation(self):
         for registry, kinds in (("persons", ("person",)), ("organizations", ("legal_entity", "sole_proprietor"))):

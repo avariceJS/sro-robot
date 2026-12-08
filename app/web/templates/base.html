@@ -16,7 +16,6 @@
       --border: #dce2ea;
       --accent: #2457a7;
       --accent-soft: #edf4ff;
-      --sidebar-w: 15.5rem;
       --warn-bg: #fef9c3;
       --danger-bg: #fef2f2;
       --danger-border: #fca5a5;
@@ -30,85 +29,6 @@
       line-height: 1.5;
       color: var(--text);
       background: var(--bg);
-    }
-    header {
-      background: var(--surface);
-      border-bottom: 1px solid var(--border);
-      padding: 0.85rem 1.5rem;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 1rem;
-    }
-    header .brand { font-weight: 600; font-size: 1.1rem; }
-    header .user-bar {
-      display: flex;
-      align-items: center;
-      gap: 0.75rem;
-      color: var(--muted);
-      font-size: 0.9rem;
-    }
-    .layout {
-      display: flex;
-      align-items: flex-start;
-      min-height: calc(100vh - 3.5rem);
-    }
-    .layout.no-sidebar { display: block; }
-    .sidebar {
-      width: var(--sidebar-w);
-      flex-shrink: 0;
-      background: var(--surface);
-      border-right: 1px solid var(--border);
-      padding: 1rem 0 2rem;
-      min-height: calc(100vh - 3.5rem);
-      position: sticky;
-      top: 0;
-      align-self: stretch;
-    }
-    .sidebar .section-title {
-      margin: 1rem 1rem 0.35rem;
-      font-size: 0.7rem;
-      font-weight: 700;
-      letter-spacing: 0.04em;
-      color: var(--muted);
-      text-transform: uppercase;
-    }
-    .sidebar .section-title:first-child { margin-top: 0.25rem; }
-    .sidebar ul {
-      list-style: none;
-      margin: 0;
-      padding: 0;
-    }
-    .sidebar li a,
-    .sidebar li .disabled {
-      display: block;
-      padding: 0.35rem 1rem;
-      font-size: 0.9rem;
-    }
-    .sidebar li a {
-      color: var(--accent);
-      font-weight: 600;
-      text-decoration: none;
-    }
-    .sidebar li a:hover { text-decoration: underline; }
-    .sidebar li a.current {
-      background: #eff6ff;
-      border-right: 3px solid var(--accent);
-    }
-    .sidebar li .disabled {
-      color: #9aa1ac;
-      cursor: not-allowed;
-    }
-    .content {
-      flex: 1;
-      min-width: 0;
-      max-width: none;
-      margin: 0;
-      padding: 1.5rem clamp(1rem, 2.4vw, 2.5rem);
-    }
-    .layout.no-sidebar .content {
-      max-width: 76rem;
-      margin: 0 auto;
     }
     h1 { margin: 0 0 .35rem; font-size: clamp(1.6rem, 2.4vw, 2.15rem); letter-spacing: -.025em; }
     h2 { margin: 0 0 .8rem; font-size: 1.15rem; letter-spacing: -.01em; }
@@ -242,59 +162,44 @@
     .image-preview-viewport { display: flex; align-items: center; justify-content: center; width: 100%; height: min(75vh, 900px); min-height: 32rem; overflow: auto; border: 1px solid var(--border); border-radius: 8px; background: #eef1f5; }
     .image-preview-viewport img { display: block; max-width: 100%; max-height: 100%; object-fit: contain; transform-origin: center; transition: transform .12s ease; }
     @media (max-width: 1200px) { .review-workspace, .assignment-evidence-workspace { grid-template-columns: minmax(0, 1fr); } .review-source { position: static; } .review-fields-jump { display: inline; } }
-    @media (max-width: 820px) { .page-heading { align-items: start; flex-direction: column; } .sidebar { width: 12rem; } }
-    @media (max-width: 620px) { .layout { display: block; } .sidebar { position: static; width: 100%; min-height: 0; border-right: 0; border-bottom: 1px solid var(--border); padding: .5rem; } .sidebar .section-title { display: none; } .sidebar ul { display: flex; gap: .35rem; overflow-x: auto; } .sidebar li a { white-space: nowrap; padding: .5rem .65rem; } .content { padding: 1rem; } .form-grid { grid-template-columns: 1fr; } .form-actions { justify-content: stretch; flex-wrap: wrap; } .document-preview, .image-preview-viewport { min-height: 22rem; } }
+    @media (max-width: 820px) { .page-heading { align-items: start; flex-direction: column; } }
+    @media (max-width: 620px) { .form-grid { grid-template-columns: 1fr; } .form-actions { justify-content: stretch; flex-wrap: wrap; } .document-preview, .image-preview-viewport { min-height: 22rem; } }
   </style>
   <link rel="stylesheet" href="{{ url_for('static', path='app.css') }}?v={{ review_asset_versions['app.css'] }}">
   {% block head %}{% endblock %}
 </head>
 <body class="bg-sro-canvas text-sro-ink antialiased">
   <a class="skip-link" href="#main-content">Перейти к содержимому</a>
-  {# Daily work is organized around business objects; processing remains a supporting tool. #}
-  {% set registry = registry|default(request.query_params.get('registry', 'persons')) %}
-  {% if registry not in ['persons', 'organizations', 'assignments'] %}{% set registry = 'persons' %}{% endif %}
   {% set current_path = request.url.path %}
-  {% if current_path.startswith('/assignments') %}{% set registry = 'assignments' %}{% endif %}
-  {% if card is defined %}{% set registry = 'persons' if card.entity_kind == 'person' else 'organizations' %}{% endif %}
-  {% if entity_kind is defined %}{% set registry = 'persons' if entity_kind == 'person' else 'organizations' %}{% endif %}
-  {% set menu = [('Физические лица', '/debtors', 'persons'), ('Юридические лица, ИП', '/debtors?registry=organizations', 'organizations'), ('Назначения', '/assignments', 'assignments')] %}
-
-  <div class="app-shell{% if not (user is defined and user) %} app-shell-guest{% endif %}">
+  {% set registry = registry|default(request.query_params.get('registry', 'persons')) %}
+  {% set mixed_upload_active = (current_path == '/debtors/intake' and registry == 'mixed') or current_path.startswith('/upload-batches/') %}
+  {% if mixed_upload_active %}{% set section_active = 'mixed' %}
+  {% elif current_path.startswith('/assignments') %}{% set section_active = 'assignments' %}
+  {% elif current_path in ('/debtors/intake', '/kad-helper') and not request.query_params.get('registry') and not request.query_params.get('intake') %}{% set section_active = 'kad' %}
+  {% elif task is defined and (task.recognized|default({}, true)).get('_kad_source_v1') %}{% set section_active = 'kad' %}
+  {% elif card is defined %}{% set section_active = 'persons' if card.entity_kind == 'person' else 'organizations' %}
+  {% elif entity_kind is defined %}{% set section_active = 'persons' if entity_kind == 'person' else 'organizations' %}
+  {% else %}{% set section_active = registry %}{% endif %}
+  {% set menu = [('Поиск в КАД', '/debtors/intake', 'kad'), ('Физические лица', '/debtors', 'persons'), ('Юрлица и ИП', '/debtors?registry=organizations', 'organizations'), ('Назначения', '/assignments', 'assignments'), ('Общая загрузка', '/debtors/intake?registry=mixed#document-upload', 'mixed')] %}
+  <div class="app-shell">
     {% if user is defined and user %}
-    <aside class="app-sidebar" aria-label="Навигация">
-      <a class="app-brand" href="/debtors" aria-label="СРО-робот — главная"><span class="app-brand-mark" aria-hidden="true">С</span><span>СРО-робот</span></a>
-      <p class="app-nav-label">Реестры</p>
-      <nav class="sidebar app-nav" aria-label="Разделы">
+    <header class="app-topbar">
+      <a class="app-brand" href="/debtors/intake">СРО-робот</a>
+      <nav class="app-nav" aria-label="Разделы">
         <ul class="app-nav-list">
         {% for title, target, section in menu %}
-          <li><a href="{{ target }}" class="app-nav-link{% if registry == section %} is-current current{% endif %}"{% if registry == section %} aria-current="page"{% endif %}>{{ title }}</a></li>
+          <li><a href="{{ target }}" class="app-nav-link{% if section_active == section %} is-current current{% endif %}"{% if section_active == section %} aria-current="page"{% endif %}>{{ title }}</a></li>
         {% endfor %}
         </ul>
       </nav>
-      <p class="app-nav-label">Документы</p>
-      <nav class="sidebar app-nav" aria-label="Загрузка документов">
-        <ul class="app-nav-list">
-          {% set mixed_upload_active = (current_path == '/debtors/intake' and request.query_params.get('registry') == 'mixed') or current_path.startswith('/upload-batches/') %}
-          <li><a href="/debtors/intake?registry=mixed#document-upload" class="app-nav-link{% if mixed_upload_active %} is-current current{% endif %}"{% if mixed_upload_active %} aria-current="page"{% endif %}>Общая загрузка</a></li>
-        </ul>
-      </nav>
-    </aside>
+      <div class="app-user-bar"><span>{{ user.full_name or user.login }}</span>
+        <form class="inline" method="post" action="{{ url_for('logout') }}"><button class="app-logout" type="submit">Выйти</button></form>
+      </div>
+    </header>
     {% endif %}
-    <div class="app-workspace">
-      {% if user is defined and user %}
-      {% block header %}
-      <header class="app-topbar">
-        <span class="app-topbar-context">Рабочее пространство</span>
-        <div class="app-user-bar"><span>{{ user.full_name or user.login }}</span>
-          <form class="inline" method="post" action="{{ url_for('logout') }}"><button class="app-logout" type="submit">Выйти</button></form>
-        </div>
-      </header>
-      {% endblock %}
-      {% endif %}
       <main id="main-content" class="content app-content">
         {% block content %}{% endblock %}
       </main>
-    </div>
   </div>
 </body>
 </html>

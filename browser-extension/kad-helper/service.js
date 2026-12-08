@@ -141,7 +141,7 @@
     intro.className = 'mb-3 text-sm leading-6 text-slate-600';
     intro.textContent = verifyPrintedDate
       ? `Дело ${result.caseNumber}. В хронологии нет PDF с указанной датой. Выберите документ для сверки даты на первой странице. При совпадении задание откроется на проверку.`
-      : `Дело ${result.caseNumber}. Выберите PDF для распознавания. Найдено в видимой хронологии: ${candidates.length}. Полнота списка страниц не подтверждена. Тип акта сверяйте по оригиналу.`;
+      : `Дело ${result.caseNumber}. Выберите акт из открытой хронологии. Тип акта проверьте по оригиналу.`;
     choices.append(intro);
     const otherDocuments = document.createElement('details');
     const otherSummary = document.createElement('summary');
@@ -254,6 +254,7 @@
     form.dataset.kadActDate = 'ready';
     form.dataset.kadProtocol = '1';
     status.dataset.state = 'ready';
+    if (!pending) status.dataset.quiet = '';
     if (submitButton) submitButton.disabled = false;
     })().catch(error => {
     form.dataset.kadBridge = 'unavailable';
@@ -276,6 +277,7 @@
     event.preventDefault(); event.stopImmediatePropagation();
     if (busy) return;
     busy = true;
+    delete status.dataset.quiet;
     const caseNumber = form.elements.case_number.value;
     const actDate = form.elements.act_date?.value || null;
     const verifyPrintedDate = !!actDate && dateCheckRetry?.caseNumber === caseNumber &&
@@ -317,7 +319,7 @@
         if (result.phase === 'ready') break;
         if (result.phase === 'stopped') throw new Error(result.reason || 'КАД не подтвердил документ. Поиск остановлен.');
         if (result.phase === 'documents') {
-          status.textContent = 'Показаны видимые PDF из хронологии. Подтвердите документ для обработки.';
+          status.textContent = 'Выберите судебный акт ниже.';
           showCandidateChoices(result);
           if (!(result.candidates || []).length) {
             await send('bridge-finish', pending.requestId, {keepTab: true});

@@ -1344,14 +1344,14 @@ class HTTPApplicationIntegrationTests(unittest.TestCase):
             app.dependency_overrides.pop(current_user, None)
         self.assertEqual([response.status_code for response in responses], [422] * 5)
 
-    def test_home_opens_business_worklist_instead_of_processing_dashboard(self) -> None:
+    def test_home_opens_kad_search(self) -> None:
         app.dependency_overrides[current_user] = lambda: self.user
         try:
             response = self.client.get("/", follow_redirects=False)
         finally:
             app.dependency_overrides.pop(current_user, None)
         self.assertEqual(response.status_code, 303)
-        self.assertEqual(response.headers["location"], "/debtors")
+        self.assertEqual(response.headers["location"], "/debtors/intake")
 
     def test_terminal_task_status_response_uses_htmx_poll_stop_code(self) -> None:
         terminal_task = SimpleNamespace(

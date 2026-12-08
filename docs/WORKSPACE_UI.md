@@ -2,24 +2,26 @@
 
 ## Main work areas
 
-The authenticated home page is the debtor-card registry at `/debtors`. Staff
-work with debtor cards, appointments, document intake and case packages through
-the workspace navigation. Person cards and organization/IP cards are separate
+The authenticated home page opens KAD act search at `/debtors/intake`. Staff
+enter a docket and act date, choose the official PDF, and compare the extracted
+fields with the original. Manual file upload and upload history are available
+below the document queue. The workspace links to both debtor registries,
+appointments and mixed upload. Person cards and organization/IP cards are separate
 internal records. Appointment drafts are separate records: debtor-linked drafts
 reference a selected reviewed card, while applicant-role source drafts can await explicit
 debtor selection. Creating or editing either internal object does not write to
 SROArbitr.
 
-The debtor registry supports search and lifecycle filters. Manual card entry is
+The debtor registry shows internal confirmation separately from SROArbitr
+record links and reconciliation. Manual card entry is
 available alongside document intake. A new manual card is an internal draft
 until an employee reviews and saves it as reviewed. Review fields, source
 document and any OCR suggestions stay available for comparison. An SRO record
 link is not shown as verified unless the application has a confirmed saved
 record reference.
 
-Document intake and processing are supporting workflows. Employees review the
-recognized fields against the original, correct them, and explicitly confirm or
-cancel. Confirmation may create or update an internal reviewed card under the
+Employees correct the fields and explicitly confirm or cancel. Confirmation
+may create or update an internal reviewed card under the
 normal duplicate and concurrency checks. OCR suggestions do not establish the
 debtor identity, authorize external actions, or replace review of the source.
 
@@ -87,6 +89,9 @@ real record or qualify an unverified flow.
 
 - Keep internal card, appointment, source task, and external SRO receipt states
   distinct in labels and actions.
+- The office uses the existing Flowbite 4.0.2 and Tailwind 4.3.0 build with
+  Jinja templates. Rebuild the local stylesheet with `npm run build:css` when
+  changing its classes. Native controls keep the browser's built-in semantics.
 - Keep destructive or external decisions explicit and attributable to the
   initiating employee. Preserve unsaved edits and stale-write conflicts.
 - Keep unknown external outcomes on hold for read-only reconciliation.

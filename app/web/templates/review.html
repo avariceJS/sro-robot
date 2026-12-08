@@ -179,13 +179,13 @@
 </div>
 {% endif %}
 
-<div class="panel">
-  <h1 style="margin: 0 0 0.25rem; font-size: 1.15rem;">Задание {{ task.id }}</h1>
-  <p style="margin: 0 0 1rem; color: var(--muted);">
-    Статус:
+<div class="panel office-record">
+  <div class="section-heading">
+    <h1>{{ 'Сверка судебного акта' if kad_source else 'Сверка документа' }}</h1>
     <span
       id="task-status"
       role="status"
+      class="badge"
       {% if task.status in (TaskStatus.new, TaskStatus.recognizing, TaskStatus.writing, TaskStatus.awaiting_preview) %}
       hx-get="{{ url_for('task_status', task_id=task.id) }}?since={{ task.status.value }}{% if task.status == TaskStatus.awaiting_preview %}&decision={{ task.browser_decision or '' }}{% endif %}"
       hx-trigger="every 2s"
@@ -194,11 +194,9 @@
     >
       <span class="status">{% if recognition_only and manual_sro_preview_enabled and task.status == TaskStatus.writing %}Подготавливается форма СРО и снимки{% elif recognition_only and manual_sro_preview_enabled and task.status == TaskStatus.awaiting_preview %}Снимки формы СРО готовы для ручной сверки; сохранение отключено{% elif recognition_only and task.status in (TaskStatus.writing, TaskStatus.awaiting_preview) %}Данные распознаны; проверьте поля и оригинал{% else %}{{ status_ru }}{% endif %}</span>
     </span>
-    {% if task.document %}
-    · {{ task.document.filename }} ·
-    <a href="{{ url_for('task_document', task_id=task.id) }}">Скачать исходный документ</a>
-    {% endif %}
-  </p>
+  </div>
+  {% if task.document and not kad_source %}<p class="muted">{{ task.document.filename }}</p>{% endif %}
+  {% if task.document %}<p><a href="{{ url_for('task_document', task_id=task.id) }}">Скачать исходный документ</a></p>{% endif %}
 
   {% if internal_card %}
   <p>
@@ -373,7 +371,8 @@
     {% endif %}
   </section>
   {% endif %}
-  <section id="review-fields" class="review-fields" aria-label="Распознанные поля" tabindex="-1">
+  <section id="review-fields" class="review-fields" aria-labelledby="review-fields-heading" tabindex="-1">
+  <h2 id="review-fields-heading">Распознанные поля</h2>
   {% set review_editable = task.status in (TaskStatus.needs_review, TaskStatus.approved) and not review_conflict %}
   {% set form_editable = review_editable or preview_refresh_editable %}
   <form method="post" id="review-form" {% if form_editable or review_conflict_dirty %}data-unsaved-guard data-unsaved-initially-dirty="{{ 'true' if review_conflict_dirty else 'false' }}"{% endif %}>
@@ -384,25 +383,18 @@
     {% endif %}
     {% if review_intake_query %}<input type="hidden" name="intake" value="{{ review_intake_query }}">{% endif %}
     {% if ocr_review_operation_id %}<input type="hidden" name="ocr_review_operation" value="{{ ocr_review_operation_id }}">{% endif %}
-    <table>
-      <thead>
-        <tr>
-          <th>Поле</th>
-          <th>Значение</th>
-        </tr>
-      </thead>
-      <tbody>
+    <div class="review-field-list">
         {% for f in fields %}
         {% set warning_id = 'review-warning-' ~ f.attr if f.warning and (f.value or f.required or f.warning != 'поле не найдено') else '' %}
-        <tr>
-          <td>
+        <div class="review-field">
+          <div class="review-field-label">
             <label for="{{ f.attr }}">{{ f.title }}{% if f.required %} *{% endif %}</label>
             {% if f.attr != 'address_kind' and f.source_boxes and document_preview_kind in ['.pdf', '.jpg', '.jpeg', '.png', '.heic', '.bmp', '.webp'] %}
             <span class="field-source-marker" data-field-source-marker="{{ f.attr }}" data-field-source-title="{{ f.title|forceescape }}" data-source-boxes="{{ f.source_boxes|tojson|forceescape }}" data-source-value="{{ f.source_value|default(f.value, true)|forceescape }}" aria-hidden="true"></span>
             <small class="field-source-notice" data-field-source-notice="{{ f.attr }}" role="status" aria-live="polite" hidden></small>
             {% endif %}
-          </td>
-          <td>
+          </div>
+          <div>
             {% if f.choices %}
             <select name="{{ f.attr }}" id="{{ f.attr }}"{% if warning_id %} aria-describedby="{{ warning_id }}"{% endif %} {% if f.required and not preview_refresh_editable %}required{% endif %} {% if not form_editable %}disabled{% endif %}>
               {% if f.attr == "entity_kind" %}<option value="" {% if not f.value %}selected{% endif %}>Выберите тип должника после сверки</option>{% endif %}
@@ -438,11 +430,10 @@
               {% endif %}
             </div>
             {% endif %}
-          </td>
-        </tr>
+          </div>
+        </div>
         {% endfor %}
-      </tbody>
-    </table>
+    </div>
     {% if alternate_inn and form_editable %}<script src="{{ url_for('static', path='review-suggestions.js') }}" defer></script>{% endif %}
 
     {% if review_editable %}

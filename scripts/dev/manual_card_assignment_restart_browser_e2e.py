@@ -158,7 +158,7 @@ def verify_resumed_work(base: str, cookie: str, card_id: int, assignment_id: int
         page.goto(f"{base}/debtors/{card_id}", wait_until="networkidle")
         if "Синтетическая Перезапуск" not in page.locator("h1").inner_text():
             raise AssertionError("Confirmed debtor card did not resume after app restart")
-        if page.locator(".panel").first.locator(".section-heading .badge").inner_text() != "Черновик":
+        if page.locator(".panel").first.locator(".section-heading .badge").inner_text() != "Данные подтверждены":
             raise AssertionError("Resumed person card did not show its current internal-work state")
         browser.close()
 

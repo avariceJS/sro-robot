@@ -10,50 +10,45 @@
 {% endif %}
 {% endblock %}
 {% block content %}
-<p><a href="{{ registry_url }}">← {{ registry_title }}</a></p>
-<section class="page-heading"><div>{% if mixed_upload %}<h1>Загрузить смешанную партию</h1><p>Передайте одной партией документы физических лиц, организаций и заявителей. Система распределит каждый файл и покажет его отдельную историю.</p>{% else %}<h1>Заполнить по документам</h1><p>Найдите акт в КАД или загрузите файл, затем сверьте распознанные поля с оригиналом.</p>{% endif %}</div></section>
-{% if mixed_upload and recognition_only %}<div class="panel" role="status"><strong>Режим распознавания.</strong> Обрабатываются локально OCR, поля и исходные документы. Подготовка карточек и действия в СРО отключены.</div>{% endif %}
-{% if not mixed_upload %}
-<section class="mb-6 overflow-hidden rounded-2xl border border-blue-200 bg-white shadow-card" id="kad-search" aria-labelledby="kad-search-title">
-  <div class="border-b border-blue-100 bg-gradient-to-r from-blue-50 to-white px-5 py-5 sm:px-7">
-    <h2 id="kad-search-title" class="text-xl font-bold tracking-tight text-slate-900">Поиск судебного акта в КАД</h2>
-  </div>
-  <div class="p-5 sm:p-7">
-    <form id="kad-browser-search" data-kad-verify-pdf-date="1" action="{{ url_for('tasks_page') }}" method="get" class="space-y-5">
-      <div class="grid gap-4 sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
-        <div>
-          <label for="kad-case-number" class="mb-2 block text-sm font-semibold text-slate-800">Номер дела</label>
-          <input id="kad-case-number" type="text" name="case_number" placeholder="А99-12345/2099" maxlength="64" required autocomplete="off" class="kad-search-input">
-        </div>
-        <div>
-          <label for="kad-act-date" class="mb-2 block text-sm font-semibold text-slate-800">Дата судебного акта <span class="font-normal text-slate-500">(необязательно)</span></label>
-          <input id="kad-act-date" type="date" name="act_date" aria-describedby="kad-act-date-help" class="kad-search-input">
-          <p id="kad-act-date-help" class="mt-1.5 text-xs leading-5 text-slate-500">Укажите дату на первой странице акта. Можно вставить её в формате ДД.ММ.ГГГГ.</p>
-        </div>
-      </div>
-      <div class="flex flex-wrap items-center gap-3">
-        <button type="submit" class="inline-flex items-center justify-center rounded-lg bg-blue-700 px-5 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-blue-800 focus:outline-none focus:ring-4 focus:ring-blue-200 disabled:cursor-not-allowed disabled:bg-slate-400">Найти дело в КАД</button>
-        <p id="kad-browser-status" data-state="checking" role="status" aria-live="polite" class="kad-search-status text-sm leading-6 text-slate-600">Проверяем установленную версию помощника…</p>
-      </div>
-      <details id="kad-search-options" class="text-sm text-slate-700">
-        <summary class="cursor-pointer">Дополнительные параметры поиска<span class="kad-reprocess-active"> · Повторное OCR включено</span></summary>
-        <label class="mt-2 flex items-start gap-3 rounded-lg border border-slate-200 bg-slate-50 p-3">
-          <input type="checkbox" name="kad_reprocess" class="mt-0.5 h-4 w-4 rounded border-slate-300 text-blue-700 focus:ring-blue-600">
-          <span><strong class="block font-semibold text-slate-800">Создать отдельное задание OCR</strong><span class="mt-1 block text-xs leading-5 text-slate-500">Запускает OCR заново даже для прежнего PDF. При обычном поиске задание повторно используется, если PDF совпадает с предыдущим.</span></span>
-        </label>
+{% if mixed_upload %}
+<section class="page-heading app-page-heading"><h1>Общая загрузка документов</h1></section>
+{% if recognition_only %}<p role="status" class="notice info">Документы обрабатываются локально. Подготовка карточек и действия в СРО отключены.</p>{% endif %}
+{% else %}
+<section id="kad-search" class="panel kad-search" aria-labelledby="kad-search-title">
+  <h1 id="kad-search-title">Поиск судебного акта в КАД</h1>
+  <form id="kad-browser-search" data-kad-verify-pdf-date="1" action="{{ url_for('tasks_page') }}" method="get">
+    <div class="kad-search-fields">
+      <label for="kad-case-number">Номер дела
+        <input id="kad-case-number" type="text" name="case_number" placeholder="А40-12345/2026" maxlength="64" required autocomplete="off" class="kad-search-input">
+      </label>
+      <label for="kad-act-date">Дата акта
+        <input id="kad-act-date" type="date" name="act_date" aria-describedby="kad-act-date-help" class="kad-search-input">
+      </label>
+      <button type="submit" class="btn-primary">Найти дело в КАД</button>
+    </div>
+    <p id="kad-act-date-help" class="sr-only">Дата на первой странице акта. Можно вставить в формате ДД.ММ.ГГГГ. Без даты будут показаны видимые документы дела.</p>
+    <p id="kad-browser-status" data-state="checking" role="status" aria-live="polite" class="kad-search-status">Подключаем помощник КАД…</p>
+    <div class="kad-search-tools">
+      <details id="kad-search-options">
+        <summary>Параметры поиска<span class="kad-reprocess-active"> · повторный разбор</span></summary>
+        <label><input type="checkbox" name="kad_reprocess"> Повторно обработать тот же PDF</label>
       </details>
-    </form>
-    <div id="kad-candidate-choices" aria-live="polite" class="space-y-3"></div>
-    <p class="mt-4 text-sm"><a href="{{ url_for('kad_helper_page') }}" class="font-semibold text-blue-700 underline decoration-blue-300 underline-offset-4 hover:text-blue-900">Настроить помощник</a></p>
-  </div>
+      <a href="{{ url_for('kad_helper_page') }}">Настроить помощник</a>
+    </div>
+  </form>
+  <div id="kad-candidate-choices" aria-live="polite"></div>
   <script src="{{ url_for('static', path='kad-helper-launch.js') }}?v={{ review_asset_versions['kad-helper-launch.js'] }}" defer></script>
   <script src="{{ url_for('static', path='kad-helper-status.js') }}?v={{ review_asset_versions['kad-helper-status.js'] }}" defer></script>
 </section>
+<section class="panel app-worklist intake-worklist" aria-labelledby="intake-title">
+  <div class="section-heading"><h2 id="intake-title">Документы</h2><div class="intake-links"><a href="#document-upload">Загрузить файл</a><a href="{{ url_for('intake_history_page') }}">История загрузок</a></div></div>
+  {% include "task_rows.html" %}
+</section>
 {% endif %}
 
-<div class="panel" id="document-upload">
-  <h2>{{ 'Общая загрузка' if mixed_upload else 'Загрузить судебные документы' }}</h2>
-  {% if mixed_upload and recognition_only %}<p class="muted">Каждый файл будет распознан локально и распределён по папке для проверки. Записи СРО не создаются.</p>{% elif mixed_upload %}<p class="muted">Загрузка запускает распознавание и подготовку: для поддерживаемых типов система создаст пустую техническую карточку СРО, заполнит фотографиями и закроет форму. «Сохранить в СРО» сотрудник нажмёт отдельно после проверки.</p>{% else %}<p class="muted">Добавьте до {{ upload_max_batch_files }} PDF и фотографий. Каждый документ попадёт в свой список для проверки.</p>{% endif %}
+<div class="panel upload-panel" id="document-upload">
+  <h2>{{ 'Выбор файлов' if mixed_upload else 'Загрузить судебный документ' }}</h2>
+  {% if mixed_upload and not recognition_only %}<p class="muted">Загрузка запускает распознавание и подготовку: для поддерживаемых типов система создаст пустую техническую карточку СРО, заполнит фотографиями и закроет форму. «Сохранить в СРО» сотрудник нажмёт отдельно после проверки.</p>{% else %}<p class="muted">До {{ upload_max_batch_files }} PDF и фотографий за загрузку.</p>{% endif %}
   <form id="document-upload-form" method="post" action="{{ url_for('upload_documents') }}" enctype="multipart/form-data"
         data-mixed-batch="true"
         data-recognition-only="{{ 'true' if recognition_only else 'false' }}"
@@ -91,8 +86,4 @@
   <script src="{{ url_for('static', path='mixed-batches.js') }}" defer></script>
 </div>
 
-{% if not mixed_upload %}<div class="panel">
-  <div class="section-heading"><div><h2>Обработка документов</h2><p class="muted">Последние обработки всех реестров. Выберите документ для проверки заполненных полей.</p></div><div><a href="{{ url_for('intake_history_page') }}">История загрузок</a> · <a href="{{ registry_url }}">К реестру</a></div></div>
-  {% include "task_rows.html" %}
-</div>{% endif %}
 {% endblock %}

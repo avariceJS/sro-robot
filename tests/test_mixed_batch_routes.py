@@ -486,7 +486,8 @@ class MixedBatchRouteTests(unittest.TestCase):
         with patch.object(routes_tasks, "_dashboard_context") as dashboard:
             response = self.client.get("/debtors/intake?registry=mixed")
         self.assertEqual(response.status_code, 200, response.text)
-        self.assertIn("Загрузить смешанную партию", response.text)
+        self.assertIn("Общая загрузка документов", response.text)
+        self.assertNotIn('id="kad-browser-search"', response.text)
         self.assertNotIn("Обработка документов", response.text)
         dashboard.assert_not_called()
 

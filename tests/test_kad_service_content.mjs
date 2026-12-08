@@ -357,7 +357,7 @@ test('ambiguous KAD inventory is shown in the local service and explicit selecti
   });
   const submitted = h.submit();
   await new Promise(resolve => setTimeout(resolve, 50));
-  assert.match(h.status.textContent, /видимые PDF/);
+  assert.match(h.status.textContent, /Выберите судебный акт/);
   const buttons = h.choices.querySelectorAll('button');
   assert.equal(buttons.length, 3);
   assert.match(h.choices.children[1].children[0].children[0].textContent, /Synthetic decision/);
