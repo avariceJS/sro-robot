@@ -1286,7 +1286,9 @@ def main() -> int:
             retry_conflict_page.close()
             retry_conflict_context.close()
 
-            page.goto(base + "/case-packages", wait_until="networkidle")
+            page.goto(base + "/debtors/intake", wait_until="domcontentloaded")
+            page.get_by_role("region", name="Документы").get_by_role("link", name="Папки дел").click()
+            page.wait_for_url("**/case-packages")
             page.get_by_role("link", name="Создать папку").click()
             page.wait_for_url("**/case-packages/new")
             page.locator('input[name="title"]').fill("Синтетическая папка Chromium")

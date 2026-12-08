@@ -41,7 +41,14 @@
   <script src="{{ url_for('static', path='kad-helper-status.js') }}?v={{ review_asset_versions['kad-helper-status.js'] }}" defer></script>
 </section>
 <section class="panel app-worklist intake-worklist" aria-labelledby="intake-title">
-  <div class="section-heading"><h2 id="intake-title">Документы</h2><div class="intake-links"><a href="#document-upload">Загрузить файл</a><a href="{{ url_for('intake_history_page') }}">История загрузок</a></div></div>
+  <div class="section-heading">
+    <h2 id="intake-title">Документы</h2>
+    <div class="intake-links">
+      <a href="{{ url_for('case_packages_page') }}">Папки дел</a>
+      <a href="{{ url_for('intake_history_page') }}">История загрузок</a>
+      <a href="#document-upload">Загрузить файл</a>
+    </div>
+  </div>
   {% include "task_rows.html" %}
 </section>
 {% endif %}

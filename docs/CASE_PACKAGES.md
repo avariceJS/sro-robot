@@ -1,7 +1,8 @@
 # Case packages
 
 Case packages are employee-curated workspaces for documents that belong to one
-court case. Create a package with a staff-facing title and an optional case
+court case. Open **Папки дел** from **Документы** on the office intake page.
+Create a package with a staff-facing title and an optional case
 number. A case number is a search/display aid; it never links tasks by itself.
 Search the package list by title or case number to find an existing workspace.
 Search links retain the filter when moving between package-list pages.

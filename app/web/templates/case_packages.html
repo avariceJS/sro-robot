@@ -1,7 +1,8 @@
 {% extends "base.html" %}
 {% block title %}Папки дел — СРО-робот{% endblock %}
 {% block content %}
-<div class="page-heading app-page-heading"><div><p class="eyebrow">Совместная работа</p><h1>Папки дел</h1><p>Соберите нужные судебные задания вручную. Номер дела сам по себе не связывает документы.</p></div><a class="btn btn-primary" href="{{ url_for('new_case_package_page') }}">Создать папку</a></div>
+<p><a href="{{ url_for('tasks_page') }}#intake-title">← Документы</a></p>
+<div class="page-heading app-page-heading"><h1>Папки дел</h1><a class="btn btn-primary" href="{{ url_for('new_case_package_page') }}">Создать папку</a></div>
 {% if notice %}<p role="status">Папка создана. Добавьте в неё нужные судебные задания.</p>{% endif %}
 <div class="panel app-worklist">
   <form method="get" action="{{ url_for('case_packages_page') }}" class="form-grid app-filters"><label>Найти папку по названию или номеру дела<input type="search" name="q" maxlength="120" value="{{ query }}"></label><button type="submit">Найти</button></form>
