@@ -1255,7 +1255,7 @@ def _application_candidate(
     snils_match = snils_matches.get(snils_digits) if snils_digits else None
     snils = validators.format_snils(snils_digits) if snils_digits else None
 
-    address, address_kind, address_warning = _scoped_address(section)
+    address, address_kind, address_warning = _scoped_address(section, allow_glued_locality=True)
     if address_warning and not address:
         address, address_kind, fallback_span = _review_address_fragment(section)
     else:
@@ -2013,6 +2013,13 @@ _ADDRESS_WRAPPED_STREET = re.compile(
     r"^(?P<fragment>[а-яё]{1,3}),\s+(?P<street>(?:ул\.|улица)\s+.+)$",
     re.I,
 )
+_ADDRESS_GLUED_LOCALITY = re.compile(
+    r"^(?i:г\.|пос\.|с\.)(?P<locality>[А-ЯЁ][а-яёА-ЯЁ-]{1,39}"
+    r"(?:[ \t]+[А-ЯЁ][а-яёА-ЯЁ-]{1,39}){0,2}),[ \t]*(?P<tail>.*)$",
+)
+_ADDRESS_ABBREVIATION_END = re.compile(
+    r"\b(?:[А-ЯЁ]|(?i:г|пос|с|ул|пр|пер|ш|наб|б-р|обл|р-н|им))\.$",
+)
 _PARENTHETICAL_WRAPPED_ROOM = re.compile(
     r"[ \t]*,?[ \t]*(?P<label>кв(?:артира)?\.?(?:[ \t]*:)?)[ \t]*\r?\n"
     rf"[ \t]*(?P<number>{UNIT_NUMBER_PATTERN})",
@@ -2057,7 +2064,9 @@ def _parenthetical_wrapped_room(
     return _tidy_address(section[address_match.start():close_index])
 
 
-def _scoped_address(section: str) -> tuple[str | None, str | None, str | None]:
+def _scoped_address(
+    section: str, *, allow_glued_locality: bool = False,
+) -> tuple[str | None, str | None, str | None]:
     """Accept only a delimited debtor address; prose after it is not evidence."""
     labels = list(_ADDRESS_LABEL.finditer(section))
     if not labels:
@@ -2082,11 +2091,16 @@ def _scoped_address(section: str) -> tuple[str | None, str | None, str | None]:
         return None, None, "Граница адреса должника не установлена"
     chunks = [lines[0].strip()]
     incomplete_unit = False
+    glued_locality = False
     for index, line in enumerate(lines[1:4], 1):
         line = line.strip()
         if not line:
             break
         wrapped_street = _ADDRESS_WRAPPED_STREET.match(line)
+        compact_line = bool(
+            allow_glued_locality and re.fullmatch(r"\d{6}[ \t]*,?", chunks[-1])
+            and _glued_locality_continuation(line)
+        )
         if _ADDRESS_HOUSE.search(" ".join(chunks)):
             # An isolated number can complete a wrapped unit only at the end
             # of the bounded section or immediately before another field.
@@ -2112,6 +2126,7 @@ def _scoped_address(section: str) -> tuple[str | None, str | None, str | None]:
                 break
         elif not (
             _ADDRESS_CONTINUATION.match(line)
+            or compact_line
             or (wrapped_street and _ADDRESS_HOUSE.search(wrapped_street.group("street"))
                 and re.search(r"[а-яё]$", chunks[-1], re.I))
             or (chunks[-1].endswith(("ул.", "улица"))
@@ -2123,9 +2138,10 @@ def _scoped_address(section: str) -> tuple[str | None, str | None, str | None]:
             chunks.append(wrapped_street.group("street"))
         else:
             chunks.append(line)
+        glued_locality |= compact_line
     raw = " ".join(chunks)
     house = _ADDRESS_HOUSE.search(raw)
-    if not house or house.start() > 250:
+    if not house or house.start() > 250 or (glued_locality and _address_sentence_interrupted(raw[:house.start()])):
         return None, None, "Граница адреса должника не установлена"
     end = house.end()
     while unit := _ADDRESS_UNIT.match(raw, end):
@@ -2136,6 +2152,21 @@ def _scoped_address(section: str) -> tuple[str | None, str | None, str | None]:
     if incomplete_unit or _ADDRESS_UNIT_START.match(raw[end:]):
         return address, kind, "Номер помещения или корпуса в адресе не установлен"
     return address, kind, None
+
+
+def _glued_locality_continuation(line: str) -> bool:
+    match = _ADDRESS_GLUED_LOCALITY.fullmatch(line)
+    if not match or (match["tail"] and not person_attributes._STREET.match(match["tail"])):
+        return False
+    words = match["locality"].split()
+    return not any(morph.person_pair(pair) for pair in zip(words, words[1:]))
+
+
+def _address_sentence_interrupted(prefix: str) -> bool:
+    return bool(re.search(r"[;!?()]", prefix)) or any(
+        not _ADDRESS_ABBREVIATION_END.search(prefix, 0, dot.end())
+        for dot in re.finditer(r"\.(?=[ \t]*(?:[А-ЯЁа-яё]|$))", prefix)
+    )
 
 
 def _review_address_fragment(section: str) -> tuple[str | None, str | None, tuple[int, int] | None]:

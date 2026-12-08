@@ -5,6 +5,7 @@ import unittest
 from unittest.mock import patch
 
 from app.services.fields import review_fields
+from app.services.tasks import REVIEW_SUGGESTIONS_KEY
 from sro_robot.core.entity_extract import isolated_review_candidates, parse_entity
 from sro_robot.core.extract import parse, parse_file, parse_variants_for_review
 from sro_robot.core.models import card_to_fields
@@ -38,6 +39,41 @@ def office_fields(card):
 
 
 class RoleAttributionRegressions(unittest.TestCase):
+    def test_wrapped_address_with_glued_locality_reaches_the_review_form(self):
+        for locality in ("г.Макетный", "пос.Учебный", "с.Примерное", "г.Нижний Новгород"):
+            with self.subTest(locality=locality):
+                tail = f"{locality}, ул. С. Тестовая, д. 123/2, кв. 105"
+                raw = f"{CAPTION}Рассмотрев заявление {NAME} (адрес проживания: 654321,\n{tail}, ИНН {DEBTOR_INN})"
+                card = parse([raw])
+                task = SimpleNamespace(
+                    scenario="person_card",
+                    recognized={**card_to_fields(card), REVIEW_SUGGESTIONS_KEY: card.review_suggestions},
+                    values={},
+                )
+                fields = {field.attr: field for field in review_fields(task)}
+                self.assertIsNone(card.address.value)
+                self.assertEqual(fields["address"].value, f"654321, {tail}")
+                self.assertEqual(fields["address_kind"].value, "actual")
+                self.assertEqual(fields["address"].evidence_status, "uncertain")
+                self.assertEqual(raw[fields["address"].source_start:fields["address"].source_end], f"654321,\n{tail}")
+
+    def test_glued_locality_does_not_consume_a_foreign_person_or_sentential_address(self):
+        prefix = f"{CAPTION}Должник: {NAME}, ИНН {DEBTOR_INN}\nАдрес проживания: 654321,\n"
+        for line in (
+            "г.Макетов Марк, ул. С. Тестовая, д. 123/2",
+            "г.Копия направлена по адресу ул. С. Тестовая, д. 123/2",
+            "г.Макетный. Корреспонденция направлена по адресу ул. С. Тестовая, д. 123/2",
+            "г.Макетный, ул. С. Тестовая. Корреспонденция направлена по адресу ул. Примерная, д. 123/2",
+            "г.Макетный,\nул. С. Тестовая. Корреспонденция направлена по адресу ул. Примерная, д. 123/2",
+            "г.Макетный, ул. С. Тестовая. Д. 123/2 — реквизит иного адреса",
+        ):
+            with self.subTest(line=line):
+                card = parse([prefix + line])
+                self.assertIsNone(card.address.value)
+                self.assertIsNone(card.address_kind.value)
+                review = parse([f"{CAPTION}Рассмотрев заявление {NAME} (адрес проживания: 654321,\n{line}, ИНН {DEBTOR_INN})"])
+                self.assertFalse(any("address" in item["copyable_fields"] for item in review.review_suggestions))
+
     def test_prior_page_practitioner_does_not_obscure_explicit_debtor(self):
         text = CAPTION + f"Финансовый управляющий\fДолжник: {NAME}, ИНН: {DEBTOR_INN}"
 
