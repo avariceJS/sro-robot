@@ -44,7 +44,11 @@ async function harness({initialPending = null, resumed = null, receiptQueue = []
   let liveCapabilities = capabilities || {protocol: 1, version: '0.3.0', capabilities: ['https-origin', 'explicit-document-choice', 'receipt-reconciliation'], pdfPermissionReady: true};
   const form = {
     dataset: {},
-    elements: {case_number: {value: CASE}, act_date: {value: ''}, kad_reprocess: {checked: false, disabled: false}},
+    elements: {
+      case_number: {value: CASE, focus() { this.focused = true; }},
+      act_date: {value: ''},
+      kad_reprocess: {checked: false, disabled: false},
+    },
     querySelector(selector) { return selector === 'button[type=submit]' || selector === 'button[type="submit"]' ? button : null; },
     addEventListener(type, fn) { listeners.set(type, fn); },
     requestSubmit() { form.requestedSubmit = submit(); },
@@ -355,10 +359,11 @@ test('ambiguous KAD inventory is shown in the local service and explicit selecti
   await new Promise(resolve => setTimeout(resolve, 50));
   assert.match(h.status.textContent, /видимые PDF/);
   const buttons = h.choices.querySelectorAll('button');
-  assert.equal(buttons.length, 2);
+  assert.equal(buttons.length, 3);
   assert.match(h.choices.children[1].children[0].children[0].textContent, /Synthetic decision/);
   assert.match(h.choices.children[2].children[0].children[1].textContent, /01\.03\.2024/);
   await buttons[1].listeners.click();
+  assert.equal(buttons[2].disabled, true, 'another search cannot replace a selected PDF');
   await submitted;
   const choiceMessage = h.messages.find(message => message.type === 'bridge-select');
   assert.equal(choiceMessage.url, candidates[1].url);
@@ -376,13 +381,85 @@ test('the service requires explicit confirmation even when only one visible PDF 
   });
   const submitted = h.submit();
   await new Promise(resolve => setTimeout(resolve, 50));
-  assert.equal(h.choices.querySelectorAll('button').length, 1);
+  assert.equal(h.choices.querySelectorAll('button').length, 2);
   assert.match(h.choices.children[1].children[0].children[0].textContent, /Synthetic sole visible act/);
   assert.equal(h.messages.some(message => message.type === 'bridge-select'), false);
   await h.choices.querySelectorAll('button')[0].listeners.click();
   await submitted;
   assert.equal(h.messages.find(message => message.type === 'bridge-select').url, candidate.url);
   assert.deepEqual(h.location.assigned, ['/tasks/82']);
+});
+
+test('changing the search after results stops before any selection or local import', async () => {
+  const candidate = {url: 'https://kad.arbitr.ru/Kad/PdfDocument/11111111-2222-3333-4444-555555555555/11111111-2222-3333-4444-555555555555/decision.pdf', label: 'Synthetic act', actDate: '2024-02-29'};
+  const h = await harness({
+    bridgeStatus: {phase: 'documents', caseNumber: CASE, requestedDate: candidate.actDate, candidates: [candidate]},
+  });
+  h.form.elements.act_date.value = candidate.actDate;
+  const firstSearch = h.submit();
+  await new Promise(resolve => setTimeout(resolve, 50));
+  const [select, cancel] = h.choices.querySelectorAll('button');
+  assert.match(cancel.textContent, /Изменить номер дела или дату/);
+  cancel.listeners.click();
+  await select.listeners.click();
+  await firstSearch;
+  assert.equal(h.messages.filter(message => message.type === 'bridge-finish').length, 1);
+  assert.equal(h.messages.some(message => /bridge-(select|importing)/.test(message.type)), false);
+  assert.equal(h.choices.children.length, 0);
+  assert.equal(h.requests.length, 0);
+  assert.equal(h.session.has(STORAGE_KEY), false);
+  assert.equal(h.form.elements.case_number.focused, true);
+  assert.equal(h.form.elements.act_date.value, candidate.actDate);
+  assert.equal(h.form.elements.kad_reprocess.disabled, false);
+  assert.equal(h.button.disabled, false);
+});
+
+test('a cancel recovery that finds an import preserves its receipt after the helper run disappears', async () => {
+  const h = await harness({
+    initialPending: {requestId: RUN, cancelRequested: true, importStarted: false},
+    probeReplies: {'bridge-resume': [{requestId: RUN}, {requestId: RUN, importStarted: true}, {requestId: null}]},
+    bridgeStatus: {phase: 'stopped', reason: 'Synthetic helper run lost after import'},
+  });
+  await h.submit();
+  const stored = JSON.parse(h.session.get(STORAGE_KEY));
+  assert.equal(stored.importStarted, true);
+  assert.equal(stored.cancelRequested, undefined);
+  await h.submit();
+  assert.equal(h.messages.some(message => /bridge-(start|finish)/.test(message.type)), false);
+  assert.ok(h.requests.length > 2);
+  assert.ok(h.requests.every(request => request.url === '/kad-helper/receipt/' + IDEMPOTENCY_KEY));
+  assert.equal(JSON.parse(h.session.get(STORAGE_KEY)).requestId, RUN);
+});
+
+test('a lost cancel acknowledgement is reconciled before starting a new KAD search', async () => {
+  const candidate = {url: SOURCE.selectedUrl, label: 'Synthetic act', actDate: '2024-02-29'};
+  for (const binding of [{requestId: RUN, importStarted: false}, {requestId: null}]) {
+    const h = await harness({
+      bridgeStatus: [
+        {phase: 'documents', caseNumber: CASE, requestedDate: candidate.actDate, candidates: [candidate]},
+        {phase: 'stopped', reason: 'Synthetic next search'},
+      ],
+      probeReplies: {
+        'bridge-resume': [{requestId: null}, binding],
+        'bridge-finish': [{error: 'synthetic lost acknowledgement'}],
+      },
+    });
+    h.form.elements.act_date.value = candidate.actDate;
+    const firstSearch = h.submit();
+    await new Promise(resolve => setTimeout(resolve, 50));
+    h.choices.querySelectorAll('button')[1].listeners.click();
+    await firstSearch;
+    assert.match(h.status.textContent, /Остановка прежнего поиска не подтверждена/);
+    assert.equal(JSON.parse(h.session.get(STORAGE_KEY)).cancelRequested, true);
+    const cut = h.messages.length;
+    h.form.elements.act_date.value = '2024-03-01';
+    await h.submit();
+    const firstSteps = binding.requestId ? ['bridge-resume', 'bridge-finish', 'bridge-start'] : ['bridge-resume', 'bridge-start'];
+    assert.deepEqual(h.messages.slice(cut, cut + firstSteps.length).map(message => message.type), firstSteps);
+    assert.equal(h.messages.filter(message => message.type === 'bridge-start')[1].actDate, '2024-03-01');
+    assert.equal(h.requests.length, 0);
+    assert.equal(h.session.has(STORAGE_KEY), false);
+  }
 });
 
 test('a requested act date with no visible match stops without importing or starting another search', async () => {

@@ -46,6 +46,7 @@
   if (pending && !/^[0-9a-f-]{36}$/i.test(pending.requestId || '')) pending = null;
   let busy = false;
   let candidateSignature = '';
+  let candidateSelected = false;
   let candidateError = null;
   let dateCheckRetry = null;
   const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -93,7 +94,28 @@
     if (["persons", "organizations", "assignments"].includes(registry)) target.searchParams.set("registry", registry);
     location.assign(target.pathname + target.search);
   }
+  const cancelUnconfirmed = 'Остановка прежнего поиска не подтверждена. Нажмите «Найти дело в КАД», чтобы проверить её перед новым поиском.';
+  async function finishCancelledSearch(reconcile = false) {
+    try {
+      const active = reconcile ? await checkBridgeState('bridge-resume') : {requestId: pending.requestId};
+      if (active.requestId && active.requestId !== pending.requestId) {
+        throw new Error('different KAD search');
+      }
+      if (active.requestId && active.importStarted) {
+        pending.importStarted = true;
+        delete pending.cancelRequested;
+        save();
+        return;
+      }
+      if (active.requestId) await send('bridge-finish', active.requestId, {keepTab: true});
+    } catch {
+      throw new Error(cancelUnconfirmed);
+    }
+    pending = null; save();
+    if (form.elements.kad_reprocess) form.elements.kad_reprocess.disabled = false;
+  }
   function showCandidateChoices(result) {
+    if (candidateSelected) return;
     const candidates = Array.isArray(result.candidates) ? result.candidates : [];
     const verifyPrintedDate = result.verifyPrintedDate === true && !!result.requestedDate &&
       !candidates.some(item => item.actDate === result.requestedDate);
@@ -133,7 +155,8 @@
       button.textContent = verifyPrintedDate ? 'Сверить дату по этому PDF' : 'Выбрать этот PDF для распознавания';
       button.disabled = !matchesDate(candidate);
       button.addEventListener('click', async () => {
-        if (button.disabled) return;
+        if (button.disabled || candidateSelected || candidateError || pending?.cancelRequested) return;
+        candidateSelected = true;
         for (const other of choices.querySelectorAll('button')) other.disabled = true;
         status.textContent = `Вы выбрали «${candidate.label}». Проверяю ссылку в открытой карточке дела и получаю PDF…`;
         try {
@@ -149,6 +172,21 @@
       (button.disabled ? otherDocuments : choices).append(row);
     }
     if (otherCount) choices.append(otherDocuments);
+    if (candidates.some(matchesDate)) {
+      const cancel = document.createElement('button');
+      cancel.className = 'btn-secondary';
+      cancel.type = 'button';
+      cancel.textContent = 'Изменить номер дела или дату';
+      cancel.addEventListener('click', () => {
+        if (cancel.disabled || candidateSelected || candidateError || !pending || pending.importStarted) return;
+        pending.cancelRequested = true;
+        save();
+        choices.replaceChildren();
+        status.textContent = 'Останавливаю поиск…';
+        form.elements.case_number.focus();
+      });
+      choices.append(cancel);
+    }
   }
   function offerDateCheck(caseNumber, actDate) {
     const retry = document.createElement('button');
@@ -198,7 +236,7 @@
       reprocessControl.checked = pending.reprocess === true;
       reprocessControl.disabled = true;
     }
-    status.textContent = pending
+    status.textContent = pending?.cancelRequested ? cancelUnconfirmed : pending
       ? 'Есть незавершённый запуск. Кнопка «Найти дело в КАД» сначала проверит его результат.'
       : 'Помощник подключён и совместим. После явного выбора PDF он будет передан на локальное распознавание.';
     form.dataset.kadBridge = 'ready';
@@ -235,11 +273,13 @@
     const button = form.querySelector('button[type=submit]');
     if (button) button.disabled = true;
     candidateSignature = '';
+    candidateSelected = false;
     candidateError = null;
     choices.replaceChildren();
     try {
       await initialized;
       if (form.dataset.kadBridge !== 'ready') throw new Error(status.textContent || 'Помощник не подключён или несовместим. Настройте его и повторите попытку.');
+      if (pending?.cancelRequested) await finishCancelledSearch(true);
       if (pending) {
         const known = await receipt(keyFor(pending.requestId));
         if (known) { await complete(known); return; }
@@ -258,8 +298,11 @@
       const deadline = Date.now() + 5 * 60 * 1000;
       let result;
       while (Date.now() < deadline) {
+        if (pending.cancelRequested) break;
         if (candidateError) throw candidateError;
         result = await send('bridge-status', pending.requestId);
+        if (pending.cancelRequested) break;
+        if (candidateError) throw candidateError;
         if (result.phase === 'ready') break;
         if (result.phase === 'stopped') throw new Error(result.reason || 'КАД не подтвердил документ. Поиск остановлен.');
         if (result.phase === 'documents') {
@@ -285,6 +328,11 @@
         if (result.phase === 'acquiring') status.textContent = 'Выбор принят. Получаю PDF и проверяю его перед локальной обработкой…';
         status.textContent = result.notice || ({prepared: 'Открываю КАД…', searching: 'Ищу дело в КАД…', card: 'Открываю хронологию дела…', acquiring: 'Выбор принят. Получаю PDF…'})[result.phase] || 'Ожидаю документ…';
         await pause(1000);
+      }
+      if (pending.cancelRequested) {
+        await finishCancelledSearch();
+        status.textContent = 'Поиск остановлен. Уточните номер дела или дату и нажмите «Найти дело в КАД».';
+        return;
       }
       if (result?.phase !== 'ready') throw new Error('Истекло время ожидания. Поиск не повторялся.');
       status.textContent = 'Передаю PDF на локальное распознавание…';
@@ -315,14 +363,15 @@
       await complete(taskURL(await response.json()));
       choices.replaceChildren();
     } catch (error) {
-      status.textContent = error.message || 'Запуск остановлен. Проверьте список заданий.';
+      status.textContent = pending?.cancelRequested ? cancelUnconfirmed
+        : error.message || 'Запуск остановлен. Проверьте список заданий.';
       candidateSignature = '';
       choices.replaceChildren();
       if (offerPrintedDate) offerDateCheck(caseNumber, actDate);
       if (pending?.importStarted) {
         // Keep the same run and bytes; a later explicit click resolves/replays only local intake.
         try { const known = await receipt(keyFor(pending.requestId)); if (known) await complete(known); } catch { /* uncertain receipt stays pending */ }
-      } else if (pending) {
+      } else if (pending && !pending.cancelRequested) {
         await send('bridge-finish', pending.requestId, {keepTab: true}).catch(() => {});
         pending = null; save();
         if (form.elements.kad_reprocess) form.elements.kad_reprocess.disabled = false;
