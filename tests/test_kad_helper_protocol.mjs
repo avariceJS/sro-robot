@@ -352,7 +352,7 @@ test('search submit gate preserves ready state regardless of deferred-script ord
     const button = {disabled: false};
     const form = {
       dataset,
-      elements: {act_date: {value: ''}},
+      elements: {act_date: {value: '', addEventListener() {}}},
       querySelector() { return button; },
       addEventListener() {},
     };

@@ -443,7 +443,17 @@ def main() -> int:
             if not case_box or not date_box or date_box["x"] <= case_box["x"]:
                 raise AssertionError("Desktop search should show case number and date side by side")
             case_input.fill(CASE)
-            date_input.fill(ACT_DATE)
+            paste_date = """(input, value) => {
+              const clipboardData = new DataTransfer();
+              clipboardData.setData('text/plain', value);
+              input.dispatchEvent(new ClipboardEvent('paste', {clipboardData, cancelable: true}));
+            }"""
+            date_input.evaluate(paste_date, "31.02.2026")
+            if date_input.evaluate("(input) => input.validity.valid") or date_input.input_value():
+                raise AssertionError("An impossible pasted date should block the search")
+            date_input.evaluate(paste_date, "10.02.2026")
+            if date_input.input_value() != ACT_DATE or not date_input.evaluate("(input) => input.validity.valid"):
+                raise AssertionError("A pasted court date should become the exact helper request date")
             submit.click()
             candidates = prod_page.locator("#kad-candidate-choices")
             selected_row = candidates.locator("article.kad-candidate-choice").filter(has_text=SELECTED_LABEL)
