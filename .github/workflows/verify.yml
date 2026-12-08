@@ -15,6 +15,7 @@ concurrency:
 jobs:
   verify:
     runs-on: ubuntu-24.04
+    # Package mirror retries can delay setup before the verification suite starts.
     timeout-minutes: 30
     env:
       SRO_DRILL_TASKS: "100000"
@@ -54,4 +55,5 @@ jobs:
           .venv/bin/python -m pip_audit --local --vulnerability-service pypi
 
       - name: Run local verification suite
+        timeout-minutes: 20
         run: scripts/dev/verify.sh

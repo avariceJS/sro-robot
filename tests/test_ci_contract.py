@@ -28,7 +28,7 @@ class ContinuousIntegrationContractTests(unittest.TestCase):
         )
         job = self.workflow["jobs"]["verify"]
         self.assertEqual(job["runs-on"], "ubuntu-24.04")
-        self.assertEqual(int(job["timeout-minutes"]), 20)
+        self.assertEqual(int(job["timeout-minutes"]), 30)
         self.assertEqual(job["env"]["SRO_DRILL_TASKS"], "100000")
         self.assertEqual(self.workflow["concurrency"]["cancel-in-progress"], "true")
 
@@ -53,6 +53,7 @@ class ContinuousIntegrationContractTests(unittest.TestCase):
         self.assertIn("pip install --require-hashes -r requirements-audit.txt", audit_step["run"])
         self.assertIn("python -m pip_audit --local --vulnerability-service pypi", audit_step["run"])
         verify_step = next(step for step in job["steps"] if step.get("name") == "Run local verification suite")
+        self.assertEqual(int(verify_step["timeout-minutes"]), 20)
         self.assertLess(
             job["steps"].index(audit_step),
             job["steps"].index(verify_step),
