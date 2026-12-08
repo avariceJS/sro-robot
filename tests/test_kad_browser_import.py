@@ -508,6 +508,26 @@ class KadTaskProvenanceTests(unittest.TestCase):
             self.assertTrue(draft.values[assignments._KAD_PREPARED])
             db.add.assert_called_once_with(draft)
 
+    def test_prepared_draft_keeps_same_name_applicant_in_source_evidence_only(self):
+        from app.services import assignments
+
+        task = SimpleNamespace(id=61, case_number=CASE_NUMBER, assignee_id=7)
+        debtor = SimpleNamespace(id=62, display_name="Иванов Иван Иванович",
+                                 values={"doc_date": {"value": "10.02.2026"}})
+        for applicant, displayed in (
+            ("Иванова Ивана Ивановича", ""),
+            ("Петров Пётр Петрович", "Петров Пётр Петрович"),
+        ):
+            with self.subTest(applicant=applicant):
+                db = MagicMock()
+                db.scalar.return_value = None
+                with patch.object(assignments, "appointment_source_fields", return_value={
+                    "case_number": CASE_NUMBER, "doc_date": "10.02.2026", "applicant": applicant,
+                }):
+                    draft = assignments.prepare_kad_assignment(db, task, debtor)
+                self.assertEqual(draft.values["applicant"], displayed)
+                self.assertEqual(draft.values["_appointment_source_values"]["applicant"], applicant)
+
     def test_rejected_unreviewed_pair_keeps_evidence_and_releases_reserved_inn(self):
         from app.services import assignments
 

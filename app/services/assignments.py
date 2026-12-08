@@ -335,6 +335,12 @@ def _new_assignment_values() -> dict[str, str]:
     return values
 
 
+def _separate_applicant(proposal: dict[str, str], debtor: DebtorCardDraft) -> str:
+    """Keep ambiguous same-name parties in source evidence for staff review."""
+    applicant = proposal.get("applicant", "")
+    return "" if same_appointment_name(applicant, getattr(debtor, "display_name", "")) else applicant
+
+
 def assignment_printing_plan(values: dict) -> list[dict[str, str]]:
     """Select document categories only; actual office templates stay external."""
     if values.get("workflow_mode") == "refusal":
@@ -450,7 +456,7 @@ def prepare_kad_assignment(db: Session, task: Task, debtor: DebtorCardDraft) -> 
     )["value"]
     if proposal:
         values["next_hearing"] = proposal.get("hearing_date", "")
-        values["applicant"] = proposal.get("applicant", "")
+        values["applicant"] = _separate_applicant(proposal, debtor)
         values["_appointment_source_values"] = proposal
     values["workflow_region"] = appointment_court_region(values["arbitration_court"])
     assignment = AssignmentDraft(
@@ -604,6 +610,8 @@ def create_debtor_card_from_task(
             if draft.case_number != card.case_number.value or draft.values["case_date"] != values["case_date"]:
                 for key in ("next_hearing", "applicant", "_appointment_source_values"):
                     values.pop(key, None)
+            elif isinstance(proposal := values.get("_appointment_source_values"), dict):
+                values["applicant"] = _separate_applicant(proposal, existing_source)
             draft.case_number = card.case_number.value
             draft.values = values
             draft.updated_by_id = user_id
@@ -731,7 +739,7 @@ def create_assignment_draft(
                 if "court" not in reviewed and proposal.get("court"):
                     initial_values["arbitration_court"] = proposal["court"]
                 initial_values["next_hearing"] = proposal.get("hearing_date", "")
-                initial_values["applicant"] = proposal.get("applicant", "")
+                initial_values["applicant"] = _separate_applicant(proposal, debtor)
                 initial_values["_appointment_source_values"] = proposal
         elif proposal:
             reviewed = source_task.values or {}
@@ -739,9 +747,10 @@ def create_assignment_draft(
             # debtor/practitioner identity link or any office decision.
             case_number = _checked_case_number(proposal["case_number"])
             for source, target in (("court", "arbitration_court"), ("doc_date", "case_date"),
-                                   ("hearing_date", "next_hearing"), ("applicant", "applicant")):
+                                   ("hearing_date", "next_hearing")):
                 initial_values[target] = (str(reviewed[source] or "").strip() if source in {"court", "doc_date"}
                                           and source in reviewed else proposal.get(source, ""))
+            initial_values["applicant"] = _separate_applicant(proposal, debtor)
             initial_values["_appointment_source_values"] = proposal
     initial_values["workflow_region"] = appointment_court_region(initial_values["arbitration_court"])
     assignment = AssignmentDraft(

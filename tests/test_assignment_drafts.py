@@ -73,6 +73,32 @@ class AssignmentDraftServiceTests(unittest.TestCase):
         self.db.add.assert_not_called()
         self.db.flush.assert_not_called()
 
+    def test_confirming_a_prepared_card_reevaluates_the_applicant_prefill(self):
+        self.card.doc_date = Field("20.11.2026")
+        for applicant, displayed in (
+            ("Иванов Иван Иванович", ""),
+            ("Иванов Иван Петрович", "Иванов Иван Петрович"),
+        ):
+            with self.subTest(applicant=applicant):
+                debtor = SimpleNamespace(
+                    id=9, preparation_state="prepared", version=1, display_name="Иванов Иван Петрович",
+                )
+                draft = SimpleNamespace(debtor_card_id=9, version=1, case_number="А40-123/2026", values={
+                    assignments._KAD_PREPARED: True,
+                    "case_date": "20.11.2026",
+                    "applicant": applicant if not displayed else "",
+                    "_appointment_source_values": {"applicant": applicant},
+                })
+                self.db.scalar.side_effect = [self.task, debtor, draft]
+                with (
+                    patch.object(assignments.task_service, "approval_matches", return_value=True),
+                    patch.object(assignments, "card_of", return_value=self.card),
+                ):
+                    self.assertIs(assignments.create_debtor_card_from_task(self.db, 41, 7), debtor)
+                self.assertEqual(draft.values["applicant"], displayed)
+                self.assertEqual(draft.values["_appointment_source_values"]["applicant"], applicant)
+                self.assertNotIn(assignments._KAD_PREPARED, draft.values)
+
     def test_refuses_unapproved_or_unverified_source(self):
         self.task.status = TaskStatus.needs_review
         self.db.scalar.side_effect = [self.task, None]
@@ -560,7 +586,7 @@ class AssignmentDraftServiceTests(unittest.TestCase):
                 "applicant": field("Образцова Петра Сергеевича"),
             }},
         })
-        debtor = SimpleNamespace(id=9, preparation_state="reviewed", values={})
+        debtor = SimpleNamespace(id=9, preparation_state="reviewed", display_name="Образцов Пётр Сергеевич", values={})
         self.db.scalar.side_effect = [task, debtor, None]
         created = assignments.create_assignment_draft(
             self.db, 9, 7, source_task_id=41, source_review_token=assignments.task_service.review_token(task),
@@ -575,6 +601,18 @@ class AssignmentDraftServiceTests(unittest.TestCase):
             value="Образцов Пётр Сергеевич", source_start=20, source_end=50,
         )
         self.assertEqual(assignments.appointment_source_fields(task)["applicant"], "Образцов Пётр Сергеевич")
+        for applicant, displayed in (
+            ("Образцов Пётр Сергеевич", ""),
+            ("Дубов Павел Иванович", "Дубов Павел Иванович"),
+        ):
+            with self.subTest(applicant=applicant):
+                task.recognized[assignments.APPOINTMENT_EVIDENCE_KEY]["fields"]["applicant"]["value"] = applicant
+                self.db.scalar.side_effect = [task, debtor, None]
+                result = assignments.create_assignment_draft(
+                    self.db, 9, 7, source_task_id=41, source_review_token=assignments.task_service.review_token(task),
+                )
+                self.assertEqual(result.values["applicant"], displayed)
+                self.assertEqual(result.values["_appointment_source_values"]["applicant"], applicant)
         self.assertEqual(created.values["practitioner_reference"], "")
         self.assertEqual(created.values["practitioner"], "")
         self.assertEqual(created.values["workflow_region"], "dagestan")
