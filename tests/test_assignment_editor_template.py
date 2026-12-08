@@ -73,6 +73,11 @@ class AssignmentEditorTemplateTests(unittest.TestCase):
         self.assertIn("Файлы документов здесь не формируются", rendered)
         self.assertIn('data-normal-workflow', rendered)
         self.assertIn('data-unsaved-guard', rendered)
+        flags = rendered.split('<summary>Публикация, архив и отказ</summary>', 1)[1].split('</details>', 1)[0]
+        self.assertIn('id="assignment-publication"', flags)
+        self.assertIn('id="assignment-archive"', flags)
+        self.assertIn('id="assignment-refusal"', flags)
+        self.assertEqual(flags.count('data-workflow-flag disabled'), 3)
 
     def test_conflicting_reference_remains_selectable_for_manual_reconciliation(self):
         rendered = self.render_editor(conflict_values={"practitioner_reference": "52", "practitioner": "Тестовый управляющий"})

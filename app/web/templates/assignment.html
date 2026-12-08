@@ -24,7 +24,7 @@
   {% if error == "invalid" %}<p class="field-warning" role="alert">{{ validation_message or "Проверьте введённые значения." }}</p>{% endif %}
   {% if notice %}<p role="status">Изменения сохранены.</p>{% endif %}
   {% if draft.values.get('_office_handoff') and request.query_params.get('created') %}
-  <p role="status">Карточка должника подтверждена. Можно сохранить назначение как черновик.</p>
+  <p role="status">Карточка должника подтверждена. Черновик назначения создан.</p>
   {% endif %}
   {% set source_values = appointment_source_values|default({}) %}
   {% set mode = form_values.get('workflow_mode', draft.values.get('workflow_mode', 'normal')) or 'normal' %}
@@ -99,10 +99,13 @@
     <p><label for="assignment-protocol-date">Дата протокола</label><input id="assignment-protocol-date" type="text" name="protocol_date" maxlength="32" placeholder="ДД.ММ.ГГГГ" value="{{ form_values.get('protocol_date', draft.values.get('protocol_date', '')) }}"></p>
     <p><label for="assignment-workflow-mode">Решение сотрудника</label><select id="assignment-workflow-mode" name="workflow_mode"><option value="normal" {% if mode == 'normal' %}selected{% endif %}>Представить кандидатуру</option><option value="refusal" {% if mode == 'refusal' %}selected{% endif %}>Отказ</option></select></p>
     <p id="assignment-refusal-notice" class="muted" {% if mode != 'refusal' %}hidden{% endif %}>При сохранении отказа управляющий и дата следующего заседания будут очищены, публикация, архив и отказ включены; комментарий — «Отказ». Сведения акта ниже сохраняются для сверки перед печатью.</p>
-    {% for name, label in [('publication', 'Публикация'), ('archive', 'Архив'), ('refusal', 'Отказ')] %}
-    {% set enabled = name == 'publication' or mode == 'refusal' %}
-    <p><label for="assignment-{{ name }}">{{ label }}</label><select id="assignment-{{ name }}" name="{{ name }}" data-workflow-flag disabled><option value="" {% if not enabled %}selected{% endif %}>Нет</option><option value="1" {% if enabled %}selected{% endif %}>Да</option></select></p>
-    {% endfor %}
+    <details>
+      <summary>Публикация, архив и отказ</summary>
+      {% for name, label in [('publication', 'Публикация'), ('archive', 'Архив'), ('refusal', 'Отказ')] %}
+      {% set enabled = name == 'publication' or mode == 'refusal' %}
+      <p><label for="assignment-{{ name }}">{{ label }}</label><select id="assignment-{{ name }}" name="{{ name }}" data-workflow-flag disabled><option value="" {% if not enabled %}selected{% endif %}>Нет</option><option value="1" {% if enabled %}selected{% endif %}>Да</option></select></p>
+      {% endfor %}
+    </details>
     <p><label for="assignment-comments">Комментарий</label><textarea id="assignment-comments" name="comments" rows="2" maxlength="2000">{{ form_values.get('comments', draft.values.get('comments', '')) }}</textarea></p>
     <p><label for="assignment-region">Регион документов</label><select id="assignment-region" name="workflow_region">{% for value, label in (workflow_regions|default({'standard': 'Основной', 'dagestan': 'Дагестан', 'krasnodar': 'Краснодарский край', 'arkhangelsk': 'Архангельская область'})).items() %}<option value="{{ value }}" {% if region == value %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></p>
     <p><label>Состояние внутренней работы<br><select name="status">{% for value, label in statuses.items() %}<option value="{{ value }}" {% if form_values.get('status', draft.status) == value %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></label><br><small>Статус не изменяет запись в СРОАрбитр.</small></p>
