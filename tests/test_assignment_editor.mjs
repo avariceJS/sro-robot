@@ -11,6 +11,7 @@ class Control {
   async fire(type) { for (const handler of this.handlers[type] || []) await handler({ type }); }
   dispatchEvent(event) { for (const handler of this.handlers[event.type] || []) handler(event); }
   setAttribute(name, value) { this[name] = value; }
+  focus() { this.focused = true; }
 }
 class Option {
   constructor(text, value, defaultSelected = false, selected = false) {
@@ -39,6 +40,7 @@ test("court lookup does not apply a response after case/date changed", async () 
     "assignment-court-search": new Control(), "assignment-court": new Control("Старый суд"),
     "assignment-case-number": new Control("А40-123/2026"), "assignment-case-date": new Control("20.11.2026"),
     "assignment-court-status": new Control(),
+    "assignment-court-option": new Control(), "assignment-court-apply": new Control(),
   };
   let requested;
   start(elements, (url) => { requested = url; return new Promise((resolve) => { resolveResponse = resolve; }); });
@@ -50,6 +52,47 @@ test("court lookup does not apply a response after case/date changed", async () 
   await pending;
   assert.equal(elements["assignment-court"].value, "Старый суд");
   assert.equal(elements["assignment-court-search"].disabled, false);
+});
+
+test("court lookup offers a conflicting court and keeps the selected document region", async () => {
+  let resolveResponse;
+  const picker = new Control(); picker.dataset.optionsUrl = "/assignments/1/court-lookup";
+  const region = new Select([
+    new Option("Стандартный комплект", "standard", true, true),
+    new Option("Краснодарский край", "krasnodar"),
+  ]);
+  const elements = {
+    "assignment-court-picker": picker,
+    "assignment-court-search": new Control(), "assignment-court": new Control("Проверенный суд"),
+    "assignment-case-number": new Control("А40-123/2026"), "assignment-case-date": new Control("20.11.2026"),
+    "assignment-court-status": new Control(),
+    "assignment-court-option": new Control(), "assignment-court-apply": new Control(),
+    "assignment-region": region,
+  };
+  start(elements, () => new Promise((resolve) => { resolveResponse = resolve; }));
+  const pending = elements["assignment-court-search"].fire("click");
+  region.value = "krasnodar";
+  resolveResponse({ ok: true, json: async () => ({ name: "Найденный суд", region: "standard" }) });
+  await pending;
+  assert.equal(elements["assignment-court"].value, "Проверенный суд");
+  assert.equal(region.value, "krasnodar");
+  assert.equal(elements["assignment-court-option"].hidden, false);
+  assert.match(elements["assignment-court-status"].textContent, /Найденный суд.*Стандартный комплект/);
+  await elements["assignment-court-apply"].fire("click");
+  assert.equal(elements["assignment-court"].value, "Найденный суд");
+  assert.equal(region.value, "krasnodar");
+  assert.equal(elements["assignment-court-option"].hidden, true);
+  assert.equal(elements["assignment-court"].focused, true);
+
+  const secondLookup = elements["assignment-court-search"].fire("click");
+  resolveResponse({ ok: true, json: async () => ({ name: "Другой суд", region: "standard" }) });
+  await secondLookup;
+  assert.equal(elements["assignment-court-option"].hidden, false);
+  elements["assignment-case-date"].value = "21.11.2026";
+  await elements["assignment-case-date"].fire("input");
+  assert.equal(elements["assignment-court-option"].hidden, true);
+  await elements["assignment-court-apply"].fire("click");
+  assert.equal(elements["assignment-court"].value, "Найденный суд");
 });
 
 test("practitioner search retains current reference until employee chooses a result", async () => {

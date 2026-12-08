@@ -280,16 +280,48 @@ if (courtPicker?.dataset.optionsUrl) {
   const caseNumber = document.getElementById("assignment-case-number");
   const caseDate = document.getElementById("assignment-case-date");
   const status = document.getElementById("assignment-court-status");
+  const option = document.getElementById("assignment-court-option");
+  const apply = document.getElementById("assignment-court-apply");
+  const region = document.getElementById("assignment-region");
+  let candidate = null;
   let requestSequence = 0;
+  const clearCandidate = () => {
+    candidate = null;
+    option.hidden = true;
+  };
   const invalidate = () => {
     requestSequence += 1;
     search.disabled = false;
+    clearCandidate();
     status.textContent = "Номер дела или дата изменены. Повторите поиск суда.";
   };
   caseNumber.addEventListener("input", invalidate);
   caseDate.addEventListener("input", invalidate);
-  court.addEventListener("input", () => { requestSequence += 1; search.disabled = false; });
+  court.addEventListener("input", () => {
+    requestSequence += 1;
+    search.disabled = false;
+    clearCandidate();
+    status.textContent = "";
+  });
+  const showResult = (message, regionId) => {
+    const suggestedRegion = Array.from(region?.options || []).find((item) => item.value === regionId);
+    status.textContent = suggestedRegion && region.value !== regionId
+      ? `${message} Рекомендуемый комплект документов — «${suggestedRegion.textContent}».`
+      : message;
+  };
+  const setCourt = (result) => {
+    court.value = result.name;
+    court.dispatchEvent(new Event("change", { bubbles: true }));
+    showResult("Сверьте название суда с актом.", result.region);
+  };
+  apply.addEventListener("click", () => {
+    if (!candidate) return;
+    setCourt(candidate);
+    clearCandidate();
+    court.focus();
+  });
   search.addEventListener("click", async () => {
+    clearCandidate();
     if (!caseNumber.value.trim() || !caseDate.value.trim()) {
       status.textContent = "Для поиска суда укажите номер дела и дату судебного акта.";
       return;
@@ -311,14 +343,13 @@ if (courtPicker?.dataset.optionsUrl) {
         status.textContent = "Суд не найден. Сверьте номер дела, дату и название по акту. Введённое название сохранено в форме.";
         return;
       }
-      court.value = payload.name;
-      court.dispatchEvent(new Event("change", { bubbles: true }));
-      const region = document.getElementById("assignment-region");
-      if (region && Array.from(region.options).some((option) => option.value === payload.region)) {
-        region.value = payload.region;
-        region.dispatchEvent(new Event("change", { bubbles: true }));
+      if (court.value.trim() && court.value.trim() !== payload.name.trim()) {
+        candidate = payload;
+        option.hidden = false;
+        showResult(`Найден суд «${payload.name}». Сверьте его с актом.`, payload.region);
+      } else {
+        setCourt(payload);
       }
-      status.textContent = "Название найдено. Сверьте его с актом перед сохранением назначения.";
     } catch (_error) {
       if (sequence === requestSequence) status.textContent = "Поиск суда недоступен. Введённое название остаётся без изменений.";
     } finally {

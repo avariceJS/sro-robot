@@ -71,6 +71,7 @@
       <input id="assignment-court" type="search" name="arbitration_court" maxlength="2000" value="{{ form_values.get('arbitration_court', draft.values.get('arbitration_court', '')) }}" autocomplete="off">
       {% if court_lookup_url %}<button type="button" id="assignment-court-search">Найти суд по делу и дате акта</button>{% endif %}
       <p id="assignment-court-status" class="muted" role="status" aria-live="polite"></p>
+      {% if court_lookup_url %}<p id="assignment-court-option" hidden><button type="button" id="assignment-court-apply">Подставить найденный суд</button></p>{% endif %}
     </div>
     <p><label for="assignment-next-hearing">Дата следующего заседания</label><input id="assignment-next-hearing" type="text" name="next_hearing" maxlength="32" placeholder="ДД.ММ.ГГГГ" value="{{ form_values.get('next_hearing', draft.values.get('next_hearing', '')) }}" data-normal-workflow></p>
     {% if not draft.debtor_card %}

@@ -59,7 +59,9 @@ keeps unsaved form entries. The exact original remains available to download.
    the named issuer from the matching source act first and then a local court
    prefix catalogue. The prefix identifies the docket court and can differ
    from the issuer of an appeal or other later act. Check the result against
-   the document. The editor suggests a cover-letter region from the court.
+   the document. An empty court field takes the lookup result. Replacing an
+   existing court requires staff to choose **Подставить найденный суд**. The
+   editor can suggest a document region. Staff choose the region on the form.
 3. Check the next hearing date and any separate applicant. A debtor petitioning
    for their own bankruptcy appears only as the debtor. An explicit debtor
    label can follow their personal details in the same filing clause. The hearing
