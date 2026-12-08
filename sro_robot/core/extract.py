@@ -930,6 +930,24 @@ _HISTORICAL_FINANCIAL_MANAGER = re.compile(
     rf"{_OPERATIVE_NAME}[ \t\r\n–—-]*\((?P<bio>{_OPERATIVE_BIOGRAPHY})\)",
     re.I,
 )
+_HISTORICAL_MANAGER_TRANSITION = re.compile(
+    r"[ \t\r\n]*[.,][ \t\r\n]*(?:(?:введена|продлена)[ \t\r\n]+процедура"
+    r"[ \t\r\n]+реализации[ \t\r\n]+имущества(?:[ \t\r\n]+(?:гражданина|гражданки|должника))?"
+    r"(?:[ \t\r\n]+(?:сроком[ \t\r\n]+)?до[ \t\r\n]+\d{1,2}\.\d{1,2}\.\d{4})?"
+    r"[ \t\r\n]*,[ \t\r\n]*)?"
+    r"(?=(?:финансовым|утвержд[её]н[а]?)\b)",
+    re.I,
+)
+_APPEAL_ARGUMENT_INTRO = re.compile(
+    r"\b(?:(?:в[ \t]+(?:обоснование[ \t]+)?(?:(?:апелляционной|кассационной)[ \t]+)?жалоб[еуы]"
+    r"|заявител[а-яё]*[ \t]+жалобы)\b[^:\f.!?]{1,140}"
+    r"\b(?:указал[ао]?|указывает|прив[её]л[ао]?|приводит|полагает|считает)\b[^:\f.!?]{0,80}"
+    r"|доводы[ \t]+(?:(?:апелляционной|кассационной)[ \t]+)?жалобы[ \t]*)\s*:",
+    re.I,
+)
+_HISTORY_COURT_FINDING = re.compile(
+    r"(?im)^[ \t]*у[ \t]*с[ \t]*т[ \t]*а[ \t]*н[ \t]*о[ \t]*в[ \t]*и[ \t]*л[ао]?[ \t]*:",
+)
 _JUDGMENT_REVOCATION = re.compile(
     r"\bрешение\b(?:[ \t\r\n]+(?:арбитражного[ \t\r\n]+)?суда"
     r"(?:[ \t\r\n]+[А-ЯЁа-яё-]+){0,7}?)?"
@@ -937,6 +955,15 @@ _JUDGMENT_REVOCATION = re.compile(
     r"[ \t\r\n]+(?:было[ \t\r\n]+)?отменен[оа]\b",
     re.I,
 )
+
+
+def _court_finding_precedes(text: str, position: int) -> bool:
+    findings = list(_HISTORY_COURT_FINDING.finditer(text, 0, position))
+    if len(findings) != 1:
+        return False
+    finding = findings[0]
+    return (_outside_quotes(text, finding.start())
+            and not _APPEAL_ARGUMENT_INTRO.search(text, 0, position))
 
 
 def _continued_proceeding_person(text: str) -> _ApplicationCandidate | None:
@@ -981,6 +1008,7 @@ def _continued_proceeding_person(text: str) -> _ApplicationCandidate | None:
     if (not normalized or _role_identity_key(judgment["name"]) != _role_identity_key(order["name"])
             or validators.normalize_case_number(judgment["case"]) != case
             or not _outside_quotes(quotation_context, judgment.start())
+            or not _court_finding_precedes(quotation_context, judgment.start())
             or not _outside_quotes(text, judgment.start()) or not _party_context_current(text, judgment.start())
             or _JUDGMENT_REVOCATION.search(text, judgment.end(), heading.start())):
         return None
@@ -1005,12 +1033,6 @@ def _continued_proceeding_person(text: str) -> _ApplicationCandidate | None:
             or not _PETITION_INN_LABEL.search(attributes, 0, fields.inn_location[0])
             or not _PETITION_SNILS_LABEL.search(attributes, 0, fields.snils_location[0])):
         return None
-    for manager in _HISTORICAL_FINANCIAL_MANAGER.finditer(text, judgment.end(), heading.start()):
-        personal = _PARENTHESIZED_PERSONAL_LABEL.sub(r" \1 ", manager["bio"])
-        manager_inn, _ = _section_inn(personal)
-        manager_snils, _ = _section_snils(personal)
-        if manager_inn == fields.inn or (manager_snils and validators.digits(manager_snils) == validators.digits(fields.snils)):
-            return None
     start = judgment.start("bio")
     postal = _operative_postal_address(biography)
     return _ApplicationCandidate(
@@ -2334,14 +2356,54 @@ _PRACTITIONER_ID_BLOCK = re.compile(
 _PRACTITIONER_ID_WARNING = "Принадлежность реквизита противоречива: он указан у назначенного управляющего"
 
 
+def _historical_practitioner_biographies(reading: str) -> Iterator[str]:
+    if "решением" not in reading.casefold() or "утвержд" not in reading.casefold():
+        return
+    from .appointment_extract import _CASE_LINE, _operative
+    heading = _operative(reading)
+    if not heading:
+        return
+    history = list(_PRIOR_BANKRUPTCY_JUDGMENT.finditer(reading, 0, heading.start()))
+    case = find_case_number(reading)
+    if not history or not case or _case_candidates(reading) != {case}:
+        return
+    caption = _CASE_LINE.search(reading, 0, min(1300, _page_window_end(reading, 0, history[0].start())))
+    if not caption or not _outside_quotes(reading, caption.start()):
+        return
+
+    continuous = reading.replace("\f", "\n")
+    for judgment in history:
+        # A reported appointment must continue an identified court history.
+        transition = _HISTORICAL_MANAGER_TRANSITION.match(reading, judgment.end(), heading.start())
+        match = _HISTORICAL_FINANCIAL_MANAGER.match(reading, transition.end(), heading.start()) if transition else None
+        if (not match or validators.normalize_case_number(judgment["case"]) != case
+                or not _outside_quotes(continuous, judgment.start())
+                or not _outside_quotes(continuous, match.start())
+                or not _party_context_current(continuous, judgment.start())
+                or not _court_finding_precedes(continuous, judgment.start())):
+            continue
+        body = match["bio"]
+        boundaries = [item.start() for pattern in (ROLE_BOUNDARY, _FOREIGN_BIOGRAPHY_PERSON)
+                      if (item := pattern.search(body))]
+        boundaries.extend(
+            item.start() for item in NAME_TRIPLE.finditer(body) if _PATRONYMIC_SHAPE.fullmatch(item[3])
+        )
+        owned = body[:min(boundaries, default=len(body))]
+        yield _PARENTHESIZED_PERSONAL_LABEL.sub(r" \1 ", owned)
+
+
 def _practitioner_identifiers(variants: list[str]) -> dict[str, set[str]]:
     """An explicit named appointment can contradict a debtor identifier elsewhere in the act."""
     known = {"inn": set(), "snils": set()}
     for reading in variants:
-        for match in _PRACTITIONER_ID_BLOCK.finditer(reading):
-            if _inside_operative_quote(reading[:match.start()]):
-                continue
-            bio = (match["after_role"] or match["before_role"]).upper()
+        biographies = [
+            match["after_role"] or match["before_role"]
+            for match in _PRACTITIONER_ID_BLOCK.finditer(reading)
+            if not _inside_operative_quote(reading[:match.start()])
+        ]
+        biographies.extend(_historical_practitioner_biographies(reading))
+        for biography in biographies:
+            bio = biography.upper()
             for key, finder in (("inn", _section_inn), ("snils", _section_snils)):
                 value, warning = finder(bio)
                 if value and not warning:
@@ -2423,7 +2485,10 @@ def _collect_application_candidate(
     for index, text in enumerate(variants[:5]):
         variant_candidates, truncated = _application_candidates(text)
         if not role_evidence[index].fio:
-            if continued := _continued_proceeding_person(text):
+            if (continued := _continued_proceeding_person(text)) and not any(
+                validators.digits(getattr(continued, name) or "") in practitioner_ids[name]
+                for name in ("inn", "snils")
+            ):
                 variant_candidates.insert(0, continued)
             for candidate in _petition_biographies(text):
                 already_covered = any(

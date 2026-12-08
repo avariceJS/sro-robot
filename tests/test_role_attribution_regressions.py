@@ -40,7 +40,7 @@ def office_fields(card):
 
 class RoleAttributionRegressions(unittest.TestCase):
     def test_explicit_extension_corroborates_same_case_judgment_for_review_only(self):
-        caption = CAPTION.replace("РЕШЕНИЕ", "ОПРЕДЕЛЕНИЕ")
+        caption = CAPTION.replace("РЕШЕНИЕ", "ОПРЕДЕЛЕНИЕ") + "УСТАНОВИЛ:\n"
         address = "654321, г. Учебный, ул. Макетная, д. 8, кв. 21"
         judgment = (
             "Решением Арбитражного суда Учебной области от 01.08.2099 "
@@ -83,6 +83,7 @@ class RoleAttributionRegressions(unittest.TestCase):
             caption + "«Цитата старого решения\f" + judgment + "»\n" + order,
             caption + judgment + "Предыдущее решение приведено ниже.\n" + order,
             caption + judgment + "В другом деле суд указал:\f\n" + order,
+            caption.replace("УСТАНОВИЛ:", "Доводы апелляционной жалобы:\f\nУСТАНОВИЛ:") + judgment + order,
             caption + judgment + '«Саморегулируемая организация арбитражных управляющих «Учебная» '
                                  'высказалась об ином акте.\f\n' + order + "»",
             caption + judgment + "Указанное решение отменено.\n" + order,
@@ -96,6 +97,55 @@ class RoleAttributionRegressions(unittest.TestCase):
             caption + judgment.replace("112-233-445 95", "112-233-445 96") + order,
         ):
             self.assertFalse(any(item.get("role_location") for item in parse([source]).review_suggestions))
+
+    def test_past_appointment_excludes_shared_practitioner_identifiers(self):
+        debtor = CAPTION + f"УСТАНОВИЛ:\nДолжник: {NAME}, ИНН {DEBTOR_INN}, СНИЛС 112-233-445 95.\n"
+        judgment = (
+            "Решением Арбитражного суда Учебной области от 01.08.2099 по делу А99-1234/2099 "
+            f"{NAME} (дата рождения: 09.09.1980; ИНН {DEBTOR_INN}) признана несостоятельной (банкротом)"
+        )
+        order = "\nОПРЕДЕЛИЛ:\nНазначить судебное заседание."
+
+        def read(recital):
+            return parse([debtor + recital + order])
+
+        for wording in ("Финансовым управляющим утверждён", "Утверждён финансовым управляющим"):
+            manager = (
+                f"{judgment}, введена процедура реализации имущества сроком до 31.12.2099, "
+                f"{wording} Макетов Марк Львович (ИНН {DEBTOR_INN}; страховой номер (СНИЛС): 112-233-445 95)."
+            )
+            card = read(manager)
+            self.assertEqual(card.fio_raw.value, NAME)
+            self.assertIsNone(card.inn.value)
+            self.assertIsNone(card.snils.value)
+            self.assertIn("назначенного управляющего", card.inn.warning)
+            self.assertIn("назначенного управляющего", card.snils.warning)
+            self.assertEqual(read(f"«{manager}»").inn.value, DEBTOR_INN)
+            self.assertEqual(read(f"«Цитата\f{manager}»").inn.value, DEBTOR_INN)
+            for context in (
+                "Определением по делу № А99-9800/2099 ",
+                "Суд отклонил довод жалобы о том, что ",
+                "В апелляционной жалобе заявитель ошибочно указал, что ",
+                "В апелляционной жалобе заявитель указал следующее: Срок процедуры истёк.\n",
+                "В обоснование жалобы заявитель приводит следующие доводы:\nСрок процедуры истёк.\n\f",
+                "Заявитель в апелляционной жалобе указывает следующее:\n",
+                "Доводы апелляционной жалобы:\n\f\n",
+            ):
+                unrelated = read(context + manager)
+                self.assertEqual(unrelated.inn.value, DEBTOR_INN)
+                self.assertEqual(unrelated.snils.value, "112-233-445 95")
+            mixed = read(manager.replace("(ИНН", f"(должник {NAME}, ИНН"))
+            self.assertEqual(mixed.inn.value, DEBTOR_INN)
+            self.assertEqual(mixed.snils.value, "112-233-445 95")
+            with_registry = manager.replace("95).", "95; номер в реестре арбитражных управляющих 42).")
+            self.assertIsNone(read(with_registry).inn.value)
+            opinion = manager.replace("до 31.12.2099, ", "до 31.12.2099, по мнению заявителя, ")
+            self.assertEqual(read(opinion).inn.value, DEBTOR_INN)
+            reported_finding = debtor.replace("УСТАНОВИЛ:", "Доводы апелляционной жалобы:\f\nУСТАНОВИЛ:")
+            self.assertEqual(parse([reported_finding + manager + order]).inn.value, DEBTOR_INN)
+            attachment = parse([debtor + order + "\nСудья.\f\nПриложение.\n" + manager])
+            self.assertEqual(attachment.inn.value, DEBTOR_INN)
+            self.assertEqual(attachment.snils.value, "112-233-445 95")
 
     def test_wrapped_address_with_glued_locality_reaches_the_review_form(self):
         for locality in ("г.Макетный", "пос.Учебный", "с.Примерное", "г.Нижний Новгород"):
