@@ -39,6 +39,79 @@ def office_fields(card):
 
 
 class RoleAttributionRegressions(unittest.TestCase):
+    def test_opening_filer_uses_literal_name_and_the_linked_caption_biography(self):
+        nominative = "Примеров Иван Сергеевич"
+        genitive = "Примерова Ивана Сергеевича"
+        address = "123456, Учебная область, с. Примерное, ул. Садовая, д. 17"
+        caption = (
+            CAPTION.replace("РЕШЕНИЕ", "ОПРЕДЕЛЕНИЕ")
+            + f"Судья, ознакомившись с заявлением {genitive} "
+              f"(дата рождения: 09.09.1980; место рождения: с. Учебное; "
+              f"адрес регистрации: {address}; ИНН {DEBTOR_INN}, СНИЛС 112-233-445 95) "
+              "о признании его несостоятельным (банкротом),\n"
+        )
+        findings = (
+            f"УСТАНОВИЛ:\n{nominative} (далее – должник) 01.12.2099 "
+            "(через систему «Мой Арбитр») обратился в Арбитражный суд Учебной области "
+            "с заявлением о признании себя несостоятельным (банкротом).\n"
+        )
+        order = (
+            "\f\nОПРЕДЕЛИЛ:\n"
+            f"1. Принять заявление {genitive} о признании его несостоятельным (банкротом) к производству.\n"
+            "2. Назначить судебное заседание на 21.12.2099."
+        )
+        source = caption + findings + order
+        card = parse([source])
+        self.assertIsNone(card.fio_raw.value)
+        candidate, = [item for item in card.review_suggestions if item.get("role") == "debtor"]
+        fields = candidate["fields"]
+        self.assertEqual(fields["fio"]["value"], nominative)
+        for key, value in (("inn", DEBTOR_INN), ("snils", "112-233-445 95"),
+                           ("address", address), ("address_kind", "registration")):
+            with self.subTest(key=key):
+                self.assertEqual(fields[key]["value"], value)
+                self.assertEqual(fields[key]["source_page"], 1)
+                self.assertIn(key, candidate["copyable_fields"])
+        linked = SimpleNamespace(
+            scenario="person_card",
+            recognized={**card_to_fields(card), REVIEW_SUGGESTIONS_KEY: card.review_suggestions}, values={},
+        )
+        shown = {field.attr: field.value for field in review_fields(linked)}
+        self.assertEqual((shown["last_name"], shown["inn"], shown["snils"], shown["address"], shown["address_kind"]),
+                         ("Примеров", DEBTOR_INN, "112-233-445 95", address, "registration"))
+
+        for label, place, shown_address in (("адрес регистрации", "г. Учебный", ""),
+                                             ("адрес", address, address)):
+            variant = source.replace("к производству.", "и возбудить производство по делу о банкротстве.")
+            variant = variant.replace(f"адрес регистрации: {address}", f"{label}: {place}")
+            parsed = parse([variant])
+            linked.recognized = {**card_to_fields(parsed), REVIEW_SUGGESTIONS_KEY: parsed.review_suggestions}
+            values = {field.attr: field.value for field in review_fields(linked)}
+            self.assertEqual((values["inn"], values["snils"], values["address"], values["address_kind"]),
+                             (DEBTOR_INN, "112-233-445 95", shown_address, ""))
+
+        for unsafe in (
+            source.replace("(далее – должник)", "(далее – кредитор)"),
+            source.replace("01.12.2099 (через", "31.11.2099 (через"),
+            caption + findings + order.replace(genitive, "Образцова Марка Львовича"),
+            caption + findings + order.replace("Принять заявление", "Отказать в принятии заявления"),
+            caption + findings + order.replace("Принять заявление", "Принять заявление кредитора"),
+            caption + findings + order.replace("к производству", "к сведению"),
+            caption + findings + order.replace("к производству", "и передать по подсудности"),
+            source.replace("место рождения: с. Учебное;", "место рождения: с. Учебное\nМакетов Марк Львович;"),
+            source.replace("место рождения: с. Учебное;", "место рождения: с. Учебное; место рождения: с. Макетное;"),
+            source.replace("место рождения: с. Учебное;", "место рождения: с. Учебное\nЧжоу Вэй Цзюнь;"),
+            source.replace("ул. Садовая, д. 17", "ул. Садовая\nМакетов Марк Львович, д. 17"),
+            source.replace("ул. Садовая, д. 17", "ул. Садовая\nЧжоу Вэй Цзюнь, д. 17"),
+            "В апелляционной жалобе заявитель указал следующее:\n" + source,
+            caption + findings + order.replace("1. Принять", "1. «Принять").replace("производству.", "производству.»"),
+            caption + findings + "«\n" + order + "»",
+            source + "\nДело № А99-4321/2099\n",
+        ):
+            with self.subTest(unsafe=unsafe):
+                self.assertFalse(any(item.get("role") == "debtor" and "snils" in item["fields"]
+                                     for item in parse([unsafe]).review_suggestions))
+
     def test_geographical_name_does_not_close_the_persons_requisites(self):
         raw_address = "Северная Учебная Республика, Учебный район,, г. Примерный, ул. Садовая,\nд. 17А"
         address = " ".join(raw_address.replace(",,", ",").split())

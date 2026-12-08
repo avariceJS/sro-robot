@@ -571,7 +571,7 @@ _OPERATIVE_RESIDENCE_LABEL = (
 _OPERATIVE_ADDRESS_LABEL = re.compile(
     _OPERATIVE_FIELD_SEPARATOR
     + rf"(?:(?P<registration>{REGISTRATION_LABEL})|"
-    rf"{_OPERATIVE_RESIDENCE_LABEL}|адрес)"
+    rf"(?P<residence>{_OPERATIVE_RESIDENCE_LABEL})|адрес)"
     r"\s*:\s*", re.I,
 )
 _PARENTHESIZED_PERSONAL_LABEL = re.compile(r"\(([ \t]*(?:ИНН|СНИЛС)[ \t]*)\)", re.I)
@@ -962,6 +962,41 @@ def _petition_biographies(text: str) -> Iterator[_ApplicationCandidate]:
             address=address if address_agrees else None, address_kind=kind if address_agrees else None,
             address_location=attrs.address_location if address_agrees else None,
         )
+
+
+def _opening_filer_review_candidate(text: str) -> _ApplicationCandidate | None:
+    from .appointment_extract import appointment_filing_biography
+
+    evidence = appointment_filing_biography(text)
+    if not evidence:
+        return None
+    filing, (start, end) = evidence
+    biography = text[start:end]
+    postal = _candidate_postal_address(biography)
+    names = (NAME_TRIPLE.match(biography, match.start()) for match in _OVERLAPPING_NAME_TRIPLE.finditer(biography))
+    if (_personal_section_end(text, start, end, after_name=True) != end
+            or _FOREIGN_BIOGRAPHY_PERSON.search(biography)
+            or any(not postal or not _is_postal_jurisdiction(biography, postal[2], name) for name in names)):
+        return None
+    attrs = detect_person_attributes(text, start, end)
+    if (not attrs.inn_location or not attrs.snils_location
+            or {"birth_date", "birth_place"} & set(attrs.ambiguous_fields)
+            or not _PETITION_INN_LABEL.search(text, start, attrs.inn_location[0])
+            or not _PETITION_SNILS_LABEL.search(text, start, attrs.snils_location[0])):
+        return None
+    address, kind, span, partial = postal if postal else (None, None, None, False)
+    if kind == "actual" and not any(label["residence"] for label in _OPERATIVE_ADDRESS_LABEL.finditer(biography)):
+        kind = None
+    name = tuple(filing['name'].split())
+    return _ApplicationCandidate(
+        name=" ".join(name), name_location=filing.span("name"), normalized_name=name,
+        anchor_kind="petition_biography", role_location=filing.span(),
+        inn=attrs.inn, snils=attrs.snils, inn_location=attrs.inn_location, snils_location=attrs.snils_location,
+        address=address, address_kind=kind, address_partial=partial, address_display_only=partial,
+        address_location=(start + span[0], start + span[1]) if span else None,
+        birth_date=attrs.birth_date, birth_date_location=attrs.birth_date_location,
+        birth_place=attrs.birth_place, birth_place_location=attrs.birth_place_location,
+    )
 
 
 _PROCEEDING_EXTENSION = re.compile(
@@ -2660,6 +2695,18 @@ def _collect_application_candidate(
     for index, text in enumerate(variants[:5]):
         variant_candidates, truncated = _application_candidates(text)
         if not role_evidence[index].fio:
+            if opening := _opening_filer_review_candidate(text):
+                # The matched biography owns this exact occurrence of the INN.
+                # Prefer its address limits over duplicate suggestions from the same spans.
+                variant_candidates = [
+                    candidate for candidate in variant_candidates
+                    if not (candidate.inn_location == opening.inn_location
+                            and (candidate.anchor_kind == "identifier_block" or (
+                                candidate.snils_location == opening.snils_location
+                                and _role_identity_key(candidate.name) == _role_identity_key(opening.name)
+                            )))
+                ]
+                variant_candidates.insert(0, opening)
             if (continued := _continued_proceeding_person(text)) and not any(
                 validators.digits(getattr(continued, name) or "") in practitioner_ids[name]
                 for name in ("inn", "snils")

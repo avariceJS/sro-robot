@@ -9,7 +9,8 @@ from . import morph
 from .extract import (
     CASE_NUMBER_TOKEN, MONTHS, MONTHS_RE, NAME_TRIPLE, WORD,
     ROLE_BOUNDARY, _FOREIGN_BIOGRAPHY_PERSON, _PATRONYMIC_SHAPE, _QUOTE_PAIRS,
-    _REFERENCED_DECISION_TITLE, _case_candidate_locations, _court_candidates,
+    _APPEAL_ARGUMENT_INTRO, _DETERMINATION_DATE_REFERENCE, _REFERENCED_DECISION_TITLE,
+    _case_candidate_locations, _case_candidates, _court_candidates,
     _operative_postal_address, _outside_quotes, _practitioner_identifiers, _role_identity_key, _source_page_at,
     extract_applicant_evidence, _party_context_current,
 )
@@ -224,6 +225,8 @@ _NAMED_DEBTOR_FILER = re.compile(
     rf"(?m:^[ \t]*)(?P<name>{_NAME})"
     r"(?i:[ \t]*\([ \t]*(?:(?:далее|дале[а-яё]\s+по\s+тексту)\s*[-–—:]?\s*)?"
     r"(?:заявитель\s*[,/–—-]\s*должник|должник(?:\s*[,/–—-]\s*заявитель)?)\s*\)"
+    r"(?:\s+(?P<receipt_date>\d{1,2}[./-]\d{2}[./-]\d{4})"
+    r"(?:\s*\([ \t]*через\s+систему\s+«Мой\s+Арбитр»[ \t]*\))?)?"
     r"\s+обратил(?:ся|ась)\s+в\s+арбитражный\s+суд(?:[ \t\r\n]+[а-яё-]{2,32}){0,5}?\s+с\s+заявлением\s+"
     rf"(?:от\s+(?P<filing_date>\d{{1,2}}[./-]\d{{2}}[./-]\d{{4}})\s+)?"
     r"о\s+признании\s+(?:себя|его|е[её])\s+(?:несостоятельн(?:ым|ой)\s+(?:должником\s+)?)?"
@@ -301,6 +304,11 @@ def _date_value(match: re.Match) -> str | None:
 def _time_value(match: re.Match) -> str | None:
     hour, minute = int(match['hour']), int(match['minute'] or match['minutes'])
     return f'{hour:02d}:{minute:02d}' if hour < 24 and minute < 60 else None
+
+
+def _named_debtor_filing_dates_agree(match: re.Match) -> bool:
+    dates = {_date_value(_DATE.fullmatch(value)) for value in (match['receipt_date'], match['filing_date']) if value}
+    return None not in dates and len(dates) <= 1
 
 
 def _name_value(raw: str) -> str:
@@ -488,6 +496,11 @@ _FILING_REJECTED = re.compile(
     r'\b(?:в\s+принятии\s+(?:этого\s+)?заявления\s+отказать|отказать\s+в\s+принятии|'
     r'возвратить\s+заявление|заявление\b[^.;\f]{0,150}\bвозвратить|'
     r'оставить\s+заявление\s+без\s+(?:движения|рассмотрения))\b', re.I,
+)
+_OPENING_ACCEPTANCE_END = re.compile(
+    r"[ \t\r\n]*\)?[ \t\r\n]+(?:к\s+производству(?:\s+арбитражного\s+суда)?"
+    r"|и\s+возбудить\s+производство\s+по\s+делу\s+о\s+банкротстве)"
+    r"[ \t]*(?:[.;]|(?=\r?\n|\Z))", re.I,
 )
 
 
@@ -745,6 +758,66 @@ def citizen_filing_conflicts(texts, candidate):
                     finding and '\f' not in finding[0] and _CREDITOR_FILING_ARTICLE.search(finding['articles'])):
                 return True
     return False
+
+
+def appointment_filing_biography(text: str):
+    """Link an opening caption biography to the court's literal self-filer."""
+    first_page = text.split('\f', 1)[0]
+    title = _TITLE.search(first_page, 0, 1600)
+    if not title or not _party_evidence_current(first_page, title.start(), title.end()):
+        return None
+    body = _BODY.search(first_page, title.end(), min(len(first_page), title.end() + 1000))
+    caption = _SELF_CAPTION_PERSON.match(first_page, body.start()) if body else None
+    if not caption or not caption['details'] or _CAPTION_CITIZEN_CONFLICT.search(caption[0]):
+        return None
+    if (_REFERENCED_DECISION_TITLE.search(first_page, 0, title.start())
+            or _DETERMINATION_DATE_REFERENCE.search(first_page, 0, title.start())
+            or _APPEAL_ARGUMENT_INTRO.search(first_page, 0, caption.end())
+            or _REPRODUCED_ORDER.search(first_page, 0, caption.end())
+            or not _party_evidence_current(first_page, caption.start(), caption.end())):
+        return None
+
+    findings = _COURT_FINDINGS.search(first_page, caption.end())
+    if not findings or not re.fullmatch(r'[ \t\r\n,.)]*', first_page[caption.end():findings.start()]):
+        return None
+    filing = _NAMED_DEBTOR_FILER.search(first_page, findings.end())
+    if (not filing or first_page[findings.end():filing.start()].strip()
+            or not _named_debtor_filing_dates_agree(filing)
+            or not _party_evidence_current(text, filing.start(), filing.end())):
+        return None
+    literal_name = tuple(filing['name'].split())
+    caption_name = morph.review_person_triplet(tuple(caption['name'].split()))
+    if not caption_name or caption_name.parts != literal_name:
+        return None
+
+    heading = _operative(text)
+    if not heading or heading.start() < filing.end() or _FILING_REJECTED.search(text, heading.end()):
+        return None
+    before_order = text[:heading.start()].replace('\f', '\n')
+    if (not _outside_quotes(before_order, len(before_order))
+            or _APPEAL_ARGUMENT_INTRO.search(before_order)
+            or _REPRODUCED_ORDER.search(before_order)):
+        return None
+    dockets = [match for match in _CASE_LINE.finditer(text, 0, body.start())
+               if _party_evidence_current(text, match.start(), match.end())]
+    if len(dockets) != 1:
+        return None
+    docket = normalize_case_number(dockets[0]['value'])
+    if (_case_candidates(text) != {docket}
+            or appointment_caption_subject_conflicts(text[filing.start():heading.start()], filing['name'], docket)
+            or debtor_filing_contradicts(text)):
+        return None
+    acceptance = _APPLICATION.search(text, heading.end(), min(len(text), heading.end() + 500))
+    completion = _OPENING_ACCEPTANCE_END.match(text, acceptance.end()) if acceptance else None
+    if (not acceptance or not completion or acceptance['creditor']
+            or not re.match(r'принять\s+заявление\b', acceptance[0], re.I)
+            or not re.fullmatch(r'\s*(?:\d{1,2}[.)]\s*)?', text[heading.end():acceptance.start()])
+            or not (acceptance['pronoun'] or acceptance['self'])
+            or acceptance['name'].split() != caption['name'].split()
+            or '\f' in text[heading.end():completion.end()]
+            or not _outside_quotes(text[heading.end():completion.end()], completion.end() - heading.end())):
+        return None
+    return filing, caption.span('details')
 
 
 def _debtor_biography_fields(text: str, start: int, end: int):
@@ -1093,7 +1166,7 @@ def extract_appointment_fields(
                         and '\f' not in text[title.start():match.end()] and _outside_quotes(text, match.start())
                         and _outside_quotes(text, match.end())
                         and not _CAPTION_CITIZEN_CONFLICT.search(match[0])
-                        and (not match['filing_date'] or _date_value(_DATE.fullmatch(match['filing_date'])))
+                        and _named_debtor_filing_dates_agree(match)
                         and not any(debtor_filing_contradicts(reading) for reading in (*variants, *captions))
                         and not appointment_caption_subject_conflicts(text[match.start():initial_end],
                                                                      _name_value(match['name']), next(iter(case_tokens)))):
