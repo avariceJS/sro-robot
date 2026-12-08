@@ -175,12 +175,12 @@
   <p class="muted">Перечень рассчитан по сохранённому назначению. Сначала сохраните изменения и сверьте сведения с актом. Файлы документов здесь не формируются.</p>
   {% if printing_plan %}<ul id="assignment-printing-plan">{% for item in printing_plan %}<li data-print-form="{{ item.id }}">{{ item.label }}</li>{% endfor %}</ul>{% else %}<p>Сохраните назначение, чтобы проверить состав комплекта.</p>{% endif %}
 </section>
-{% if membership_packages %}
-<section class="panel" aria-labelledby="assignment-case-packages-heading">
-  <h2 id="assignment-case-packages-heading">Папки дела</h2>
+<section{% if membership_packages %} class="panel"{% endif %} aria-labelledby="assignment-case-packages-heading">
+  <h2 id="assignment-case-packages-heading"{% if not membership_packages %} class="sr-only"{% endif %}>Папки дела</h2>
+  {% if membership_packages %}
   <ul>{% for package in membership_packages %}<li><a href="{{ url_for('case_package_page', package_id=package.id) }}" target="_blank" rel="noopener">{{ package.title }}{% if package.case_number %} · {{ package.case_number }}{% endif %}</a></li>{% endfor %}</ul>
+  {% else %}<p class="muted">Это назначение не включено сотрудником ни в одну рабочую папку.</p>{% endif %}
 </section>
-{% endif %}
 <p class="muted"><strong>СРОАрбитр: не связано</strong> · Сохранение действует только в СРО-Роботе.</p>
 <div class="panel">
   <h2>История изменений</h2>
