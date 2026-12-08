@@ -745,6 +745,24 @@ def main() -> int:
                         with SessionLocal() as db:
                             if db.scalar(select(func.count()).select_from(AssignmentDraft)) != 1:
                                 raise AssertionError("Opening the linked assignment created a second draft")
+                staff_page.set_viewport_size({"width": 390, "height": 844})
+                staff_page.goto(base_url + "/debtors/intake", wait_until="domcontentloaded")
+                worklist = staff_page.get_by_role("region", name="Документы")
+                task_link = worklist.get_by_role("table").get_by_role("link", name="Проверить", exact=True)
+                if not task_link.evaluate("""link => {
+                  const scroller = link.closest('.table-wrap');
+                  const bounds = scroller.getBoundingClientRect();
+                  const action = link.getBoundingClientRect();
+                  return scroller.scrollWidth === scroller.clientWidth
+                      && action.left >= bounds.left && action.right <= bounds.right;
+                }"""):
+                    raise AssertionError("Narrow worklist requires scrolling sideways to review the document")
+                screenshot = evidence / "document-worklist-mobile.png"
+                worklist.screenshot(path=str(screenshot))
+                results["screenshots"].append(str(screenshot))
+                task_link.click()
+                staff_page.wait_for_url(f"**/tasks/{task_id}")
+                results["mobile_worklist_review"] = "review action reached without sideways scrolling"
                 staff_context.close()
                 results["staff_confirmation"] = "reviewed debtor and same linked pending assignment"
 

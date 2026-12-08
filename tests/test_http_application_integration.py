@@ -1141,7 +1141,7 @@ class HTTPApplicationIntegrationTests(unittest.TestCase):
         )
         self.assertIn("synthetic-order.pdf", page.text)
         self.assertIn("Загрузка файла", page.text)
-        self.assertIn("<th>Участник</th>", page.text)
+        self.assertIn('<th scope="col" role="columnheader">Участник</th>', page.text)
         self.assertIn("Synthetic Person", page.text)
         self.assertIn('href="http://testserver/debtors/intake?registry=persons&amp;intake=51">Все (1)', page.text)
         self.assertIn('status=processing" aria-current="page">Обрабатывается (1)', page.text)

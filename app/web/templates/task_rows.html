@@ -29,41 +29,40 @@
   {% endif %}
 
   {% if task_rows %}
-  <div class="table-wrap app-table-wrap"><table>
-    <thead>
-      <tr>
-        <th>Документ</th>
-        <th>Участник</th>
-        <th>Номер дела</th>
-        <th>Статус</th>
-        <th></th>
+  <div class="table-wrap app-table-wrap"><table role="table">
+    <thead role="rowgroup">
+      <tr role="row">
+        <th scope="col" role="columnheader">Документ</th>
+        <th scope="col" role="columnheader">Участник</th>
+        <th scope="col" role="columnheader">Номер дела</th>
+        <th scope="col" role="columnheader">Статус</th>
+        <th scope="col" role="columnheader"><span class="sr-only">Действия</span></th>
       </tr>
     </thead>
-    <tbody>
+    <tbody role="rowgroup">
       {% for row in task_rows %}
       {% set intake_item = row.task.intake_item %}
       {% set source = intake_item.source.value if intake_item else row.task.document.source.value %}
-      <tr>
-        <td>
+      <tr role="row">
+        <td role="cell">
           {{ intake_item.filename if intake_item else row.task.document.filename }}
           <div class="muted text-xs">{{ {'kad': 'КАД', 'upload': 'Загрузка файла', 'batch': 'Партия файлов', 'mailbox': 'Почта', 'folder': 'Папка'}.get(source, 'Источник не указан') }}</div>
         </td>
-        <td>{{ row.summary or "—" }}</td>
-        <td>{{ row.task.case_number or "—" }}</td>
-        <td><span class="status">{{ row.status_ru }}</span></td>
-        <td>
-          <a id="task-dashboard-open-{{ row.task.id }}" href="{{ url_for('task_page', task_id=row.task.id).include_query_params(**({'registry': request.query_params.get('registry')} if request.query_params.get('registry') else {})).include_query_params(intake=intake_query) if intake_query else url_for('task_page', task_id=row.task.id).include_query_params(**({'registry': request.query_params.get('registry')} if request.query_params.get('registry') else {})) }}">Проверить</a>
-          {% if row.internal_card_id %}
-          · <a href="{{ url_for('debtor_card_page', debtor_id=row.internal_card_id) }}">Внутренняя карточка</a>
-          {% if row.assignment_id %} · <a href="{{ url_for('assignment_page', assignment_id=row.assignment_id) }}">Назначение</a>{% endif %}
-          {% if row.internal_card_state == "prepared" %} · Подготовлена, требуется проверка
-          {% elif row.internal_card_state == "reviewed" %} · Проверена сотрудником{% endif %}
-          {% elif row.preparation_reason == "possible_duplicate" and row.possible_card_id %}
-          · <a href="{{ url_for('debtor_card_page', debtor_id=row.possible_card_id) }}">Проверить возможный дубль</a>
-          {% endif %}
-          {% if row.assignment_id and not row.internal_card_id %}
-          · <a href="{{ url_for('assignment_page', assignment_id=row.assignment_id) }}">Назначение</a>
-          {% endif %}
+        <td role="cell">{{ row.summary or "—" }}</td>
+        <td role="cell">{{ row.task.case_number or "—" }}</td>
+        <td role="cell"><span class="status">{{ row.status_ru }}</span></td>
+        <td role="cell">
+          <div class="task-row-links">
+            <a class="primary-link" id="task-dashboard-open-{{ row.task.id }}" href="{{ url_for('task_page', task_id=row.task.id).include_query_params(**({'registry': request.query_params.get('registry')} if request.query_params.get('registry') else {})).include_query_params(intake=intake_query) if intake_query else url_for('task_page', task_id=row.task.id).include_query_params(**({'registry': request.query_params.get('registry')} if request.query_params.get('registry') else {})) }}">Проверить</a>
+            {% if row.internal_card_id %}
+            <a href="{{ url_for('debtor_card_page', debtor_id=row.internal_card_id) }}">Внутренняя карточка</a>
+            {% elif row.preparation_reason == "possible_duplicate" and row.possible_card_id %}
+            <a href="{{ url_for('debtor_card_page', debtor_id=row.possible_card_id) }}">Проверить возможный дубль</a>
+            {% endif %}
+            {% if row.assignment_id %}<a href="{{ url_for('assignment_page', assignment_id=row.assignment_id) }}">Назначение</a>{% endif %}
+          </div>
+          {% if row.internal_card_id and row.internal_card_state == "prepared" %}<small>Подготовлена, требуется проверка</small>
+          {% elif row.internal_card_id and row.internal_card_state == "reviewed" %}<small>Проверена сотрудником</small>{% endif %}
         </td>
       </tr>
       {% endfor %}
