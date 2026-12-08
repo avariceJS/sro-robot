@@ -907,7 +907,7 @@ def main() -> int:
                     f"/tasks/{tiff_task_id}/approve-internal-card"
                 )
             ) as tiff_confirm_response:
-                recovery_page.get_by_role("button", name="Подтвердить", exact=True).click()
+                recovery_page.get_by_role("button", name="Подтвердить только карточку", exact=True).click()
             if tiff_confirm_response.value.status != 303:
                 raise AssertionError("Current review Confirm did not create the synthetic internal card")
             recovery_page.wait_for_url(re.compile(r".*/debtors/[0-9]+\?created=1$"))

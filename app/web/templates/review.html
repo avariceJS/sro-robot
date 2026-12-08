@@ -3,13 +3,18 @@
 {% block extra_head %}<script src="{{ url_for('static', path='field-source.js') }}?v={{ review_asset_versions['field-source.js'] }}" defer></script>{% endblock %}
 {% block title %}Задание {{ task.id }} — СРО-робот{% endblock %}
 {% block content %}
+{% set registry_tasks_url = url_for('tasks_page').include_query_params(**({'registry': request.query_params.get('registry')} if request.query_params.get('registry') else {})) %}
 {% if ocr_review_operation_id %}
-<p><a href="{{ url_for('intake_ocr_attempts_page', operation_id=ocr_review_operation_id) }}">← К истории попыток OCR этой загрузки</a></p>
+{% set review_back_url = url_for('intake_ocr_attempts_page', operation_id=ocr_review_operation_id) %}
+{% set review_back_label = "К истории попыток OCR этой загрузки" %}
 {% elif review_intake_query %}
-<p><a href="{{ url_for('tasks_page').include_query_params(**({'registry': request.query_params.get('registry')} if request.query_params.get('registry') else {})).include_query_params(intake=review_intake_query, status='needs_review') }}">← К проверке выбранной загрузки</a></p>
+{% set review_back_url = registry_tasks_url.include_query_params(intake=review_intake_query, status='needs_review') %}
+{% set review_back_label = "К проверке выбранной загрузки" %}
 {% else %}
-<p><a href="{{ url_for('tasks_page').include_query_params(**({'registry': request.query_params.get('registry')} if request.query_params.get('registry') else {})) }}">← К списку заданий</a></p>
+{% set review_back_url = registry_tasks_url %}
+{% set review_back_label = "К списку заданий" %}
 {% endif %}
+<p><a href="{{ review_back_url }}">← {{ review_back_label }}</a></p>
 {% if review_conflict %}
 <div class="panel field-warning" role="alert">
   <strong>{{ review_conflict_message or "Задание изменилось, введённые значения не сохранены." }}</strong>
@@ -438,11 +443,12 @@
     {% if alternate_inn and form_editable %}<script src="{{ url_for('static', path='review-suggestions.js') }}" defer></script>{% endif %}
 
     {% if review_editable %}
-    {% set review_action = (url_for('approve_internal_debtor_card', task_id=task.id) if task.scenario in ('person_card', 'entity_review') else url_for('task_approve', task_id=task.id)).include_query_params(**({'registry': request.query_params.get('registry')} if request.query_params.get('registry') else {})) %}
-    {% set can_prepare_assignment = task.scenario in ('person_card', 'entity_review') and not previous_kad_assignment and (not internal_assignment or (internal_assignment.values|default({})).get('_kad_prepared')) %}
+    {% set debtor_review = task.scenario in ('person_card', 'entity_review') %}
+    {% set review_action = (url_for('approve_internal_debtor_card', task_id=task.id) if debtor_review else url_for('task_approve', task_id=task.id)).include_query_params(**({'registry': request.query_params.get('registry')} if request.query_params.get('registry') else {})) %}
+    {% set can_prepare_assignment = debtor_review and not previous_kad_assignment and (not internal_assignment or (internal_assignment.values|default({})).get('_kad_prepared')) %}
     {% set assignment_needs_act_check = can_prepare_assignment and kad_source and not internal_assignment and not appointment_source_available|default(false) %}
     {% macro confirm_review(button_class) -%}
-    <button type="submit" formaction="{{ review_action }}" formmethod="post" class="{{ button_class }}">Подтвердить</button>
+    <button type="submit" formaction="{{ review_action }}" formmethod="post" class="{{ button_class }}">{{ "Подтвердить только карточку" if debtor_review else "Подтвердить" }}</button>
     {%- endmacro %}
     <div class="actions">
       {% if not can_prepare_assignment or assignment_needs_act_check %}{{ confirm_review('btn-primary') }}{% endif %}
@@ -457,7 +463,7 @@
               formmethod="post">{{ "Подтвердить и открыть назначение" if internal_assignment else "Подтвердить и подготовить назначение" }}</button>
       {% if assignment_needs_act_check %}</details>{% else %}{{ confirm_review('btn-secondary') }}{% endif %}
       {% endif %}
-      <a class="btn" href="{{ url_for('home_page') }}">Отмена</a>
+      <a class="btn" href="{{ review_back_url }}">Выйти без сохранения</a>
     </div>
     {% elif preview_refresh_editable %}
     <div class="actions">

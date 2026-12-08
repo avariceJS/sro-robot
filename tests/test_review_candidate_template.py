@@ -115,7 +115,7 @@ class ReviewCandidateTemplateTests(unittest.TestCase):
         self.assertNotIn("Выбрать проверенную карточку для назначения", without_appointment_evidence)
         self.assertRegex(
             without_appointment_evidence,
-            r'class="btn-primary">Подтвердить</button>\s+<details>\s+'
+            r'class="btn-primary">Подтвердить только карточку</button>\s+<details>\s+'
             r'<summary class="cursor-pointer">Назначение по этому акту</summary>',
         )
         self.assertIn("Подтвердить и подготовить назначение", without_appointment_evidence)

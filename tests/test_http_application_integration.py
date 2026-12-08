@@ -1113,7 +1113,7 @@ class HTTPApplicationIntegrationTests(unittest.TestCase):
         self.assertIn('name="review_token" value="synthetic-review-token"', response.text)
         self.assertIn('id="review-form" data-unsaved-guard', response.text)
         self.assertIn('formaction="http://testserver/tasks/904/approve-internal-card"', response.text)
-        self.assertIn('href="http://testserver/">Отмена</a>', response.text)
+        self.assertIn('href="http://testserver/debtors/intake">Выйти без сохранения</a>', response.text)
         self.assertNotIn("Подтвердить и подготовить внутреннюю карточку", response.text)
         self.assertNotIn("Заполнить форму СРО и показать скриншоты", response.text)
         self.assertNotIn("Локальная проверка без СРО", response.text)
@@ -1151,7 +1151,8 @@ class HTTPApplicationIntegrationTests(unittest.TestCase):
         self.assertNotIn('name="continue_review"', response.text)
         self.assertNotIn("Подтвердить и перейти к следующему", response.text)
         self.assertIn('/tasks/904/approve-internal-card?registry=persons', response.text)
-        self.assertIn('>Подтвердить</button>', response.text)
+        self.assertIn('>Подтвердить только карточку</button>', response.text)
+        self.assertIn('href="http://testserver/debtors/intake?registry=persons&amp;intake=1&amp;status=needs_review">Выйти без сохранения</a>', response.text)
         self.assertIn('name="intake" value="1"', response.text)
         self.assertIn("registry=persons", response.text)
 

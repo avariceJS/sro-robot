@@ -452,7 +452,7 @@ def main() -> int:
                 f"csp={preview_headers.get('content-security-policy')!r}, "
                 f"cache={preview_headers.get('cache-control')!r}"
             )
-        manual_button = replay_page.get_by_role("button", name="Подтвердить", exact=True)
+        manual_button = replay_page.get_by_role("button", name="Подтвердить только карточку", exact=True)
         if manual_button.count() != 1:
             raise AssertionError("Ambiguous scan review did not expose one-action card approval")
         expected = manual_source
