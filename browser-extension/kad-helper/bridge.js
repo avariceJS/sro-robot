@@ -17,9 +17,11 @@
   const kadKey = id => `kad:${id}`;
   function serviceURL(raw, messageType) {
     const url = new URL(raw);
+    const intakeAnchor = url.pathname === '/debtors/intake' && url.hash === '#kad-search';
     if (!SERVICE_ORIGINS.includes(url.origin) || url.username || url.password ||
         (!['/', '/debtors/intake'].includes(url.pathname) &&
-         !(url.pathname === '/kad-helper' && messageType === 'bridge-capabilities')) || url.hash) throw new Error('invalid_service');
+         !(url.pathname === '/kad-helper' && messageType === 'bridge-capabilities')) ||
+        (url.hash && !intakeAnchor)) throw new Error('invalid_service');
     return url.origin;
   }
   async function get(key) { return (await api.storage.session.get(key))[key]; }

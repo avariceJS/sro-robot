@@ -124,6 +124,7 @@ test('service URL accepts exact origins and only the intended task and capabilit
     'http://localhost:8000/',
     'http://127.0.0.1:8000/',
     'http://localhost:8000/debtors/intake',
+    'http://localhost:8000/debtors/intake?registry=persons#kad-search',
   ]) {
     const result = await h.bridge.receive({type: 'bridge-start', requestId: RUN, caseNumber: CASE}, serviceSender(1, url));
     assert.equal(result.phase, 'searching');
@@ -136,6 +137,9 @@ test('service URL accepts exact origins and only the intended task and capabilit
     'http://localhost:8001/',
     'http://127.0.0.1:8000/other',
     'http://localhost:8000/kad-helper',
+    'http://localhost:8000/#kad-search',
+    'http://localhost:8000/debtors/intake#arbitrary',
+    'http://localhost:8000/debtors/intake#kad-search%20',
     'https://localhost:8000/',
     'http://localhost.evil.test:8000/',
     'http://user@localhost:8000/',

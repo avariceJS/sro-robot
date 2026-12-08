@@ -35,7 +35,7 @@ from ..db.models import (
     User,
 )
 from ..settings import settings
-from ..services import bulk, case_packages, fields, mixed_intake, ocr_retries, outbox, tasks
+from ..services import bulk, case_packages, fields, kad_import, mixed_intake, ocr_retries, outbox, tasks
 from ..services.artifacts import (
     image_within_inline_preview_limit,
     read_document,
@@ -1046,6 +1046,10 @@ def task_page(
             "mixed_batch_work_url": _task_source_batch_work_url(db, task),
             "existing_card_test_mode": settings.sro_existing_card_test_mode,
             "internal_card_error": request.query_params.get("internal_card", ""),
+            "kad_failure_message": (
+                task.error if task.status == TaskStatus.failed and task.error in kad_import.MISMATCH_MESSAGES.values()
+                else None
+            ),
             "ocr_retry_context": ocr_retries.context_for_task(db, task),
             "ocr_retry_notice": request.query_params.get("ocr_retry", ""),
             "review_operation_ids": review_operation_ids or [],

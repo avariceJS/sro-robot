@@ -6,10 +6,37 @@ from jinja2 import DictLoader, Environment
 from starlette.datastructures import URL
 
 from app.db.models import TaskStatus
+from app.services.kad_import import ACT_DATE_MISMATCH
 from app.web.templates import templates
 
 
 class ReviewCandidateTemplateTests(unittest.TestCase):
+    def test_failed_kad_review_returns_to_search_with_the_recognition_reason(self) -> None:
+        template_text = (Path(__file__).parents[1] / "app/web/templates/review.html").read_text()
+        template = Environment(loader=DictLoader({
+            "base.html": "{% block content %}{% endblock %}",
+            "review.html": template_text,
+        }), autoescape=True).get_template("review.html")
+        context = dict(
+            task=SimpleNamespace(
+                id=1, status=TaskStatus.failed, scenario="person_card", document=None,
+                recognized={"_kad_source_v1": {"caseNumber": "А99-1234/2099", "candidates": [],
+                                               "selectionReason": "employee_selected_visible_document"}},
+                error="private diagnostic that must not be rendered",
+            ),
+            fields=[], TaskStatus=TaskStatus,
+            url_for=lambda *_args, **_kwargs: URL("/synthetic"),
+            ocr_retry_context=SimpleNamespace(eligible=False),
+            kad_failure_message=ACT_DATE_MISMATCH,
+        )
+        for registry, query in (("persons", "?registry=persons"), ("mixed", "")):
+            with self.subTest(registry=registry):
+                rendered = template.render(**context, request=SimpleNamespace(query_params={"registry": registry}))
+                self.assertIn(ACT_DATE_MISMATCH, rendered)
+                self.assertIn(f'/synthetic{query}#kad-search">Вернуться к поиску в КАД', rendered)
+                self.assertNotIn("Открыть новую загрузку", rendered)
+                self.assertNotIn("private diagnostic", rendered)
+
     def test_partial_address_from_selected_candidate_is_displayed_without_prefill(self) -> None:
         template_text = (Path(__file__).parents[1] / "app/web/templates/review.html").read_text()
         template = Environment(loader=DictLoader({

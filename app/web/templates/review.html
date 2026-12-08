@@ -115,8 +115,15 @@
   {% if case_packages %}<ul>{% for package in case_packages %}<li><a href="{{ url_for('case_package_page', package_id=package.id) }}">{{ package.title }}</a>{% if package.case_number %} · {{ package.case_number }}{% endif %}</li>{% endfor %}</ul>
   {% else %}<p>Задание не включено в папки дел. Совпадение номера дела не создаёт связь автоматически.</p>{% endif %}
 </section>
+{% set kad_source = (task.recognized or {}).get('_kad_source_v1') %}
 {% if task.status == TaskStatus.failed %}
 <div class="panel" role="alert">
+  {% if kad_source %}
+  {% set kad_registry = request.query_params.get('registry') %}
+  <p>{{ kad_failure_message or "Не удалось распознать судебный акт из КАД." }}</p>
+  <p>Сверьте номер дела и дату на первой странице PDF, затем запустите поиск в КАД заново.</p>
+  <a class="btn" href="{{ url_for('tasks_page').include_query_params(**({'registry': kad_registry} if kad_registry in ('persons', 'organizations', 'assignments') else {})) }}#kad-search">Вернуться к поиску в КАД</a>
+  {% else %}
   <p>Документ не обработан. Остальные документы партии продолжают обрабатываться.</p>
   {% if ocr_retry_context.eligible %}
   <p>Можно явно повторить только локальный OCR на проверенном оригинале поступления <strong>{{ ocr_retry_context.source_item.filename }}</strong>. Будет создано новое связанное задание без переноса распознанных значений, подтверждений или действий СРО; поля потребуется проверить заново.</p>
@@ -127,6 +134,7 @@
   {% else %}
   <p>Для этого задания система не подтвердила безопасную повторную попытку OCR. Если нужен разбор исправленного файла, начните новую загрузку; исходная ошибка останется в истории.</p>
   <a class="btn" href="{{ url_for('tasks_page').include_query_params(**({'registry': request.query_params.get('registry')} if request.query_params.get('registry') else {})) }}#document-upload">Открыть новую загрузку</a>
+  {% endif %}
   {% endif %}
 </div>
 {% endif %}
@@ -212,7 +220,6 @@
   </div>
   {% endif %}
 
-  {% set kad_source = (task.recognized or {}).get('_kad_source_v1') %}
   {% if kad_source %}
   {% set kad_pdf_date_check = kad_source.selectionReason == 'employee_selected_for_pdf_date_check' %}
   <div class="panel">

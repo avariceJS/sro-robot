@@ -13,6 +13,11 @@ from sro_robot.core.validators import normalize_case_number
 SOURCE_KEY = "_kad_source_v1"
 PDF_DATE_CHECK = "employee_selected_for_pdf_date_check"
 ACT_DATE_MISMATCH = "Дата акта в PDF не совпала с запросом КАД. Проверьте дату акта и выбранный документ."
+MISMATCH_MESSAGES = {
+    "case": "Номер дела в PDF не совпал с запросом КАД. Проверьте выбранный судебный акт.",
+    "act date": ACT_DATE_MISMATCH,
+    "act date caption": "Не удалось подтвердить номер дела и дату по заголовку на первой странице PDF.",
+}
 UUID = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
 
 
@@ -20,11 +25,7 @@ class KadDocumentMismatch(ValueError):
     """The local parser did not confirm the requested case or act date."""
 
     def __init__(self, field: str):
-        self.employee_message = {
-            "case": "Номер дела в PDF не совпал с запросом КАД. Проверьте выбранный судебный акт.",
-            "act date": ACT_DATE_MISMATCH,
-            "act date caption": "Не удалось подтвердить номер дела и дату по заголовку на первой странице PDF.",
-        }[field]
+        self.employee_message = MISMATCH_MESSAGES[field]
         super().__init__(f"KAD document {field} mismatch")
 
 
