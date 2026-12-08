@@ -474,6 +474,22 @@ test('a requested act date with no visible match stops without importing or star
   assert.equal(h.session.has(STORAGE_KEY), false);
 });
 
+test('a date mismatch shows the closest distinct visible act dates without selecting or importing', async () => {
+  const candidates = ['2024-12-01', '2024-02-28', '2024-02-28', '2024-03-01', '2024-03-02', '2024-02-30', null]
+    .map((actDate, index) => ({url: `https://kad.arbitr.ru/PdfDocument/${index}`, label: 'Synthetic act', actDate}));
+  const h = await harness({bridgeStatus: {
+    phase: 'documents', caseNumber: CASE, requestedDate: '2024-02-29', candidates,
+  }});
+  h.form.elements.act_date.value = '2024-02-29';
+  await h.submit();
+  assert.match(h.status.textContent, /28\.02\.2024, 01\.03\.2024, 02\.03\.2024/);
+  assert.doesNotMatch(h.status.textContent, /01\.12\.2024/);
+  assert.equal(h.form.elements.act_date.value, '2024-02-29');
+  assert.equal(h.messages.filter(message => message.type === 'bridge-start').length, 1);
+  assert.equal(h.messages.some(message => /bridge-(select|importing)/.test(message.type)), false);
+  assert.equal(h.requests.length, 0);
+});
+
 test('checking the printed date requires a new same-input search and an explicit PDF choice', async () => {
   const candidate = {url: SOURCE.selectedUrl, label: 'Synthetic act', actDate: '2024-03-01'};
   const documents = {phase: 'documents', caseNumber: CASE, requestedDate: '2024-02-29', candidates: [candidate]};

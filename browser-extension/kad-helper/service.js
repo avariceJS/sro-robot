@@ -95,6 +95,17 @@
     location.assign(target.pathname + target.search);
   }
   const cancelUnconfirmed = 'Остановка прежнего поиска не подтверждена. Нажмите «Найти дело в КАД», чтобы проверить её перед новым поиском.';
+  function nearbyActDates(candidates, requestedDate) {
+    const target = Date.parse(requestedDate);
+    const dates = new Set(candidates.map(candidate => candidate.actDate)
+      .filter(date => /^\d{4}-\d{2}-\d{2}$/.test(date) && Number.isFinite(Date.parse(date)) &&
+        new Date(date).toISOString().slice(0, 10) === date));
+    return [...dates]
+      .sort((left, right) => Math.abs(Date.parse(left) - target) - Math.abs(Date.parse(right) - target) ||
+        left.localeCompare(right))
+      .slice(0, 3)
+      .map(date => date.split('-').reverse().join('.'));
+  }
   async function finishCancelledSearch(reconcile = false) {
     try {
       const active = reconcile ? await checkBridgeState('bridge-resume') : {requestId: pending.requestId};
@@ -320,7 +331,9 @@
             if (form.elements.kad_reprocess) form.elements.kad_reprocess.disabled = false;
             offerPrintedDate = form.dataset.kadVerifyPdfDate === '1' && actDate === result.requestedDate &&
               (caseNumber.trim().toUpperCase().replace(/^A/, 'А') === result.caseNumber);
-            throw new Error('В видимой хронологии нет PDF с указанной датой. Ничего не импортировано; проверьте дату или запустите новый поиск.');
+            const dates = nearbyActDates(result.candidates, result.requestedDate);
+            const nearby = dates.length ? ` Ближайшие видимые даты актов — ${dates.join(', ')}.` : '';
+            throw new Error(`В видимой хронологии нет PDF с указанной датой. Ничего не импортировано.${nearby}`);
           }
           await pause(750);
           continue;
