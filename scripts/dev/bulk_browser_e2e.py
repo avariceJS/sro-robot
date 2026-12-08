@@ -359,6 +359,7 @@ def main() -> int:
             repeat_page.locator('input[name="files"]').set_input_files(
                 str(args.corpus / repeated_source_item["filename"])
             )
+            repeat_page.locator("#upload-options summary").click()
             repeat_page.locator('input[name="new_processing_run"]').check()
             repeat_page.get_by_role("button", name="Загрузить").click()
             repeated_operation_ids = open_upload_results(repeat_page, 1)

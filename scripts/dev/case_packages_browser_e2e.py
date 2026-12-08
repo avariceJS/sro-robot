@@ -2297,7 +2297,6 @@ def main() -> int:
             page.locator("#document-upload-form").evaluate(
                 "form => { form.dataset.filesPerRequest = '1'; }"
             )
-            page.locator('input[name="shared_transport_batch"]').check()
             page.locator("#document-files").set_input_files([str(path) for path in shared_files])
             context.route("**/upload-batches/*/chunks/1", interrupt_second_shared_chunk)
             page.get_by_role("button", name="Загрузить").click()
@@ -2627,7 +2626,6 @@ def main() -> int:
             if selected_race_receipts != 1 or stale_race_receipts != 0:
                 raise AssertionError("A late batch-detail response replaced the employee's newer explicit selection")
 
-            page.locator('input[name="shared_transport_batch"]').check()
             page.get_by_role("button", name="Загрузить").click()
             expect(page.locator("#document-upload-status")).to_contain_text(
                 "Все части приняты", timeout=30000
@@ -2679,7 +2677,14 @@ def main() -> int:
                     or replay_task_count != ordinary_repeat_task_count):
                 raise AssertionError("An ordinary shared upload repeat created duplicate batches, receipts, or tasks")
 
-            page.locator('input[name="new_processing_run"]').check()
+            upload_options = page.locator("#upload-options summary")
+            new_run = page.locator('input[name="new_processing_run"]')
+            expect(new_run).to_be_hidden()
+            upload_options.click()
+            new_run.check()
+            upload_options.click()
+            expect(new_run).to_be_hidden()
+            expect(upload_options.locator(".upload-reprocess-active")).to_be_visible()
             page.evaluate("""() => {
               const originalFetch = window.fetch.bind(window);
               let lostRegistration = false;
@@ -2706,7 +2711,9 @@ def main() -> int:
             expect(lost_registration_button).to_have_count(1)
             lost_registration_button.click()
             expect(page.locator("#document-upload-status")).to_contain_text("Партия выбрана")
-            page.locator('input[name="new_processing_run"]').uncheck()
+            upload_options.click()
+            new_run.uncheck()
+            expect(upload_options.locator(".upload-reprocess-active")).to_be_hidden()
             page.get_by_role("button", name="Загрузить").click()
             expect(page.locator("#document-upload-status")).to_contain_text(
                 "Все части приняты", timeout=30000

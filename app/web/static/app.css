@@ -94,6 +94,9 @@
   .mx-auto {
     margin-inline: auto;
   }
+  .my-3 {
+    margin-block: calc(var(--spacing) * 3);
+  }
   .mt-0\.5 {
     margin-top: calc(var(--spacing) * 0.5);
   }
@@ -1195,13 +1198,14 @@
   }
   font-family: inherit;
 }
-.kad-reprocess-active {
+.kad-reprocess-active, .upload-reprocess-active {
   display: none;
   --tw-font-weight: var(--font-weight-semibold);
   font-weight: var(--font-weight-semibold);
   color: var(--color-blue-800);
 }
-#kad-search-options:has(input:checked) .kad-reprocess-active {
+#kad-search-options:has(input:checked) .kad-reprocess-active,
+  #upload-options:has(input:checked) .upload-reprocess-active {
   display: inline;
 }
 .kad-candidate-choice {

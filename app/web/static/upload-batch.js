@@ -1031,8 +1031,7 @@
 
     const sharedTransport = form.dataset.mixedBatch === "true"
       || Boolean(selectedTransportBatch)
-      || linkedResumeState === "resolved"
-      || Boolean(form.querySelector('input[name="shared_transport_batch"]')?.checked);
+      || linkedResumeState === "resolved";
     if (sharedTransport) {
       if (selectedTransportBatch && newRunInput && newRunInput.checked) {
         status.textContent = "Снимите флаг нового запуска, чтобы продолжить выбранную партию. Для нового запуска сначала завершите текущий.";
