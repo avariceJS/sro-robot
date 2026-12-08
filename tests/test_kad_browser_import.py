@@ -15,7 +15,7 @@ from app.db.models import IntakeOperation, IntakeSource, TaskStatus, User
 from app.main import app
 from app.services import kad_import, kad_operations, tasks
 from app.workers.queues import QueueUnavailable
-from sro_robot.core.extract import ACT_CAPTION_DATE_SOURCE
+from sro_robot.core.extract import ACT_CAPTION_DATE_SOURCE, parse_file
 
 
 RUN_ID = "12345678-1234-1234-1234-123456789abc"
@@ -196,6 +196,33 @@ class KadImportProvenanceTests(unittest.TestCase):
         ):
             with self.subTest(changes=changes), self.assertRaisesRegex(ValueError, "invalid_selection"):
                 kad_import.validate_source({**payload, **changes})
+
+    def test_pdf_date_check_accepts_a_short_single_page_text_layer(self) -> None:
+        from pathlib import Path
+
+        from sro_robot.core import ocr
+
+        text = (
+            "Арбитражный суд Учебной области\nОПРЕДЕЛЕНИЕ\n"
+            f"Дело № {CASE_NUMBER}\n10.02.2026\n"
+            "Арбитражный суд Учебной области в составе судьи.\n"
+            "Должник: Иванов Иван Иванович (ИНН 990000000041).\n"
+            "УСТАНОВИЛ:\n\f"
+        )
+        source = source_payload(
+            actDate="2026-02-10", selectionReason=kad_import.PDF_DATE_CHECK,
+            candidates=[{"url": PDF_URL, "label": "Synthetic act", "actDate": "2026-02-12"}],
+        )
+        with (
+            patch.object(ocr, "_pdf_page_metadata", return_value=(1, [])),
+            patch.object(ocr, "pdf_text_layer", return_value=text),
+            patch.object(ocr, "_load_pdf_pages") as raster,
+        ):
+            card = parse_file(Path("synthetic-date-caption.pdf"), appointment_caption=True)
+        raster.assert_not_called()
+        self.assertEqual(card.case_number.source_page, 1)
+        self.assertEqual(card.doc_date.source, ACT_CAPTION_DATE_SOURCE)
+        self.assertIsNone(kad_import.check_case(source, card))
 
     def test_pdf_date_check_rejects_other_first_page_dates(self) -> None:
         from sro_robot.core.extract import parse

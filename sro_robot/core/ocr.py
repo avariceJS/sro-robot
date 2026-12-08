@@ -971,7 +971,12 @@ def recognize(
         scan_pages = [index for index, page in enumerate(text_pages) if len(page.strip()) < 120]
         if scan_pages:
             _check_pdf_page_pixel_limits(page_sizes, scan_pages, dpi, max_image_pixels)
-        return _recognize_pdf_pages(path, text_pages, dpi, budget, recovery_decider=recovery_decider)
+        variants = _recognize_pdf_pages(path, text_pages, dpi, budget, recovery_decider=recovery_decider)
+        if page_count == 1:
+            # A single page has no separator between pages. Preserve its known
+            # boundary so literal first-page evidence can still be verified.
+            return [variant if "\f" in variant else variant + "\f" for variant in variants]
+        return variants
 
     if path.suffix.lower() in {".tif", ".tiff"}:
         return _recognize_tiff(
