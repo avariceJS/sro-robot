@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 
 from . import morph, validators
 from .extract import (
+    NAME_TRIPLE,
     ROLE_BOUNDARY,
     _SIGNATORY_BOUNDARY,
     _DECISION_TITLE,
@@ -20,6 +21,7 @@ from .extract import (
     _QUOTE_PAIRS,
     _QUOTE_MARK,
     _advance_quote,
+    _case_candidates,
     _outside_quotes,
     _party_context_current,
     _inside_operative_quote,
@@ -30,6 +32,8 @@ from .extract import (
     _locate_doc_date,
     _locate_doc_type,
     _page_window_end,
+    _role_evidence,
+    _scoped_address,
     _vote,
     _metadata_warnings,
     _source_page_at,
@@ -112,6 +116,34 @@ _COMPLETION = re.compile(
     r"[ \t\r\n]*(?:\d{1,2}[.)][ \t]*)?" + _COMPLETE_BANKRUPTCY,
 )
 _OTHER_COMPLETION = re.compile(_COMPLETE_BANKRUPTCY, re.I)
+_OPEN_BANKRUPTCY = r"возбудить\s+производство\s+по\s+делу\s+о\s+несостоятельности\s*\(\s*банкротстве\s*\)\s+"
+_OPENING_ORDER = re.compile(
+    r"(?im)^[ \t]*о[ \t]*п[ \t]*р[ \t]*е[ \t]*д[ \t]*е[ \t]*л[ \t]*и[ \t]*л[ао]?[ \t]*:"
+    r"[ \t\r\n]*(?:\d{1,2}[.)][ \t]*)?"
+    r"(?:принять\s+(?:к\s+производству\s+)?заявление\b(?P<accepted>[^;\f]{1,420}?)\s+и\s+)?"
+    r"(?P<opening>" + _OPEN_BANKRUPTCY + ")",
+)
+_OTHER_OPENING = re.compile(_OPEN_BANKRUPTCY, re.I)
+_CORPORATE_DETAILS = re.compile(r"[ \t\r\n]*\((?P<details>[^()\f]{4,360})\)")
+_CORPORATE_ID_LABEL = re.compile(r"\b(?:ИНН|ОГРН|КПП)\b", re.I)
+_CORPORATE_ID_LIST = re.compile(
+    r"\s*(?:(?:ИНН|ОГРН|КПП)\s*[:№-]?\s*\d{9,13}\s*(?:,\s*|(?=\Z))){2,3}", re.I,
+)
+_ACCEPTED_PETITION_TAIL = re.compile(
+    r"(?:[ \t\r\n]+от[ \t\r\n]+\d{1,2}[./-]\d{1,2}[./-]\d{4})?"
+    r"(?:[ \t\r\n]+№[ \t]*[А-ЯЁа-яёA-Za-z0-9][А-ЯЁа-яёA-Za-z0-9/–—-]{0,40})?"
+    r"(?:[ \t\r\n]+к[ \t]+производству)?",
+    re.I,
+)
+_REPRODUCED_ORDER = re.compile(
+    r"\b(?:(?:(?:ранее|предыдущ[а-яё]+|обжалуем[а-яё]+)\s+"
+    r"(?:судебн[а-яё]+\s+акт[а-яё]*|определени[а-яё]+|решени[а-яё]+|постановлени[а-яё]+))"
+    r"[^\r\n\f.!?]{0,100}\b(?:привед[её]н[а-яё]*|воспроизвед[её]н[а-яё]*|цитир[а-яё]+)"
+    r"[^\r\n\f.!?]{0,60}|(?:ниже|далее)\s+(?:приводится|воспроизводится|цитируется)\s+"
+    r"(?:судебный\s+акт|определение|решение|постановление)[^\r\n\f.!?]{0,60})"
+    r"[.!?:]?[ \t\r\n]*\Z",
+    re.I,
+)
 _REGISTRY_BLOCK = re.compile(
     r"[ \t\r\n]*\(\s*(?:(?:ИНН|ОГРН|КПП)\s*[:№-]?\s*\d{9,13}\s*(?:,\s*|(?=\)))){2,3}",
     re.I,
@@ -334,7 +366,76 @@ class EntityDebtorCard:
     raw_text: str = ""
 
 
-def _debtor_sections_with_offsets_and_truncation(text: str) -> list[tuple[str, int, bool]]:
+def _opening_debtor_section(text: str) -> tuple[str, int, bool] | None:
+    """Read the named company in a current first-operative bankruptcy order."""
+    if "возбудить" not in text.casefold():
+        return None
+    from .appointment_extract import _CASE_LINE, _operative
+    page_end = _page_window_end(text, 0, len(text))
+    title = _OTHER_ACT_TITLE.search(text, 0, min(page_end, 2000))
+    if (not title or not title["determination"] or not _outside_quotes(text, title.start())
+            or _DECISION_TITLE.search(text, 0, title.start())):
+        return None
+    heading = _operative(text)
+    if (not heading or not title.end() <= heading.start() < page_end
+            or _REPRODUCED_ORDER.search(text, title.end(), heading.start())):
+        return None
+    order = _OPENING_ORDER.match(text, heading.start(), page_end)
+    if (not order or _OTHER_OPENING.search(text, order.end())
+            or not _outside_quotes(text, order.start("opening"))
+            or not _party_context_current(text, order.start())
+            or len(_case_candidates(text[:order.start()])) != 1
+            or not any(_outside_quotes(text, case.start())
+                       for case in _CASE_LINE.finditer(text, 0, heading.start()))
+            or _role_evidence(text).fio):
+        return None
+    if accepted := order["accepted"]:
+        applicant = LEGAL_PREFIX.match(accepted)
+        name_end = _quoted_name_end(accepted) if applicant else None
+        if not applicant or not name_end or accepted[applicant.end():name_end].lstrip()[:1] not in _QUOTE_PAIRS:
+            return None
+        applicant_block = _CORPORATE_DETAILS.match(accepted, name_end)
+        if not _ACCEPTED_PETITION_TAIL.fullmatch(accepted[(applicant_block.end() if applicant_block else name_end):]):
+            return None
+    start = order.end()
+    tail = text[start:_page_window_end(text, start, start + 550)]
+    form = LEGAL_PREFIX.match(tail)
+    name_end = _quoted_name_end(tail) if form else None
+    if not form or not name_end:
+        return None
+    quoted_name = tail[form.end():name_end].lstrip()
+    if quoted_name[:1] not in _QUOTE_PAIRS or not re.search(r"[А-ЯЁа-яёA-Za-z0-9]", quoted_name[1:-1]):
+        return None
+    block = _CORPORATE_DETAILS.match(tail, name_end)
+    if not block:
+        return None
+    details = block["details"]
+    label = _CORPORATE_ID_LABEL.search(details)
+    if not label or not _CORPORATE_ID_LIST.fullmatch(details[label.start():]):
+        return None
+    lead = details[:label.start()]
+    if lead.strip():
+        postal = " ".join(lead.rstrip(" ,\t\r\n").split())
+        if not lead.rstrip().endswith(",") or not re.match(r"^\d{6}(?=[, \t])", postal):
+            return None
+        # Compare the complete address shape. This validates the separator
+        # before the requisites, but assigns no address type.
+        address, _, warning = _scoped_address("адрес регистрации: " + postal)
+        if address != postal or warning:
+            return None
+    identifiers = details[label.start():]
+    inn, _ = _single_token(identifiers, "ИНН", 10)
+    ogrn, _ = _single_token(identifiers, r"ОГРН(?!ИП)", 13)
+    if not (inn and validators.valid_inn(inn) and ogrn and validators.valid_ogrn(ogrn)):
+        return None
+    if ROLE_BOUNDARY.search(details) or LEGAL_ANYWHERE.search(details):
+        return None
+    return tail[:block.end("details")], start, False
+
+
+def _debtor_sections_with_offsets_and_truncation(
+    text: str, *, allow_opening: bool = True,
+) -> list[tuple[str, int, bool]]:
     sections: list[tuple[str, int, bool]] = []
     for marker in re.finditer(r"\bдолжник(?:а|у|ом|е|и|ов|ами|ах)?\b\s*[:—-]?", text, re.I):
         if ("\f" in marker[0] or not _outside_quotes(text, marker.start())
@@ -387,6 +488,13 @@ def _debtor_sections_with_offsets_and_truncation(text: str) -> list[tuple[str, i
         section = raw_section.strip(" :—-\t\r\n")
         if section:
             sections.append((section, start, end == start + 800 and end < len(text) and text[end] != "\f"))
+    if allow_opening and not any(
+        LEGAL_PREFIX.match(section) or IP_PREFIX.match(section) or PERSON_PREFIX.match(section)
+        or NAME_TRIPLE.match(section)
+        for section, _, _ in sections
+    ):
+        if opening := _opening_debtor_section(text):
+            sections.append(opening)
     return sections
 
 
@@ -414,10 +522,10 @@ def detect_entity_kind(text: str) -> str | None:
     return next(iter(kinds)) if len(kinds) == 1 else None
 
 
-def has_explicit_entity_marker(text: str) -> bool:
+def has_explicit_entity_marker(text: str, *, allow_opening: bool = True) -> bool:
     return any(
         IP_PREFIX.match(section) or LEGAL_PREFIX.match(section)
-        for section in _debtor_sections(_clean(text))
+        for section, _, _ in _debtor_sections_with_offsets_and_truncation(_clean(text), allow_opening=allow_opening)
     )
 
 

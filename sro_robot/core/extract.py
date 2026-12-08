@@ -2761,13 +2761,15 @@ def parse_variants_for_review(variants: list[str]):
     """
     from .entity_extract import has_explicit_entity_marker, has_entity_participant, parse_entity
     person = parse(variants)
-    strict_entity = any(has_explicit_entity_marker(text) for text in variants)
+    established_person = bool(person.fio_raw.value and person.fio_raw.source in {ROLE_SOURCE, "role_partial"})
+    strict_entity = any(has_explicit_entity_marker(text, allow_opening=False) for text in variants)
+    if not strict_entity and not established_person:
+        strict_entity = all(has_explicit_entity_marker(text) for text in variants)
     if not strict_entity and not any(has_entity_participant(text) for text in variants):
         return person
     entity = parse_entity(variants)
     people = [item for item in person.review_suggestions if item.get("kind") == "application_person"]
     parties = [item for item in entity.review_suggestions if item.get("kind") == "entity_participant"]
-    established_person = bool(person.fio_raw.value and person.fio_raw.source in {ROLE_SOURCE, "role_partial"})
     only_nondefendant_companies = bool(parties) and all(item.get("role") in {"plaintiff", "applicant"} for item in parties)
     if not strict_entity and (established_person or (people and only_nondefendant_companies)):
         person.review_suggestions.extend(deepcopy(parties))

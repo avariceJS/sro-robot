@@ -8,7 +8,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from sro_robot.core.entity_extract import EntityDebtorCard, detect_entity_kind, parse_entity
-from sro_robot.core.extract import parse_file
+from sro_robot.core.extract import parse_file, parse_variants_for_review
 from sro_robot.core.models import DebtorCard
 from sro_robot.core.validators import valid_inn, valid_ogrn, valid_ogrnip
 
@@ -34,6 +34,55 @@ def make_inn(prefix: str, length: int) -> str:
 
 
 class EntityExtractionTests(unittest.TestCase):
+    def test_company_opening_order_uses_debtor_requisites_instead_of_applicant(self):
+        inn = make_inn("9944", 10)
+        name = "открытого акционерного общества «Учебный завод»"
+        heading = "ОПРЕДЕЛЕНИЕ\nДело № А91-14/2099\n07 февраля 2099 года\n"
+        order = ("О П Р Е Д Е Л И Л:\n1. Принять заявление ООО «Учебный кредитор» "
+                 f"и возбудить производство по делу о несостоятельности (банкротстве) {name} "
+                 f"(ИНН {inn}, ОГРН 1999900000010).")
+        for clause in (
+            order,
+            order.replace("Принять заявление ООО «Учебный кредитор» и в", "В"),
+            order.replace("(ИНН", "(990001, г. Учебный, ул. Садовая, д. 7, ИНН"),
+        ):
+            with self.subTest(clause=clause):
+                source = heading + clause
+                card = parse_variants_for_review([source])
+                self.assertIsInstance(card, EntityDebtorCard)
+                self.assertEqual(card.legal_name.value, name)
+                self.assertEqual(card.inn.value, inn)
+                self.assertEqual(card.ogrn.value, "1999900000010")
+                self.assertEqual(source[card.inn.source_start:card.inn.source_end], inn)
+        for foreign in (
+            "В другом деле суд указал:\n" + order,
+            "«" + order + "»",
+            order.replace("и возбудить", "и не возбудить"),
+            order.replace("и возбудить", "который просит суд возобновить рассмотрение и возбудить"),
+            order.replace("(ИНН", "\f(ИНН"),
+            order.replace("ОГРН 1999900000010", "ОГРН 1999900000011"),
+            order + "\n2. Возбудить производство по делу о несостоятельности (банкротстве) ООО «Другой должник».",
+            "Суд сослался на определение:\n«\f" + order + "»",
+            "ОПРЕДЕЛЕНИЕ\nДело № А91-15/2099\f" + order,
+            "ОПРЕДЕЛИЛ:\nВ удовлетворении заявления отказать.\n" + order,
+            order.replace("Учебный завод", ""),
+            order.replace("(ИНН", "(сведения предоставил директор Иванов Иван Иванович, ИНН"),
+        ):
+            with self.subTest(foreign=foreign):
+                self.assertIsInstance(parse_variants_for_review([heading + foreign]), DebtorCard)
+
+        person = "Иванов Иван Иванович (далее — должник) обратился в суд.\n"
+        for variants in ([heading + person + order], [heading + order, heading + person]):
+            card = parse_variants_for_review(variants)
+            self.assertIsInstance(card, DebtorCard)
+            self.assertEqual(card.fio_raw.value, "Иванов Иван Иванович")
+        for caption in (
+            "«\n" + heading + "»\n",
+            heading.replace("Дело № А91-14/2099", "«Дело № А91-14/2099»"),
+            heading + "Предыдущее решение приведено ниже.\n",
+        ):
+            self.assertIsInstance(parse_variants_for_review([caption + order]), DebtorCard)
+
     def test_reverse_debtor_keeps_outer_nested_joint_stock_name(self):
         name = ('закрытого акционерного общества «Учебное предприятие '
                 'открытого акционерного общества «Синтетический трест»»')
