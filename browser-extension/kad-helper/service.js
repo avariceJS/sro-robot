@@ -39,6 +39,7 @@
   }
   if (!status || !choices) return;
   const submitButton = form.querySelector('button[type="submit"]');
+  const searchLabel = submitButton?.textContent;
   if (submitButton) submitButton.disabled = true;
   const storageKey = 'sro-kad-pending-v1';
   let pending = null;
@@ -94,7 +95,14 @@
     if (["persons", "organizations", "assignments"].includes(registry)) target.searchParams.set("registry", registry);
     location.assign(target.pathname + target.search);
   }
-  const cancelUnconfirmed = 'Остановка прежнего поиска не подтверждена. Нажмите «Найти дело в КАД», чтобы проверить её перед новым поиском.';
+  const cancelUnconfirmed = 'Остановка прежнего поиска не подтверждена. Проверьте её перед новым поиском.';
+  function updateSearchAction() {
+    if (!submitButton) return;
+    submitButton.formNoValidate = !!pending;
+    submitButton.textContent = pending?.cancelRequested ? 'Проверить остановку'
+      : pending?.importStarted ? 'Продолжить приём PDF'
+      : pending ? 'Продолжить прежний поиск' : searchLabel;
+  }
   function nearbyActDates(candidates, requestedDate) {
     const target = Date.parse(requestedDate);
     const dates = new Set(candidates.map(candidate => candidate.actDate)
@@ -248,13 +256,14 @@
       reprocessControl.disabled = true;
     }
     status.textContent = pending?.cancelRequested ? cancelUnconfirmed : pending
-      ? 'Есть незавершённый запуск. Кнопка «Найти дело в КАД» сначала проверит его результат.'
+      ? 'Есть незавершённый запуск. Продолжите его, чтобы проверить результат.'
       : 'Помощник подключён и совместим. После явного выбора PDF он будет передан на локальное распознавание.';
     form.dataset.kadBridge = 'ready';
     form.dataset.kadActDate = 'ready';
     form.dataset.kadProtocol = '1';
     status.dataset.state = 'ready';
     if (!pending) status.dataset.quiet = '';
+    updateSearchAction();
     if (submitButton) submitButton.disabled = false;
     })().catch(error => {
     form.dataset.kadBridge = 'unavailable';
@@ -292,7 +301,14 @@
     try {
       await initialized;
       if (form.dataset.kadBridge !== 'ready') throw new Error(status.textContent || 'Помощник не подключён или несовместим. Настройте его и повторите попытку.');
-      if (pending?.cancelRequested) await finishCancelledSearch(true);
+      if (pending?.cancelRequested) {
+        await finishCancelledSearch(true);
+        if (!pending) {
+          status.textContent = 'Прежний поиск остановлен. Укажите номер дела и начните новый поиск.';
+          form.elements.case_number.focus();
+          return;
+        }
+      }
       if (pending) {
         const known = await receipt(keyFor(pending.requestId));
         if (known) { await complete(known); return; }
@@ -393,6 +409,7 @@
       }
     } finally {
       busy = false;
+      updateSearchAction();
       if (button) button.disabled = form.dataset.kadBridge !== 'ready';
     }
   }, true);

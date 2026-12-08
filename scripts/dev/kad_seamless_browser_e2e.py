@@ -655,6 +655,23 @@ def main() -> int:
             results["screenshots"].append(str(evidence / "task-receipt-desktop.png"))
 
             if args.wait_for_ocr:
+                # Restore the tab state that a reload may leave after a commit
+                # whose HTTP response never reached the service form.
+                prod_page.evaluate("""requestId => sessionStorage.setItem('sro-kad-pending-v1',
+                    JSON.stringify({requestId, importStarted: true}))""", persisted_metadata["requestId"])
+                prod_page.goto(OFFICE_ORIGIN + "/debtors/intake", wait_until="domcontentloaded")
+                resume = prod_page.get_by_role("button", name="Продолжить приём PDF", exact=True)
+                resume.wait_for()
+                if case_input.input_value() or date_input.input_value():
+                    raise AssertionError("Receipt recovery requires a fresh, blank search form")
+                with prod_page.expect_request(lambda request: "/kad-helper/receipt/" in request.url):
+                    resume.click()
+                prod_page.wait_for_url(f"**/tasks/{task_id}")
+                with SessionLocal() as db:
+                    if db.scalar(select(func.count()).select_from(KadImportRequestReceipt)) != 1:
+                        raise AssertionError("Receipt recovery created a second local import")
+                results["receipt_after_reload"] = "blank form reopened the committed task"
+
                 # Exercise a wrong date and a separate explicit replay through the same form.
                 for requested_date in ("2026-02-11", ACT_DATE):
                     prod_page.goto(OFFICE_ORIGIN + "/debtors/intake", wait_until="domcontentloaded")

@@ -93,7 +93,11 @@ staff confirmation is required to create any cards or assignments.
 
 The extension does not read KAD login cookies, passwords, or KAD page auth storage.
 The office service page uses its own `sessionStorage` for a pending request UUID
-and resume flags; it stores no PDF bytes. The selected-document response chain can
+and resume flags; it stores no PDF bytes. On reload, **Продолжить приём PDF**
+can reopen a confirmed receipt from an empty search form. Receipt recovery
+uses the original request key. A pending cancellation has its own check,
+and a new search requires the normal docket input.
+The selected-document response chain can
 include transient HTML for handoff and challenge checks, but only an accepted PDF
 and its source provenance are sent to the authenticated office HTTPS service.
 Task source links, chronology and selection reason are retained for reconciliation.

@@ -40,7 +40,7 @@ async function harness({initialPending = null, resumed = null, receiptQueue = []
   const windowListeners = new Map();
   const status = {textContent: '', dataset: {state: 'checking'}};
   const choices = new SyntheticElement();
-  const button = {disabled: false};
+  const button = {disabled: false, textContent: 'Найти дело в КАД'};
   let liveCapabilities = capabilities || {protocol: 1, version: '0.3.0', capabilities: ['https-origin', 'explicit-document-choice', 'receipt-reconciliation'], pdfPermissionReady: true};
   const form = {
     dataset: {},
@@ -309,6 +309,10 @@ test('a recovered pending run checks its local receipt first and finishes by nav
     resumed: {requestId: RUN, importStarted: true},
     receiptQueue: [{status: 200, ok: true, async json() { return {task_url: '/tasks/456'}; }}],
   });
+  await new Promise(resolve => setImmediate(resolve));
+  h.form.elements.case_number.value = '';
+  assert.equal(h.button.formNoValidate, true, 'the previous run can be resumed on a blank reloaded form');
+  assert.equal(h.button.textContent, 'Продолжить приём PDF');
   await h.submit();
   assert.equal(h.messages.filter(message => message.type === 'bridge-resume').length, 1);
   assert.equal(h.messages.filter(message => message.type === 'bridge-start').length, 0);
@@ -318,6 +322,7 @@ test('a recovered pending run checks its local receipt first and finishes by nav
   assert.equal(h.requests.filter(request => request.url === `/kad-helper/receipt/${IDEMPOTENCY_KEY}`).length, 1);
   assert.equal(h.session.has(STORAGE_KEY), false);
   assert.deepEqual(h.location.assigned, ['/tasks/456']);
+  assert.equal(h.button.formNoValidate, false);
 });
 
 test('bridge resume can reconstruct a pending run when page session storage is empty', async () => {
@@ -451,11 +456,15 @@ test('a lost cancel acknowledgement is reconciled before starting a new KAD sear
     await firstSearch;
     assert.match(h.status.textContent, /Остановка прежнего поиска не подтверждена/);
     assert.equal(JSON.parse(h.session.get(STORAGE_KEY)).cancelRequested, true);
+    assert.equal(h.button.textContent, 'Проверить остановку');
     const cut = h.messages.length;
     h.form.elements.act_date.value = '2024-03-01';
     await h.submit();
-    const firstSteps = binding.requestId ? ['bridge-resume', 'bridge-finish', 'bridge-start'] : ['bridge-resume', 'bridge-start'];
-    assert.deepEqual(h.messages.slice(cut, cut + firstSteps.length).map(message => message.type), firstSteps);
+    const firstSteps = binding.requestId ? ['bridge-resume', 'bridge-finish'] : ['bridge-resume'];
+    assert.deepEqual(h.messages.slice(cut).map(message => message.type), firstSteps);
+    assert.equal(h.button.formNoValidate, false);
+    assert.equal(h.button.textContent, 'Найти дело в КАД');
+    await h.submit();
     assert.equal(h.messages.filter(message => message.type === 'bridge-start')[1].actDate, '2024-03-01');
     assert.equal(h.requests.length, 0);
     assert.equal(h.session.has(STORAGE_KEY), false);
