@@ -1737,6 +1737,80 @@ def _decision_full_text_date(text: str, expected_case: str | None = None) -> tup
     return selected[1] if parsed[0] <= parsed[1] else None
 
 
+_DETERMINATION_BODY_START = re.compile(
+    r"(?im)^[ \t]*(?:арбитражный[ \t]+суд\b[^\f:.]{0,130}?\bв\s+составе\b"
+    r"|судья[ \t]+арбитражного[ \t]+суда\b|(?:рассмотрев|при[ \t]+ведении[ \t]+протокола)\b"
+    r"|у[ \t]*с[ \t]*т[ \t]*а[ \t]*н[ \t]*о[ \t]*в[ \t]*и[ \t]*л[ао]?[ \t]*:)",
+)
+_DETERMINATION_DATE_REFERENCE = re.compile(
+    rf"\b(?:(?:выписка|выдержка|цитата|текст)[ \t]+(?:из[ \t]+)?{_CAPTION_ACT_NAME}"
+    rf"|(?:обжалуем[а-яё]*|предыдущ[а-яё]*|цитируем[а-яё]*)[ \t]+{_CAPTION_ACT_NAME})\b",
+    re.I,
+)
+_DETERMINATION_CITY = r"(?i:г\.)[ \t]*[А-ЯЁ][а-яёА-ЯЁ]+(?:[- ][А-ЯЁ][а-яёА-ЯЁ]+){0,3}"
+_DETERMINATION_DATE_PREFIX = re.compile(
+    rf"[ \t]*(?:(?i:дата[ \t]+судебного[ \t]+акта)[ \t]*:|{_DETERMINATION_CITY})?[ \t]*",
+)
+_DETERMINATION_DATE_SUFFIX = re.compile(
+    rf"[ \t]*(?i:год(?:а)?|г\.?)?[ \t]*[.,]?[ \t]*(?:{_DETERMINATION_CITY})?[ \t\r]*",
+)
+
+
+def _determination_caption_date(text: str, expected_case: str) -> str | None:
+    """Confirm a single printed date within a current determination caption."""
+    from .appointment_extract import _CASE_LINE, _REPRODUCED_ORDER, _appointment_caption_dates
+
+    page_end = _page_window_end(text, 0, min(len(text), 1100))
+    title = _OTHER_ACT_TITLE.search(text, 0, min(page_end, 550))
+    if (not title or not title["determination"] or not _outside_quotes(text, title.start())
+            or _DECISION_TITLE.search(text) or _OTHER_ACT_TITLE.search(text, title.end())
+            or _REPRODUCED_ORDER.search(text, 0, title.start())
+            or _REFERENCED_DECISION_TITLE.search(text, 0, title.start())
+            or not _party_context_current(text, title.start())
+            or not re.search(r"\bарбитражный[ \t]+суд\b", text[:title.start()], re.I)):
+        return None
+    body = _DETERMINATION_BODY_START.search(text, title.end(), page_end)
+    if not body:
+        return None
+    header = text[:body.start()]
+    if _DETERMINATION_DATE_REFERENCE.search(header):
+        return None
+    cases = list(_CASE_LINE.finditer(header))
+    if (len(cases) != 1 or _case_candidates(header) != {expected_case}
+            or not _outside_quotes(header, cases[0].start())):
+        return None
+    dates = list(_appointment_caption_dates(header, title))
+    if len(dates) != 1 or dates != _date_candidates(header):
+        return None
+    value, start, end = dates[0]
+    date_line_start = header.rfind("\n", 0, start) + 1
+    if (start - title.end() > 250 or int(value[-4:]) < int(expected_case[-4:])
+            or not _DETERMINATION_DATE_PREFIX.fullmatch(header[date_line_start:start])
+            or ROLE_BOUNDARY.search(header, title.end(), start)
+            or not _outside_quotes(header, start) or not _party_context_current(header, start)):
+        return None
+    line_end = header.find("\n", end)
+    if line_end < 0:
+        line_end = len(header)
+    case = cases[0]
+    case_line_start = header.rfind("\n", 0, case.start()) + 1
+    case_line_end = header.find("\n", case.end())
+    if case_line_end < 0:
+        case_line_end = len(header)
+    if case_line_start <= start and end <= case.start():
+        # The date and its allowed city prefix already cover the left column.
+        case_line_start = end
+    if (not _DETERMINATION_DATE_SUFFIX.fullmatch(header[case_line_start:case.start()])
+            or not _DETERMINATION_DATE_SUFFIX.fullmatch(header[case.end():case_line_end])):
+        return None
+    suffix = header[end:line_end]
+    if end <= case.start() < case.end() <= line_end:
+        suffix = header[end:case.start()] + header[case.end():line_end]
+    if not _DETERMINATION_DATE_SUFFIX.fullmatch(suffix):
+        return None
+    return value
+
+
 def _metadata_warnings(card: DebtorCard, variants: list[str], *, date_variants: list[str] | None = None) -> None:
     """Flag reference collisions and dates without an act heading for review."""
     cases = [_case_candidates(text) for text in variants]
@@ -1760,6 +1834,8 @@ def _metadata_warnings(card: DebtorCard, variants: list[str], *, date_variants: 
     for text, candidates in zip(date_variants, dates):
         full_text = _decision_full_text_date(text)
         if full_text and full_text[0] == chosen:
+            continue
+        if card.case_number.value and _determination_caption_date(text, card.case_number.value) == chosen:
             continue
         heading = re.search(r"\b(?:ОПРЕДЕЛЕНИЕ|РЕШЕНИЕ|ПОСТАНОВЛЕНИЕ)\b", text[:600], re.I)
         date_offset = candidates[0][1] if len(candidates) == 1 else -1

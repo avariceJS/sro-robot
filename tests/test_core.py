@@ -259,6 +259,48 @@ class ExtractionTests(unittest.TestCase):
         self.assertEqual(card.doc_date.value, "14.08.2025")
         self.assertIn("неоднозначна", card.doc_date.warning)
 
+    def test_determination_caption_date_is_distinct_from_dates_in_the_reasoning(self) -> None:
+        court = "Арбитражный суд Учебной области\n"
+        case = "Дело № А99-123/2099\n"
+        title = "ОПРЕДЕЛЕНИЕ\n"
+        stamp = "«7» ноября 2099"
+        body = (
+            "Арбитражный суд Учебной области в составе судьи.\n"
+            "Ранее по тому же делу вынесено определение от 06.08.2099.\n"
+        )
+        text = f"{court}{case}{title}{stamp} года\n{body}"
+        for source in (
+            text,
+            f"{court}{title}{case}{stamp} года\n{body}",
+            f"{court}{title}г. Учебный {stamp} года {case}{body}",
+            text.replace(f"{stamp} года", f"{stamp} года г. Учебный"),
+        ):
+            field = parse([source]).doc_date
+            self.assertEqual(field.value, "07.11.2099")
+            self.assertIsNone(field.warning)
+            self.assertEqual(source[field.source_start:field.source_end], stamp)
+        for source in (
+            text.replace(f"{stamp} года\n", f"{stamp} года\n08.11.2099\n"),
+            text.replace(case, case + "Дело № А99-124/2099\n"),
+            text.replace(case, "В жалобе цитируется " + case.lower()),
+            text.replace(case, case.rstrip() + " из предыдущего определения\n"),
+            text.replace(case, ""),
+            text.replace(stamp, "«7» ноября 2098"),
+            text.replace(stamp, f"Дата рождения {stamp}"),
+            text.replace(stamp, f"г. Сведения из жалобы {stamp}"),
+            text.replace(stamp, "Дата обжалуемого определения\n" + stamp),
+            text.replace(f"{stamp} года", f"{stamp} года — дата вступления в законную силу"),
+            text.replace(title, "Предыдущее решение приведено ниже.\n" + title),
+            "Выписка из определения:\n" + text,
+            "Обжалуемое определение:\n" + text,
+            text.replace(title, title + "РЕШЕНИЕ\n"),
+            text + "\f" + text.replace(stamp, "«8» ноября 2099"),
+            "«\n" + text + "»",
+            text.replace(body, "Первая страница\f" + body),
+        ):
+            with self.subTest(source=source):
+                self.assertIsNotNone(parse([source]).doc_date.warning)
+
     def test_explicit_decision_caption_pair_uses_full_text_date_and_span(self) -> None:
         for announced in ('оглашена', 'объявлена'):
             for column in ('', '«25» ноября 2099 года    '):
