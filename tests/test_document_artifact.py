@@ -2,14 +2,17 @@ from __future__ import annotations
 
 import hashlib
 from io import BytesIO
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from threading import BoundedSemaphore
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 from fastapi import HTTPException
 from PIL import Image
+from pdf2image.exceptions import PDFPopplerTimeoutError
 from pillow_heif import HeifImagePlugin  # noqa: F401 - register the synthetic HEIF encoder
 
 from app.api.routes_tasks import task_document, task_document_preview
@@ -186,6 +189,37 @@ class DocumentArtifactTests(unittest.TestCase):
         self.assertEqual(response.body, content)
         self.assertEqual(response.headers["content-disposition"], 'inline; filename="source-document.pdf"')
         self.assertEqual(response.headers["content-security-policy"], "default-src 'none'; sandbox")
+
+    def test_pdf_preview_renderer_timeout_allows_the_same_page_to_be_retried(self) -> None:
+        page_info = {"Pages": 2}
+        rendered = subprocess.CompletedProcess("pdftoppm", returncode=0, stdout=self.png_bytes((16, 20)))
+        for stage, metadata_results, raster_results in (
+            ("metadata", [PDFPopplerTimeoutError("timeout"), page_info], [rendered]),
+            ("page", [page_info, page_info], [subprocess.TimeoutExpired("pdftoppm", 15), rendered]),
+        ):
+            with self.subTest(stage=stage), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                root.chmod(0o700)
+                path, content_hash = self.make_document(root, b"%PDF-1.4\nsynthetic preview source\n%%EOF\n")
+                task = SimpleNamespace(document=SimpleNamespace(stored_path=str(path), content_hash=content_hash))
+                user = SimpleNamespace(id=7)
+                db = MagicMock()
+                with (
+                    patch("app.api.routes_tasks._require_task", return_value=task),
+                    patch("app.api.routes_tasks.settings.upload_dir", root),
+                    patch("app.api.routes_tasks.TIFF_PREVIEW_SLOTS", BoundedSemaphore(1)),
+                    patch("app.services.pdf_preview.pdfinfo_from_path", side_effect=metadata_results),
+                    patch("app.services.pdf_preview.subprocess.run", side_effect=raster_results),
+                ):
+                    with self.assertRaises(HTTPException) as raised:
+                        task_document_preview(91, user, db, page=2, raster=True)
+                    self.assertEqual(raised.exception.status_code, 504)
+                    response = task_document_preview(91, user, db, page=2, raster=True)
+
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.body, rendered.stdout)
+                self.assertEqual(response.headers["x-document-page"], "2")
+                self.assertEqual(response.headers["cache-control"], "private, no-store")
 
     def test_jpeg_and_png_previews_are_inline_and_sandboxed(self) -> None:
         for suffix, mime in ((".jpg", "image/jpeg"), (".jpeg", "image/jpeg"), (".png", "image/png")):

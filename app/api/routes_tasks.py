@@ -703,6 +703,8 @@ def task_document_preview(
                 preview, page_count = render_pdf_preview(content, page_number=page, max_pages=settings.ocr_max_pdf_pages)
             except IndexError:
                 raise HTTPException(status_code=416, detail="Страница документа не найдена") from None
+            except TimeoutError:
+                raise HTTPException(status_code=504, detail="Предпросмотр PDF занял слишком много времени. Повторите просмотр.") from None
             except Exception:
                 raise HTTPException(status_code=422, detail="Предпросмотр PDF недоступен. Скачайте оригинал.") from None
         finally:
