@@ -1038,10 +1038,10 @@ def _operative_instructions(pattern, text, start):
                 yield match
 
 
-def _explicit_postponement(text, heading, revision):
+def _explicit_postponement_date(text, heading, revision):
     preface = text[heading.end():revision.start()]
     if not revision['postpone'] or preface.strip() or '\f' in preface + revision[0]:
-        return False
+        return None
     preamble = text[:heading.start()]
     before_heading = preamble.replace('\f', '\n')
     if not _outside_quotes(before_heading, len(before_heading)):
@@ -1051,13 +1051,13 @@ def _explicit_postponement(text, heading, revision):
         older_pages = _POSTPONED_ORGANIZATION_QUOTE.sub(r'\g<label> \g<name>', older_pages)
         before_heading = (older_pages + page_break + current_page).replace('\f', '\n')
         if not _outside_quotes(before_heading, len(before_heading)):
-            return False
+            return None
     if not _party_context_current(before_heading, len(before_heading)):
-        return False
+        return None
     limit = min(len(text), revision.end() + 120)
     prefix = _SCHEDULE_DATE_PREFIX.match(text, revision.end(), limit)
     date = _HEARING_DATE.match(text, prefix.end(), limit) if prefix else None
-    return date is not None and _date_value(date) is not None
+    return _date_value(date) if date else None
 
 
 def has_hearing_appointment(variants: list[str]) -> bool:
@@ -1068,6 +1068,28 @@ def has_hearing_appointment(variants: list[str]) -> bool:
                 for pattern in (_HEARING, _HEARING_REVISION))
         for text in _readings(variants)
     )
+
+
+def _hearing_clause_end(text, start):
+    limit = min(len(text), start + 420)
+    boundary = _HEARING_STOP.search(text, start, limit)
+    return boundary.start() if boundary else limit
+
+
+def operative_hearing_dates(text):
+    """Keep literal dates from unresolved operative clauses for conflict checks."""
+    if not _readings([text]) or not _BANKRUPTCY.search(text) or not (heading := _operative(text)):
+        return
+    hearings = list(_operative_instructions(_HEARING, text, heading.end()))
+    if not hearings:
+        revisions = list(_operative_instructions(_HEARING_REVISION, text, heading.end()))
+        if len(revisions) == 1 and (day := _explicit_postponement_date(text, heading, revisions[0])):
+            yield day
+    for hearing in hearings:
+        start = hearing.end()
+        for match in _HEARING_DATE.finditer(text, start, _hearing_clause_end(text, start)):
+            if _outside_operative_quotes(text, start, match.start()) and (value := _date_value(match)):
+                yield value
 
 
 def appointment_task_proposal(variants: list[str], read_caption=None) -> dict | None:
@@ -1302,7 +1324,7 @@ def extract_appointment_fields(
         # A standalone postponement can directly state the new date. An older
         # scheduling clause or a second revision makes that interpretation unsafe.
         postponed = (not hearings and len(revisions) == 1
-                     and _explicit_postponement(text, heading, revisions[0]))
+                     and bool(_explicit_postponement_date(text, heading, revisions[0])))
         if postponed:
             hearings = revisions
             schedule_types.add('postponement')
@@ -1314,9 +1336,7 @@ def extract_appointment_fields(
         current_hearing = current_hearing or len(hearings) == 1
         if len(hearings) == 1 and not revised:
             start = hearings[0].end()
-            limit = min(len(text), start + 420)
-            boundary = _HEARING_STOP.search(text, start, limit)
-            limit = boundary.start() if boundary else limit
+            limit = _hearing_clause_end(text, start)
             dates = [(value, m) for m in _HEARING_DATE.finditer(text, start, limit) if (value := _date_value(m))]
             times = [(value, m) for m in _TIME.finditer(text, start, limit) if (value := _time_value(m))]
             claim_review = hearings[0].groupdict().get('claim_review')

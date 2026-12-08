@@ -11,7 +11,7 @@ from PIL import Image, ImageDraw, ImageFont
 from sro_robot.core import ocr, photo_rescan
 from sro_robot.core.models import DebtorCard, Field
 from sro_robot.core.office_photo import (
-    _page_event_detail, _recover_pre_docket_photo_date, _wide_left_event, recover_office_photo,
+    _page_event_detail, _recover_pre_docket_photo_date, _recover_spread_date, _wide_left_event, recover_office_photo,
 )
 from sro_robot.research.review_schema import SPREAD_RESCAN_PROTOCOL
 
@@ -34,6 +34,51 @@ def spread(left):
 
 
 class OfficePhotoEventTests(unittest.TestCase):
+    def test_spread_corroborates_worn_caption_without_qualifying_a_second_act(self):
+        wrong_case = CASE.replace("4321", "4327")
+        left = HEARING.replace("Дело о банкротстве.", "рассмотрев заявление о банкротстве,")
+        read_again = left + CONTINUATION
+        old_date = "08.05.2099"
+        dated_act = left.replace("5 мая 2099", "8 мая 2099")
+        for label, primary, pages, event, expected in (
+            ("same case with warned date", [left], spread([left, read_again]), {}, "05.05.2099"),
+            ("undated hearing", [left.replace(" на 21.06.2099", "")],
+             spread([left, read_again]), {}, "05.05.2099"),
+            ("different docket in full reading", [left, left.replace(CASE, wrong_case)],
+             spread([left, read_again]), {}, old_date),
+            ("left readings disagree", [left], spread([left, dated_act]), {}, old_date),
+            ("primary prints another issue date", [dated_act], spread([left, read_again]), {}, old_date),
+            ("date bound to the existing proposal", [left], spread([left, read_again]),
+             {"doc_date": {"value": old_date}}, old_date),
+            ("schedule predates the new caption date", [left], spread([left, read_again]),
+             {"hearing_date": {"value": "01.05.2099"}}, old_date),
+            ("printed schedule predates the recovered date", [left.replace("21.06.2099", "01.05.2099")],
+             spread([left, read_again]), {}, old_date),
+            ("alternative dates include an earlier schedule", [left.replace("21.06.2099", "01.05.2099 или 21.06.2099")],
+             spread([left, read_again]), {}, old_date),
+            ("separate clauses include an earlier schedule", [left + "Назначить судебное заседание на 01.05.2099."],
+             spread([left, read_again]), {}, old_date),
+            ("earlier standalone postponement date", [left.replace("Назначить", "Отложить").replace("21.06.2099", "01.05.2099")],
+             spread([left, read_again]), {}, old_date),
+            ("quoted act", [left], spread(['Представитель приложил копию: «\n' + left + '»'] * 2), {}, old_date),
+            ("printed filing deadline", [left],
+             spread([left.replace("5 мая 2099 г.", "5 мая 2099 срок подачи истёк.")] * 2), {}, old_date),
+        ):
+            with self.subTest(label=label):
+                card = DebtorCard(case_number=Field(CASE, .65), doc_date=Field(old_date, .65, "ocr", "Проверьте дату"),
+                                  appointment_evidence={"fields": event} if event else None)
+                _recover_spread_date(card, primary, pages)
+                self.assertEqual(card.case_number.value, CASE)
+                self.assertEqual(card.doc_date.value, expected)
+                self.assertTrue(card.doc_date.warning)
+                if expected != old_date:
+                    self.assertEqual(card.doc_date.source_excerpt, "5 мая 2099")
+                    self.assertIsNone(card.doc_date.source_start)
+        for right in (left.replace(CASE, wrong_case), wrong_case, "Дело № А99-4327/99", "Дело\n№ 99-4327/2099"):
+            card = DebtorCard(case_number=Field(CASE, .65), doc_date=Field(old_date, .65, "ocr", "Проверьте дату"))
+            _recover_spread_date(card, [left], (None, None, [[left, read_again], [right, right]]))
+            self.assertEqual(card.doc_date.value, old_date)
+
     def test_qualified_photo_caption_replaces_only_a_tentative_pre_case_date(self):
         evidence = {
             "source": "appointment-photo:v1",

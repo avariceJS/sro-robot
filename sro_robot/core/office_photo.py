@@ -8,7 +8,8 @@ import subprocess
 
 from . import extract, morph, ocr
 from .appointment_extract import (APPOINTMENT_SOURCE_FIELDS, _HEARING, _HEARING_REVISION,
-                                 appointment_task_proposal, extract_appointment_fields, same_appointment_name)
+                                 appointment_task_proposal, extract_appointment_fields, operative_hearing_dates,
+                                 same_appointment_name)
 from .models import DebtorCard, Field
 from .person_attributes import REGISTRATION_LABEL, detect_person_attributes
 from .photo_layout import spread_cut
@@ -377,6 +378,60 @@ def _recover_caption_metadata(card, primary, pair):
                                       len(primary), start, end, pair[0][start:end], 1))
 
 
+def _recover_spread_date(card, primary, layout):
+    """Recheck a tentative act date on the two reads of its physical first page."""
+    from sro_robot.research.review_projection import _spread_caption
+
+    case = card.case_number.value
+    if not layout or not case or not card.doc_date.warning:
+        return
+    left, right = layout[2]
+    if any(_spread_caption(text) or extract._case_candidates(text)
+           or re.search(r"(?im)^[ \t]*дело[ \t\r\n]+(?:[№NМ]|\d)", text)
+           for text in right):
+        return
+    primary_cases = [extract._case_candidates(text) for text in primary]
+    if ({case} not in primary_cases or any(values - {case} for values in primary_cases)
+            or any(extract._case_candidates(text) != {case} for text in left)):
+        return
+    captions = [extract_appointment_fields([text]) for text in left]
+    fields = captions[0]
+    if any(not (first := fields.get(key)) or first["source_page"] not in (None, 1)
+           or first["value"] != captions[1].get(key, {}).get("value")
+           for key in ("case_number", "doc_date", "court")):
+        return
+    source = fields["doc_date"]
+    value = source["value"]
+    if (fields["case_number"]["value"] != case or value == card.doc_date.value or value[-4:] < case[-4:]
+            or (card.court.value and not card.court.warning
+                and card.court.value.casefold() != fields["court"]["value"].casefold())):
+        return
+    printed_dates = [extract._printed_issue_caption(text, case) or extract._decision_full_text_date(text, case)
+                     for text in left]
+    if any(not date or date[0] != value for date in printed_dates):
+        return
+    event = (card.appointment_evidence or {}).get("fields", {})
+    if (event.get("case_number", {}).get("value", case) != case
+            or event.get("doc_date", {}).get("value", value) != value
+            or not _event_dates_agree({**event, "doc_date": source})):
+        return
+    for text in primary:
+        evidence = extract._printed_issue_caption(text, case) or extract._decision_full_text_date(text, case)
+        if evidence and evidence[0] != value:
+            return
+    for text in [*left, *primary]:
+        caption = extract_appointment_fields([text])
+        if (caption.get("case_number", {}).get("value") == case
+                and caption.get("doc_date", {}).get("value", value) != value):
+            return
+        if any(not _event_dates_agree({"hearing_date": {"value": day}, "doc_date": source})
+               for day in operative_hearing_dates(text)):
+            return
+    _, start, end = printed_dates[0]
+    card.doc_date = Field(value, .65, "photo_caption", "Сверьте дату судебного акта по первой странице",
+                          source_excerpt=left[0][start:end], source_page=1)
+
+
 def _event_dates_agree(fields: dict) -> bool:
     if "doc_date" not in fields or "hearing_date" not in fields:
         return True
@@ -612,6 +667,7 @@ def recover_office_photo(path, card, variants, budget, max_pixels, captions):
         _recover_pre_docket_photo_date(card, card.appointment_evidence)
     if not isinstance(card, DebtorCard):
         return card
+    _recover_spread_date(card, variants, layout)
     pair = []
     if layout:
         pair = layout[2][0]
