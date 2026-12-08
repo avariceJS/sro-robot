@@ -1,6 +1,19 @@
 (function () {
   "use strict";
 
+  const receiptTimes = document.querySelectorAll("time[data-local-time]");
+  if (receiptTimes.length) {
+    const format = new Intl.DateTimeFormat("ru-RU", {
+      year: "numeric", month: "2-digit", day: "2-digit",
+      hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+    });
+    for (const time of receiptTimes) {
+      if (!/(Z|[+-]\d{2}:\d{2})$/.test(time.dateTime)) continue;
+      const timestamp = Date.parse(time.dateTime);
+      if (Number.isFinite(timestamp)) time.textContent = format.format(timestamp).replace(", ", " ");
+    }
+  }
+
   let zoom = 1;
   let rotation = 0;
 

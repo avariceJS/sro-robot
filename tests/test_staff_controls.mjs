@@ -88,6 +88,7 @@ test("assignment edit warns before leaving changed values, but allows restore an
       documentListeners[name] = listener;
     },
     querySelectorAll(selector) {
+      if (selector === "time[data-local-time]") return [];
       if (selector === "[data-tiff-preview]") return [];
       if (selector === "form[data-unsaved-guard]") return [form];
       if (selector === "form[data-unsaved-submit-target]") return [];
@@ -152,6 +153,7 @@ test("explicit review recovery submit protects proposals without a false leave w
   const document = {
     addEventListener() {},
     querySelectorAll(selector) {
+      if (selector === "time[data-local-time]") return [];
       if (selector === "[data-tiff-preview]") return [];
       if (selector === "form[data-unsaved-guard]") return [guardedForm];
       if (selector === "form[data-unsaved-submit-target]") return [recoveryForm];
@@ -195,6 +197,7 @@ test("server-returned unsaved values still warn before leaving the form", async 
   const document = {
     addEventListener() {},
     querySelectorAll(selector) {
+      if (selector === "time[data-local-time]") return [];
       if (selector === "[data-tiff-preview]") return [];
       if (selector === "form[data-unsaved-guard]") return [form];
       if (selector === "form[data-unsaved-submit-target]") return [];

@@ -21,11 +21,11 @@ opens the shared history of previously accepted manual uploads.
 Each manual upload row identifies one exact accepted
 upload operation, its submitting employee, receipt time, source filenames, and
 current task states. Selecting a row opens the existing dashboard filtered by
-that operation ID; this navigation does not submit files or start OCR. A
-selection of many files can be split into several accepted request operations,
-so a history row represents one accepted request and may cover only part of
-the original selection. Separate operations remain separate even when names,
-bytes, or case numbers match.
+that operation ID; this navigation does not submit files or start OCR. Both
+histories display receipt times in the employee's device time zone and retain
+the original time and offset. A history row represents one accepted request
+and may cover only part of the original file selection. Separate operations
+remain separate even when names, bytes, or case numbers match.
 
 Shared transport batches also have a read-only **Open accepted tasks** page in
 the batch list. It follows each immutable chunk receipt to its own exact intake

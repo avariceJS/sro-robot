@@ -26,9 +26,10 @@ import time
 from io import BytesIO
 from urllib.parse import urlsplit
 from zipfile import ZipFile
+from zoneinfo import ZoneInfo
 
 from playwright.sync_api import Error as PlaywrightError
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import expect, sync_playwright
 from sqlalchemy import func, select
 from sqlalchemy.engine import make_url
 from itsdangerous import TimestampSigner
@@ -737,10 +738,14 @@ def main() -> int:
                     for model in (Task, KadImportRequestReceipt):
                         if db.scalar(select(func.count()).select_from(model)) != 1:
                             raise AssertionError("Receipt-only recovery wrote another intake")
+                    kad_received_at = db.scalar(select(KadImportRequestReceipt.created_at))
                 results["receipt_without_helper"] = "unknown or unrelated receipt stayed pending; the owner reopened the exact task"
 
                 # After the original tab closes, the signed-in employee starts with empty browser storage.
-                history_context = browser.new_context(viewport={"width": 390, "height": 844})
+                staff_timezone = ZoneInfo("Asia/Yekaterinburg")
+                history_context = browser.new_context(
+                    viewport={"width": 390, "height": 844}, timezone_id=staff_timezone.key,
+                )
                 history_context.route("**/*", guard_receipt_only)
                 history_context.add_cookies([{"name": "session", "value": staff_cookie, "url": base_url}])
                 history_page = history_context.new_page()
@@ -753,6 +758,10 @@ def main() -> int:
                     raise AssertionError("KAD history should remain under the KAD navigation item")
                 history_link = history_page.get_by_role("link", name=CASE, exact=True)
                 history_link.wait_for(timeout=5000)
+                history_row = history_page.get_by_role("row").filter(has=history_link)
+                expect(history_row.get_by_role("cell").nth(2)).to_have_text(
+                    kad_received_at.astimezone(staff_timezone).strftime("%d.%m.%Y %H:%M"),
+                )
                 assert_no_overflow(history_page, 390)
                 screenshot = evidence / "kad-intake-history-mobile.png"
                 history_page.screenshot(path=str(screenshot))
@@ -899,7 +908,7 @@ def main() -> int:
                     raise AssertionError("The upload confirmation did not name the exact office work link")
                 # Exercise HTTP redirects on loopback. The store-origin
                 # interceptor never hands live redirect responses to Chrome.
-                fallback_context = browser.new_context()
+                fallback_context = browser.new_context(timezone_id=staff_timezone.key)
                 fallback_context.route("**/*", allow_loopback)
                 fallback_context.add_cookies([{"name": "session", "value": staff_cookie, "url": base_url}])
                 fallback_page = fallback_context.new_page()
@@ -910,6 +919,7 @@ def main() -> int:
                     fallback_task = db.get(Task, fallback_task_id)
                     if fallback_task.intake_item.source != IntakeSource.upload or SOURCE_KEY in fallback_task.recognized:
                         raise AssertionError("The manual PDF must retain its own upload provenance")
+                    manual_received_at = fallback_task.intake_operation.created_at
                 fallback_page.locator('#review-form button[name="prepare_assignment"]').click(timeout=30000)
                 fallback_page.wait_for_url("**/assignments/*")
                 with SessionLocal() as db:
@@ -918,6 +928,12 @@ def main() -> int:
                         raise AssertionError("The manual source did not open a linked assignment for its own docket")
                     if fallback_draft.values.get("case_date") != "10.02.2026":
                         raise AssertionError("The assignment did not use the printed act date")
+                fallback_page.goto(base_url + "/intake-history", wait_until="domcontentloaded")
+                manual_row = fallback_page.get_by_role("row").filter(has_text="synthetic-fallback-act.pdf")
+                expect(manual_row.get_by_role("cell").first).to_have_text(
+                    manual_received_at.astimezone(staff_timezone).strftime("%d.%m.%Y %H:%M"),
+                )
+                results["receipt_time"] = "both receipt histories used the browser timezone"
                 fallback_page.goto(base_url + "/debtors/intake", wait_until="domcontentloaded")
                 fallback_page.locator("#document-files").set_input_files({
                     "name": "synthetic-act-received-again.pdf", "mimeType": "application/pdf", "buffer": pdf,

@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "received_time.html" import received_time %}
 {% block title %}Ошибки OCR — загрузка {{ operation.id }} — СРО-робот{% endblock %}
 {% block content %}
 <p><a href="{{ url_for('intake_history_page') }}">← К истории загрузок</a></p>
@@ -19,7 +20,7 @@
 {% for receipt in receipts %}
 <section class="panel" aria-label="Поступление {{ receipt.item.filename }}">
   <h2>{{ receipt.item.filename }}</h2>
-  <p>Часть загрузки принята: {{ operation.created_at.strftime("%d.%m.%Y %H:%M") }}.</p>
+  <p>Часть загрузки принята {{ received_time(operation.created_at) }}.</p>
   {% if receipt.item.received_by %}<p>Принял: {{ receipt.item.received_by.full_name or receipt.item.received_by.login }}.</p>{% endif %}
   {% if receipt.root %}
   <p>Исходное задание №{{ receipt.root.id }} · {{ receipt.root_status_ru }}.</p>

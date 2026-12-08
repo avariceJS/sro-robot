@@ -1,0 +1,4 @@
+{% macro received_time(value) -%}
+  {%- set server_time = value.strftime('%d.%m.%Y %H:%M %Z')|trim -%}
+  <time data-local-time datetime="{{ value.isoformat(timespec='seconds') }}" title="Время сервера {{ server_time }}">{{ server_time }}</time>
+{%- endmacro %}
