@@ -2841,6 +2841,29 @@ class BulkProcessingPostgresTests(unittest.TestCase):
             self.assertTrue(tasks.approval_matches(db, task))
             self.assertIsNone(db.scalar(select(DebtorCardDraft).where(DebtorCardDraft.source_task_id == duplicate_id)))
 
+    def test_review_detects_an_existing_manual_card_without_a_source_task(self):
+        with session_scope() as db:
+            manual = assignments.create_manual_debtor_card(db, self.users[0])
+            assignments.update_debtor_card(db, manual.id, self.users[0], manual.version, {
+                "last_name": "Макетова", "first_name": "Анна", "inn": self.inn,
+            })
+            manual_id = manual.id
+        duplicate_id = self.make_task()
+        self.recognize(duplicate_id)
+        with SessionLocal() as db:
+            token = tasks.review_token(db.get(Task, duplicate_id))
+
+        response = self.post_review_form(duplicate_id, token, {"prepare_assignment": "1"})
+
+        self.assertEqual(response.status_code, 303)
+        self.assertEqual(response.headers["location"], f"/tasks/{duplicate_id}?internal_card=duplicate")
+        with SessionLocal() as db:
+            task = db.get(Task, duplicate_id)
+            self.assertTrue(tasks.approval_matches(db, task))
+            self.assertEqual(db.get(DebtorCardDraft, manual_id).inn, self.inn)
+            self.assertIsNone(db.scalar(select(DebtorCardDraft).where(DebtorCardDraft.source_task_id == duplicate_id)))
+            self.assertIsNone(db.scalar(select(AssignmentDraft).where(AssignmentDraft.source_task_id == duplicate_id)))
+
     def test_combined_approval_cannot_overwrite_a_manually_corrected_prepared_card(self):
         task_id = self.make_task()
         self.recognize(task_id)

@@ -579,7 +579,7 @@ def create_debtor_card_from_task(
             select(DebtorCardDraft).where(
                 DebtorCardDraft.entity_kind == entity_kind,
                 DebtorCardDraft.inn == inn,
-                DebtorCardDraft.source_task_id != task_id,
+                DebtorCardDraft.source_task_id.is_distinct_from(task_id),
             )
         )
         if duplicate is not None:
