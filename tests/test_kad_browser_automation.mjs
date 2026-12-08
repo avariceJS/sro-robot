@@ -515,7 +515,7 @@ test('runCard leaves an already expanded matching chronology alone', async () =>
   assert.equal(section.toggle.clicks, 0);
 });
 
-function pagedChronology(dates, {loadRows = true, clearRows = false, initialDelay = 0} = {}) {
+function pagedChronology(dates, {loadRows = true, clearRows = false, initialDelay = 0, pagesWithoutPdf = []} = {}) {
   const doc = makeDoc({ href: CARD, title: CASE, bodyText: CASE });
   const heading = new Element(CASE);
   let time = 0, page = 1, loaded = initialDelay ? 0 : 1, readyAt = initialDelay;
@@ -547,7 +547,7 @@ function pagedChronology(dates, {loadRows = true, clearRows = false, initialDela
   section.items.querySelectorAll = selector => {
     if (selector === '.js-chrono-pagination') return [pager];
     if (!loaded) return [];
-    if (selector === 'a') return [links[loaded - 1]];
+    if (selector === 'a') return pagesWithoutPdf.includes(loaded) ? [] : [links[loaded - 1]];
     if (selector === '.js-chrono-items-wrapper .js-chrono-item') return [rows[loaded - 1]];
     return [];
   };
@@ -582,6 +582,16 @@ test('chronology pagination never exports rows left stale by an unconfirmed tran
   await assert.rejects(kad.runCard(doc, CASE, {...options, requestedDate: '2024-02-28'}),
     error => error.code === 'documents-timeout');
   assert.deepEqual(clicks, [2]);
+});
+
+test('a dated chronology page without PDFs does not hide an older act', async () => {
+  const {doc, options, links, clicks} = pagedChronology(['29.02.2024', '28.02.2024', '27.02.2024'], {
+    pagesWithoutPdf: [1, 2],
+  });
+  const result = await kad.runCard(doc, CASE, {...options, requestedDate: '2024-02-27'});
+  assert.deepEqual(clicks, [2, 3]);
+  assert.deepEqual(result.candidates.map(item => item.href), [links[2].href]);
+  assert.equal(result.chronologyPage, 3);
 });
 
 test('a persistent header PDF cannot stand in for rows loading on a new page', async () => {

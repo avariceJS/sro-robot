@@ -352,7 +352,10 @@
 
   function candidateActDate(anchor) {
     const row = anchor.closest?.('.js-chrono-item');
-    if (!row) return null;
+    return row ? chronologyEventDate(row) : null;
+  }
+
+  function chronologyEventDate(row) {
     const raw = row.getAttribute('data-date');
     const label = row.querySelector('.case-date');
     const text = String(label?.innerText || label?.textContent || '').trim();
@@ -451,8 +454,7 @@
 
   function chronologyRows(doc, section) {
     return Array.from(section.items.querySelectorAll('.js-chrono-items-wrapper .js-chrono-item'))
-      .filter(node => visibleOutsideHelper(node, doc))
-      .map(node => JSON.stringify([node.getAttribute('data-id'), node.getAttribute('data-date'), node.innerText ?? node.textContent]));
+      .filter(node => visibleOutsideHelper(node, doc));
   }
 
   function currentChronologyPage(doc, caseNumber) {
@@ -496,7 +498,10 @@
             const candidates = collectOpenChronologyCandidates(doc, q, parsedCard.href, sections);
             if (candidates) {
               const page = requestedDate && sections.length === 1 ? chronologyPage(doc, sections[0]) : null;
-              const rows = page ? chronologyRows(doc, sections[0]) : [];
+              const events = page ? chronologyRows(doc, sections[0]) : [];
+              const rows = events.map(node => JSON.stringify([
+                node.getAttribute('data-id'), node.getAttribute('data-date'), node.innerText ?? node.textContent,
+              ]));
               // The result link in the header can appear before the first
               // event page and remains visible between subsequent pages.
               if ((page && !rows.length) || (pageTransition && (page?.number !== pageTransition.expected
@@ -507,14 +512,19 @@
               }
               const signature = JSON.stringify([rows, candidates.map(item => `${item.href}|${item.actDate || ""}`).sort()]);
               if (signature !== inventorySignature) { inventorySignature = signature; inventorySince = now(); }
-              if (candidates.length && now() - inventorySince >= candidateSettleMs) {
-                if (page?.next && rows.length && pagesAdvanced < 3
-                    && candidates.every(item => item.actDate && item.actDate > requestedDate)) {
+              if (now() - inventorySince >= candidateSettleMs) {
+                const canAdvance = page?.next && events.length && pagesAdvanced < 3
+                  && !candidates.some(item => item.actDate === requestedDate)
+                  && events.every(event => {
+                    const date = chronologyEventDate(event);
+                    return date && date > requestedDate;
+                  });
+                if (canAdvance) {
                   pageTransition = {expected: page.number + 1, previousRows: new Set(rows)};
                   pagesAdvanced += 1;
                   didClick = true;
                   page.next.click();
-                } else {
+                } else if (candidates.length) {
                   return { state: "candidates", cardUrl: parsedCard.href, cardId: parsedCard.cardId, candidates, inventoryComplete: false, selectionRequired: true,
                     ...(page ? {chronologyPage: page.number} : {}) };
                 }
