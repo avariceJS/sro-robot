@@ -11,10 +11,10 @@
   {% set filter_url = url_for('tasks_page').include_query_params(registry=request.query_params.get('registry', 'persons')) %}
   {% if intake_query %}{% set filter_url = filter_url.include_query_params(intake=intake_query) %}{% endif %}
   <nav class="task-status-filters" aria-label="Фильтр статуса заданий">
-    {% for status, label in [('', 'Все'), ('needs_review', 'Нужна проверка'), ('queued', 'В очереди'), ('processing', 'Обрабатывается'), ('prepared', 'Карточка есть'), ('failed', 'Ошибка'), ('other', 'Другие статусы')] %}
+    {% for status, label in [('', 'Все'), ('needs_review', 'Нужна проверка'), ('queued', 'В очереди'), ('processing', 'Обрабатывается'), ('prepared', 'Карточка проверена'), ('failed', 'Ошибка'), ('other', 'Другие статусы')] %}
     {% set count = counts[status or 'total'] %}
     {% if status != 'other' or count or status_filter == status %}
-    <a href="{{ filter_url.include_query_params(status=status) if status else filter_url }}"{% if status_filter == status %} aria-current="page"{% endif %}>{{ label }} ({{ count }})</a>
+    <a id="task-dashboard-filter-{{ status or 'all' }}" href="{{ filter_url.include_query_params(status=status) if status else filter_url }}"{% if status_filter == status %} aria-current="page"{% endif %}>{{ label }} ({{ count }})</a>
     {% endif %}
     {% endfor %}
   </nav>
@@ -52,7 +52,7 @@
         <td>{{ row.task.case_number or "—" }}</td>
         <td><span class="status">{{ row.status_ru }}</span></td>
         <td>
-          <a href="{{ url_for('task_page', task_id=row.task.id).include_query_params(**({'registry': request.query_params.get('registry')} if request.query_params.get('registry') else {})).include_query_params(intake=intake_query) if intake_query else url_for('task_page', task_id=row.task.id).include_query_params(**({'registry': request.query_params.get('registry')} if request.query_params.get('registry') else {})) }}">Проверить</a>
+          <a id="task-dashboard-open-{{ row.task.id }}" href="{{ url_for('task_page', task_id=row.task.id).include_query_params(**({'registry': request.query_params.get('registry')} if request.query_params.get('registry') else {})).include_query_params(intake=intake_query) if intake_query else url_for('task_page', task_id=row.task.id).include_query_params(**({'registry': request.query_params.get('registry')} if request.query_params.get('registry') else {})) }}">Проверить</a>
           {% if row.internal_card_id %}
           · <a href="{{ url_for('debtor_card_page', debtor_id=row.internal_card_id) }}">Внутренняя карточка</a>
           {% if row.assignment_id %} · <a href="{{ url_for('assignment_page', assignment_id=row.assignment_id) }}">Назначение</a>{% endif %}
@@ -75,11 +75,11 @@
   </p>
   {% endif %}
 
-  {% if pages > 1 %}
+  {% if previous_url or next_url %}
   <nav class="pagination" aria-label="Страницы заданий">
-    {% if previous_url %}<a href="{{ previous_url }}">Назад</a>{% endif %}
-    <span>Страница {{ page }} из {{ pages }}</span>
-    {% if next_url %}<a href="{{ next_url }}">Дальше</a>{% endif %}
+    {% if previous_url %}<a id="task-dashboard-previous" href="{{ previous_url }}">Назад</a>{% endif %}
+    {% if pages > 1 %}<span>Страница {{ page }} из {{ pages }}</span>{% endif %}
+    {% if next_url %}<a id="task-dashboard-next" href="{{ next_url }}">Дальше</a>{% endif %}
   </nav>
   {% endif %}
 </div>

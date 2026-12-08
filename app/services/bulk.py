@@ -42,8 +42,9 @@ def bulk_task_context(
         (Task.status == TaskStatus.new, "queued"),
         (Task.status.in_(ACTIVE[1:]), "processing"),
         (Task.status == TaskStatus.failed, "failed"),
-        (DebtorCardDraft.id.is_not(None), "prepared"),
-        (Task.status.in_((TaskStatus.needs_review, TaskStatus.approved)), "needs_review"),
+        (Task.status == TaskStatus.needs_review, "needs_review"),
+        (DebtorCardDraft.preparation_state == "reviewed", "prepared"),
+        (Task.status == TaskStatus.approved, "needs_review"),
         else_="other",
     )
     conditions = [Task.intake_operation_id.in_(operation_ids)] if operation_ids else []
@@ -108,16 +109,17 @@ def bulk_task_context(
             task_rows.order_by(Task.created_at.desc(), Task.id.desc()).limit(PAGE_SIZE)
         ).all()
         page = 1
+    preceding = (page - 1) * PAGE_SIZE
     if cursor_direction and rows:
         first_task = rows[0][0]
-        preceding = db.scalar(
+        preceding = int(db.scalar(
             select(func.count(Task.id)).select_from(Task)
             .outerjoin(DebtorCardDraft, DebtorCardDraft.source_task_id == Task.id)
             .outerjoin(AssignmentDraft, AssignmentDraft.source_task_id == Task.id)
             .where(*conditions, tuple_(Task.created_at, Task.id) >
                    (first_task.created_at, first_task.id))
-        ) or 0
-        page = min(pages, int(preceding) // PAGE_SIZE + 1)
+        ) or 0)
+        page = min(pages, preceding // PAGE_SIZE + 1)
     labels = tasks.status_labels(db, [row[0] for row in rows])
     task_rows = []
     for task, card_id, card_state, assignment_id in rows:
@@ -131,10 +133,10 @@ def bulk_task_context(
         })
     previous_cursor = None
     next_cursor = None
-    if task_rows and page > 1:
+    if task_rows and preceding > 0:
         first_task = task_rows[0]["task"]
         previous_cursor = (first_task.created_at, first_task.id)
-    if task_rows and page < pages:
+    if task_rows and preceding + len(task_rows) < selected_count:
         last_task = task_rows[-1]["task"]
         next_cursor = (last_task.created_at, last_task.id)
     return {"task_rows": task_rows, "counts": counts,

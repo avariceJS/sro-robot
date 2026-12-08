@@ -814,7 +814,9 @@ class BulkProcessingPostgresTests(unittest.TestCase):
             self.assertEqual(card.display_name, "Макетова Анна Петровна")
             self.assertIsNone(assignment)
             batch = bulk.bulk_task_context(db, [operation_id])
-            self.assertEqual(batch["counts"]["prepared"], 1)
+            self.assertEqual(batch["counts"]["needs_review"], 1)
+            self.assertEqual(batch["counts"]["prepared"], 0)
+            self.assertEqual(batch["task_rows"][0]["internal_card_state"], "prepared")
             self.assertEqual(batch["counts"]["assignment_drafts"], 0)
             self.assertIsNone(batch["task_rows"][0]["assignment_id"])
             self.assertEqual(db.scalar(select(func.count()).select_from(JobOutbox).where(JobOutbox.task_id == task_id)), 0)
@@ -1317,9 +1319,10 @@ class BulkProcessingPostgresTests(unittest.TestCase):
             self.assertIsNone(db.scalar(select(AssignmentDraft).where(
                 AssignmentDraft.source_task_id.in_(task_ids)
             )))
-            batch = bulk.bulk_task_context(db, [operation_id])
-            self.assertEqual(batch["counts"]["prepared"], 1)
-            self.assertEqual(batch["counts"]["needs_review"], 2)
+            batch = bulk.bulk_task_context(db, [operation_id], status="needs_review")
+            self.assertEqual(batch["counts"]["prepared"], 0)
+            self.assertEqual(batch["counts"]["needs_review"], 3)
+            self.assertEqual({row["task"].id for row in batch["task_rows"]}, set(task_ids))
 
     def test_ip_card_can_link_only_an_explicitly_selected_reviewed_person_card(self):
         with session_scope() as db:
@@ -2459,6 +2462,55 @@ class BulkProcessingPostgresTests(unittest.TestCase):
         self.assertEqual(newer_ids, first_ids)
         self.assertNotIn(newest_id, newer_ids)
         self.assertTrue(set(newer_ids).isdisjoint(older_ids))
+
+    def test_dashboard_keeps_automatically_prepared_cards_in_review_until_confirmed(self):
+        operation_id = self.make_operation()
+        task_id = self.make_task(operation_id=operation_id)
+        self.assertTrue(self.recognize(task_id))
+        with SessionLocal() as db:
+            card = db.scalar(select(DebtorCardDraft).where(DebtorCardDraft.source_task_id == task_id))
+            self.assertEqual(card.preparation_state, "prepared")
+            token = tasks.review_token(db.get(Task, task_id))
+            before = bulk.bulk_task_context(db, [operation_id], status="needs_review")
+        self.assertEqual(before["counts"]["needs_review"], 1)
+        self.assertEqual(before["counts"]["prepared"], 0)
+        self.assertEqual([row["task"].id for row in before["task_rows"]], [task_id])
+
+        response = self.post_review_form(task_id, token)
+        self.assertEqual(response.status_code, 303)
+        with SessionLocal() as db:
+            after = bulk.bulk_task_context(db, [operation_id], status="prepared")
+        self.assertEqual(after["counts"]["needs_review"], 0)
+        self.assertEqual(after["counts"]["prepared"], 1)
+        self.assertEqual([row["internal_card_state"] for row in after["task_rows"]], ["reviewed"])
+
+    def test_task_dashboard_cursor_reflects_remaining_rows_after_status_changes(self):
+        operation_id = self.make_operation()
+        task_ids = [self.make_task(operation_id=operation_id) for _ in range(6)]
+        with patch.object(bulk, "PAGE_SIZE", 3):
+            with SessionLocal() as db:
+                first = bulk.bulk_task_context(db, [operation_id], status="processing")
+            cursor = ("before", *first["next_cursor"])
+            newest_id = self.make_task(operation_id=operation_id)
+            with SessionLocal() as db:
+                last = bulk.bulk_task_context(db, [operation_id], status="processing", cursor=cursor)
+            self.assertEqual([row["task"].id for row in last["task_rows"]], task_ids[:3][::-1])
+            self.assertEqual((last["page"], last["pages"]), (2, 3))
+            self.assertIsNone(last["next_cursor"], "the count includes a new row on the other side of the cursor")
+
+            with session_scope() as db:
+                for task_id in (task_ids[0], *task_ids[3:]):
+                    self.assertTrue(tasks.fail(db, db.get(Task, task_id), "Synthetic OCR failure"))
+            with SessionLocal() as db:
+                old_view = bulk.bulk_task_context(db, [operation_id], status="processing", cursor=cursor)
+                self.assertEqual([row["task"].id for row in old_view["task_rows"]], task_ids[1:3][::-1])
+                self.assertEqual((old_view["page"], old_view["pages"]), (1, 1))
+                self.assertIsNotNone(old_view["previous_cursor"])
+                self.assertIsNone(old_view["next_cursor"])
+                newer = bulk.bulk_task_context(
+                    db, [operation_id], status="processing", cursor=("after", *old_view["previous_cursor"]),
+                )
+                self.assertEqual([row["task"].id for row in newer["task_rows"]], [newest_id])
 
     def test_next_upload_review_task_stays_inside_exact_receipt_scope_and_wraps(self):
         operation_a = self.make_operation()

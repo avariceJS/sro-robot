@@ -217,7 +217,9 @@ def main() -> int:
         elif dashboard_first_page_rows != expected_task_count or next_page_link.count():
             raise AssertionError("Small synthetic dashboard row count or pagination differs")
         page.goto(f"{base}/debtors/intake?intake={intake_value}", wait_until="networkidle")
-        page.locator("a").filter(has_text="Карточка есть").first.click()
+        review_count = sum(row.status.value == "needs_review" for row in rows)
+        status_filter = page.get_by_role("navigation", name="Фильтр статуса заданий")
+        status_filter.get_by_role("link", name=f"Нужна проверка ({review_count})", exact=True).click()
         page.wait_for_load_state("networkidle")
         with SessionLocal() as db:
             automatic_card_count = int(db.scalar(select(func.count()).select_from(DebtorCardDraft)) or 0)
@@ -227,12 +229,11 @@ def main() -> int:
                 f"Expected bulk upload counts ({expected_task_count}, {len(operation_ids)}, "
                 f"{automatic_card_count}), got {uploaded_counts}"
             )
-        if page.locator("tbody tr").count() != automatic_card_count or automatic_card_count < 2:
-            raise AssertionError("Prepared-card filter row count differs from created synthetic cards")
-        page.goto(f"{base}/debtors/intake?intake={intake_value}&status=prepared", wait_until="networkidle")
-        status_filter = page.get_by_role("navigation", name="Фильтр статуса заданий")
-        if status_filter.locator('[aria-current="page"]').inner_text() != f"Карточка есть ({automatic_card_count})":
-            raise AssertionError("Prepared-card count and selected filter must be shown together")
+        if page.locator("tbody tr").count() != min(review_count, dashboard_page_size) or automatic_card_count < 2:
+            raise AssertionError("Review worklist did not include the pending synthetic documents")
+        if status_filter.locator('[aria-current="page"]').inner_text() != f"Нужна проверка ({review_count})":
+            raise AssertionError("Review count and selected filter must be shown together")
+        status_filter.get_by_role("link", name="Карточка проверена (0)", exact=True).wait_for()
         status_filter.get_by_role("link", name=f"Все ({expected_task_count})", exact=True).wait_for()
         filter_rows = status_filter.get_by_role("link").evaluate_all(
             "links => new Set(links.map(link => Math.round(link.getBoundingClientRect().top))).size"
@@ -242,7 +243,8 @@ def main() -> int:
         args.screenshot_dir.joinpath("dashboard.png").parent.mkdir(parents=True, exist_ok=True)
         page.screenshot(path=str(args.screenshot_dir / "dashboard.png"), full_page=True)
 
-        target_row = page.locator("tbody tr").first
+        prepared_rows = page.locator("tbody tr").filter(has_text="Подготовлена, требуется проверка")
+        target_row = prepared_rows.first
         source_filename = target_row.locator("td").first.inner_text().splitlines()[0].strip()
         source_item = next(item for item in selected if item["filename"] == source_filename)
         target_row.locator("a").filter(has_text="Проверить").first.click()
@@ -256,8 +258,8 @@ def main() -> int:
         if downloaded_hash != source_item["sha256"]:
             raise AssertionError("Downloaded synthetic source hash differs from uploaded bytes")
 
-        page.goto(f"{base}/debtors/intake?intake={intake_value}&status=prepared", wait_until="networkidle")
-        card_link = page.locator("tbody tr").first.locator("a").filter(has_text="Внутренняя карточка").first
+        page.goto(f"{base}/debtors/intake?intake={intake_value}&status=needs_review", wait_until="networkidle")
+        card_link = prepared_rows.first.get_by_role("link", name="Внутренняя карточка", exact=True)
         card_link.click()
         page.wait_for_url("**/debtors/*")
         assert_active_section(page, "Физические лица")
@@ -292,6 +294,14 @@ def main() -> int:
                 or person_assignment.values.get("practitioner_reference")
             ):
                 raise AssertionError("Confirmed person card did not open a source-bound pending assignment")
+        assignment_url = page.url
+        page.goto(f"{base}/debtors/intake?intake={intake_value}&status=prepared", wait_until="domcontentloaded")
+        status_filter.get_by_role("link", name="Карточка проверена (1)", exact=True).wait_for()
+        reviewed_row = page.locator("tbody tr").filter(has_text=source_filename)
+        reviewed_row.get_by_role("link", name="Внутренняя карточка", exact=True).wait_for()
+        if page.locator("tbody tr").count() != 1 or reviewed_row.get_by_text("Проверена сотрудником", exact=False).count() != 1:
+            raise AssertionError("The reviewed-card filter did not contain just the confirmed document")
+        page.goto(assignment_url, wait_until="domcontentloaded")
         if args.complete_office_handoff:
             complete_office_handoff(page, person_assignment_id)
         page.locator(f'a[href$="/debtors/{prepared_card_id}"]').first.click()
@@ -825,7 +835,9 @@ def main() -> int:
         },
         "failed_task_offers_explicit_failure_bound_ocr_attempt": True,
         "intentional_same_bytes_reprocessing": repeat_result,
-        "dashboard_prepared_filter_rows": automatic_card_count,
+        "dashboard_review_filter_rows": review_count,
+        "dashboard_automatically_prepared_cards": automatic_card_count,
+        "dashboard_reviewed_filter_after_confirmation": True,
         "dashboard_status_filter_rows": filter_rows,
         "dashboard_page_size": dashboard_page_size,
         "dashboard_first_page_rows": dashboard_first_page_rows,

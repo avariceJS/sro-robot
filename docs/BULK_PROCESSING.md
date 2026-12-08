@@ -71,7 +71,7 @@ Upload retry metadata stores file hashes and opaque request keys, not file conte
 
 ## Extraction and review
 
-OCR and extraction run locally. A clear, high-confidence person debtor match can prepare an internal debtor-card draft. Preparation is not approval and does not contact SROArbitr. The dashboard distinguishes prepared cards from tasks that still need review, failed tasks, queued work, and other statuses.
+OCR and extraction run locally. A clear, high-confidence person debtor match can prepare an internal debtor-card draft. Preparation is not approval and does not contact SROArbitr. **Нужна проверка** includes automatically prepared cards that still await source review. **Карточка проверена** lists work with a reviewed card once source review is recorded.
 
 OCR subprocesses default to `OMP_THREAD_LIMIT=1` unless explicitly overridden. This bounds per-process threading; it does not establish a safe worker count or capacity target for another host.
 
@@ -109,9 +109,9 @@ task, combine documents, or launch external form preparation automatically.
 
 ## Operational limits
 
-The dashboard displays tasks associated with the selected intake operations, across staff accounts. The filter links show counts for the complete selection and highlight the current filter. Queued and processing tasks are counted separately; prepared, review, failed, and other categories are exclusive. The assignment draft count is shown separately when any exist. When any task is queued, the dashboard also shows the age of the oldest queued task measured from task creation. This is a durable staff-facing wait indicator, not exact Redis queue age, a configured alert threshold, or an SLA.
+The dashboard displays tasks associated with the selected intake operations, across staff accounts. The filter links show counts for the complete selection and highlight the current filter. Queued, processing, reviewed-card, review, failed and other categories are exclusive. The assignment draft count is shown separately when any exist. When any task is queued, the dashboard also shows the age of the oldest queued task measured from task creation. This is a durable staff-facing wait indicator, not exact Redis queue age, a configured alert threshold, or an SLA.
 
-Task-list next/previous links use the immutable task creation time and ID as a keyset cursor. This keeps a page boundary stable when new intakes arrive; the page number remains an approximate position when tasks change status while staff browse. Intake and status filters are preserved by navigation and background polling.
+Task-list next/previous links use the immutable task creation time and ID as a keyset cursor. They depend on whether matching tasks remain on each side of the visible rows, even when the status filter shrinks to one page. The displayed page number remains approximate as tasks change status. Intake and status filters are preserved by navigation and background polling. Refreshes also keep keyboard focus on a filter, page link, or review link when the same control remains visible.
 
 The indicator was also exercised through the staff upload flow in Chromium against a fresh synthetic PostgreSQL/Redis runtime. The upload was accepted, the queued count and age appeared, the existing status-list poll refreshed the fragment, and the database task remained queued with its matching OCR delivery. The reproducible local check is `scripts/dev/nightly/verify_worklist_queue_age_browser.py`; it requires an explicitly empty private environment file and loopback-only disposable services and does not run an OCR worker.
 

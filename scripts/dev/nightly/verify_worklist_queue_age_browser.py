@@ -16,7 +16,7 @@ import sys
 from tempfile import TemporaryDirectory
 from urllib.parse import parse_qs, urlsplit
 
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import expect, sync_playwright
 from redis import Redis
 from rq import Queue
 from rq.job import Job
@@ -70,6 +70,7 @@ def main() -> int:
                 age_message.wait_for(state="visible", timeout=10_000)
                 queued_filter = dashboard.get_by_role("link", name="В очереди (1)", exact=True)
                 queued_filter.wait_for(state="visible", timeout=10_000)
+                queued_filter.focus()
                 # Let the page's existing two-second poll refresh the fragment.
                 with page.expect_response(lambda response: "/tasks/status-list" in response.url) as response_info:
                     page.wait_for_timeout(2_500)
@@ -81,6 +82,7 @@ def main() -> int:
                     or not queued_filter.is_visible()
                 ):
                     raise AssertionError("The polled dashboard fragment omitted the queued-age indicator")
+                expect(queued_filter).to_be_focused()
                 age_text = age_message.inner_text()
                 if ".." in age_text:
                     raise AssertionError("The queued-age indicator contains duplicate punctuation")
@@ -116,6 +118,7 @@ def main() -> int:
         "oldest_queued_age_indicator_visible": True,
         "oldest_queued_age_text": age_text,
         "poll_fragment_refreshed": True,
+        "poll_kept_keyboard_focus": True,
         "external_sro_accessed": False,
     }
     args.output.parent.mkdir(parents=True, exist_ok=True)
