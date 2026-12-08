@@ -35,8 +35,8 @@ cleanup() {
   if [[ "$rolling_worker_fd_open" == 1 ]]; then
     exec 9>&- 2>/dev/null || true
   fi
-  docker rm -f "$container_name" >/dev/null 2>&1 || true
-  docker rm -f "$redis_container_name" >/dev/null 2>&1 || true
+  docker rm -fv "$container_name" >/dev/null 2>&1 || true
+  docker rm -fv "$redis_container_name" >/dev/null 2>&1 || true
   if [[ "$validation_complete" != 1 && -d "$upload_dir" && ! -L "$upload_dir" ]]; then
     diagnostic_dir="$(mktemp -d /tmp/sro-restore-drill-failure.XXXXXX)"
     while IFS= read -r -d '' diagnostic_file; do
@@ -442,7 +442,7 @@ SRO_DRILL_REDIS_CONTAINER_NAME="$redis_container_name" \
   "$python_bin" scripts/dev/case_packages_browser_e2e.py \
     --output "$upload_dir/case_packages_browser_result.json" \
     --log "$upload_dir/case_packages_uvicorn.log"
-docker rm -f "$redis_container_name" >/dev/null
+docker rm -fv "$redis_container_name" >/dev/null
 docker exec "$container_name" dropdb -U postgres case_packages_target
 
 DATABASE_URL="$database_url" APP_DEBUG=1 SRO_UPLOAD_DIR="$upload_dir" \
@@ -528,7 +528,7 @@ DATABASE_URL="$database_url" REDIS_URL="$redis_url" APP_DEBUG=1 \
 SRO_UPLOAD_DIR="$upload_dir" OCR_TASK_LEASES_ENABLED=1 \
   "$python_bin" -m app.cli ocr-reconcile --apply
 verify_recovery_queue "$redis_url"
-docker rm -f "$redis_container_name" >/dev/null
+docker rm -fv "$redis_container_name" >/dev/null
 
 redis_url="$(start_disposable_redis)"
 DATABASE_URL="$database_url" REDIS_URL="$redis_url" APP_DEBUG=1 \

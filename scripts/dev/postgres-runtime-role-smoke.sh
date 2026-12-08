@@ -18,7 +18,7 @@ if [[ ! -x "$python_bin" ]]; then
 fi
 
 cleanup() {
-  docker rm -f "$container_name" >/dev/null 2>&1 || true
+  docker rm -fv "$container_name" >/dev/null 2>&1 || true
   if [[ -n "$upload_dir" && "$upload_dir" == /tmp/sro-runtime-role.* ]]; then
     if [[ -L "$upload_dir" ]]; then
       rm -f -- "$upload_dir"
