@@ -866,9 +866,20 @@ def _is_postal_jurisdiction(text: str, span: tuple[int, int], words: re.Match[st
             and (not prefix.strip() or (left == start and _OPERATIVE_POSTAL_PREFIX.fullmatch(prefix))))
 
 
-def _includes_non_geographic_name(text: str, postal_span: tuple[int, int] | None) -> bool:
+_BIRTHPLACE_DISTRICT = re.compile(
+    r"[А-ЯЁ][а-яё-]*(?:ского|цкого|ного|него|ового)\s+(?:района|округа)\b",
+)
+
+
+def _includes_non_geographic_name(
+    text: str, postal_span: tuple[int, int] | None, *, birthplace_span: tuple[int, int] | None = None,
+) -> bool:
     for match in _OVERLAPPING_NAME_TRIPLE.finditer(text):
         name = NAME_TRIPLE.match(text, match.start())
+        if (birthplace_span and birthplace_span[0] <= name.start() < name.end() <= birthplace_span[1]
+                and _BIRTHPLACE_DISTRICT.match(text, name.start(3), birthplace_span[1])
+                and not morph.person_triplet(name.groups())):
+            continue
         if not postal_span or not _is_postal_jurisdiction(text, postal_span, name):
             return True
     return False
@@ -1123,35 +1134,49 @@ def _petition_biographies(text: str, *, confirmed_case: str | None = None) -> It
         )
 
 
-def _opening_filer_review_candidate(text: str) -> _ApplicationCandidate | None:
-    from .appointment_extract import appointment_filing_biography
+def _opening_filer_review_candidate(text: str, confirmed_case: str | None) -> _ApplicationCandidate | None:
+    from .appointment_extract import appointment_explicit_debtor_biography, appointment_filing_biography
 
     evidence = appointment_filing_biography(text)
-    if not evidence:
+    address_case_number = None
+    if evidence:
+        filing, (start, end) = evidence
+        name = tuple(filing['name'].split())
+    elif confirmed_case and (labelled := appointment_explicit_debtor_biography(text, confirmed_case)):
+        filing, name = labelled
+        start, end = filing.span('details')
+        address_case_number = confirmed_case
+    else:
         return None
-    filing, (start, end) = evidence
     biography = text[start:end]
     postal = _candidate_postal_address(biography)
+    attrs = detect_person_attributes(text, start, end)
+    birthplace_span = None
+    if address_case_number and attrs.birth_place_location:
+        birthplace_span = tuple(position - start for position in attrs.birth_place_location)
+        if _has_person_pair(biography[slice(*birthplace_span)]):
+            return None
     if (_personal_section_end(text, start, end, after_name=True) != end
             or _FOREIGN_BIOGRAPHY_PERSON.search(biography)
-            or _includes_non_geographic_name(biography, postal[2] if postal else None)):
+            or _includes_non_geographic_name(biography, postal[2] if postal else None, birthplace_span=birthplace_span)):
         return None
-    attrs = detect_person_attributes(text, start, end)
     if (not attrs.inn_location or not attrs.snils_location
             or {"birth_date", "birth_place"} & set(attrs.ambiguous_fields)
             or not _PETITION_INN_LABEL.search(text, start, attrs.inn_location[0])
             or not _PETITION_SNILS_LABEL.search(text, start, attrs.snils_location[0])):
         return None
     address, kind, span, partial, _ = postal if postal else (None, None, None, False, None)
+    if address_case_number and (partial or {"address", "inn", "snils"} & set(attrs.ambiguous_fields)):
+        address, kind, span, partial = None, None, None, False
     if kind == "actual" and not any(label["residence"] for label in _OPERATIVE_ADDRESS_LABEL.finditer(biography)):
         kind = None
-    name = tuple(filing['name'].split())
     return _ApplicationCandidate(
         name=" ".join(name), name_location=filing.span("name"), normalized_name=name,
         anchor_kind="petition_biography", role_location=filing.span(),
         inn=attrs.inn, snils=attrs.snils, inn_location=attrs.inn_location, snils_location=attrs.snils_location,
         address=address, address_kind=kind, address_partial=partial, address_display_only=partial,
         address_location=(start + span[0], start + span[1]) if span else None,
+        address_case_number=address_case_number if span else None,
         birth_date=attrs.birth_date, birth_date_location=attrs.birth_date_location,
         birth_place=attrs.birth_place, birth_place_location=attrs.birth_place_location,
     )
@@ -2941,7 +2966,7 @@ def _collect_application_candidate(
     for index, text in enumerate(variants[:5]):
         variant_candidates, truncated = _application_candidates(text, confirmed_case=confirmed_case)
         if not role_evidence[index].fio:
-            if opening := _opening_filer_review_candidate(text):
+            if opening := _opening_filer_review_candidate(text, confirmed_case):
                 # The matched biography owns this exact occurrence of the INN.
                 # Prefer its address limits over duplicate suggestions from the same spans.
                 variant_candidates = [

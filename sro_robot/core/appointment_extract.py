@@ -9,7 +9,8 @@ from . import morph
 from .extract import (
     CASE_NUMBER_TOKEN, MONTHS, MONTHS_RE, NAME_TRIPLE, WORD,
     ROLE_BOUNDARY, _FOREIGN_BIOGRAPHY_PERSON, _PATRONYMIC_SHAPE, _QUOTE_PAIRS,
-    _APPEAL_ARGUMENT_INTRO, _DECISION_CASE_LINE, _DETERMINATION_DATE_REFERENCE, _REFERENCED_DECISION_TITLE,
+    _APPEAL_ARGUMENT_INTRO, _CAPTION_ACT_NAME, _CAPTION_REPORT, _DECISION_CASE_LINE, _DECISION_TITLE,
+    _DETERMINATION_DATE_REFERENCE, _OTHER_ACT_TITLE, _PETITION_SELF_REQUEST, _REFERENCED_DECISION_TITLE,
     _case_candidate_locations, _case_candidates, _court_candidates,
     _operative_postal_address, _outside_quotes, _practitioner_identifiers, _role_identity_key, _source_page_at,
     extract_applicant_evidence, _party_context_current,
@@ -39,6 +40,10 @@ _CASE_LINE = re.compile(rf"\bдело\s*(?:№|N[оoº°]?|Мº)?\s*(?P<value>{C
 _CAPTION_CASE_ROW = re.compile(
     rf"^[ \t]*(?:(?:дело[ \t]+(?:№|N[оoº°]?|М[оoº°]?)?[ \t]*)|(?:№[ \t]*))?"
     rf"(?P<value>{CASE_NUMBER_TOKEN})[ \t]*\r?$", re.I | re.M,
+)
+_RUNNING_CASE_HEADER = re.compile(
+    rf"[ \t\r\n]*(?:(?P<page>\d{{1,3}})[ \t]+)?(?P<value>{CASE_NUMBER_TOKEN})[ \t\r\n]*",
+    re.I,
 )
 _CITY_DOCKET_ROW = re.compile(
     rf"^[ \t]*(?i:г\.)[ \t]+[А-ЯЁ][а-яё-]{{1,48}}"
@@ -156,6 +161,24 @@ _SELF_CAPTION_PERSON = re.compile(
     rf"(?:(?P<role>должника)\s+|граждан(?:ина|ки)\s+)?)(?P<name>{_NAME})"
     rf"(?i:(?:\s*\((?P<details>[^()\f]{{1,450}})\))?\s*,?\s*(?:"
     rf"(?P<self>{_SELF_END})|о\s+признании\s+(?:е[её]|его)\s+{_BANKRUPT_STATE}))",
+)
+_CAPTION_EXPLICIT_DEBTOR = re.compile(
+    rf"(?i:(?:ознакомившись\s+с\s+заявлением|рассмотрев\s+заявление)\s+"
+    rf"(?:граждан(?:ина|ки)\s+)?)(?P<name>{_NAME})"
+    r"(?i:\s*\((?P<details>[^()\f«»\"“”]{1,450})\)\s*"
+    r"\(\s*далее\s*[-–—:]\s*(?:должник|«должник»)\s*\))",
+)
+_ACCEPT_REFERRED_PETITION = re.compile(
+    r"\s*(?:\d{1,2}[.)]\s*)?(?:заявление\s+принять|принять\s+заявление)\s+к\s+производству\s*\.", re.I,
+)
+_REJECT_REFERRED_PETITION = re.compile(
+    rf"{_CLAUSE_START}заявление\s+оставить\s+без\s+(?:движения|рассмотрения)\b", re.I | re.M,
+)
+_REPORTS_PREVIOUS_ACT = re.compile(
+    rf"\b(?:суд\s+(?:цитирует|приводит)|судом\s+(?:цитируется|приводится))"
+    rf"[^\r\n\f.]{{0,90}}\b{_CAPTION_ACT_NAME}\b"
+    rf"|\b(?:ранее|прежн[а-яё]+|предыдущ[а-яё]+|обжалуем[а-яё]+)\b"
+    rf"[^\r\n\f.:]{{0,100}}\b{_CAPTION_ACT_NAME}\b[^\r\n\f.:]{{0,55}}:", re.I,
 )
 _APPLICATION = re.compile(
     rf"(?im:(?:(?P<intro>\bознакомившись\s+с\s+заявлением)|"
@@ -853,6 +876,57 @@ def appointment_filing_biography(text: str):
     return filing, caption.span('details')
 
 
+def _direct_act_context(text, end):
+    return (_outside_quotes(text, end, across_pages=True)
+            and sum(1 for pattern in (_DECISION_TITLE, _OTHER_ACT_TITLE)
+                    for _ in pattern.finditer(text, 0, end)) == 1
+            and not any(pattern.search(text, 0, end) for pattern in (
+                _CAPTION_REPORT, _APPEAL_ARGUMENT_INTRO, _REPRODUCED_ORDER, _REPORTS_PREVIOUS_ACT,
+            )))
+
+
+def appointment_explicit_debtor_biography(text: str, case: str):
+    """Find a caption's own labelled debtor for review of a generic opening order."""
+    first = text.split('\f', 1)[0]
+    title = _TITLE.search(first, 0, 1600)
+    if not title or not _party_evidence_current(first, title.start(), title.end()):
+        return None
+    body = _BODY.search(first, title.end(), min(len(first), title.end() + 1000))
+    caption = _CAPTION_EXPLICIT_DEBTOR.match(first, body.start()) if body else None
+    if (not caption or not (request := _PETITION_SELF_REQUEST.match(first, caption.end()))
+            or first[first.rfind('\n', title.end(), caption.start()) + 1:caption.start()].strip()
+            or _findings_caption_cases(first[:body.start()]) != {case}
+            or _case_candidates(text) != {case}
+            or len(list(_appointment_caption_dates(first[:body.start()], title))) != 1
+            or _CAPTION_CITIZEN_CONFLICT.search(caption[0])
+            or not _party_evidence_current(first, caption.start(), request.end())):
+        return None
+    name = NAME_TRIPLE.fullmatch(caption['name'])
+    reviewed = morph.review_person_triplet(name.groups()) if name else None
+    if not reviewed or reviewed.uncertain:
+        return None
+    feminine = reviewed.parts[2].casefold().endswith('а')
+    if (feminine and request['male']) or (not feminine and request['female']):
+        return None
+    findings = _COURT_FINDINGS.search(first, request.end())
+    heading = _operative(text)
+    if (not findings or not re.fullmatch(r'[ \t\r\n,.)]*', first[request.end():findings.start()])
+            or not heading or heading.start() < findings.end()
+            or not (order := _ACCEPT_REFERRED_PETITION.match(text, heading.end()))
+            or '\f' in text[heading.end():order.end()] or _FILING_REJECTED.search(text, order.end())
+            or _REJECT_REFERRED_PETITION.search(text, order.end())
+            or not _direct_act_context(text, order.end())
+            or appointment_repeated_role_conflict(text[:heading.start()])
+            or _CAPTION_CITIZEN_CONFLICT.search(text, findings.end(), heading.start())):
+        return None
+    expected = ' '.join(reviewed.parts)
+    if (appointment_caption_subject_conflicts(text[request.end():], expected, case)
+            or any(not same_appointment_name(_party_label_identity(label['value'])[0], expected)
+                   for label in _PARTY_LABEL.finditer(text))):
+        return None
+    return caption, reviewed.parts
+
+
 def _debtor_biography_fields(text: str, start: int, end: int):
     bio = text[start:end]
     boundaries = [match.start() for pattern in (ROLE_BOUNDARY, _FOREIGN_BIOGRAPHY_PERSON)
@@ -979,6 +1053,30 @@ def _outside_operative_quotes(text, start, position):
     return _outside_quotes(text[start:position], position - start, across_pages=True)
 
 
+def _preceding_instruction_character(text, start, position, *, check_running_header):
+    previous = position - 1
+    while previous >= start and text[previous].isspace():
+        previous -= 1
+    if not check_running_header or previous < start or text[previous] in '.;':
+        return previous
+    page_break = text.rfind('\f', max(start, position - 180), position)
+    if page_break < 0:
+        return previous
+    header = _RUNNING_CASE_HEADER.fullmatch(text, page_break + 1, position)
+    title = _TITLE.search(text, 0, min(start, 1600))
+    if (not header or not title or '\f' in text[:title.start()]
+            or (header['page'] and int(header['page']) != _source_page_at(text, position))
+            or not _direct_act_context(text, position)):
+        return previous
+    case = normalize_case_number(header['value'])
+    if _findings_caption_cases(text[:start]) != {case} or _case_candidates(text[:position]) != {case}:
+        return previous
+    before_page = page_break - 1
+    while before_page >= start and text[before_page].isspace():
+        before_page -= 1
+    return before_page if before_page >= start and text[before_page] in '.;' else previous
+
+
 def _operative_instructions(pattern, text, start):
     quote_check = text
     checked_acceptance = False
@@ -1008,9 +1106,9 @@ def _operative_instructions(pattern, text, start):
                     or not _party_context_current(text, match.start())
                     or _REPRODUCED_ORDER.search(text, start, match.start())):
                 continue
-        previous = match.start() - 1
-        while previous >= start and text[previous].isspace():
-            previous -= 1
+        previous = _preceding_instruction_character(
+            text, start, match.start(), check_running_header=pattern in (_HEARING, _HEARING_REVISION),
+        )
         numbered = match['clause_number'] and (previous < start or text[previous] not in ':«„"\'')
         if numbered or previous < start or text[previous] in '.;':
             yield match

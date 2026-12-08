@@ -15,6 +15,32 @@ OPERATIVE = '\nОПРЕДЕЛИЛ:\n'
 
 
 class AppointmentExtractionTests(unittest.TestCase):
+    def test_running_case_header_does_not_hide_a_schedule_on_the_next_page(self):
+        order = 'Назначить судебное заседание по проверке обоснованности заявления на 09 час. 20 мин. 21 июня 2099 года.'
+        prefix = CAPTION + RECITAL + OPERATIVE + 'Заявление принять к производству.\n'
+        text = prefix + '\f  2 А99-4321/2099\n\n' + order
+        fields = extract_appointment_fields([text])
+        date = fields['hearing_date']
+        self.assertEqual(date['value'], '21.06.2099')
+        self.assertEqual(date['source_page'], 2)
+        self.assertEqual(text[date['source_start']:date['source_end']], '21 июня 2099')
+        self.assertEqual(fields['hearing_time']['value'], '09:20')
+        for unsafe in (
+            text.replace('2 А99-4321/2099', '2 А99-4322/2099'),
+            text.replace('2 А99-4321/2099', '3 А99-4321/2099'),
+            text.replace('2 А99-4321/2099', '2 А99-4321/2099\nКопия предыдущего акта:'),
+            text.replace('к производству.', 'к производству'),
+            text.replace('производству.', 'производству.\nВ прежнем акте указано: «') + '»',
+            text.replace(OPERATIVE, '\nВ приобщённом документе приведён фрагмент «Заявление принято.\n'
+                         + OPERATIVE) + '»',
+            text.replace('\f', 'Суд приводит содержание прежнего определения: текст оглашён.\n\f'),
+            text.replace('\f', 'Ранее по этому же делу вынесено определение: текст оглашён.\n\f'),
+            text.replace('\f', 'Заявитель ссылается на прежний судебный акт: текст оглашён.\n\f'),
+            text.replace('\f', 'Из дела № А99-4327/2099 приложена выписка.\n\f'),
+            text.replace('ОПРЕДЕЛЕНИЕ\n', 'РЕШЕНИЕ\nОПРЕДЕЛЕНИЕ\n'),
+        ):
+            self.assertNotIn('hearing_date', extract_appointment_fields([unsafe]))
+
     def test_hearing_takes_the_date_after_an_owned_identifier_in_the_order(self):
         order = ('2. Рассмотрение ‘ обоснованности заявления Примеровой Елены Максовны '
                  '(ИНН: 990014232035) о признании её несостоятельной (банкротом) '

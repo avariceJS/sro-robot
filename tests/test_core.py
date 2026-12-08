@@ -631,6 +631,52 @@ class ExtractionTests(unittest.TestCase):
             self.assertFalse(card.address.value)
             self.assertFalse(card.address_kind.value)
 
+    def test_explicit_debtor_alias_binds_a_closed_caption_biography_for_review(self) -> None:
+        case = "А99-1512/2099"
+        address = "Учебная Республика, г. Учебный, ул. Садовая, д. 27"
+        act = (
+            f"Арбитражный суд Учебной Республики\nОПРЕДЕЛЕНИЕ\n"
+            f"г. Учебный Дело № {case}\n25 ноября 2099 года\n"
+            "Ознакомившись с заявлением Ивановой (Образцовой) Анны Петровны "
+            "(12.01.1980 года рождения, место рождения: пос. Остров Северный Учебного района, "
+            f"место регистрации: {address}, ИНН 772881234508, СНИЛС 123-456-789 64) "
+            "(далее — Должник) о признании её несостоятельной (банкротом),\n"
+            "установил: заявление соответствует требованиям.\n"
+            "ОПРЕДЕЛИЛ:\nЗаявление принять к производству.\n"
+        )
+        card = parse([act])
+        self.assertFalse(card.last_name.value)
+        self.assertFalse(card.address.value)
+        (suggestion,) = card.review_suggestions
+        fields = suggestion["fields"]
+        self.assertEqual(fields["last_name"]["value"], "Иванова")
+        self.assertEqual(fields["address"]["value"], address)
+        self.assertEqual(fields["address"]["source_case_number"], case)
+        self.assertEqual(fields["address_kind"]["value"], "registration")
+        self.assertEqual(fields["inn"]["value"], "772881234508")
+        self.assertIn("snils", suggestion["copyable_fields"])
+        self.assertEqual(act[fields["address"]["source_start"]:fields["address"]["source_end"]], address)
+        for unsafe in (
+            act.replace("далее — Должник", "далее — Кредитор"),
+            act.replace("её несостоятельной", "его несостоятельным"),
+            act.replace("г. Учебный Дело №", "В другом деле №"),
+            act.replace("Ознакомившись ", "Как следует из апелляционной жалобы, ознакомившись "),
+            act.replace("Остров Северный Учебного района", "Остров Северный Петров Пётр"),
+            act.replace("Остров Северный Учебного района", "Остров Северный Чжоу Вэй Цзюнь"),
+            act.replace("ИНН 772881234508", "ИНН 123456789012"),
+            act.replace("Заявление принять к производству.", "Заявление возвратить."),
+            act + "Заявление оставить без движения.\n",
+            act.replace("заявление соответствует требованиям", "заявление подано кредитором"),
+            act.replace("заявление соответствует требованиям", "заявление подано в интересах иного лица"),
+            act.replace("ОПРЕДЕЛИЛ:", "Должник: Петров Пётр Петрович.\n"
+                        "Должник: Макетов Иван Иванович.\nОПРЕДЕЛИЛ:"),
+            act.replace("ОПРЕДЕЛЕНИЕ\n", f"РЕШЕНИЕ\nДело № {case}\nОПРЕДЕЛЕНИЕ\n"),
+        ):
+            self.assertFalse(any(
+                item["fields"].get("address", {}).get("source_case_number")
+                for item in parse([unsafe]).review_suggestions
+            ))
+
     def test_review_candidate_keeps_birth_date_and_partial_registration_address_as_review_only(self) -> None:
         text = (
             "Рассмотрев заявление гражданки Макетовой (Синтетической) Анны Петровны "
