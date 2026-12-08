@@ -42,9 +42,8 @@
   <table>
     <thead>
       <tr>
-        <th>Файл</th>
-        <th>Источник</th>
-        <th>Распознанные данные</th>
+        <th>Документ</th>
+        <th>Участник</th>
         <th>Номер дела</th>
         <th>Статус</th>
         <th></th>
@@ -55,9 +54,11 @@
       {% set intake_item = row.task.intake_item %}
       {% set source = intake_item.source.value if intake_item else row.task.document.source.value %}
       <tr>
-        <td>{{ intake_item.filename if intake_item else row.task.document.filename }}</td>
-        <td>{{ source }}</td>
-        <td>{{ row.summary }}</td>
+        <td>
+          {{ intake_item.filename if intake_item else row.task.document.filename }}
+          <div class="muted text-xs">{{ {'kad': 'КАД', 'upload': 'Загрузка файла', 'batch': 'Партия файлов', 'mailbox': 'Почта', 'folder': 'Папка'}.get(source, 'Источник не указан') }}</div>
+        </td>
+        <td>{{ row.summary or "—" }}</td>
         <td>{{ row.task.case_number or "—" }}</td>
         <td><span class="status">{{ row.status_ru }}</span></td>
         <td>

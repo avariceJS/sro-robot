@@ -475,15 +475,13 @@ def alternate_person_inn(task: Task, rows: list[ReviewField]) -> dict | None:
 
 
 def summary(task: Task) -> str:
-    """Короткая подпись задания в списке: ФИО или первое заполненное поле."""
+    """Return a participant name for the worklist, when one is available."""
     card = card_of(task)
     fio = getattr(card, "fio", "")
     if fio:
         return fio
-    for spec in scenario_of(task).fields:
-        field = getattr(card, spec.attr, None)
+    for attr in ("legal_name", "debtor_name"):
+        field = getattr(card, attr, None)
         if isinstance(field, Field) and field.value:
             return field.value
-    if task.intake_item is not None:
-        return task.intake_item.filename
-    return task.document.filename if task.document else f"Задание {task.id}"
+    return ""

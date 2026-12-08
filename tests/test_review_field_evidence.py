@@ -4,7 +4,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import MagicMock, patch
 
-from app.services.fields import partial_address_hint, review_fields, review_fields_with_occurrence
+from app.services.fields import partial_address_hint, review_fields, review_fields_with_occurrence, summary
 from app.db.models import TaskStatus
 from app.services import tasks
 from sro_robot.core.extract import parse, parse_file
@@ -15,6 +15,25 @@ from sro_robot.core.models import Field
 
 
 class ReviewFieldEvidenceTests(unittest.TestCase):
+    def test_worklist_participant_uses_names_without_repeating_other_document_fields(self) -> None:
+        person = SimpleNamespace(
+            scenario="person_card",
+            recognized={"case_number": {"value": "А99-123/2099"}, "doc_date": {"value": "21.05.2099"}},
+            values={},
+        )
+        self.assertEqual(summary(person), "")
+        person.values = {"last_name": "Иванов", "first_name": "Иван", "middle_name": "Иванович"}
+        self.assertEqual(summary(person), "Иванов Иван Иванович")
+
+        organization = SimpleNamespace(
+            scenario="entity_review",
+            recognized={"entity_kind": {"value": "legal_entity"}, "legal_name": {"value": "ООО «Пример»"}},
+            values={},
+        )
+        self.assertEqual(summary(organization), "ООО «Пример»")
+        organization.recognized.pop("legal_name")
+        self.assertEqual(summary(organization), "")
+
     @staticmethod
     def person_suggestion(*, variant: int, start: int, confidence: float = 0.8,
                           last_name: str = "Макетов", first_name: str = "Иван",

@@ -1070,7 +1070,9 @@ class HTTPApplicationIntegrationTests(unittest.TestCase):
             page.text,
         )
         self.assertIn("synthetic-order.pdf", page.text)
-        self.assertIn("upload", page.text)
+        self.assertIn("Загрузка файла", page.text)
+        self.assertIn("<th>Участник</th>", page.text)
+        self.assertIn("Synthetic Person", page.text)
         self.assertIn("Всего", page.text)
         self.assertIn("Самое старое задание ожидает обработки", page.text)
         self.assertIn("1 мин.", page.text)
