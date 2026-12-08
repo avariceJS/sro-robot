@@ -110,11 +110,6 @@
 {% elif ocr_retry_notice == "existing" %}
 <p class="panel" role="status">Открыта ранее созданная попытка OCR.</p>
 {% endif %}
-<section class="panel" aria-labelledby="task-case-packages-heading">
-  <h2 id="task-case-packages-heading">Папки дел</h2>
-  {% if case_packages %}<ul>{% for package in case_packages %}<li><a href="{{ url_for('case_package_page', package_id=package.id) }}">{{ package.title }}</a>{% if package.case_number %} · {{ package.case_number }}{% endif %}</li>{% endfor %}</ul>
-  {% else %}<p>Задание не включено в папки дел. Совпадение номера дела не создаёт связь автоматически.</p>{% endif %}
-</section>
 {% set kad_source = (task.recognized or {}).get('_kad_source_v1') %}
 {% if task.status == TaskStatus.failed %}
 <div class="panel" role="alert">
@@ -136,13 +131,6 @@
   <a class="btn" href="{{ url_for('tasks_page').include_query_params(**({'registry': request.query_params.get('registry')} if request.query_params.get('registry') else {})) }}#document-upload">Открыть новую загрузку</a>
   {% endif %}
   {% endif %}
-</div>
-{% endif %}
-{% if internal_card %}
-<div class="panel">
-  <p>Для этого задания уже подготовлена внутренняя карточка.</p>
-  <a href="{{ url_for('debtor_card_page', debtor_id=internal_card.id) }}">Открыть и проверить внутреннюю карточку</a>
-  {% if internal_assignment %}<p><a href="{{ url_for('assignment_page', assignment_id=internal_assignment.id) }}">Открыть назначение по этому документу</a></p>{% endif %}
 </div>
 {% endif %}
 {% if internal_assignment and not internal_card %}
@@ -209,6 +197,13 @@
     {% endif %}
   </p>
 
+  {% if internal_card %}
+  <p>
+    <a href="{{ url_for('debtor_card_page', debtor_id=internal_card.id) }}">Открыть и проверить внутреннюю карточку</a>
+    {% if internal_assignment %} · <a href="{{ url_for('assignment_page', assignment_id=internal_assignment.id) }}">Открыть назначение по этому документу</a>{% endif %}
+  </p>
+  {% endif %}
+
   {% if task.status in (TaskStatus.new, TaskStatus.recognizing) %}
   <div class="panel" role="status">
     {% if task.status == TaskStatus.new %}
@@ -223,7 +218,7 @@
   {% if kad_source %}
   {% set kad_pdf_date_check = kad_source.selectionReason == 'employee_selected_for_pdf_date_check' %}
   <div class="panel">
-    <strong>Источник по данным браузерного помощника: КАД</strong>
+    <strong>Документ из КАД</strong>
     {% if kad_source.get('run_generation', 1) > 1 %}
     <p role="status">
       {% if kad_source.run_reason == 'changed_pdf' %}КАД вернул другую версию файла. Создан повторный OCR-запуск №{{ kad_source.run_generation }}.
@@ -249,21 +244,28 @@
       {% endif %}
       Тип акта требует проверки.
     </p>
-    <p>В видимой хронологии помощник обнаружил {{ kad_source.candidates|length }} PDF. Полнота списка страниц не подтверждена; сотрудник явно выбрал документ. Название и дата взяты из интерфейса КАД и не подтверждают юридический тип документа.</p>
-    <ul>
-      {% for candidate in kad_source.candidates %}
-      <li>
-        {% if candidate.url == kad_source.selectedUrl %}<strong>Выбран для обработки:</strong> {% endif %}
-        <a href="{{ candidate.url }}" target="_blank" rel="noopener noreferrer">{{ candidate.label }}</a>
-        · {% if candidate.get('actDate') %}дата в хронологии КАД {{ candidate.actDate[8:10] }}.{{ candidate.actDate[5:7] }}.{{ candidate.actDate[0:4] }}{% else %}дата в хронологии не указана{% endif %}
-      </li>
-      {% endfor %}
-    </ul>
-    <small>
-      {% if kad_pdf_date_check %}Сотрудник выбрал PDF для сверки даты.{% elif kad_source.selectionReason == 'employee_selected_visible_document' %}Документ выбрал сотрудник в списке найденных PDF.{% elif kad_source.selectionReason == 'unique_act_date' %}В прежнем импорте был записан автоматический выбор по дате.{% else %}В прежнем импорте был записан выбор единственного видимого PDF.{% endif %}
-    </small>
-    <a href="{{ kad_source.cardUrl }}" target="_blank" rel="noopener noreferrer">Карточка дела</a> ·
-    <a href="{{ kad_source.selectedUrl }}" target="_blank" rel="noopener noreferrer">Ссылка на PDF в КАД</a>
+    {% set selected = kad_source.candidates|selectattr('url', 'equalto', kad_source.selectedUrl)|first|default(none) %}
+    <p><strong>Выбран для обработки:</strong>
+      <a href="{{ kad_source.selectedUrl }}" target="_blank" rel="noopener noreferrer">{{ selected.label if selected else 'PDF в КАД' }}</a>
+      {% if selected and selected.get('actDate') %} · в хронологии КАД {{ selected.actDate[8:10] }}.{{ selected.actDate[5:7] }}.{{ selected.actDate[0:4] }}{% endif %}
+      · <a href="{{ kad_source.cardUrl }}" target="_blank" rel="noopener noreferrer">Карточка дела</a>
+    </p>
+    <details id="kad-source-chronology">
+      <summary class="cursor-pointer">Хронология КАД ({{ kad_source.candidates|length }} PDF)</summary>
+      <p class="muted">Помощник сохранил видимую часть хронологии. Тип акта сверяйте по оригиналу.</p>
+      <ul>
+        {% for candidate in kad_source.candidates %}
+        <li>
+          <a href="{{ candidate.url }}" target="_blank" rel="noopener noreferrer">{{ candidate.label }}</a>
+          · {% if candidate.get('actDate') %}{{ candidate.actDate[8:10] }}.{{ candidate.actDate[5:7] }}.{{ candidate.actDate[0:4] }}{% else %}дата не указана{% endif %}
+          {% if candidate.url == kad_source.selectedUrl %} · выбран для обработки{% endif %}
+        </li>
+        {% endfor %}
+      </ul>
+      <small>
+        {% if kad_pdf_date_check %}Сотрудник выбрал PDF для сверки даты.{% elif kad_source.selectionReason == 'employee_selected_visible_document' %}Документ выбрал сотрудник в списке найденных PDF.{% elif kad_source.selectionReason == 'unique_act_date' %}В прежнем импорте был записан автоматический выбор по дате.{% else %}В прежнем импорте был записан выбор единственного видимого PDF.{% endif %}
+      </small>
+    </details>
   </div>
   {% if task.status in (TaskStatus.new, TaskStatus.recognizing) %}
   <span data-kad-pending="{{ task.status.value }}"></span>
@@ -332,7 +334,7 @@
   <p><a href="{{ url_for('task_confirm_reject', task_id=task.id) }}">Отклонить задание…</a></p>
   {% endif %}
 
-  {% if task.scenario == "person_card" %}
+  {% if task.scenario == "person_card" and (not recognition_only or manual_sro_preview_enabled|default(false)) %}
   <p class="field-warning">
     СНИЛС доступен для проверки, но в текущей форме новой карточки СРО такого поля нет.
     Адрес будет показан в задании, но не переносится без отдельного подтверждения
@@ -344,7 +346,10 @@
   <div class="review-workspace">
   {% if task.document %}
   <section class="review-source panel" aria-labelledby="source-heading">
-    <div class="section-heading"><div><h2 id="source-heading">Исходный документ</h2><p class="muted">Сверяйте значения с оригиналом, не покидая карточку.</p></div><a href="{{ url_for('task_document', task_id=task.id) }}">Скачать</a></div>
+    <div class="section-heading">
+      <h2 id="source-heading">Исходный документ</h2>
+      <a class="review-fields-jump" href="#review-fields">К распознанным полям</a>
+    </div>
     {% if document_preview_kind in ['.pdf', '.jpg', '.jpeg', '.png', '.heic', '.bmp', '.webp', '.tif', '.tiff'] %}
       {% if document_preview_kind == '.pdf' %}
       {% set tiff_preview_url = url_for('task_document_preview', task_id=task.id) ~ '?raster=1' %}
@@ -364,7 +369,7 @@
     {% endif %}
   </section>
   {% endif %}
-  <section class="review-fields">
+  <section id="review-fields" class="review-fields" aria-label="Распознанные поля" tabindex="-1">
   {% set review_editable = task.status in (TaskStatus.needs_review, TaskStatus.approved) and not review_conflict %}
   {% set form_editable = review_editable or preview_refresh_editable %}
   <form method="post" id="review-form" {% if form_editable or review_conflict_dirty %}data-unsaved-guard data-unsaved-initially-dirty="{{ 'true' if review_conflict_dirty else 'false' }}"{% endif %}>
@@ -443,7 +448,7 @@
       {% endif %}
       <button type="submit"
               formaction="{{ review_action }}"
-              formmethod="post"{% if not can_prepare_assignment %} class="btn-primary"{% endif %}>Подтвердить</button>
+              formmethod="post" class="{{ 'btn-secondary' if can_prepare_assignment else 'btn-primary' }}">Подтвердить</button>
       <a class="btn" href="{{ url_for('home_page') }}">Отмена</a>
     </div>
     {% elif preview_refresh_editable %}
@@ -456,4 +461,10 @@
   </section>
   </div>
 </div>
+{% if case_packages %}
+<section class="panel" aria-labelledby="task-case-packages-heading">
+  <h2 id="task-case-packages-heading">Папки дел</h2>
+  <ul>{% for package in case_packages %}<li><a href="{{ url_for('case_package_page', package_id=package.id) }}">{{ package.title }}</a>{% if package.case_number %} · {{ package.case_number }}{% endif %}</li>{% endfor %}</ul>
+</section>
+{% endif %}
 {% endblock %}

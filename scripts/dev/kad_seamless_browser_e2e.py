@@ -439,6 +439,9 @@ def main() -> int:
             submit = form.locator('button[type="submit"]')
             if submit.is_disabled() or form.get_attribute("data-kad-bridge") != "ready":
                 raise AssertionError("Installed production helper did not complete the content bridge handshake")
+            case_box, date_box = case_input.bounding_box(), date_input.bounding_box()
+            if not case_box or not date_box or date_box["x"] <= case_box["x"]:
+                raise AssertionError("Desktop search should show case number and date side by side")
             case_input.fill(CASE)
             date_input.fill(ACT_DATE)
             submit.click()
@@ -477,6 +480,9 @@ def main() -> int:
             mobile_screenshot = evidence / "intake-candidates-mobile.png"
             prod_page.set_viewport_size({"width": 390, "height": 844})
             assert_no_overflow(prod_page, 390)
+            case_box, date_box = case_input.bounding_box(), date_input.bounding_box()
+            if not case_box or not date_box or date_box["y"] <= case_box["y"]:
+                raise AssertionError("Mobile search should stack case number above date")
             prod_page.screenshot(path=str(mobile_screenshot), full_page=True)
             results["screenshots"].append(str(mobile_screenshot))
             results["mobile_overflow"] = "none at 390px"
@@ -573,7 +579,24 @@ def main() -> int:
                     raise TimeoutError("The browser-selected PDF did not reach the local OCR worker")
                 prod_page.reload(wait_until="domcontentloaded")
                 prod_page.get_by_role("link", name="Открыть назначение по этому документу").wait_for()
-            prod_page.screenshot(path=str(evidence / "task-receipt-desktop.png"), full_page=True)
+                chronology = prod_page.locator("#kad-source-chronology")
+                earlier_pdf = chronology.get_by_role("link", name="Ранее опубликованный акт.pdf")
+                if earlier_pdf.is_visible() or not prod_page.get_by_role("link", name=SELECTED_LABEL).first.is_visible():
+                    raise AssertionError("Review should expose the selected source and collapse the full chronology")
+                chronology.locator("summary").click()
+                earlier_pdf.wait_for(state="visible")
+                chronology.locator("summary").click()
+                if prod_page.get_by_text("СНИЛС доступен для проверки", exact=False).is_visible():
+                    raise AssertionError("Local OCR review should not show instructions for a foreign form")
+                prod_page.locator("#source-image").scroll_into_view_if_needed()
+                prod_page.wait_for_function("() => document.querySelector('#source-image')?.naturalWidth > 0")
+                prod_page.set_viewport_size({"width": 390, "height": 844})
+                assert_no_overflow(prod_page, 390)
+                prod_page.get_by_role("link", name="К распознанным полям").click()
+                prod_page.wait_for_url("**#review-fields")
+                prod_page.set_viewport_size({"width": 1280, "height": 800})
+                prod_page.evaluate("window.scrollTo(0, 0)")
+            prod_page.screenshot(path=str(evidence / "task-receipt-desktop.png"))
             results["screenshots"].append(str(evidence / "task-receipt-desktop.png"))
 
             if args.wait_for_ocr:

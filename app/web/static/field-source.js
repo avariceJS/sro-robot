@@ -73,7 +73,7 @@
     if (workspace && workspaceRect) {
       pointers?.remove(); pointers = document.createElementNS("http://www.w3.org/2000/svg", "svg");
       pointers.setAttribute("class", "source-pointer-lines");
-      pointers.style.width = `${workspaceRect.width}px`; pointers.style.height = `${workspaceRect.height}px`; workspace.append(pointers);
+      workspace.append(pointers);
       const defs = document.createElementNS("http://www.w3.org/2000/svg", "defs");
       const arrow = document.createElementNS("http://www.w3.org/2000/svg", "marker");
       arrow.setAttribute("id", "source-pointer-arrow"); arrow.setAttribute("markerWidth", "7"); arrow.setAttribute("markerHeight", "7"); arrow.setAttribute("refX", "6"); arrow.setAttribute("refY", "3.5"); arrow.setAttribute("orient", "auto");

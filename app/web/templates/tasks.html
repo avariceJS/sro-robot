@@ -11,47 +11,41 @@
 {% endblock %}
 {% block content %}
 <p><a href="{{ registry_url }}">← {{ registry_title }}</a></p>
-<section class="page-heading"><div><p class="eyebrow">{{ registry_title }}</p>{% if mixed_upload %}<h1>Загрузить смешанную партию</h1><p>Передайте одной партией документы физических лиц, организаций и заявителей. Система распределит каждый файл и покажет его отдельную историю.</p>{% else %}<h1>Заполнить по документам</h1><p>Загрузите документ, проверьте заполненные поля и подтвердите карточку.{% if registry == 'assignments' %} Затем создайте назначение для подтверждённого лица.{% endif %}</p>{% endif %}</div></section>
+<section class="page-heading"><div>{% if mixed_upload %}<h1>Загрузить смешанную партию</h1><p>Передайте одной партией документы физических лиц, организаций и заявителей. Система распределит каждый файл и покажет его отдельную историю.</p>{% else %}<h1>Заполнить по документам</h1><p>Найдите акт в КАД или загрузите файл, затем сверьте распознанные поля с оригиналом.</p>{% endif %}</div></section>
 {% if mixed_upload and recognition_only %}<div class="panel" role="status"><strong>Режим распознавания.</strong> Обрабатываются локально OCR, поля и исходные документы. Подготовка карточек и действия в СРО отключены.</div>{% endif %}
 {% if not mixed_upload %}
 <section class="mb-6 overflow-hidden rounded-2xl border border-blue-200 bg-white shadow-card" id="kad-search" aria-labelledby="kad-search-title">
   <div class="border-b border-blue-100 bg-gradient-to-r from-blue-50 to-white px-5 py-5 sm:px-7">
-    <p class="mb-1 text-sm font-semibold text-blue-700">КАД · автоматический поиск</p>
-    <h2 id="kad-search-title" class="text-xl font-bold tracking-tight text-slate-900">Найти судебное дело</h2>
-    <p class="mt-2 max-w-3xl text-sm leading-6 text-slate-600">Помощник ищет дело в вашей обычной вкладке КАД. Вы проверяете видимую хронологию и выбираете конкретный PDF; он поступает на офисный сервер для локального распознавания.</p>
+    <h2 id="kad-search-title" class="text-xl font-bold tracking-tight text-slate-900">Поиск судебного акта в КАД</h2>
+    <p class="mt-2 text-sm text-slate-600">Введите номер дела и выберите нужный PDF в результатах поиска.</p>
   </div>
-  <div class="grid gap-6 p-5 sm:p-7 lg:grid-cols-[minmax(0,1fr)_18rem]">
-    <div>
-      <form id="kad-browser-search" data-kad-verify-pdf-date="1" action="{{ url_for('tasks_page') }}" method="get" class="space-y-5">
+  <div class="p-5 sm:p-7">
+    <form id="kad-browser-search" data-kad-verify-pdf-date="1" action="{{ url_for('tasks_page') }}" method="get" class="space-y-5">
+      <div class="grid gap-4 sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
         <div>
           <label for="kad-case-number" class="mb-2 block text-sm font-semibold text-slate-800">Номер дела</label>
-          <input id="kad-case-number" type="text" name="case_number" placeholder="А99-12345/2099" maxlength="64" required autocomplete="off" class="block w-full rounded-lg border border-slate-300 bg-white p-3 text-base text-slate-900 shadow-sm placeholder:text-slate-400 focus:border-blue-600 focus:ring-2 focus:ring-blue-200">
+          <input id="kad-case-number" type="text" name="case_number" placeholder="А99-12345/2099" maxlength="64" required autocomplete="off" class="kad-search-input">
         </div>
         <div>
           <label for="kad-act-date" class="mb-2 block text-sm font-semibold text-slate-800">Дата судебного акта <span class="font-normal text-slate-500">(необязательно)</span></label>
-          <input id="kad-act-date" type="date" name="act_date" class="block w-full rounded-lg border border-slate-300 bg-white p-3 text-sm text-slate-900 shadow-sm focus:border-blue-600 focus:ring-2 focus:ring-blue-200 sm:max-w-xs">
-          <p class="mt-1.5 text-xs leading-5 text-slate-500">Укажите дату на самом акте. Обычный поиск предложит PDF с такой датой в хронологии КАД.</p>
+          <input id="kad-act-date" type="date" name="act_date" aria-describedby="kad-act-date-help" class="kad-search-input">
+          <p id="kad-act-date-help" class="mt-1.5 text-xs leading-5 text-slate-500">Укажите дату на первой странице акта.</p>
         </div>
-        <label class="flex items-start gap-3 rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm text-slate-700">
-          <input type="checkbox" name="kad_reprocess" class="mt-0.5 h-4 w-4 rounded border-slate-300 text-blue-700 focus:ring-blue-600">
-          <span><strong class="block font-semibold text-slate-800">Создать отдельное задание OCR</strong><span class="mt-1 block text-xs leading-5 text-slate-500">Если файл не менялся, обычный повтор откроет последнее задание. Если КАД вернёт другую версию PDF, появится связанное задание. Флажок запускает повторное OCR даже для прежнего файла.</span></span>
-        </label>
+      </div>
+      <div class="flex flex-wrap items-center gap-3">
         <button type="submit" class="inline-flex items-center justify-center rounded-lg bg-blue-700 px-5 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-blue-800 focus:outline-none focus:ring-4 focus:ring-blue-200 disabled:cursor-not-allowed disabled:bg-slate-400">Найти дело в КАД</button>
-      </form>
-      <div id="kad-candidate-choices" aria-live="polite" class="mt-5 space-y-3"></div>
-    </div>
-    <aside class="rounded-xl border border-slate-200 bg-slate-50 p-4" aria-label="Состояние помощника">
-      <div class="flex items-center gap-2">
-        <span class="h-2.5 w-2.5 rounded-full bg-slate-400" aria-hidden="true"></span>
-        <h3 class="text-sm font-bold text-slate-900">Подключение</h3>
+        <a href="{{ url_for('kad_helper_page') }}" class="text-sm font-semibold text-blue-700 underline decoration-blue-300 underline-offset-4 hover:text-blue-900">Настроить помощник</a>
       </div>
-      <p id="kad-browser-status" data-state="checking" role="status" aria-live="polite" class="mt-2 text-sm leading-6 text-slate-600">Проверяем установленную версию помощника…</p>
-      <a href="{{ url_for('kad_helper_page') }}" class="mt-4 inline-flex text-sm font-semibold text-blue-700 underline decoration-blue-300 underline-offset-4 hover:text-blue-900">Настроить помощник</a>
-      <div class="mt-5 border-t border-slate-200 pt-4 text-xs leading-5 text-slate-500">
-        <p class="font-semibold text-slate-700">Перед передачей PDF</p>
-        <p class="mt-1">Проверьте название и дату выбранного документа. Видимая хронология может быть неполной; название не подтверждает тип акта.</p>
-      </div>
-    </aside>
+      <details id="kad-search-options" class="text-sm text-slate-700">
+        <summary class="cursor-pointer">Дополнительные параметры поиска<span class="kad-reprocess-active"> · Повторное OCR включено</span></summary>
+        <label class="mt-2 flex items-start gap-3 rounded-lg border border-slate-200 bg-slate-50 p-3">
+          <input type="checkbox" name="kad_reprocess" class="mt-0.5 h-4 w-4 rounded border-slate-300 text-blue-700 focus:ring-blue-600">
+          <span><strong class="block font-semibold text-slate-800">Создать отдельное задание OCR</strong><span class="mt-1 block text-xs leading-5 text-slate-500">Запускает OCR заново даже для прежнего PDF. При обычном поиске задание повторно используется, если PDF совпадает с предыдущим.</span></span>
+        </label>
+      </details>
+    </form>
+    <p id="kad-browser-status" data-state="checking" role="status" aria-live="polite" class="mt-4 text-sm leading-6 text-slate-600">Проверяем установленную версию помощника…</p>
+    <div id="kad-candidate-choices" aria-live="polite" class="space-y-3"></div>
   </div>
   <script src="{{ url_for('static', path='kad-helper-launch.js') }}?v={{ review_asset_versions['kad-helper-launch.js'] }}" defer></script>
   <script src="{{ url_for('static', path='kad-helper-status.js') }}?v={{ review_asset_versions['kad-helper-status.js'] }}" defer></script>

@@ -175,9 +175,24 @@ def main() -> int:
                 if response is None or response.status != 200:
                     raise AssertionError("Synthetic staff dashboard did not load")
                 control = page.locator('input[name="kad_reprocess"]')
+                if control.is_visible():
+                    raise AssertionError("Reprocessing should start collapsed")
+                summary = page.locator("#kad-search-options summary")
+                summary.focus()
+                summary.press("Enter")
                 control.wait_for(state="visible")
                 if control.is_checked() or control.is_disabled():
                     raise AssertionError("Explicit reprocessing control must start unchecked and enabled")
+                control.check()
+                summary.press("Enter")
+                active = summary.get_by_text("Повторное OCR включено")
+                if control.is_visible() or not active.is_visible():
+                    raise AssertionError("Collapsing the options must keep the active reprocessing intent visible")
+                summary.press("Enter")
+                control.uncheck()
+                summary.press("Enter")
+                if active.is_visible():
+                    raise AssertionError("Inactive reprocessing should not display an active indicator")
                 if index == 0:
                     result = page.evaluate(async_import, {
                         "source": source_payload(card_id, act_id, str(uuid.uuid4())),
