@@ -1400,12 +1400,15 @@ def _render_assignment_page(
             submitted = str(conflict_values.get(name, "") or "")
             if current != submitted:
                 conflict_rows.append((name, labels[name], current, submitted))
-    office_missing_fields = []
-    if (draft.values.get("_office_handoff") is True and not draft.values.get("_kad_prepared")
-            and draft.status != "ready_for_review"):
-        office_missing_fields = assignments.missing_office_completion_fields(
-            draft.case_number, draft.values, "normal",
-        )
+    completion_fields = ()
+    missing_completion_fields = set()
+    if draft.values.get("_office_handoff") is True and not draft.values.get("_kad_prepared"):
+        completion_fields = assignments.office_completion_fields()
+        displayed_values = draft.values if form_values is None else form_values
+        displayed_case = draft.case_number if form_values is None else form_values["case_number"]
+        missing_completion_fields = {key for key, _label in assignments.missing_office_completion_fields(
+            displayed_case, displayed_values, displayed_values.get("workflow_mode"),
+        )}
     return templates.TemplateResponse(
         request,
         "assignment.html",
@@ -1438,7 +1441,8 @@ def _render_assignment_page(
             "workflow_regions": assignments.WORKFLOW_REGIONS,
             "printing_plan": assignments.assignment_printing_plan(draft.values or {}),
             "appointment_source_values": (draft.values or {}).get("_appointment_source_values", {}),
-            "office_missing_fields": office_missing_fields,
+            "completion_fields": completion_fields,
+            "missing_completion_fields": missing_completion_fields,
         },
     )
 

@@ -391,8 +391,6 @@ const workflowMode = document.getElementById("assignment-workflow-mode");
 if (workflowMode) {
   const form = document.getElementById("assignment-edit-form");
   const notice = document.getElementById("assignment-refusal-notice");
-  const missingNotice = document.getElementById("assignment-missing-notice");
-  const missingPractitioner = document.getElementById("assignment-missing-practitioner");
   const comments = document.getElementById("assignment-comments");
   const flags = Array.from(form.querySelectorAll("[data-workflow-flag]"));
   let wasRefusal = workflowMode.value === "refusal";
@@ -406,10 +404,6 @@ if (workflowMode) {
       comments.value = normalComment;
     }
     notice.hidden = !refusal;
-    if (missingPractitioner) {
-      missingPractitioner.hidden = refusal;
-      missingNotice.hidden = refusal && missingNotice.querySelectorAll("li").length === 1;
-    }
     for (const control of form.querySelectorAll("[data-normal-workflow]")) control.disabled = refusal;
     for (const control of flags) control.value = refusal || control.id === "assignment-publication" ? "1" : "";
     // Keep normal-mode values in the form while comparing alternatives;
@@ -421,4 +415,21 @@ if (workflowMode) {
   workflowMode.addEventListener("change", applyMode);
   workflowMode.addEventListener("input", applyMode);
   applyMode();
+}
+
+const missingNotice = document.getElementById("assignment-missing-notice");
+if (missingNotice) {
+  const form = document.getElementById("assignment-edit-form");
+  const rows = Array.from(missingNotice.querySelectorAll("[data-completion-field]"), (item) => ({
+    item, control: form.elements.namedItem(item.dataset.completionField),
+  }));
+  const updateMissing = () => {
+    for (const { item, control } of rows) {
+      item.hidden = !control || control.disabled || Boolean(control.value.trim());
+    }
+    missingNotice.hidden = rows.every(({ item }) => item.hidden);
+  };
+  form.addEventListener("input", updateMissing);
+  form.addEventListener("change", updateMissing);
+  updateMissing();
 }

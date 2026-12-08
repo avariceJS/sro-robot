@@ -75,22 +75,24 @@ test("practitioner search retains current reference until employee chooses a res
 test("refusal shows forced flags and comment but retains normal draft for mode comparison", async () => {
   const mode = new Control("normal");
   const hearing = new Control("30.11.2026");
-  const practitioner = new Control("42");
+  const practitioner = new Control("");
   const flags = [new Control("1"), new Control(""), new Control("")];
   flags[0].id = "assignment-publication";
   const comments = new Control("Комментарий сотрудника");
   const notice = new Control();
-  const missingPractitioner = new Control();
+  const missingPractitioner = new Control(); missingPractitioner.dataset.completionField = "practitioner_reference";
   const missingNotice = new Control();
   missingNotice.querySelectorAll = () => [missingPractitioner];
   const form = new Control();
+  form.elements = { namedItem: () => practitioner };
   form.querySelectorAll = (selector) => selector === "[data-normal-workflow]" ? [hearing, practitioner] : flags;
   start({ "assignment-workflow-mode": mode, "assignment-edit-form": form,
     "assignment-refusal-notice": notice, "assignment-comments": comments,
-    "assignment-missing-practitioner": missingPractitioner, "assignment-missing-notice": missingNotice,
+    "assignment-missing-notice": missingNotice,
   }, () => assert.fail("No network is needed"));
   mode.value = "refusal";
   await mode.fire("change");
+  await form.fire("change");
   assert.equal(comments.value, "Отказ");
   assert.deepEqual(flags.map((item) => item.value), ["1", "1", "1"]);
   assert.equal(practitioner.disabled, true);
@@ -101,6 +103,7 @@ test("refusal shows forced flags and comment but retains normal draft for mode c
   assert.equal(missingNotice.hidden, true);
   mode.value = "normal";
   await mode.fire("change");
+  await form.fire("change");
   assert.equal(comments.value, "Комментарий сотрудника");
   assert.deepEqual(flags.map((item) => item.value), ["1", "", ""]);
   assert.equal(hearing.disabled, false);

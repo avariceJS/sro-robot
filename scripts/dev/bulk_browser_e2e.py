@@ -16,7 +16,7 @@ import time
 from tempfile import TemporaryDirectory
 from urllib.parse import parse_qs, urljoin, urlsplit
 
-from playwright.sync_api import TimeoutError as PlaywrightTimeoutError, sync_playwright
+from playwright.sync_api import TimeoutError as PlaywrightTimeoutError, expect, sync_playwright
 from sqlalchemy import func, select
 from sqlalchemy.orm import joinedload
 from PIL import Image
@@ -78,9 +78,10 @@ def wait_batch(operation_ids: list[int], expected_count: int, timeout: float = 1
     raise TimeoutError("Synthetic browser batch did not reach terminal OCR states")
 
 
-def complete_office_handoff(page, assignment_id: int) -> None:
+def complete_office_handoff(page, assignment_id: int, screenshot_dir: Path | None = None) -> None:
     form = page.locator("#assignment-edit-form")
     finish = form.get_by_role("button", name="Завершить назначение")
+    original_version = int(form.locator('[name="version"]').input_value())
     finish.click()
     page.get_by_role("alert").filter(has_text="Арбитражный управляющий").wait_for()
     form.locator('[name="arbitration_court"]').fill("Арбитражный суд Учебной области")
@@ -89,10 +90,41 @@ def complete_office_handoff(page, assignment_id: int) -> None:
     form.locator('[name="outgoing_number"]').fill("Учебный-17")
     form.locator('[name="protocol_number"]').fill("4")
     form.locator('[name="protocol_item_number"]').fill("2")
-    form.locator('[name="protocol_date"]').fill("20.10.2099")
+    form.locator('[name="protocol_date"]').fill("")
+    missing = page.locator("#assignment-missing-notice")
+    mode = form.locator('[name="workflow_mode"]')
+    mode.select_option("refusal")
+    expect(missing.get_by_role("link")).to_have_text(["Дата протокола"], timeout=3000)
+    mode.select_option("normal")
+    expect(missing.get_by_role("link")).to_have_text(["Дата протокола", "Арбитражный управляющий"], timeout=3000)
     page.locator("#assignment-practitioner-query").fill("Учебный")
     page.get_by_role("button", name="Найти управляющего").click()
     form.locator('[name="practitioner_reference"]').select_option("synthetic-manager")
+    date_link = missing.get_by_role("link", name="Дата протокола", exact=True)
+    expect(missing.get_by_role("link")).to_have_text(["Дата протокола"], timeout=3000)
+    finish.click()
+    expect(page.get_by_role("alert").filter(has_text="Дата протокола")).to_be_visible()
+    expect(form.locator('[name="outgoing_number"]')).to_have_value("Учебный-17")
+    expect(missing.get_by_role("link")).to_have_text(["Дата протокола"], timeout=3000)
+    with SessionLocal() as db:
+        if db.get(AssignmentDraft, assignment_id).version != original_version:
+            raise AssertionError("An incomplete finish attempt changed the stored draft")
+    if screenshot_dir is not None:
+        missing.screenshot(path=str(screenshot_dir / "assignment-missing-field-desktop.png"))
+        viewport = page.viewport_size
+        page.set_viewport_size({"width": 390, "height": 844})
+        missing.screenshot(path=str(screenshot_dir / "assignment-missing-field-mobile.png"))
+        if viewport is not None:
+            page.set_viewport_size(viewport)
+    date_link.focus()
+    date_link.press("Enter")
+    protocol_date = form.locator('[name="protocol_date"]')
+    expect(protocol_date).to_be_focused()
+    protocol_date.fill("20.10.2099")
+    expect(missing).to_be_hidden()
+    protocol_date.fill("")
+    expect(date_link).to_be_visible()
+    protocol_date.fill("20.10.2099")
     finish.click()
     page.wait_for_url(f"**/assignments/{assignment_id}?saved=1")
     with SessionLocal() as db:
@@ -304,7 +336,7 @@ def main() -> int:
             raise AssertionError("The reviewed-card filter did not contain just the confirmed document")
         page.goto(assignment_url, wait_until="domcontentloaded")
         if args.complete_office_handoff:
-            complete_office_handoff(page, person_assignment_id)
+            complete_office_handoff(page, person_assignment_id, args.screenshot_dir)
         page.locator(f'a[href$="/debtors/{prepared_card_id}"]').first.click()
         page.wait_for_url(f"**/debtors/{prepared_card_id}")
         empty_optional_after = {
@@ -805,6 +837,8 @@ def main() -> int:
         "low-resolution-date-review.png",
         "oversized-image-preview-fallback.png",
     ]
+    if args.complete_office_handoff:
+        screenshots.extend(["assignment-missing-field-desktop.png", "assignment-missing-field-mobile.png"])
     if args.entity_flow:
         screenshots.extend(
             [

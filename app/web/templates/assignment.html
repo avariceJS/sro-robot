@@ -31,13 +31,13 @@
   {% set source_values = appointment_source_values|default({}) %}
   {% set mode = form_values.get('workflow_mode', draft.values.get('workflow_mode', 'normal')) or 'normal' %}
   {% set region = form_values.get('workflow_region', draft.values.get('workflow_region', 'standard')) or 'standard' %}
-  {% if office_missing_fields %}
+  {% if completion_fields %}
   {% set required_controls = {'case_number': 'assignment-case-number', 'case_date': 'assignment-case-date', 'arbitration_court': 'assignment-court', 'outgoing_number': 'assignment-outgoing-number', 'protocol_number': 'assignment-protocol-number', 'protocol_item_number': 'assignment-protocol-item', 'protocol_date': 'assignment-protocol-date', 'practitioner_reference': 'assignment-practitioner-query'} %}
-  <div id="assignment-missing-notice" class="notice info" aria-labelledby="assignment-missing-heading"{% if mode == 'refusal' and office_missing_fields|length == 1 and office_missing_fields[0][0] == 'practitioner_reference' %} hidden{% endif %}>
-    <strong id="assignment-missing-heading">Не заполнено в сохранённом черновике</strong>
+  <div id="assignment-missing-notice" class="notice info" aria-labelledby="assignment-missing-heading"{% if not missing_completion_fields %} hidden{% endif %}>
+    <strong id="assignment-missing-heading">Осталось заполнить</strong>
     <ul class="assignment-missing-fields" role="list">
-      {% for key, label in office_missing_fields %}
-      <li{% if key == 'practitioner_reference' %} id="assignment-missing-practitioner"{% if mode == 'refusal' %} hidden{% endif %}{% endif %}><a href="#{{ required_controls[key] }}">{{ label }}</a></li>
+      {% for key, label in completion_fields %}
+      <li data-completion-field="{{ key }}"{% if key not in missing_completion_fields %} hidden{% endif %}><a href="#{{ required_controls[key] }}">{{ label }}</a></li>
       {% endfor %}
     </ul>
   </div>

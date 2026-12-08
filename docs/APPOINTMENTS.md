@@ -13,8 +13,10 @@ assignment in **Ожидает информацию** in the same transaction. I
 reviewed card and the exact source task. A repeated confirmation reopens that
 assignment. **Подтвердить** remains available for card-only work.
 
-Check the case, act date and court. The saved draft links directly to the
-remaining required fields. Keep a next hearing date when the act gives one.
+Check the case, act date and court. **Осталось заполнить** links directly to
+empty required fields and follows in-progress edits and the selected mode.
+If the server rejects an attempt to finish, the links follow the values
+returned for correction. Keep a next hearing date when the act gives one.
 Select a practitioner from the office catalogue and enter the outgoing number
 and protocol details. Partial changes can be saved. **Завершить
 назначение** checks the required fields and moves the assignment to **Готово к

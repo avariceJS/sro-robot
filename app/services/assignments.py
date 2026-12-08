@@ -110,12 +110,14 @@ _OFFICE_HANDOFF = "_office_handoff"
 _KAD_PREPARED = "_kad_prepared"
 _KAD_SOURCE_REVIEW = "_kad_source_review"
 _OFFICE_REQUIRED_FIELDS = (
+    ("case_number", "Номер дела"),
     ("case_date", "Дата акта"),
     ("arbitration_court", "Арбитражный суд"),
     ("outgoing_number", "Исходящий номер"),
     ("protocol_number", "Номер протокола"),
     ("protocol_item_number", "Порядковый номер в протоколе"),
     ("protocol_date", "Дата протокола"),
+    ("practitioner_reference", "Арбитражный управляющий"),
 )
 MAX_FIELD_CHARACTERS = 2000
 MAX_DISPLAY_NAME_CHARACTERS = 512
@@ -1368,13 +1370,13 @@ def create_manual_debtor_card_once(
     return card
 
 
+def office_completion_fields(mode: str | None = None) -> tuple[tuple[str, str], ...]:
+    return tuple(field for field in _OFFICE_REQUIRED_FIELDS if mode != "refusal" or field[0] != "practitioner_reference")
+
+
 def missing_office_completion_fields(case_number: str, values: dict, mode: str | None) -> list[tuple[str, str]]:
-    required = _OFFICE_REQUIRED_FIELDS
-    if mode != "refusal":
-        required += (("practitioner_reference", "Арбитражный управляющий"),)
-    missing = [] if case_number else [("case_number", "Номер дела")]
-    missing.extend((key, label) for key, label in required if not values.get(key))
-    return missing
+    fields = {**values, "case_number": case_number}
+    return [(key, label) for key, label in office_completion_fields(mode) if not str(fields.get(key) or "").strip()]
 
 
 def update_assignment_draft(
