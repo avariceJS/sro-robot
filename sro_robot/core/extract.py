@@ -2189,9 +2189,15 @@ _DETERMINATION_OPENING_SUBTITLE = re.compile(
     r"\s+(?:(?:заявления|требований)\s+заявителя|заявления))?)?)"
     rf"[ \t]*(?:\r?\n\s*(?i:г\.|с\.|п\.|пос\.)[ \t]*{_CAPTION_PLACE_NAME})?[ \t\r\n]*",
 )
+_KAD_ABBREVIATED_CASE_TOKEN = r"[АA][ \t]?\d{1,2}[ \t]?[-–—][ \t]?\d{1,7}[ \t]?/[ \t]?\d{2}"
+_KAD_ABBREVIATED_CASE_LABEL = re.compile(
+    rf"\bдело[ \t]+[№N][ \t]*(?P<value>{_KAD_ABBREVIATED_CASE_TOKEN})\b", re.I,
+)
 
 
-def _printed_issue_caption(text: str, expected_case: str) -> tuple[str, int, int] | None:
+def _printed_issue_caption(
+    text: str, expected_case: str, *, abbreviated_case: bool = False,
+) -> tuple[str, int, int] | None:
     """Confirm a printed issue date bound to the current court act and docket."""
     from .appointment_extract import _CASE_LINE, _REPRODUCED_ORDER, _appointment_caption_dates
 
@@ -2213,9 +2219,18 @@ def _printed_issue_caption(text: str, expected_case: str) -> tuple[str, int, int
     header = text[:body.start()]
     if _APPEAL_ARGUMENT_INTRO.search(header) or _CAPTION_REPORT.search(header):
         return None
-    cases = list(_CASE_LINE.finditer(header))
-    if (len(cases) != 1 or _case_candidates(header) != {expected_case}
-            or not _outside_quotes(header, cases[0].start())):
+    if abbreviated_case:
+        cases = list(_KAD_ABBREVIATED_CASE_LABEL.finditer(header))
+        short_case = expected_case[:-4] + expected_case[-2:]
+        short_candidates = {validators.normalize_case_number(match[0]) for match in
+                            re.finditer(rf"\b{_KAD_ABBREVIATED_CASE_TOKEN}\b", header, re.I)}
+        case_matches = (len(cases) == 1 and cases[0].start() >= title.end()
+                        and short_candidates == {short_case}
+                        and not _case_candidates(header))
+    else:
+        cases = list(_CASE_LINE.finditer(header))
+        case_matches = len(cases) == 1 and _case_candidates(header) == {expected_case}
+    if not case_matches or not _outside_quotes(header, cases[0].start()):
         return None
     observed_dates = _date_candidates(header)
     if decision and (full_text := _decision_full_text_date(text, expected_case)):
@@ -2311,6 +2326,27 @@ def _printed_issue_caption(text: str, expected_case: str) -> tuple[str, int, int
 
 
 ACT_CAPTION_DATE_SOURCE = "act_caption_date"
+
+
+def _retain_kad_abbreviated_case(card, variants: list[str], budget, expected_case: str) -> None:
+    """Reconcile a first-page short docket with the selected KAD case number."""
+    if (card.case_number.value or len(variants) != 1
+            or 1 not in budget.text_layer_pages or 1 in budget.ocr_pages
+            or not re.fullmatch(r"А\d{1,2}-\d{1,7}/\d{4}", expected_case)):
+        return
+    text = variants[0]
+    if "\f" not in text:
+        return
+    printed_date = _printed_issue_caption(text, expected_case, abbreviated_case=True)
+    if not printed_date:
+        return
+    # The caption validator accepted exactly one bounded labelled occurrence.
+    case = _KAD_ABBREVIATED_CASE_LABEL.search(text, 0, 1100)
+    value, start, end = printed_date
+    card.case_number = Field(expected_case, 1.0, "kad_abbreviated_case_caption")
+    _set_field_location(card.case_number, text, 0, *case.span("value"))
+    card.doc_date = Field(value, 1.0, ACT_CAPTION_DATE_SOURCE)
+    _set_field_location(card.doc_date, text, 0, start, end)
 
 
 def _metadata_warnings(card: DebtorCard, variants: list[str], *, date_variants: list[str] | None = None) -> None:
@@ -3626,6 +3662,7 @@ def parse_file(
     max_tiff_frames: int = 80,
     budget=None,
     appointment_caption: bool = False,
+    expected_kad_case: str | None = None,
 ) -> DebtorCard:
     path = Path(path)
     from .ocr import (
@@ -3688,6 +3725,8 @@ def parse_file(
             card.photo_turn = budget.photo_turn
         if path.suffix.lower() == ".pdf" and isinstance(card, DebtorCard):
             _retain_pdf_disposition(card, variants)
+        if path.suffix.lower() == ".pdf" and expected_kad_case:
+            _retain_kad_abbreviated_case(card, variants, budget, expected_kad_case)
         if locations is not None and card is original_card:
             locations.bind_card(card)
         _retain_ocr_review_gate(card, budget)

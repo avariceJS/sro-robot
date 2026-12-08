@@ -956,6 +956,7 @@ def recognize(
         # fragmentary page can be a scan even when the document has a long text
         # layer elsewhere, so recover those pages independently.
         if len(embedded.strip()) > 400 and all(len(page.strip()) >= 120 for page in text_pages):
+            budget.text_layer_pages.update(range(1, len(text_pages) + 1))
             if source_location_collector is not None:
                 try:
                     boxes = subprocess.run(

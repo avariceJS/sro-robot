@@ -12,6 +12,12 @@ and preserve empty page positions. Photos retain the existing orientation-aware
 loader, preprocessing and bounded HEIC resize. Source TSV comes from the same
 Tesseract invocation as text; no second process is needed for word coordinates.
 
+For a selected KAD act, a two-digit case year printed in the first-page text
+layer can match the full docket from the selected case. The printed court
+caption must confirm the abbreviated docket and the act date and have no
+competing case numbers. The case highlight keeps the literal abbreviated
+text. The act year may differ from the case year.
+
 There is one primary PSM 3 reading per nonblank image/scanned page. At most one
 ordinary alternate is requested for an observable defect:
 

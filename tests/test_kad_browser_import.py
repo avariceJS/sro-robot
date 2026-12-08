@@ -224,6 +224,51 @@ class KadImportProvenanceTests(unittest.TestCase):
         self.assertEqual(card.doc_date.source, ACT_CAPTION_DATE_SOURCE)
         self.assertIsNone(kad_import.check_case(source, card))
 
+    def test_selected_kad_case_binds_the_short_caption_year_of_an_earlier_case(self) -> None:
+        from pathlib import Path
+
+        from sro_robot.core import ocr
+
+        selected_case = CASE_NUMBER.rsplit("/", 1)[0] + "/2025"
+        short_case = selected_case[:-4] + "25"
+        text = (
+            "Арбитражный суд Учебной области\nОПРЕДЕЛЕНИЕ\n"
+            f"10 февраля 2026 года          Дело № {short_case}\n"
+            "Арбитражный суд Учебной области в составе судьи.\n"
+            "Должник: Тестов Иван Иванович (ИНН 990000000041).\n"
+            "УСТАНОВИЛ:\n" + "Стороны извещены о судебном заседании. " * 9 + "\f"
+        )
+        source = source_payload(
+            caseNumber=selected_case, actDate="2026-02-10", selectionReason=kad_import.PDF_DATE_CHECK,
+            candidates=[{"url": PDF_URL, "label": "Synthetic act", "actDate": "2026-02-12"}],
+        )
+
+        def parse_caption(content, expected):
+            with (
+                patch.object(ocr, "_pdf_page_metadata", return_value=(1, [])),
+                patch.object(ocr, "pdf_text_layer", return_value=content),
+                patch.object(ocr, "_load_pdf_pages") as raster,
+            ):
+                card = parse_file(Path("synthetic-date-caption.pdf"), expected_kad_case=expected)
+            raster.assert_not_called()
+            return card
+
+        card = parse_caption(text, selected_case)
+        self.assertIsNone(kad_import.check_case(source, card))
+        self.assertEqual(card.case_number.source, "kad_abbreviated_case_caption")
+        self.assertEqual(card.case_number.source_page, 1)
+        self.assertEqual(text[card.case_number.source_start:card.case_number.source_end], short_case)
+        self.assertEqual(card.doc_date.source, ACT_CAPTION_DATE_SOURCE)
+        self.assertEqual(card.doc_date.value, "10.02.2026")
+        self.assertIsNone(parse_caption(text, None).case_number.value)
+        self.assertIsNone(parse_caption(text, CASE_NUMBER).case_number.value)
+        self.assertIsNone(parse_caption(text, selected_case[:-4] + "2125").case_number.value)
+        for competing in ("Дело № А99-4321/25", "Дело А99-4321/25", "А99-4321/25"):
+            with self.subTest(competing=competing):
+                self.assertIsNone(parse_caption(
+                    text.replace("10 февраля", f"{competing}\n10 февраля"), selected_case,
+                ).case_number.value)
+
     def test_pdf_date_check_rejects_other_first_page_dates(self) -> None:
         from sro_robot.core.extract import parse
 

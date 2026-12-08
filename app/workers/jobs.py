@@ -99,6 +99,7 @@ def recognize(task_id: int) -> None:
             max_tiff_frames=settings.ocr_max_tiff_frames,
             budget=ocr_budget,
             appointment_caption=True,
+            expected_kad_case=kad_source.get("caseNumber") if isinstance(kad_source, dict) else None,
         )
         check_case(kad_source, card)
     except Exception as exc:
