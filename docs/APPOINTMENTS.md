@@ -36,6 +36,8 @@ the link. The existing card stays intact and a repeated submission opens the
 same assignment. Conflicting identifiers require manual review.
 Reprocessing the same KAD PDF also offers the earlier confirmed handoff when
 it is the sole assignment in that source lineage for the verified case.
+Finishing a KAD office assignment checks the case and act date against its
+current approved source. Correct these fields in the source review if needed.
 
 ## From act to draft
 

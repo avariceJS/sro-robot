@@ -20,7 +20,7 @@ from unittest.mock import patch
 
 from app.db.base import SessionLocal, engine, session_scope
 from app.db.models import AssignmentCreateRequest, AssignmentDraft, AssignmentDraftRevision, DebtorCardDraft, DebtorCardDraftRevision, Document, Event, IntakeItem, IntakeOperation, IntakeSource, JobOutbox, Task, TaskStatus, User
-from app.services import assignments, bulk, fields, leases, tasks
+from app.services import assignments, bulk, fields, kad_import, leases, tasks
 from app.api.deps import current_user
 from app.api import routes_assignments
 from app.db.base import get_session
@@ -2903,6 +2903,54 @@ class BulkProcessingPostgresTests(unittest.TestCase):
             self.assertEqual(draft.case_number, "А99-12345/2099")
             self.assertEqual(draft.values["case_date"], "14.10.2099")
             self.assertEqual(draft.status, "awaiting_information")
+
+    def test_kad_office_handoff_requires_verified_case_and_date_when_finished(self):
+        task_id = self.make_task()
+        card_id = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+        pdf_id = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
+        url = f"https://kad.arbitr.ru/Kad/PdfDocument/{card_id}/{pdf_id}/act.pdf"
+        source = kad_import.validate_source({
+            "requestId": "12345678-1234-1234-1234-123456789abc",
+            "caseNumber": "А99-12345/2099",
+            "cardUrl": f"https://kad.arbitr.ru/Card/{card_id}",
+            "candidateInventoryComplete": False,
+            "selectedUrl": url,
+            "candidates": [{"url": url, "label": "Synthetic act"}],
+            "selectionReason": "employee_selected_visible_document",
+        })
+        with session_scope() as db:
+            task = db.get(Task, task_id)
+            task.recognized = {kad_import.SOURCE_KEY: source}
+        self.assertTrue(self.recognize(task_id))
+        with SessionLocal() as db:
+            token = tasks.review_token(db.get(Task, task_id))
+        response = self.post_review_form(task_id, token, {"prepare_assignment": "1"})
+        self.assertEqual(response.status_code, 303)
+        with SessionLocal() as db:
+            draft = db.execute(select(AssignmentDraft).where(AssignmentDraft.source_task_id == task_id)).scalar_one()
+            assignment_id, version = draft.id, draft.version
+
+        values = {
+            "case_date": "14.10.2099", "arbitration_court": "Арбитражный суд",
+            "workflow_mode": "refusal", "outgoing_number": "2099-001",
+            "protocol_number": "45", "protocol_item_number": "1", "protocol_date": "16.10.2099",
+        }
+        for wrong_case, wrong_date in (
+            ("А99-12345/2099", "15.10.2099"),
+            ("А99-54321/2099", "14.10.2099"),
+        ):
+            with self.subTest(case=wrong_case, date=wrong_date):
+                with SessionLocal() as db:
+                    with self.assertRaisesRegex(assignments.DraftNotReady, "проверенным заданием КАД"):
+                        assignments.update_assignment_draft(
+                            db, assignment_id, self.users[0], version, wrong_case,
+                            {**values, "case_date": wrong_date}, "ready_for_review",
+                        )
+        with session_scope() as db:
+            updated = assignments.update_assignment_draft(
+                db, assignment_id, self.users[0], version, "А99-12345/2099", values, "ready_for_review",
+            )
+            self.assertEqual(updated.status, "ready_for_review")
 
     def test_combined_approval_cannot_overwrite_a_manually_corrected_prepared_card(self):
         task_id = self.make_task()
