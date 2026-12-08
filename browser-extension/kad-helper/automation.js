@@ -342,25 +342,26 @@
     return { ok: titleMatches && (headerMatches || chronologyMatches), card, titleMatches, headerMatches, chronologyMatches };
   }
 
+  function parseChronologyDate(value) {
+    const match = /^(\d{2})\.(\d{2})\.([1-9]\d{3})$/.exec(String(value || '').trim());
+    if (!match) return null;
+    const iso = `${match[3]}-${match[2]}-${match[1]}`;
+    const date = new Date(iso + 'T00:00:00Z');
+    return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === iso ? iso : null;
+  }
+
   function candidateActDate(anchor) {
     const row = anchor.closest?.('.js-chrono-item');
     if (!row) return null;
-    const parse = value => {
-      const match = /^(\d{2})\.(\d{2})\.([1-9]\d{3})$/.exec(String(value || '').trim());
-      if (!match) return null;
-      const iso = `${match[3]}-${match[2]}-${match[1]}`;
-      const date = new Date(iso + 'T00:00:00Z');
-      return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === iso ? iso : null;
-    };
     const raw = row.getAttribute('data-date');
     const label = row.querySelector('.case-date');
     const text = String(label?.innerText || label?.textContent || '').trim();
-    const fromAttribute = parse(raw), fromText = parse(text);
+    const fromAttribute = parseChronologyDate(raw), fromText = parseChronologyDate(text);
     if ((raw && !fromAttribute) || (text && !fromText) || (fromAttribute && fromText && fromAttribute !== fromText)) return null;
     return fromAttribute || fromText;
   }
 
-  function collectPdfCandidates(doc, caseNumber, cardUrl, scope = doc) {
+  function collectPdfCandidates(doc, caseNumber, cardUrl, scope = doc, headers = []) {
     const identity = cardIdentity(doc, caseNumber);
     const supplied = validateCardUrl(cardUrl);
     if (!identity.ok || !supplied || identity.card.cardId !== supplied.cardId) return [];
@@ -369,14 +370,30 @@
     const uuid = supplied.cardId.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     const pdfPath = new RegExp(`^/Kad/PdfDocument/${uuid}/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/[^/]+\\.pdf$`, "i");
     const roots = Array.isArray(scope) ? scope : [scope];
-    const anchors = roots.flatMap(root => Array.from(root?.querySelectorAll?.("a") || []));
-    for (const anchor of anchors.filter(anchor => visibleOutsideHelper(anchor, doc))) {
+    const anchors = new Map(roots.flatMap(root => Array.from(root?.querySelectorAll?.("a") || []))
+      .map(anchor => [anchor, null]));
+    for (const header of headers) {
+      const links = Array.from(header.querySelectorAll('.b-case-result > a')).filter(link => visibleOutsideHelper(link, doc));
+      const dates = Array.from(header.querySelectorAll('.b-reg-date')).filter(date => visibleOutsideHelper(date, doc));
+      if (links.length !== 1 || dates.length !== 1) continue;
+      const date = parseChronologyDate(dates[0].innerText ?? dates[0].textContent);
+      if (date) anchors.set(links[0], date);
+    }
+    for (const [anchor, headerDate] of anchors) {
+      if (!visibleOutsideHelper(anchor, doc)) continue;
       const rawHref = anchor.getAttribute("href") || anchor.href || "";
       const href = anchor.href || rawHref;
       let url;
       try { url = new URL(href, doc.location.href); } catch (_) { continue; }
       if (url.protocol !== "https:" || url.hostname.toLowerCase() !== "kad.arbitr.ru" || (url.port && url.port !== "443") || url.username || url.password || rawAuthorityHasUserInfo(rawHref) || url.search || url.hash || !pdfPath.test(url.pathname)) continue;
-      const actDate = candidateActDate(anchor);
+      // The header can describe dates other than the act. Require the exact
+      // docket and date in the same official PDF's filename before offering it.
+      if (headerDate) {
+        const filename = url.pathname.split('/').pop();
+        const prefix = `${normalizeCase(caseNumber).replace('/', '-')}_${headerDate.replaceAll('-', '')}_`;
+        if (!normalizeCase(filename).startsWith(prefix)) continue;
+      }
+      const actDate = headerDate || candidateActDate(anchor);
       if (seen.has(url.href)) {
         const prior = candidates.find(item => item.href === url.href);
         if ((prior.actDate || null) !== actDate) delete prior.actDate;
@@ -396,8 +413,11 @@
     const q = normalizeCase(caseNumber);
     return Array.from(doc.querySelectorAll(".b-chrono-item-header"))
       .filter(header => visibleOutsideHelper(header, doc))
-      .filter(header => Array.from(header.querySelectorAll(".b-case-instance-number"))
-        .some(node => normalizeCase(String(node.innerText || node.textContent || "").trim()) === q))
+      .filter(header => {
+        const numbers = Array.from(header.querySelectorAll(".b-case-instance-number"))
+          .filter(node => visibleOutsideHelper(node, doc));
+        return numbers.length === 1 && normalizeCase(numbers[0].innerText ?? numbers[0].textContent) === q;
+      })
       .map(header => ({
         header,
         toggle: header.querySelector(".b-collapse.js-collapse") || header.querySelector(".b-collapse"),
@@ -406,6 +426,12 @@
         expanded: header.classList?.contains("b-chrono-item-header-expanded") ??
           /(?:^|\s)b-chrono-item-header-expanded(?:\s|$)/.test(String(header.className || header.getAttribute?.("class") || "")),
       }));
+  }
+
+  function collectOpenChronologyCandidates(doc, caseNumber, cardUrl, sections = chronologySections(doc, caseNumber)) {
+    if (!sections.length || sections.some(section => !section.expanded || !visibleOutsideHelper(section.items, doc))) return null;
+    return collectPdfCandidates(doc, caseNumber, cardUrl,
+      sections.map(section => section.items), sections.map(section => section.header));
   }
 
   async function runCard(doc, caseNumber, options = {}) {
@@ -439,11 +465,8 @@
                 section.toggle.click();
               }
             }
-            const openedContainers = sections
-              .filter(section => section.expanded && section.items && visibleOutsideHelper(section.items, doc))
-              .map(section => section.items);
-            if (openedContainers.length === sections.length) {
-              const candidates = collectPdfCandidates(doc, q, parsedCard.href, openedContainers);
+            const candidates = collectOpenChronologyCandidates(doc, q, parsedCard.href, sections);
+            if (candidates) {
               const signature = JSON.stringify(candidates.map(item => `${item.href}|${item.actDate || ""}`).sort());
               if (signature !== inventorySignature) { inventorySignature = signature; inventorySince = now(); }
               if (candidates.length && now() - inventorySince >= candidateSettleMs) return { state: "candidates", cardUrl: parsedCard.href, cardId: parsedCard.cardId, candidates, inventoryComplete: false, selectionRequired: true };
@@ -459,5 +482,5 @@
   }
 
   return { KadAutomationError, normalizeCase, validateCardUrl, inspectPage, installScriptErrorMonitor,
-    snapshot, resultStateChanged, exactFreshIds, collectExactCaseLinks, collectPdfCandidates, chronologySections, runSearch, runCard };
+    snapshot, resultStateChanged, exactFreshIds, collectExactCaseLinks, collectPdfCandidates, collectOpenChronologyCandidates, runSearch, runCard };
 });

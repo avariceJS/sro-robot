@@ -43,8 +43,7 @@ async function deliverSelection({collectCandidates, acquireResult, deferSelect =
   };
   const automation = {
     inspectPage: () => ({state: 'ok'}),
-    chronologySections: () => [{expanded: true, items: {}}],
-    collectPdfCandidates: () => collectCandidates ? collectCandidates(candidate) : [{href: PDF, url: PDF, label: candidate.label, actDate: candidate.actDate}],
+    collectOpenChronologyCandidates: () => collectCandidates ? collectCandidates(candidate) : [{href: PDF, url: PDF, label: candidate.label, actDate: candidate.actDate}],
   };
   const protocol = {
     automaticDocument: () => ({error: 'incomplete_inventory'}),

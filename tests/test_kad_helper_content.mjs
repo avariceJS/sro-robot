@@ -96,8 +96,7 @@ async function runContent({
       return { candidates: [{ href: PDF, label: 'Synthetic PDF.pdf' }], inventoryComplete: false };
     },
     inspectPage() { return { state: currentPageState }; },
-    chronologySections() { return [{expanded: true, items: {}}]; },
-    collectPdfCandidates() { return typeof visibleCandidates === 'function' ? visibleCandidates() : visibleCandidates ?? [{ href: PDF, label: 'Synthetic PDF.pdf' }]; },
+    collectOpenChronologyCandidates() { return typeof visibleCandidates === 'function' ? visibleCandidates() : visibleCandidates ?? [{ href: PDF, label: 'Synthetic PDF.pdf' }]; },
   };
   const sandbox = {
     location,

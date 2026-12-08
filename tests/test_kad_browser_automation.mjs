@@ -515,6 +515,52 @@ test('runCard leaves an already expanded matching chronology alone', async () =>
   assert.equal(section.toggle.clicks, 0);
 });
 
+test('runCard offers the visible result PDF at the matching instance header date', async () => {
+  const doc = makeDoc({ href: CARD, title: CASE, bodyText: CASE });
+  const heading = new Element(CASE);
+  const later = link(doc, 'Later event', pdfUrl());
+  const section = chronology(doc, CASE, [later], true);
+  const result = link(doc, 'Decision', pdfUrl(CARD_ID, '99999999-8888-7777-6666-555555555555',
+    'A99-12345-2099_20240229_Decision.pdf'));
+  const date = new Element('29.02.2024');
+  const unrelated = chronology(doc, 'А99-12345/2098', [], true);
+  const unrelatedResult = link(doc, 'Unrelated result', pdfUrl(CARD_ID, 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee',
+    'A99-12345-2099_20240229_Other.pdf'));
+  for (const [scope, candidate] of [[section, result], [unrelated, unrelatedResult]]) {
+    const original = scope.header.querySelectorAll;
+    scope.header.querySelectorAll = selector => selector === '.b-case-result > a' ? [candidate]
+      : selector === '.b-reg-date' ? [date] : original(selector);
+  }
+  doc.querySelectorAll = selector => selector === 'h1, h2, h3, h4, [role=heading]' ? [heading]
+    : selector === '.b-chrono-item-header' ? [section.header, unrelated.header] : [];
+
+  const inventory = await kad.runCard(doc, CASE, { ...quickOptions(), cardUrl: CARD });
+  assert.equal(inventory.selectionRequired, true);
+  assert.deepEqual(inventory.candidates.map(item => [item.href, item.actDate]), [
+    [later.href, undefined], [result.href, '2024-02-29'],
+  ]);
+  assert.deepEqual(kad.collectOpenChronologyCandidates(doc, CASE, CARD), inventory.candidates);
+  section.items.hidden = true;
+  assert.equal(kad.collectOpenChronologyCandidates(doc, CASE, CARD), null);
+  section.items.hidden = false;
+
+  date.innerText = '';
+  assert.deepEqual(kad.collectOpenChronologyCandidates(doc, CASE, CARD).map(item => item.href), [later.href]);
+  date.innerText = '29.02.2024';
+
+  for (const filename of ['A99-12345-2099_20240228_Decision.pdf', 'A99-12345-2098_20240229_Decision.pdf']) {
+    result.href = pdfUrl(CARD_ID, '99999999-8888-7777-6666-555555555555', filename);
+    const mismatched = await kad.runCard(doc, CASE, { ...quickOptions(), cardUrl: CARD });
+    assert.deepEqual(mismatched.candidates.map(item => item.href), [later.href]);
+  }
+  section.label.hidden = true;
+  const visibleForeignDocket = new Element('А99-12345/2098');
+  const original = section.header.querySelectorAll;
+  section.header.querySelectorAll = selector => selector === '.b-case-instance-number'
+    ? [section.label, visibleForeignDocket] : original(selector);
+  assert.equal(kad.collectOpenChronologyCandidates(doc, CASE, CARD), null);
+});
+
 test('runCard waits for the PDF inventory to settle before deciding whether selection is needed', async () => {
   const doc = makeDoc({ href: CARD, title: CASE, bodyText: CASE });
   const heading = new Element(CASE); heading.ownerDocument = doc;

@@ -70,9 +70,8 @@
     if (abort.signal.aborted || location.href !== job.cardUrl) return false;
     const {state} = A.inspectPage(document);
     if (state !== 'ok') throw Object.assign(new Error(state), {code: state});
-    const scopes = A.chronologySections(document, job.caseNumber)
-      .filter(section => section.expanded && section.items).map(section => section.items);
-    const current = A.collectPdfCandidates(document, job.caseNumber, job.cardUrl, scopes);
+    const current = A.collectOpenChronologyCandidates(document, job.caseNumber, job.cardUrl);
+    if (!current) return false;
     const normalizedInventory = items => items.map(item => ({
       url: item.url || item.href, label: item.label, actDate: item.actDate || null,
     })).sort((left, right) => left.url.localeCompare(right.url));
