@@ -15,8 +15,10 @@ uploads start local recognition even when external preparation is configured.
 Automatic external preparation, where configured, belongs to the explicit
 mixed-upload workflow.
 
-Any authenticated employee can open **Intake history** from the dashboard to
-recover previously accepted uploads. Each row identifies one exact accepted
+On the KAD dashboard, **Мои поступления из КАД** opens the employee's
+[KAD receipt history](KAD_HELPER_ADMIN.md). From there, **Ручные загрузки**
+opens the shared history of previously accepted manual uploads.
+Each manual upload row identifies one exact accepted
 upload operation, its submitting employee, receipt time, source filenames, and
 current task states. Selecting a row opens the existing dashboard filtered by
 that operation ID; this navigation does not submit files or start OCR. A

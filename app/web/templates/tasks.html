@@ -48,7 +48,7 @@
     <h2 id="intake-title">Документы</h2>
     <div class="intake-links">
       <a href="{{ url_for('case_packages_page') }}">Папки дел</a>
-      <a href="{{ url_for('intake_history_page') }}">История загрузок</a>
+      <a href="{{ url_for('intake_history_page').include_query_params(source='kad') }}">Мои поступления из КАД</a>
     </div>
   </div>
   {% include "task_rows.html" %}

@@ -176,6 +176,7 @@
   {% if mixed_upload_active %}{% set section_active = 'mixed' %}
   {% elif current_path.startswith('/assignments') %}{% set section_active = 'assignments' %}
   {% elif current_path.startswith('/case-packages') %}{% set section_active = 'kad' %}
+  {% elif current_path == '/intake-history' and request.query_params.get('source') == 'kad' %}{% set section_active = 'kad' %}
   {% elif current_path in ('/debtors/intake', '/kad-helper') and not request.query_params.get('registry') and not request.query_params.get('intake') %}{% set section_active = 'kad' %}
   {% elif task is defined and (task.recognized|default({}, true)).get('_kad_source_v1') %}{% set section_active = 'kad' %}
   {% elif card is defined %}{% set section_active = 'persons' if card.entity_kind == 'person' else 'organizations' %}

@@ -168,6 +168,7 @@
   .intake-worklist tbody tr + tr { @apply border-t border-slate-200; }
   .intake-worklist td { @apply border-0 p-0; overflow-wrap: anywhere; }
   .intake-worklist td:nth-child(-n+2), .intake-worklist td:last-child { @apply col-span-full; }
+  .intake-worklist.kad-receipts td:last-child { grid-column: auto; }
   .intake-worklist td:first-child { @apply font-semibold text-slate-900; }
   .intake-worklist td:first-child .muted { @apply font-normal; }
   .intake-worklist td:last-child a { @apply inline-block py-0.5; }

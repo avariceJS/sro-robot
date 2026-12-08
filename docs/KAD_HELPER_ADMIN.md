@@ -110,6 +110,11 @@ If the helper is unavailable after transfer started, **Проверить при
 in the same tab checks the original receipt for the signed-in employee. An
 accepted receipt opens that task. An unconfirmed receipt keeps the same key
 available for another check. This action reads the office service only.
+After the original tab closes, **Мои поступления из КАД** on the KAD page
+opens the signed-in employee's accepted acts from the server. Repeated receipts
+for the same task appear once, ordered by the last accepted receipt. An act
+received again by another employee appears in that employee's history only
+after their own receipt has been accepted.
 The selected-document response chain can
 include transient HTML for handoff and challenge checks, but only an accepted PDF
 and its source provenance are sent to the authenticated office HTTPS service.

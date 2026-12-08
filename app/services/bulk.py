@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import math
+from datetime import date
 
-from sqlalchemy import and_, case, func, literal, select, tuple_
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy import and_, case, func, literal, select, tuple_, union_all
+from sqlalchemy.orm import Session, aliased, joinedload, load_only
 
 from ..db.models import (
     TASK_STATUS_RU,
@@ -15,12 +16,13 @@ from ..db.models import (
     IntakeItem,
     IntakeOperation,
     IntakeSource,
+    KadImportRequestReceipt,
     OcrRetryRun,
     Task,
     TaskStatus,
     User,
 )
-from . import fields, ocr_retries, outbox, tasks
+from . import fields, kad_import, ocr_retries, outbox, tasks
 from .assignments import PREPARATION_KEY
 from .ocr_provenance import local_ocr_task_eligibility
 
@@ -298,6 +300,67 @@ def intake_history_page(db: Session, page: int = 1, filename_query: str = "") ->
         "total": total,
         "filename_query": filename_query,
     }
+
+
+def personal_kad_history_page(db: Session, user_id: int, page: int) -> dict:
+    """List the employee's exact accepted KAD acts, including acknowledged replays."""
+    # Older owned imports may predate the separate KAD request receipt table.
+    activity = union_all(
+        select(IntakeOperation.id.label("operation_id"), IntakeOperation.created_at.label("received_at"))
+        .where(IntakeOperation.user_id == user_id),
+        select(KadImportRequestReceipt.operation_id, KadImportRequestReceipt.created_at)
+        .where(KadImportRequestReceipt.user_id == user_id, KadImportRequestReceipt.operation_id.is_not(None)),
+    ).subquery()
+    latest = (
+        select(activity.c.operation_id, func.max(activity.c.received_at).label("received_at"))
+        .group_by(activity.c.operation_id)
+        .subquery()
+    )
+    other_task = aliased(Task)
+    scope = (
+        select(Task, latest.c.received_at)
+        .join(latest, latest.c.operation_id == Task.intake_operation_id)
+        .join(IntakeItem, and_(
+            IntakeItem.id == Task.intake_item_id,
+            IntakeItem.operation_id == Task.intake_operation_id,
+            IntakeItem.document_id == Task.document_id,
+        ))
+        .where(
+            IntakeItem.source == IntakeSource.kad,
+            Task.recognized[kad_import.SOURCE_KEY]["provider"].astext == "kad.arbitr.ru",
+            ~select(other_task.id).where(
+                other_task.intake_operation_id == Task.intake_operation_id, other_task.id != Task.id,
+            ).exists(),
+        )
+    )
+    total = int(db.scalar(select(func.count()).select_from(scope.with_only_columns(Task.id).subquery())) or 0)
+    pages = max(1, math.ceil(total / INTAKE_HISTORY_PAGE_SIZE))
+    page = max(1, min(page, pages))
+    rows = db.execute(
+        scope.options(load_only(Task.id, Task.case_number, Task.recognized, Task.status, Task.dry_run, Task.browser_decision))
+        .order_by(latest.c.received_at.desc(), Task.id.desc())
+        .offset((page - 1) * INTAKE_HISTORY_PAGE_SIZE)
+        .limit(INTAKE_HISTORY_PAGE_SIZE)
+    ).all()
+    labels = tasks.status_labels(db, [task for task, _time in rows])
+    acts = []
+    for task, received_at in rows:
+        source = task.recognized[kad_import.SOURCE_KEY]
+        selected = next((candidate for candidate in source.get("candidates") or ()
+                         if isinstance(candidate, dict) and candidate.get("url") == source.get("selectedUrl")), {})
+        try:
+            requested_date = date.fromisoformat(source.get("actDate") or "")
+        except (TypeError, ValueError):
+            requested_date = None
+        acts.append({
+            "task_id": task.id,
+            "case_number": source.get("caseNumber") or task.case_number,
+            "act_label": selected.get("label"),
+            "requested_date": requested_date,
+            "received_at": received_at,
+            "status": labels[task.id],
+        })
+    return {"acts": acts, "page": page, "pages": pages}
 
 
 def intake_ocr_attempts(db: Session, operation_id: int) -> dict:

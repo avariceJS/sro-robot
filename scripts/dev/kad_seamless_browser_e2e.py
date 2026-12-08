@@ -739,6 +739,42 @@ def main() -> int:
                             raise AssertionError("Receipt-only recovery wrote another intake")
                 results["receipt_without_helper"] = "unknown or unrelated receipt stayed pending; the owner reopened the exact task"
 
+                # After the original tab closes, the signed-in employee starts with empty browser storage.
+                history_context = browser.new_context(viewport={"width": 390, "height": 844})
+                history_context.route("**/*", guard_receipt_only)
+                history_context.add_cookies([{"name": "session", "value": staff_cookie, "url": base_url}])
+                history_page = history_context.new_page()
+                history_page.goto(base_url + "/debtors/intake", wait_until="domcontentloaded")
+                if history_page.evaluate("sessionStorage.getItem('sro-kad-pending-v1')") is not None:
+                    raise AssertionError("Closed-tab recovery requires a browser context without a pending key")
+                history_page.get_by_role("link", name="Мои поступления из КАД", exact=True).click(timeout=5000)
+                history_page.get_by_role("heading", name="Мои поступления из КАД", exact=True).wait_for()
+                if history_page.locator('.app-nav-link[aria-current="page"]').inner_text() != "Поиск в КАД":
+                    raise AssertionError("KAD history should remain under the KAD navigation item")
+                history_link = history_page.get_by_role("link", name=CASE, exact=True)
+                history_link.wait_for(timeout=5000)
+                assert_no_overflow(history_page, 390)
+                screenshot = evidence / "kad-intake-history-mobile.png"
+                history_page.screenshot(path=str(screenshot))
+                results["screenshots"].append(str(screenshot))
+                history_page.set_viewport_size({"width": 1280, "height": 800})
+                assert_no_overflow(history_page, 1280)
+                screenshot = evidence / "kad-intake-history-desktop.png"
+                history_page.screenshot(path=str(screenshot))
+                results["screenshots"].append(str(screenshot))
+                history_link.click()
+                history_page.wait_for_url(f"**/tasks/{task_id}")
+                history_page.go_back(wait_until="domcontentloaded")
+                history_page.get_by_role("link", name="Ручные загрузки", exact=True).click()
+                history_page.get_by_label("Найти загрузку по имени файла", exact=True).wait_for()
+                history_context.add_cookies([{"name": "session", "value": other_cookie, "url": base_url}])
+                history_page.goto(base_url + "/intake-history?source=kad", wait_until="domcontentloaded")
+                history_page.get_by_text("Поступлений из КАД пока нет.", exact=True).wait_for(timeout=5000)
+                if history_link.count():
+                    raise AssertionError("Personal KAD history disclosed another employee's intake")
+                history_context.close()
+                results["receipt_after_tab_closed"] = "fresh tab reopened only the signed-in employee's accepted act"
+
                 # Exercise a wrong date and a separate explicit replay through the same form.
                 for requested_date in ("2026-02-11", ACT_DATE):
                     prod_page.goto(OFFICE_ORIGIN + "/debtors/intake", wait_until="domcontentloaded")

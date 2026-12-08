@@ -6,6 +6,7 @@ import threading
 import unittest
 import uuid
 from concurrent.futures import ThreadPoolExecutor
+from unittest.mock import patch
 
 from alembic.runtime.migration import MigrationContext
 from sqlalchemy import func, select
@@ -25,7 +26,7 @@ from app.db.models import (
     TaskStatus,
     User,
 )
-from app.services import kad_import, kad_operations, leases, tasks
+from app.services import bulk, kad_import, kad_operations, leases, tasks
 from tests.postgres_safety import assert_disposable_postgres
 
 
@@ -149,8 +150,12 @@ class KadSourceIdentityPostgreSQLTests(unittest.TestCase):
         different_act = self.create_run(
             self.users[1], "3" * 48, self.source(str(uuid.uuid4())),
         )
+        later_replay = self.create_run(
+            self.users[1], "4" * 48, self.source(request_id="12345678-4321-4321-4321-cba987654321"),
+        )
         self.assertEqual(first, replay)
         self.assertNotEqual(first, different_act)
+        self.assertEqual(first, later_replay)
         with session_scope() as db:
             identity = kad_operations.source_identity(self.source())
             self.assertEqual(db.scalar(select(func.count()).select_from(Task).join(KadSourceRun).where(
@@ -158,10 +163,19 @@ class KadSourceIdentityPostgreSQLTests(unittest.TestCase):
             )), 1)
             self.assertEqual(db.scalar(select(func.count()).select_from(KadImportRequestReceipt).where(
                 KadImportRequestReceipt.user_id.in_(self.users)
-            )), 3)
+            )), 4)
             self.assertEqual(db.scalar(select(func.count()).select_from(KadSourceRun).where(
                 KadSourceRun.source_identity_sha256 == identity
             )), 1)
+            owner_history = bulk.personal_kad_history_page(db, self.users[0], page=1)
+            replay_history = bulk.personal_kad_history_page(db, self.users[1], page=1)
+            self.assertEqual([act["task_id"] for act in owner_history["acts"]], [first])
+            self.assertEqual([act["task_id"] for act in replay_history["acts"]], [first, different_act])
+            self.assertGreater(replay_history["acts"][0]["received_at"], owner_history["acts"][0]["received_at"])
+            with patch.object(bulk, "INTAKE_HISTORY_PAGE_SIZE", 1):
+                older = bulk.personal_kad_history_page(db, self.users[1], page=2)
+            self.assertEqual((older["page"], older["pages"]), (2, 2))
+            self.assertEqual([act["task_id"] for act in older["acts"]], [different_act])
 
     def test_existing_assignment_is_found_only_through_one_earlier_version_of_the_same_pdf(self) -> None:
         source = self.source()

@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% block title %}Мои поступления из КАД — СРО-робот{% endblock %}
+{% block content %}
+<p><a href="{{ url_for('tasks_page') }}">← К заданиям</a> · <a href="{{ url_for('intake_history_page') }}">Ручные загрузки</a></p>
+<header class="app-page-heading"><h1>Мои поступления из КАД</h1></header>
+<section class="panel app-worklist intake-worklist kad-receipts" aria-label="Принятые акты КАД">
+  {% if acts %}
+  <div class="table-wrap app-table-wrap"><table role="table">
+    <thead role="rowgroup"><tr role="row">
+      <th scope="col" role="columnheader">Номер дела</th>
+      <th scope="col" role="columnheader">Судебный акт</th>
+      <th scope="col" role="columnheader">Приём</th>
+      <th scope="col" role="columnheader">Статус</th>
+    </tr></thead>
+    <tbody role="rowgroup">
+      {% for act in acts %}
+      <tr role="row">
+        <td role="cell"><a class="primary-link" href="{{ url_for('task_page', task_id=act.task_id) }}">{{ act.case_number or 'Открыть задание' }}</a></td>
+        <td role="cell">
+          {{ act.act_label or 'PDF из КАД' }}
+          {% if act.requested_date %}<small>Дата поиска {{ act.requested_date.strftime('%d.%m.%Y') }}</small>{% endif %}
+        </td>
+        <td role="cell">{{ act.received_at.strftime('%d.%m.%Y %H:%M') }}</td>
+        <td role="cell">{{ act.status }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table></div>
+  {% else %}
+  <p class="empty-state">Поступлений из КАД пока нет.</p>
+  {% endif %}
+  {% if pages > 1 %}
+  <nav class="pagination" aria-label="Страницы поступлений из КАД">
+    {% if page > 1 %}<a href="{{ url_for('intake_history_page').include_query_params(source='kad', page=page-1) }}">Новее</a>{% endif %}
+    <span>Страница {{ page }} из {{ pages }}</span>
+    {% if page < pages %}<a href="{{ url_for('intake_history_page').include_query_params(source='kad', page=page+1) }}">Старее</a>{% endif %}
+  </nav>
+  {% endif %}
+</section>
+{% endblock %}

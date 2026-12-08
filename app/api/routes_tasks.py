@@ -443,6 +443,10 @@ def intake_history_page_route(
     page = _positive_dashboard_id(raw_page)
     if page is None or page > MAX_PAGE_NUMBER:
         raise HTTPException(status_code=422, detail="Некорректная страница журнала загрузок")
+    if request.method == "GET" and request.query_params.get("source") == "kad":
+        return templates.TemplateResponse(
+            request, "kad_intake_history.html", {"user": user, **bulk.personal_kad_history_page(db, user.id, page)},
+        )
     history = bulk.intake_history_page(db, page, filename_query)
     recovery_state = request.query_params.get("recovery", "")
     if recovery_state not in {"", "none", "queued", "pending", "started", "mixed"}:

@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}История загрузок — СРО-робот{% endblock %}
 {% block content %}
-<p><a href="{{ url_for('tasks_page') }}">← К заданиям</a></p>
+<p><a href="{{ url_for('tasks_page') }}">← К заданиям</a> · <a href="{{ url_for('intake_history_page').include_query_params(source='kad') }}">Мои поступления из КАД</a></p>
 <form method="post" action="{{ url_for('intake_history_page') }}" class="panel form-grid">
   <label for="intake-filename-search">Найти загрузку по имени файла</label>
   <div class="form-row">
