@@ -17,6 +17,7 @@ from .extract import (
     NAME_TRIPLE,
     MONTHS_RE,
     ROLE_BOUNDARY,
+    _CAPTION_DATE,
     _SIGNATORY_BOUNDARY,
     _DECISION_TITLE,
     _OTHER_ACT_TITLE,
@@ -82,12 +83,24 @@ _DECISION_IP_SUBJECT = re.compile(
     r"(?i:несостоятельн(?P<gender>ым|ой)[ \t\r\n]*\([ \t\r\n]*банкротом[ \t\r\n]*\))",
 )
 _CAPTION_IP_TARGET = re.compile(r"\bо[ \t\r\n]+признании[ \t\r\n]+", re.I)
-_DECISION_IP_ORDER = re.compile(r"^[ \t]*(?:\d{1,2}[.)][ \t]*)?признать[ \t\r\n]+", re.I | re.M)
+_DECISION_RECOGNITION_ORDER = re.compile(r"^[ \t]*(?:\d{1,2}[.)][ \t]*)?признать[ \t\r\n]+", re.I | re.M)
 _DECISION_PERSON_PREFIX = re.compile(
     r"(?:индивидуальн[а-яё]+[ \t\r\n]+предпринимател[а-яё]+|ИП|граждан(?:ина|ки))\b[ \t\r\n]+", re.I,
 )
 _DECISION_PROCEDURE_ORDER = re.compile(
     r"^[ \t]*(?:\d{1,2}[.)][ \t]*)?ввести[ \t\r\n]+в[ \t\r\n]+отношении[ \t\r\n]+", re.I | re.M,
+)
+_CORPORATE_BANKRUPTCY_DISPOSITION = re.compile(
+    r"[ \t\r\n]+несостоятельным[ \t\r\n]+\([ \t\r\n]*банкротом[ \t\r\n]*\)"
+    r"[ \t\r\n]+и[ \t\r\n]+открыть[ \t\r\n]+конкурсное[ \t\r\n]+производство"
+    rf"(?:[ \t\r\n]+сроком[ \t\r\n]+(?:до[ \t\r\n]+{_CAPTION_DATE}(?:[ \t]+(?:года|г))?"
+    r"|на[ \t\r\n]+\d{1,2}[ \t]+(?:месяц(?:а|ев)?|дн(?:я|ей))))?[ \t\r\n]*[.;]", re.I,
+)
+_CORPORATE_COMPETING_DISPOSITION = re.compile(
+    r"\b(?:признать|ввести[ \t\r\n]+в[ \t\r\n]+отношении|открыть[ \t\r\n]+в[ \t\r\n]+отношении)\b", re.I,
+)
+_CORPORATE_BANKRUPTCY_SUBJECT = re.compile(
+    r"[ \t\r\n]+несостоятельным[ \t\r\n]+\([ \t\r\n]*банкротом[ \t\r\n]*\)", re.I,
 )
 _IP_BIRTH_LOCALITY = (
     r"(?:г\.|с\.|пос\.|дер\.)\s*(?-i:[А-ЯЁ][а-яё-]*(?:[ \t\r\n]+[А-ЯЁ][а-яё-]*){0,3})"
@@ -817,6 +830,98 @@ def review_company_acceptance(variants):
     return card
 
 
+def _corporate_name_key(name):
+    form = LEGAL_PREFIX.match(name)
+    if not form or _quoted_name_end(name) != len(name):
+        return None
+    title = " ".join(name[form.end():].casefold().split())
+    kind = " ".join(form[0].casefold().split())
+    if kind == "ооо" or kind.endswith("с ограниченной ответственностью"):
+        kind = "ооо"
+    return kind, title
+
+
+def _company_decision_requisites(text, variant, docket, entity_key):
+    from .appointment_extract import _direct_act_context, _decision_quote_scope, _operative
+
+    if not _decision_full_text_date(text, docket) or _case_candidates(text) != {docket}:
+        return None
+    heading = _operative(text)
+    if not heading or not re.match(r"[ \t]*р[ \t]*е[ \t]*ш", heading[0], re.I):
+        return None
+    quote_scope = _decision_quote_scope(text, heading.end())
+    if not _direct_act_context(quote_scope, heading.end()) or not _party_context_current(quote_scope, heading.start()):
+        return None
+    first_page = _page_window_end(text, 0, len(text))
+    findings = _FINDINGS.search(text, 0, first_page)
+    if not findings or findings.start() >= heading.start():
+        return None
+
+    def current(lead):
+        return (_outside_quotes(quote_scope, lead.start(), across_pages=True)
+                and _party_context_current(quote_scope, lead.start()))
+
+    orders = [lead for lead in _DECISION_RECOGNITION_ORDER.finditer(text, heading.end()) if current(lead)]
+    if (len(orders) != 1 or not re.fullmatch(r"[ \t\r\n]*", text[heading.end():orders[0].start()])
+            or any(current(lead) for lead in _CORPORATE_COMPETING_DISPOSITION.finditer(text, orders[0].end()))):
+        return None
+    order = orders[0]
+    caption_offsets = [lead.end() for lead in _ACCEPTANCE_SUBJECT.finditer(text, 0, findings.start())
+                       if current(lead) and LEGAL_PREFIX.match(text[lead.end():findings.start()])]
+    if len(caption_offsets) != 1:
+        return None
+    for role in REVERSE_DEBTOR_ROLE.finditer(text, findings.end(), first_page):
+        if not role[0].endswith(',') or not current(role):
+            continue
+        alias = text[role.end():first_page].lstrip()
+        if LEGAL_PREFIX.match(alias) and (
+            (name_end := _quoted_name_end(alias)) is None or _corporate_name_key(alias[:name_end]) != entity_key
+        ):
+            return None
+    identities = []
+    for offset, stop, end_pattern in (
+        (caption_offsets[0], findings.start(), _CORPORATE_BANKRUPTCY_SUBJECT),
+        (order.end(), _page_window_end(text, order.end(), len(text)), _CORPORATE_BANKRUPTCY_DISPOSITION),
+    ):
+        clause = text[offset:stop]
+        company = _opening_company(clause, allow_labeled_address=True)
+        if not company or not end_pattern.match(clause, company[1].end()):
+            return None
+        name, block, (inn, ogrn, _, _) = company
+        if _corporate_name_key(name) != entity_key:
+            return None
+        identities.append((inn, ogrn))
+    if identities[0] != identities[1]:
+        return None
+    warning = "Сверьте реквизиты должника по резолютивной части решения"
+    fields = {
+        key: _field(value, warning, ENTITY_CANDIDATE_SOURCE,
+                    _identifier_span(block["details"], offset + block.start("details"), label, value, length, variant, text))
+        for key, label, value, length in (("inn", "ИНН", inn, 10), ("ogrn", "ОГРН", ogrn, 13))
+    }
+    return fields if all(field.source_start is not None for field in fields.values()) else None
+
+
+def _complete_company_decision(variants, card, party_readings):
+    if (card.entity_kind.value != "legal_entity" or card.entity_kind.warning or card.legal_name.warning
+            or not card.case_number.value or card.case_number.warning or (card.inn.value and card.ogrn.value)):
+        return
+    entity_key = _corporate_name_key(card.legal_name.value or "")
+    if not entity_key:
+        return
+    readings = [_company_decision_requisites(text, index, card.case_number.value, entity_key)
+                for index, text in enumerate(variants)]
+    if not all(readings) or len({(fields["inn"].value, fields["ogrn"].value) for fields in readings}) != 1:
+        return
+    first = readings[0]
+    if any(inn not in (None, first["inn"].value) or extra.get("ogrn") not in (None, first["ogrn"].value)
+           or extra.get("inn_warning") or extra.get("ogrn_warning") for _, _, inn, _, extra in party_readings):
+        return
+    for key, field in first.items():
+        if not getattr(card, key).value:
+            setattr(card, key, field)
+
+
 def _decision_entrepreneur_evidence(text, variant):
     from .appointment_extract import _direct_act_context, _decision_quote_scope, _operative
 
@@ -838,7 +943,7 @@ def _decision_entrepreneur_evidence(text, variant):
                 if _outside_quotes(quote_scope, lead.start(), across_pages=True)
                 and _party_context_current(quote_scope, lead.start()))
 
-    orders = [lead for lead in current_leads(_DECISION_IP_ORDER, heading.end(), len(text))
+    orders = [lead for lead in current_leads(_DECISION_RECOGNITION_ORDER, heading.end(), len(text))
               if _DECISION_PERSON_PREFIX.match(text, lead.end())]
     if len(orders) != 1:
         return None
@@ -1520,6 +1625,7 @@ def parse_entity(variants: list[str]) -> EntityDebtorCard:
                 agreed_inn, "ИНН согласуется между проходами OCR; проверьте принадлежность по оригиналу",
                 ENTITY_CANDIDATE_SOURCE, chosen[4]["spans"].get("inn"),
             )
+    _complete_company_decision(variants, card, per_variant)
     participant_kinds = set()
     for variant_index, text in enumerate(variants[:5]):
         for section, start, truncated, role, role_start, role_end, name_end in _participant_sections(text)[:16]:

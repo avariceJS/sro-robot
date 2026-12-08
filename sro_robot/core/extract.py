@@ -1976,11 +1976,12 @@ _CAPTION_DATE_END = r"(?:[ \t]*(?:г\.?|года))?[ \t]*\.?[ \t]*\r?\n"
 _DECISION_DATE_PAIR = re.compile(
     r"(?:[ \t]*\r?\n)*"
     rf"(?:[ \t]*(?P<printed>{_CAPTION_DATE}){_CAPTION_DATE_END}(?:[ \t]*\r?\n)*)?"
-    rf"[ \t]*резолютивная[ \t]+часть(?:[ \t]+(?P<decision>решения))?[ \t]+(?:оглашена|объявлена)[ \t]+"
+    rf"[ \t]*резолютивная[ \t]+часть(?:[ \t]+(?P<decision>решения))?[ \t]+(?:оглашена|объявлена|(?P<adopted>принята))[ \t]+"
     rf"(?P<announced>{_CAPTION_DATE}){_CAPTION_DATE_END}"
     r"(?:[ \t]*\r?\n)*"
     r"[ \t]*(?:полный[ \t]+текст[ \t]+решения[ \t]+изготовлен|"
-    r"решение[ \t]+изготовлено[ \t]+в[ \t]+полном[ \t]+объ[её]ме)[ \t]+"
+    r"решение[ \t]+изготовлено[ \t]+в[ \t]+полном[ \t]+объ[её]ме|"
+    r"(?P<reordered>решение[ \t]+в[ \t]+полном[ \t]+объ[её]ме[ \t]+изготовлено))[ \t]+"
     rf"(?P<full>{_CAPTION_DATE}){_CAPTION_DATE_END}", re.I,
 )
 _DECISION_CASE_LINE = re.compile(
@@ -1988,6 +1989,19 @@ _DECISION_CASE_LINE = re.compile(
     rf"[ \t]+(?P<column_month>{MONTHS_RE})[ \t]+(?P<column_year>\d{{4}})[ \t]+(?:года|г\.?)[ \t]+)?"
     r"(?:г\.[ \t]*[а-яё-]+(?:[ \t]+[а-яё-]+){0,3}[ \t]+)?"
     rf"дело[ \t]+[№N][ \t]*(?P<number>{CASE_NUMBER_TOKEN})[ \t]*\r?\n",
+)
+_BANKRUPTCY_DECISION_SUBTITLE = re.compile(
+    r"[ \t\r\n]*о[ \t]+признании[ \t]+должника[ \t]+банкротом[ \t]+и[ \t]+об[ \t]+"
+    r"открытии[ \t]+конкурсного[ \t]+производства[ \t]*\r?\n"
+    r"[ \t\r\n]*(?:(?:город|г\.)[ \t]+[а-яё-]+(?:[ \t]+[а-яё-]+){0,3}[ \t]*\r?\n[ \t\r\n]*)?",
+    re.I,
+)
+_COPIED_ACT_INTRO = re.compile(
+    r"\b(?:(?:приобщен[аоы]?|приложен[аоы]?|представлен[аоы]?)[ \t]+"
+    r"(?:к[ \t]+материалам[ \t]+дела[ \t]+)?копи[яию][ \t]+"
+    r"|(?:копия|выдержка|цитата)[ \t]+(?:из[ \t]+)?)"
+    r"(?:(?:судебного[ \t]+)?акта|решения|определения|постановления)\b",
+    re.I,
 )
 _CAPTION_ACT_NAME = r"(?:решени[ея]|определени[ея]|постановлени[ея]|судебн[а-яё]*[ \t]+акт[а-яё]*)"
 _REPORTED_CAPTION_INTRO = (
@@ -2072,12 +2086,30 @@ def _decision_full_text_date(text: str, expected_case: str | None = None) -> tup
             or _CAPTION_REPORT.search(text, title.end(), case.start())):
         return None
     hearing = re.search(r"\bрассмотрев\b", text[case.end():caption_limit], re.I)
-    if not hearing or ROLE_BOUNDARY.search(text, title.end(), case.start()):
+    if not hearing:
         return None
     caption_end = case.end() + hearing.start()
     pair = _DECISION_DATE_PAIR.match(text, case.end(), caption_end)
     if (not pair or (not pair['decision'] and not pair['printed'])
             or len(_case_candidates(text[title.end():caption_end])) != 1):
+        return None
+    has_role_subtitle = ROLE_BOUNDARY.search(text, title.end(), case.start())
+    if has_role_subtitle and not (
+        (case['column_day'] or pair['printed'])
+        and _BANKRUPTCY_DECISION_SUBTITLE.fullmatch(text, title.end(), case.start())
+    ):
+        return None
+    if (pair['adopted'] or pair['reordered']) and not (
+        pair['decision'] and (case['column_day'] or pair['printed'])
+        and re.search(r"\bарбитражный[ \t]+суд\b", text[:title.start()], re.I)
+        and _party_context_current(text, title.start())
+    ):
+        return None
+    if (has_role_subtitle or pair['adopted'] or pair['reordered']) and (
+        _COPIED_ACT_INTRO.search(text, 0, caption_end)
+        or _CAPTION_REPORT.search(text, case.end(), caption_end)
+        or not _outside_quotes(text, caption_end, across_pages=True)
+    ):
         return None
     dates = _date_candidates(text)
     selected = [next((item for item in dates if item[1:] == pair.span(name)), None)

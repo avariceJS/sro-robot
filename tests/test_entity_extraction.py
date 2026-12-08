@@ -35,6 +35,68 @@ def make_inn(prefix: str, length: int) -> str:
 
 
 class EntityExtractionTests(unittest.TestCase):
+    def test_company_decision_binds_missing_registry_ids_to_the_same_debtor(self):
+        inn = make_inn("9966", 10)
+        ogrn = "1999900000010"
+        ids = f"(ИНН {inn}, ОГРН {ogrn})"
+        name = "общества с ограниченной ответственностью «Учебный причал»"
+        sro = "Союза арбитражных управляющих «Саморегулируемая организация «Пример»"
+        caption = (
+            "Арбитражный суд Учебной области\nРЕШЕНИЕ\n"
+            "о признании должника банкротом и об открытии конкурсного производства\nгород Учебный\n"
+            "15 ноября 2099 года Дело № А91-68/2099\n"
+            "Резолютивная часть решения принята 05.11.2099.\n"
+            "Решение в полном объеме изготовлено 15.11.2099.\n"
+            f"Рассмотрев материалы о признании {name} {ids} несостоятельным (банкротом),\n"
+            "УСТАНОВИЛ:\n"
+            f"Поступило заявление о признании {name} (далее — должник, ООО «Учебный причал») банкротом.\n"
+            f"Следует утвердить члена {sro} Петрова Петра Петровича.\n\f\n"
+        )
+        order = (
+            f"РЕШИЛ:\nПризнать {name.replace('общества', 'общество')} {ids} "
+            "несостоятельным (банкротом) и открыть конкурсное производство.\n"
+            f"Исполняющим обязанности конкурсного управляющего должника — {name} {ids} "
+            f"утвердить члена {sro} Петрова Петра Петровича.\n"
+            "Рассмотреть вопрос об утверждении конкурсного управляющего без проведения судебного заседания "
+            "в срок 25.11.2099.\n"
+        )
+        raw = caption + order
+        card = parse_variants_for_review([raw, raw.replace("ограниченной ответственностью", "ограниченной\nответственностью")])
+        self.assertIsInstance(card, EntityDebtorCard)
+        self.assertEqual(card.legal_name.value, name)
+        self.assertEqual(card.doc_date.value, "15.11.2099")
+        self.assertIsNone(card.doc_date.warning)
+        for key, value in (("inn", inn), ("ogrn", ogrn)):
+            field = getattr(card, key)
+            self.assertEqual((field.value, field.source_page, field.source), (value, 2, "debtor_entity_candidate:v1"))
+            self.assertEqual(raw[field.source_start:field.source_end], value)
+        self.assertNotIn("hearing_date", extract_appointment_fields([raw]))
+        for unsafe in (
+            caption.replace(inn, make_inn("9977", 10), 1) + order,
+            caption.replace("15 ноября", "14 ноября") + order,
+            raw + "Признать ООО «Другое» банкротом.\n",
+            raw.replace("производство.\n", "производство. 2. Признать ООО «Другое» банкротом.\n", 1),
+            raw.replace("производство.\n", "производство в отношении ООО «Другое».\n", 1),
+            caption + order.replace("общество с ограниченной ответственностью", "акционерное общество", 1),
+            caption + order.replace(sro, sro.replace("Пример", "Другое")),
+            caption + order + "Дело № А91-69/2099\n",
+            caption + "Приобщена копия судебного акта.\n" + order,
+            caption + "Приобщена копия судебного акта.\nПриложение № 4\n" + order,
+            caption + order.replace("утвердить члена", "направить письмо. Заседание не проводилось. Утвердить члена"),
+            caption + order.replace(f"должника — {name}", f"должника — {name.replace('Учебный причал', 'Другое')}"),
+            caption + order.replace(f"должника — {name} {ids}", f"должника — {name} {ids.replace(inn, make_inn('9977', 10))}"),
+            raw.replace("должник, ООО «Учебный причал»", "должник, ООО «Другое»"),
+        ):
+            with self.subTest(unsafe=unsafe):
+                result = parse_entity([unsafe])
+                self.assertIsNone(result.inn.value)
+                self.assertIsNone(result.ogrn.value)
+        for unsafe in (
+            "Приобщена копия судебного акта.\n" + raw,
+            raw.replace("Рассмотрев", "Цитата из акта другого суда: «Рассмотрев", 1),
+        ):
+            self.assertIsNotNone(parse_entity([unsafe]).doc_date.warning)
+
     def test_decision_binds_ip_identity_and_results_hearing_to_the_current_act(self):
         inn = make_inn("9944", 12)
         ogrnip = "319500100000001"

@@ -9,13 +9,16 @@ from . import morph
 from .extract import (
     CASE_NUMBER_TOKEN, MONTHS, MONTHS_RE, NAME_TRIPLE, WORD,
     ROLE_BOUNDARY, _FOREIGN_BIOGRAPHY_PERSON, _PATRONYMIC_SHAPE, _QUOTE_PAIRS,
-    _APPEAL_ARGUMENT_INTRO, _CAPTION_ACT_NAME, _CAPTION_REPORT, _DECISION_CASE_LINE, _DECISION_TITLE,
+    _APPEAL_ARGUMENT_INTRO, _CAPTION_ACT_NAME, _CAPTION_REPORT, _COPIED_ACT_INTRO, _DECISION_CASE_LINE, _DECISION_TITLE,
     _DETERMINATION_DATE_REFERENCE, _OTHER_ACT_TITLE, _PETITION_SELF_REQUEST, _REFERENCED_DECISION_TITLE,
     _case_candidate_locations, _case_candidates, _court_candidates, _decision_full_text_date,
     _operative_postal_address, _outside_quotes, _practitioner_identifiers, _role_evidence, _role_identity_key, _source_page_at,
     extract_applicant_evidence, _party_context_current,
 )
-from .entity_extract import LEGAL_PREFIX, _REPRODUCED_ORDER, _quoted_name_end
+from .entity_extract import (
+    LEGAL_PREFIX, _DECISION_RECOGNITION_ORDER, _REPRODUCED_ORDER,
+    _corporate_name_key, _opening_company, _quoted_name_end,
+)
 from .models import Field
 from .person_attributes import detect_person_attributes
 from .validators import digits, normalize_case_number
@@ -150,6 +153,11 @@ _CURRENT_MANAGER_MEMBERSHIP = re.compile(
     r"(?im)^[ \t]*(?:\d{1,2}[.)][ \t]*)?утвердить[ \t\r\n]+финансовым[ \t\r\n]+"
     r"управляющим[ \t\r\n]+должника[ \t\r\n]+[^;\f]{15,420}?"
     r"являющ[а-яё]+[ \t\r\n]+членом[ \t\r\n]+\Z",
+)
+_ACTING_COMPANY_MEMBERSHIP = re.compile(
+    r"(?im)^[ \t]*(?:\d{1,2}[.)][ \t]*)?исполняющим[ \t\r\n]+обязанности[ \t\r\n]+"
+    r"конкурсного[ \t\r\n]+управляющего[ \t\r\n]+должника[ \t]*[-–—][ \t\r\n]*"
+    r"(?P<company>[^;\f]{15,420}?)[ \t\r\n]+утвердить[ \t\r\n]+члена[ \t\r\n]+\Z",
 )
 _SCHEDULE_CONNECTOR = re.compile(r"\s*(?:(?:г\.?|года|мск)\s*)?,?\s*(?:(?:на|в)\s+)?", re.I)
 _TIME = re.compile(
@@ -1091,7 +1099,7 @@ def _operative(text):
         return None
     (heading,) = headings
     prefix = text[max(0, heading.start() - 270):heading.start()]
-    return None if _QUOTED_HEADING.search(prefix) else heading
+    return None if _QUOTED_HEADING.search(prefix) or _COPIED_ACT_INTRO.search(prefix) else heading
 
 
 def _outside_operative_quotes(text, start, position):
@@ -1106,9 +1114,19 @@ def _decision_quote_scope(text, start):
     before, after = matches
     if (not before.end() < start < after.start()
             or " ".join(before['name'].casefold().split()) != " ".join(after['name'].casefold().split())
-            or not _outside_quotes(text, before.start(), across_pages=True)
-            or not _CURRENT_MANAGER_MEMBERSHIP.search(text, start, after.start())):
+            or not _outside_quotes(text, before.start(), across_pages=True)):
         return text
+    if not _CURRENT_MANAGER_MEMBERSHIP.search(text, start, after.start()):
+        acting = _ACTING_COMPANY_MEMBERSHIP.search(text, start, after.start())
+        company = _opening_company(acting['company'], allow_labeled_address=True) if acting else None
+        if not company or acting['company'][company[1].end():].strip():
+            return text
+        recognition = _DECISION_RECOGNITION_ORDER.search(text, start, acting.start())
+        recognized = (_opening_company(text[recognition.end():acting.start()], allow_labeled_address=True)
+                      if recognition and not text[start:recognition.start()].strip() else None)
+        if (not recognized or _corporate_name_key(recognized[0]) != _corporate_name_key(company[0])
+                or recognized[2][:2] != company[2][:2]):
+            return text
     chars = list(text)
     for match in matches:
         chars[match.start('opening')] = ' '
@@ -1178,10 +1196,10 @@ def _operative_instructions(pattern, text, start, *, decision_quotes=None):
                         and not _decision_full_text_date(text, next(iter(caption_cases))))):
                 continue
         if match.groupdict().get('results_hearing'):
-            from .entity_extract import IP_PREFIX, _DECISION_IP_ORDER, _DECISION_PERSON_PREFIX, _decision_entrepreneur_evidence
+            from .entity_extract import IP_PREFIX, _DECISION_PERSON_PREFIX, _decision_entrepreneur_evidence
 
             if any((role := _DECISION_PERSON_PREFIX.match(text, lead.end())) and IP_PREFIX.match(role[0])
-                   for lead in _DECISION_IP_ORDER.finditer(text, start)):
+                   for lead in _DECISION_RECOGNITION_ORDER.finditer(text, start)):
                 entrepreneur = _decision_entrepreneur_evidence(text, 0)
                 person = _role_evidence(text).fio
                 if not entrepreneur or (person and not same_appointment_name(person, entrepreneur[1]['debtor_name'].value)):
