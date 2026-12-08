@@ -833,6 +833,7 @@ class AssignmentDraftRouteTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertIn("Найти дело в КАД", response.text)
         self.assertIn("Загрузить документ", response.text)
+        self.assertIn('<option value="" selected>Не установлен</option>', response.text)
         self.assertIn('value="draft"', response.text)
         self.assertIn('value="confirm"', response.text)
         self.assertIn('value="cancel"', response.text)
