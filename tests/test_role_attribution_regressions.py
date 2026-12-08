@@ -39,6 +39,45 @@ def office_fields(card):
 
 
 class RoleAttributionRegressions(unittest.TestCase):
+    def test_geographical_name_does_not_close_the_persons_requisites(self):
+        raw_address = "Северная Учебная Республика, Учебный район,, г. Примерный, ул. Садовая,\nд. 17А"
+        address = " ".join(raw_address.replace(",,", ",").split())
+        for prefix in ("Рассмотрев заявление", "В судебном заседании рассматривались сведения о гражданке"):
+            text = (
+                f"{CAPTION}{prefix} {NAME} (дата рождения: 09.09.1980; "
+                f"адрес регистрации: {raw_address}; ИНН {DEBTOR_INN}; СНИЛС 112-233-445 95)."
+            )
+            card = parse([text])
+            task = SimpleNamespace(
+                scenario="person_card",
+                recognized={**card_to_fields(card), REVIEW_SUGGESTIONS_KEY: card.review_suggestions},
+                values={},
+            )
+            fields = {field.attr: field for field in review_fields(task)}
+            self.assertEqual(fields["inn"].value, DEBTOR_INN)
+            self.assertEqual(fields["snils"].value, "112-233-445 95")
+            self.assertEqual(fields["address_kind"].value, "registration")
+            self.assertEqual(fields["address"].value, address)
+            self.assertEqual(text[fields["address"].source_start:fields["address"].source_end], raw_address)
+            self.assertIsNone(card.inn.value)
+            self.assertIsNone(card.address.value)
+            for other in (
+                text.replace("Северная Учебная Республика", "Макетов Марк Львович"),
+                text.replace("Учебный район", "Макетов Марк Львович район"),
+                text.replace("ул. Садовая,", "ул. Садовая\nМакетов Марк Львович,"),
+                text.replace("ул. Садовая,", "ул. Садовая\nМакетов Марк,"),
+                text.replace("ул. Садовая,", "ул. Садовая\nЧжоу Вэй Цзюнь,"),
+                text.replace("ул. Садовая,", "ул. Садовая\nНуриддин Журабек Шодмонзода,"),
+                text.replace("Учебный район", "Чжоу Вэй Цзюнь район"),
+                text.replace("Учебный район", "Хасан Магомед Мусаевич район"),
+                text.replace(f"; ИНН {DEBTOR_INN}", f"; представитель Макетов Марк Львович, ИНН {DEBTOR_INN}"),
+                text.replace(f"; ИНН {DEBTOR_INN}", f"\fИНН {DEBTOR_INN}"),
+            ):
+                for item in parse([other]).review_suggestions:
+                    if item["fields"]["fio"]["value"] == NAME:
+                        self.assertNotIn("inn", item["fields"])
+                        self.assertNotIn("snils", item["fields"])
+
     def test_registration_locality_without_building_remains_a_literal_review_suggestion(self):
         locality = "г. Учебный, Учебный район, Учебная область"
         text = f"{CAPTION}Рассмотрев заявление {NAME} (адрес регистрации:\n{locality}; СНИЛС 112-233-445 95)"

@@ -76,6 +76,7 @@ PERSON_PREFIX = re.compile(
 )
 # Name components need whitespace or an explicit former-surname parenthesis.
 NAME_TRIPLE = re.compile(rf"({WORD})(?:\s*\([^)]*\)\s*|\s+)({WORD})\s+({WORD})")
+_OVERLAPPING_NAME_TRIPLE = re.compile(rf"(?={NAME_TRIPLE.pattern})")
 NAME_PAIR = re.compile(rf"({WORD})[ \t\r\n]+({WORD})")
 _LABELED_TWO_PART_PERSON = re.compile(
     r"\b(?i:граждан(?:ин(?:а|у|ом|е)?|к(?:а|и|е|у|ой))|"
@@ -582,6 +583,7 @@ _OPERATIVE_ADDRESS_END = re.compile(
     re.I,
 )
 _OPERATIVE_POSTAL_PREFIX = re.compile(r"\d{6}\b\s*,?\s*")
+_REPEATED_POSTAL_COMMAS = re.compile(r",(?:[ \t]*,)+")
 _RURAL_PLACE_NAME = r"(?-i:[А-ЯЁ][А-ЯЁа-яё]+(?:[-–][А-ЯЁа-яё]+)*)"
 _POSTAL_LOCALITY = rf"{_RURAL_PLACE_NAME}(?:[ \t\r\n]+{_RURAL_PLACE_NAME}){{0,2}}"
 _POSTAL_AREA_TYPE = (
@@ -604,7 +606,7 @@ _POSTAL_TERRITORY_TYPE = r"(?:тер\.\s*|территория\s+)(?:СНТ|ТС
 _POSTAL_TERRITORY = re.compile(rf"{_POSTAL_TERRITORY_TYPE}{_POSTAL_LOCALITY}", re.I)
 _POSTAL_SETTLEMENT = re.compile(
     rf"(?:{_POSTAL_RURAL_TYPE}|{_POSTAL_CITY_TYPE}|{_POSTAL_TERRITORY_TYPE}|(?:пгт\.|р\.?п\.|п\.|пос\.|ст\.)\s*|"
-    rf"(?:пгт|рп|пос[её]лок)\s+){_POSTAL_LOCALITY}", re.I,
+    rf"(?:пгт|рп|пос[её]лок)\s+)(?P<name>{_POSTAL_LOCALITY})", re.I,
 )
 _POSTAL_UNMARKED_LOCALITY = re.compile(_POSTAL_LOCALITY)
 _POSTAL_STREET_MARKER = rf"(?:{STREET_RE.pattern}|\b(?:пл\.|площадь\b|пр-д\b|б-р\b))"
@@ -649,7 +651,7 @@ def _operative_postal_address(biography: str) -> tuple[str, str, tuple[int, int]
     house = _OPERATIVE_BUILDING.search(raw)
     prefix = raw[:house.start()].rstrip().removesuffix(",") if house else raw
     prefix = _OPERATIVE_POSTAL_PREFIX.sub("", prefix, count=1)
-    parts = [component.strip() for component in prefix.split(",")]
+    parts = [component.strip() for component in re.split(r",(?:[ \t]*,)*", prefix)]
     street = bool(parts and _POSTAL_STREET.fullmatch(parts[-1]))
     if not parts or any(ROLE_BOUNDARY.search(part) or _REVIEW_ADDRESS_STOP.search(part) for part in parts):
         return None
@@ -657,7 +659,12 @@ def _operative_postal_address(biography: str) -> tuple[str, str, tuple[int, int]
         parts.pop()
     if not parts:
         return None
-    locality = [part for part in parts if _POSTAL_SETTLEMENT.fullmatch(part)]
+    settlements = [match for part in parts if (match := _POSTAL_SETTLEMENT.fullmatch(part))]
+    for settlement in settlements:
+        words = settlement["name"].split()
+        if any(morph.person_pair(pair) for pair in zip(words, words[1:])):
+            return None
+    locality = [match.group(0) for match in settlements]
     if len(locality) > 1:
         if len(locality) != 2:
             return None
@@ -684,7 +691,7 @@ def _operative_postal_address(biography: str) -> tuple[str, str, tuple[int, int]
     )):
         return None
     kind = "registration" if label["registration"] else "actual"
-    address = " ".join(raw.split())
+    address = _REPEATED_POSTAL_COMMAS.sub(",", " ".join(raw.split()))
     if not house:
         if street:
             return None
@@ -708,17 +715,53 @@ def _operative_postal_address(biography: str) -> tuple[str, str, tuple[int, int]
     return address, kind, (start, end), unmarked_rural_part
 
 
-def _partial_postal_suggestion(section: str) -> tuple[str, str, tuple[int, int]] | None:
+def _candidate_postal_address(section: str) -> tuple[str, str, tuple[int, int], bool] | None:
     # Reuse the postal grammar within the candidate's existing person boundary.
     # An opening biographical parenthesis may precede the address label.
     offset = len(section) - len(section.lstrip(" \t\r\n"))
     if section[offset:offset + 1] == "(":
         offset += 1
     postal = _operative_postal_address(section[offset:].rstrip(" \t\r\n)"))
-    if not postal or not postal[3]:
+    if not postal:
         return None
-    value, kind, (start, end), _ = postal
-    return value, kind, (offset + start, offset + end)
+    value, kind, (start, end), partial = postal
+    start += offset
+    end += offset
+    # A likely second person cannot become a postal component. Check every
+    # possible start so a street word cannot consume the next person's surname.
+    if any(_PATRONYMIC_SHAPE.fullmatch(name[i])
+           for name in _OVERLAPPING_NAME_TRIPLE.finditer(section, start, end) for i in (2, 3)):
+        return None
+    address_text = section[start:end]
+    names = list(re.finditer(WORD, address_text))
+    for left, right in zip(names, names[1:]):
+        if (address_text[left.end():right.start()].isspace()
+                and (morph.person_pair((left[0], right[0])) or morph.person_pair((right[0], left[0])))):
+            return None
+    return value, kind, (start, end), partial
+
+
+def _prefer_candidate_postal_address(postal: tuple[str, str, tuple[int, int], bool],
+                                     value: str | None, partial: bool) -> bool:
+    if not value:
+        return True
+    address, _, _, incomplete = postal
+    existing = _REPEATED_POSTAL_COMMAS.sub(",", value)
+    return not incomplete and (partial or address == existing or address.endswith(", " + existing))
+
+
+def _is_postal_jurisdiction(text: str, span: tuple[int, int], words: re.Match[str]) -> bool:
+    start, end = span
+    if not start <= words.start() < words.end() <= end or not _OPERATIVE_ADMIN_COMPONENT.fullmatch(words[0]):
+        return False
+    left = max(start, text.rfind(",", start, words.start()) + 1)
+    comma = text.find(",", words.end(), end)
+    right = end if comma < 0 else comma
+    prefix = text[left:words.start()]
+    # Require the whole administrative component, so a person's name
+    # adjacent to a district or street cannot be exempted as geography.
+    return (not text[words.end():right].strip()
+            and (not prefix.strip() or (left == start and _OPERATIVE_POSTAL_PREFIX.fullmatch(prefix))))
 
 
 def _inside_operative_quote(prefix: str) -> bool:
@@ -1274,12 +1317,18 @@ def _morphological_person_candidates(text: str) -> tuple[list[_ApplicationCandid
         # Overlapping alternative readings may stop ownership inside this
         # name. Retain an empty continuation rather than an invalid span.
         end = max(name_end, end)
+        postal = _candidate_postal_address(text[name_end:end])
         # A second capitalized triple with an unfamiliar surname may still be
-        # another person. Stop before it even if morphology cannot qualify it.
+        # another person. Keep proven postal components within their own span.
         for possible_next in NAME_TRIPLE.finditer(text, name_end, end):
-            if not any(start <= possible_next.start() < stop for start, stop in birthplace_spans):
-                end = possible_next.start()
-                break
+            if any(start <= possible_next.start() < stop for start, stop in birthplace_spans):
+                continue
+            if postal and _is_postal_jurisdiction(
+                text, (name_end + postal[2][0], name_end + postal[2][1]), possible_next,
+            ):
+                continue
+            end = possible_next.start()
+            break
         # The field detector receives only this person's bounded continuation.
         attributes = detect_person_attributes(text, name_end, end)
         has_attribute = any((
@@ -1294,11 +1343,11 @@ def _morphological_person_candidates(text: str) -> tuple[list[_ApplicationCandid
         address_location = attributes.address_location
         address_partial = attributes.address_partial
         address_display_only = False
-        if not address and (postal := _partial_postal_suggestion(text[name_end:end])):
-            address, address_kind, (left, right) = postal
+        if (postal and name_end + postal[2][1] <= end
+                and _prefer_candidate_postal_address(postal, address, address_partial)):
+            address, address_kind, (left, right), address_partial = postal
             address_location = name_end + left, name_end + right
-            address_partial = True
-            address_display_only = True
+            address_display_only = address_partial
         name = " ".join(parts if order == "surname_first" else (parts[2], parts[0], parts[1]))
         candidate = _ApplicationCandidate(
             name=name,
@@ -1381,9 +1430,11 @@ def _application_candidate(
     # Keep its bounded comma-delimited span; another person outside it still
     # closes the candidate before any subsequent identifiers can be attached.
     birthplace = re.search(r"\bместо\s+рождения\s*[:—-]?\s*[^,;]{2,100}", section, re.I)
+    postal = _candidate_postal_address(section)
     next_name = next((
         item for item in NAME_TRIPLE.finditer(section)
         if not (birthplace and birthplace.start() <= item.start() and item.end() <= birthplace.end())
+        and not (postal and _is_postal_jurisdiction(section, postal[2], item))
     ), None)
     if next_name:
         section = section[:next_name.start()]
@@ -1424,11 +1475,6 @@ def _application_candidate(
     address_display_only = False
     if address_warning and not address:
         address, address_kind, fallback_span = _review_address_fragment(section)
-        if not address and (postal := _partial_postal_suggestion(section)):
-            # Retain a structured locality without a building in the source
-            # suggestion. It is not a complete address for card prefill.
-            address, address_kind, fallback_span = postal
-            address_display_only = True
     else:
         fallback_span = None
     address_match = None
@@ -1440,6 +1486,13 @@ def _application_candidate(
                 address = completed
                 address_warning = None
                 address_match = _scoped_address_match(section, address)
+
+    address_partial = fallback_span is not None or bool(address_warning)
+    address_location = address_match.span() if address_match else fallback_span
+    if (postal and postal[2][1] <= len(section)
+            and _prefer_candidate_postal_address(postal, address, address_partial)):
+        address, address_kind, address_location, address_partial = postal
+        address_display_only = address_partial
 
     birth_date_match = re.search(
         r"(?:\bдата\s+рождения\s*[:—-]?\s*(?P<label_date>\d{2}[./-]\d{2}[./-]\d{4})"
@@ -1464,15 +1517,14 @@ def _application_candidate(
         snils=snils,
         address=address,
         address_kind=address_kind,
-        address_partial=fallback_span is not None or bool(address_warning),
+        address_partial=address_partial,
         address_display_only=address_display_only,
         birth_date=(birth_date_match.group("label_date") or birth_date_match.group("birthmark_date")) if birth_date_match else None,
         birth_place=birth_place_match.group(1).strip() if birth_place_match else None,
         inn_location=(match.end() + inn_match.start(1), match.end() + inn_match.end(1)) if inn_match else None,
         snils_location=(match.end() + snils_match.start(1), match.end() + snils_match.end(1)) if snils_match else None,
-        address_location=(match.end() + address_match.start(), match.end() + address_match.end()) if address_match else (
-            (match.end() + fallback_span[0], match.end() + fallback_span[1]) if fallback_span else None
-        ),
+        address_location=(match.end() + address_location[0], match.end() + address_location[1])
+        if address_location else None,
         birth_date_location=(
             match.end() + birth_date_match.start("label_date" if birth_date_match.group("label_date") else "birthmark_date"),
             match.end() + birth_date_match.end("label_date" if birth_date_match.group("label_date") else "birthmark_date"),
