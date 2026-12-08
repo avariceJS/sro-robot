@@ -359,7 +359,11 @@ test('search submit gate preserves ready state regardless of deferred-script ord
     const status = {textContent: ''};
     const context = vm.createContext({
       document: {
-        querySelector(selector) { return selector === '#kad-browser-search' ? form : status; },
+        querySelector(selector) {
+          if (selector === '#kad-browser-search') return form;
+          if (selector === '#kad-browser-status') return status;
+          return null;
+        },
         addEventListener(_type, listener) { captureSubmit = listener; },
       },
       window: {setTimeout() {}},

@@ -448,6 +448,8 @@ def main() -> int:
             page.locator("#kad-case-number").fill(CASE)
             page.locator("#kad-browser-search").evaluate("form => form.requestSubmit()")
             wait_for_status(page, "не подключён")
+            if page.get_by_role("button", name="Проверить приём PDF", exact=True).is_visible():
+                raise AssertionError("Receipt recovery should stay hidden until a PDF was sent")
             page.set_viewport_size({"width": 1440, "height": 1000})
             assert_no_overflow(page, 1440)
             screenshot = evidence / "intake-unavailable-desktop.png"
@@ -679,6 +681,63 @@ def main() -> int:
                     if db.scalar(select(func.count()).select_from(KadImportRequestReceipt)) != 1:
                         raise AssertionError("Receipt recovery created a second local import")
                 results["receipt_after_reload"] = "blank form reopened the committed task"
+
+                # The same office tab may be reloaded after the helper becomes unavailable.
+                # Check the server receipt with no installed extension and forbid writes.
+                recovery_context = browser.new_context(viewport={"width": 390, "height": 844})
+
+                def guard_receipt_only(route) -> None:
+                    address = urlsplit(route.request.url)
+                    if route.request.method != "GET" or (address.scheme, address.netloc) != ("http", f"127.0.0.1:{local_port}"):
+                        unexpected_requests.append("receipt-only:unexpected-request")
+                        route.abort()
+                        return
+                    route.continue_()
+
+                recovery_context.route("**/*", guard_receipt_only)
+                recovery_context.add_cookies([{"name": "session", "value": staff_cookie, "url": base_url}])
+                recovery_page = recovery_context.new_page()
+                recovery_page.goto(base_url + "/debtors/intake?registry=assignments", wait_until="domcontentloaded")
+                unknown_run = "00000000-0000-4000-8000-000000000001"
+                store_pending = """requestId => sessionStorage.setItem('sro-kad-pending-v1',
+                    JSON.stringify({requestId, importStarted: true}))"""
+                recovery_page.evaluate(store_pending, unknown_run)
+                recovery_page.reload(wait_until="domcontentloaded")
+                offline_receipt = recovery_page.get_by_role("button", name="Проверить приём PDF", exact=True)
+                offline_receipt.wait_for(timeout=5000)
+                if recovery_page.locator('#kad-browser-search button[type="submit"]').is_enabled():
+                    raise AssertionError("Receipt-only recovery enabled KAD search without an extension")
+                with recovery_page.expect_response(lambda response: "/kad-helper/receipt/" in response.url) as reply:
+                    offline_receipt.click()
+                if reply.value.status != 404:
+                    raise AssertionError("Unknown local receipt should remain unconfirmed")
+                wait_for_status(recovery_page, "Приём PDF пока не подтверждён")
+                if recovery_page.evaluate("""() => JSON.parse(sessionStorage.getItem('sro-kad-pending-v1')).requestId""") != unknown_run:
+                    raise AssertionError("Unconfirmed receipt lookup discarded the original request")
+                recovery_page.evaluate(store_pending, persisted_metadata["requestId"])
+                other_cookie, _other_user_id = create_staff_cookie()
+                recovery_context.add_cookies([{"name": "session", "value": other_cookie, "url": base_url}])
+                recovery_page.reload(wait_until="domcontentloaded")
+                with recovery_page.expect_response(lambda response: "/kad-helper/receipt/" in response.url) as reply:
+                    offline_receipt.click(timeout=5000)
+                if reply.value.status != 404:
+                    raise AssertionError("Receipt recovery disclosed another employee's intake")
+                wait_for_status(recovery_page, "Приём PDF пока не подтверждён")
+                recovery_context.add_cookies([{"name": "session", "value": staff_cookie, "url": base_url}])
+                recovery_page.reload(wait_until="domcontentloaded")
+                offline_receipt.wait_for(timeout=5000)
+                assert_no_overflow(recovery_page, 390)
+                screenshot = evidence / "kad-receipt-without-helper-mobile.png"
+                recovery_page.locator("#kad-search").screenshot(path=str(screenshot))
+                results["screenshots"].append(str(screenshot))
+                offline_receipt.click()
+                recovery_page.wait_for_url(f"**/tasks/{task_id}?registry=assignments")
+                recovery_context.close()
+                with SessionLocal() as db:
+                    for model in (Task, KadImportRequestReceipt):
+                        if db.scalar(select(func.count()).select_from(model)) != 1:
+                            raise AssertionError("Receipt-only recovery wrote another intake")
+                results["receipt_without_helper"] = "unknown or unrelated receipt stayed pending; the owner reopened the exact task"
 
                 # Exercise a wrong date and a separate explicit replay through the same form.
                 for requested_date in ("2026-02-11", ACT_DATE):

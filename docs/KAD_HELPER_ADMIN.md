@@ -106,6 +106,10 @@ and resume flags; it stores no PDF bytes. On reload, **Продолжить пр
 can reopen a confirmed receipt from an empty search form. Receipt recovery
 uses the original request key. A pending cancellation has its own check,
 and a new search requires the normal docket input.
+If the helper is unavailable after transfer started, **Проверить приём PDF**
+in the same tab checks the original receipt for the signed-in employee. An
+accepted receipt opens that task. An unconfirmed receipt keeps the same key
+available for another check. This action reads the office service only.
 The selected-document response chain can
 include transient HTML for handoff and challenge checks, but only an accepted PDF
 and its source provenance are sent to the authenticated office HTTPS service.
