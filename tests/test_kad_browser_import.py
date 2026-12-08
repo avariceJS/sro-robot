@@ -222,9 +222,41 @@ class KadImportProvenanceTests(unittest.TestCase):
         for quoted in ("«\n" + pair + "»\n", "Суд приводит содержание приложенного судебного акта:\n" + pair):
             card = parse(["Арбитражный суд Учебной области\nРЕШЕНИЕ\n"
                           + quoted + "Рассмотрев заявление.\n\f"])
-            self.assertEqual(card.doc_date.value, "10.02.2026")
-            with self.assertRaisesRegex(kad_import.KadDocumentMismatch, "act date"):
+            self.assertNotEqual(card.doc_date.source, ACT_CAPTION_DATE_SOURCE)
+            with self.assertRaises(kad_import.KadDocumentMismatch):
                 kad_import.check_case(source, card)
+
+    def test_pdf_date_check_verifies_the_printed_decision_date_before_the_announcement(self) -> None:
+        from sro_robot.core.extract import parse
+
+        source = kad_import.validate_source(source_payload(
+            actDate="2026-02-10", selectionReason=kad_import.PDF_DATE_CHECK,
+            candidates=[{"url": PDF_URL, "label": "Synthetic act", "actDate": "2026-02-12"}],
+        ))
+        title = "Арбитражный суд Учебной области\nР Е Ш Е Н И Е\n"
+        issue = "10.02.2026года\n"
+        announcement = "Резолютивная часть решения оглашена 09.02.2026года\n"
+        docket = f"г. Учебный Дело № {CASE_NUMBER}-21\n"
+        body = "Арбитражный суд Учебной области\nв составе судьи.\nрассмотрев заявление.\n\f"
+        good = title + docket + issue + announcement + body
+        card = parse([good])
+        self.assertEqual(card.doc_date.source, ACT_CAPTION_DATE_SOURCE)
+        self.assertEqual(good[card.doc_date.source_start:card.doc_date.source_end], "10.02.2026")
+        self.assertIsNone(kad_import.check_case(source, card))
+        for altered in (
+            good.replace(docket, "Ранее по делу приводится следующий текст:\n" + docket),
+            good.replace(docket, "«\n" + docket).replace(body, "»\n" + body),
+            "Суд приводит содержание приложенного судебного акта:\nПриложение 1\n" + good,
+            "Судом цитируется содержание приложенного судебного акта:\nПриложение № 3\n" + good,
+            "Приложение № 3\n" + good,
+            good.replace(docket, docket + "Дело № А42-4321/2026\n"),
+            good.replace(docket, docket.replace("-21", "-21 по предыдущему делу")),
+            good.replace(announcement, ""),
+            good.replace("часть решения", "часть определения"),
+            good.replace("09.02.2026", "11.02.2026"),
+        ):
+            with self.subTest(altered=altered), self.assertRaises(kad_import.KadDocumentMismatch):
+                kad_import.check_case(source, parse([altered]))
 
     def test_source_digest_is_stable_and_binds_selection_metadata(self) -> None:
         source = kad_import.validate_source(source_payload())

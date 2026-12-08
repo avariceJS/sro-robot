@@ -101,6 +101,34 @@ class DecisionCaptionDateTests(unittest.TestCase):
                 text = 'Приведена цитата ' + opening + '\n' + caption(blank='\n') + closing
                 self.assertIsNone(_decision_full_text_date(text))
 
+    def test_reported_caption_after_current_title_does_not_confirm_a_full_date(self):
+        source = caption()
+        for opening, closing in (
+            ("«\n", "»\n"),
+            ("Суд приводит содержание приложенного судебного акта:\n", ""),
+            ("Суд приводит содержание приложенного судебного акта:\nПриложение 1\n", ""),
+        ):
+            with self.subTest(opening=opening):
+                reported = source.replace("РЕШЕНИЕ\n", "РЕШЕНИЕ\n" + opening)
+                reported = reported.replace("Рассмотрев", closing + "Рассмотрев")
+                self.assertIsNone(_decision_full_text_date(reported))
+                self.assertIsNotNone(parse([reported]).doc_date.warning)
+        across_pages = "Суд приводит цитату «\n\f" + source + "»\n"
+        self.assertIsNone(_decision_full_text_date(across_pages))
+        self.assertIsNotNone(parse([across_pages]).doc_date.warning)
+        for prefix in (
+            "Предыдущее решение суда:\nПриложение № 3\n",
+            "Предыдущее решение суда:\nПриложение № 3\n\f\n",
+            "Предыдущее решение суда:\n\fПриложение № 3\n",
+            "Суд приводит содержание приложенного судебного акта:\nПриложение 1\n",
+            "Судом приводится содержание приложенного судебного акта:\nПриложение № 3\n",
+            "Суд приводит содержание приложенного судебного акта:\n\f",
+        ):
+            with self.subTest(prefix=prefix):
+                reported = prefix + source
+                self.assertIsNone(_decision_full_text_date(reported))
+                self.assertIsNotNone(parse([reported]).doc_date.warning)
+
     def test_other_act_type_and_missing_consideration_anchor_remain_unqualified(self):
         source = caption(blank='\n')
         self.assertIsNone(_decision_full_text_date(source.replace('РЕШЕНИЕ\n', 'ОПРЕДЕЛЕНИЕ\n')))

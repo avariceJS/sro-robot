@@ -209,8 +209,10 @@ def _advance_quote(stack: list[str], mark: str) -> None:
         stack.append("")
 
 
-def _outside_quotes(text: str, position: int) -> bool:
-    prefix = text[:position].rsplit("\f", 1)[-1]
+def _outside_quotes(text: str, position: int, *, across_pages: bool = False) -> bool:
+    prefix = text[:position]
+    if not across_pages:
+        prefix = prefix.rsplit("\f", 1)[-1]
     stack: list[str] = []
     for match in _QUOTE_MARK.finditer(prefix):
         _advance_quote(stack, match[0])
@@ -1766,14 +1768,24 @@ _DECISION_CASE_LINE = re.compile(
     rf"дело[ \t]+[№N][ \t]*(?P<number>{CASE_NUMBER_TOKEN})[ \t]*\r?\n",
 )
 _CAPTION_ACT_NAME = r"(?:решени[ея]|определени[ея]|постановлени[ея]|судебн[а-яё]*[ \t]+акт[а-яё]*)"
-_REFERENCED_DECISION_TITLE = re.compile(
+_REPORTED_CAPTION_INTRO = (
     rf"\b(?:(?:ранее|предыдущ[а-яё]+|обжалуем[а-яё]+|цитир[а-яё]+)\b"
     rf"[^\r\n\f:]{{0,120}}\b{_CAPTION_ACT_NAME}"
     rf"|(?:текст|цитата|выдержка|выписка)[ \t]+(?:из[ \t]+)?{_CAPTION_ACT_NAME}"
-    r"|суд[ \t]+(?:цитирует|приводит)"
+    r"|(?P<direct>суд[ \t]+(?:цитирует|приводит)|судом[ \t]+(?:цитируется|приводится)"
+    r"|(?:цитируется|приводится)[ \t]+(?:судом|содержание|текст|копия|выписка|выдержка))"
     r"|(?:решением|определением|постановлением)[ \t]+(?:арбитражного[ \t]+)?суда"
     r"[^\r\n\f:]{0,120}\b(?:постановлено|решено|определено))"
-    r"[^\r\n\f:]{0,120}:[ \t]*\r?\n(?:[ \t]*\r?\n)*"
+    r"[^\r\n\f:]{0,120}:[ \t]*\r?\n"
+)
+_CAPTION_REPORT = re.compile(_REPORTED_CAPTION_INTRO, re.I)
+_CAPTION_ATTACHMENT = r"приложение[ \t]+(?:№[ \t]*)?\d{1,3}[ \t]*\r?$"
+_CAPTION_ATTACHMENT_LINE = re.compile(r"^[ \t]*" + _CAPTION_ATTACHMENT, re.I | re.M)
+_CAPTION_REPORTED_ATTACHMENT = re.compile(
+    _REPORTED_CAPTION_INTRO + r"[ \t\r\n\f]*" + _CAPTION_ATTACHMENT, re.I | re.M,
+)
+_REFERENCED_DECISION_TITLE = re.compile(
+    _REPORTED_CAPTION_INTRO + r"(?:[ \t]*\r?\n)*"
     r"(?:[ \t]*арбитражный[ \t]+суд[^\r\n\f]{0,160}\r?\n)?[ \t\r\n]*\Z",
     re.I,
 )
@@ -1817,12 +1829,14 @@ def _decision_subtitle_date(text, title, caption_limit, expected_case):
 def _decision_full_text_date(text: str, expected_case: str | None = None) -> tuple[str, int, int] | None:
     """Read exact decision-caption statements across formatting-only blanks."""
     title = _DECISION_TITLE.search(text, 0, 650)
-    if not title or _OTHER_ACT_TITLE.search(text, 0, 650) or not _outside_quotes(text, title.start()):
+    if not title or _OTHER_ACT_TITLE.search(text, 0, 650) or not _outside_quotes(text, title.start(), across_pages=True):
         return None
     # A colon-ended reference introduction scopes the following reproduced
     # caption, even when OCR has omitted its surrounding quotation marks.
     prefix_start = max(text.rfind("\f", 0, title.start()) + 1, title.start() - 270)
-    if _REFERENCED_DECISION_TITLE.search(text[prefix_start:title.start()]):
+    if (_REFERENCED_DECISION_TITLE.search(text[prefix_start:title.start()])
+            or _CAPTION_REPORTED_ATTACHMENT.search(text, 0, title.start())
+            or any(report["direct"] for report in _CAPTION_REPORT.finditer(text, 0, title.start()))):
         return None
     caption_limit = _page_window_end(text, title.end(), min(len(text), title.end() + 650))
     if subtitle_date := _decision_subtitle_date(text, title, caption_limit, expected_case):
@@ -1831,6 +1845,9 @@ def _decision_full_text_date(text: str, expected_case: str | None = None) -> tup
     if not case or (
         expected_case and validators.normalize_case_number(case['number']) != validators.normalize_case_number(expected_case)
     ):
+        return None
+    if (not _outside_quotes(text, case.start())
+            or _CAPTION_REPORT.search(text, title.end(), case.start())):
         return None
     hearing = re.search(r"\bрассмотрев\b", text[case.end():caption_limit], re.I)
     if not hearing or ROLE_BOUNDARY.search(text, title.end(), case.start()):
@@ -1882,8 +1899,9 @@ _DETERMINATION_DATE_SUFFIX = re.compile(
     rf"[ \t]*(?i:год(?:а)?|г\.?)?[ \t]*[.,]?[ \t]*(?:{_DETERMINATION_CITY})?[ \t\r]*",
 )
 _DETERMINATION_DOCKET_SUFFIX = re.compile(r"[ \t]*-\d{1,3}-Б/\d{1,4}[ \t\r]*", re.I)
-_DETERMINATION_ANNOUNCEMENT = re.compile(
-    r"^[ \t]*резолютивная[ \t]+часть(?:[ \t]+определения)?[ \t]+(?:оглашена|объявлена)[ \t]+"
+_DECISION_DOCKET_SUFFIX = re.compile(r"[ \t]*-\d{1,3}[ \t\r]*")
+_CAPTION_ANNOUNCEMENT = re.compile(
+    r"^[ \t]*резолютивная[ \t]+часть(?:[ \t]+(?P<act>определения|решения))?[ \t]+(?:оглашена|объявлена)[ \t]+"
     rf"(?P<announced>{_CAPTION_DATE}){_CAPTION_DATE_END}", re.I | re.M,
 )
 _DETERMINATION_OPENING_SUBTITLE = re.compile(
@@ -1898,16 +1916,19 @@ _DETERMINATION_OPENING_SUBTITLE = re.compile(
 )
 
 
-def _determination_caption_date(text: str, expected_case: str) -> tuple[str, int, int] | None:
-    """Confirm a single printed date within a current determination caption."""
+def _printed_issue_caption(text: str, expected_case: str) -> tuple[str, int, int] | None:
+    """Confirm a printed issue date bound to the current court act and docket."""
     from .appointment_extract import _CASE_LINE, _REPRODUCED_ORDER, _appointment_caption_dates
 
     page_end = _page_window_end(text, 0, min(len(text), 1100))
-    title = _OTHER_ACT_TITLE.search(text, 0, min(page_end, 550))
-    if (not title or not title["determination"] or not _outside_quotes(text, title.start())
-            or _DECISION_TITLE.search(text) or _OTHER_ACT_TITLE.search(text, title.end())
+    decision = _DECISION_TITLE.search(text, 0, min(page_end, 550))
+    determination = _OTHER_ACT_TITLE.search(text, 0, min(page_end, 550))
+    title = decision or determination
+    if (not title or (determination and (decision or not determination["determination"]))
+            or not _outside_quotes(text, title.start())
+            or _DECISION_TITLE.search(text, title.end()) or _OTHER_ACT_TITLE.search(text, title.end())
             or _REPRODUCED_ORDER.search(text, 0, title.start())
-            or _REFERENCED_DECISION_TITLE.search(text, 0, title.start())
+            or _CAPTION_ATTACHMENT_LINE.search(text, 0, title.start())
             or not _party_context_current(text, title.start())
             or not re.search(r"\bарбитражный[ \t]+суд\b", text[:title.start()], re.I)):
         return None
@@ -1915,7 +1936,8 @@ def _determination_caption_date(text: str, expected_case: str) -> tuple[str, int
     if not body:
         return None
     header = text[:body.start()]
-    if _DETERMINATION_DATE_REFERENCE.search(header) or _APPEAL_ARGUMENT_INTRO.search(header):
+    if (_DETERMINATION_DATE_REFERENCE.search(header) or _APPEAL_ARGUMENT_INTRO.search(header)
+            or _CAPTION_REPORT.search(header)):
         return None
     cases = list(_CASE_LINE.finditer(header))
     if (len(cases) != 1 or _case_candidates(header) != {expected_case}
@@ -1930,12 +1952,16 @@ def _determination_caption_date(text: str, expected_case: str) -> tuple[str, int
     if line_end < 0:
         line_end = len(header)
     additional_dates = [row for row in observed_dates if row != dates[0]]
+    if decision and not additional_dates:
+        return None
     if additional_dates:
-        announced = list(_DETERMINATION_ANNOUNCEMENT.finditer(header, end))
+        announced = list(_CAPTION_ANNOUNCEMENT.finditer(header, end))
         if len(announced) != 1 or len(additional_dates) != 1:
             return None
         earlier, left, right = additional_dates[0]
+        act = announced[0]["act"]
         if (announced[0].span("announced") != (left, right)
+                or (act and act.lower() != ("решения" if decision else "определения"))
                 or header[line_end:announced[0].start()].strip()
                 or not _outside_quotes(header, left)
                 or not _party_context_current(header, left)):
@@ -1961,12 +1987,21 @@ def _determination_caption_date(text: str, expected_case: str) -> tuple[str, int
     if joint_row:
         # The date and its allowed locality prefix already cover the left column.
         case_line_start = end
+    if decision:
+        # A quotation or a reported heading can follow the decision title.
+        # Permit only formatting, a locality, and the same literal docket row.
+        preface = header[title.end():date_line_start]
+        if case_line_end < date_line_start:
+            preface = header[title.end():case_line_start] + header[case_line_end:date_line_start]
+        if not re.fullmatch(rf"\s*(?:{_DETERMINATION_CITY}\s*)?", preface):
+            return None
     if ROLE_BOUNDARY.search(header, title.end(), start) and (
         not joint_row or not _DETERMINATION_OPENING_SUBTITLE.fullmatch(header[title.end():date_line_start])
     ):
         return None
     case_suffix = header[case.end():case_line_end]
-    has_sub_docket = additional_dates and _DETERMINATION_DOCKET_SUFFIX.fullmatch(case_suffix)
+    docket_suffix = _DECISION_DOCKET_SUFFIX if decision else _DETERMINATION_DOCKET_SUFFIX
+    has_sub_docket = additional_dates and docket_suffix.fullmatch(case_suffix)
     if (not _DETERMINATION_DATE_SUFFIX.fullmatch(header[case_line_start:case.start()])
             or not (_DETERMINATION_DATE_SUFFIX.fullmatch(case_suffix) or has_sub_docket)):
         return None
@@ -2001,15 +2036,15 @@ def _metadata_warnings(card: DebtorCard, variants: list[str], *, date_variants: 
     except ValueError:
         card.doc_date.warning = "Недопустимая дата документа"
         return
-    determination_dates = []
+    printed_dates = []
     for text, candidates in zip(date_variants, dates):
         full_text = _decision_full_text_date(text)
         if full_text and full_text[0] == chosen:
             continue
         if card.case_number.value:
-            determination = _determination_caption_date(text, card.case_number.value)
-            if determination and determination[0] == chosen:
-                determination_dates.append(determination)
+            printed = _printed_issue_caption(text, card.case_number.value)
+            if printed and printed[0] == chosen:
+                printed_dates.append(printed)
                 continue
         heading = re.search(r"\b(?:ОПРЕДЕЛЕНИЕ|РЕШЕНИЕ|ПОСТАНОВЛЕНИЕ)\b", text[:600], re.I)
         date_offset = candidates[0][1] if len(candidates) == 1 else -1
@@ -2041,12 +2076,11 @@ def _metadata_warnings(card: DebtorCard, variants: list[str], *, date_variants: 
             card.doc_date.warning = "Дата судебного акта неоднозначна; проверьте заголовок"
             return
     field = card.doc_date
-    # Only the determination detector binds the current, unquoted docket
-    # and printed issue date tightly enough for an explicit KAD date check.
+    # Bind the actual selected span to the same current caption in every reading.
     if (card.case_number.value and not card.case_number.warning
-            and len(determination_dates) == len(date_variants)
+            and len(printed_dates) == len(date_variants)
             and type(field.source_variant) is int and field.source_page == 1
-            and determination_dates[field.source_variant] == (chosen, field.source_start, field.source_end)):
+            and printed_dates[field.source_variant] == (chosen, field.source_start, field.source_end)):
         field.source = ACT_CAPTION_DATE_SOURCE
 
 
