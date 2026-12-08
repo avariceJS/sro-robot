@@ -60,7 +60,7 @@ def main() -> int:
                 page.goto(base + "/debtors/intake", wait_until="networkidle")
                 page.locator('input[name="files"]').set_input_files(str(pdf_path))
                 page.get_by_role("button", name="Загрузить").click()
-                page.get_by_role("link", name="Открыть задания для 1 файлов", exact=True).click()
+                page.get_by_role("link", name="Список заданий", exact=True).click()
                 page.wait_for_url(re.compile(r"/debtors/intake\?intake=[1-9][0-9]*$"), timeout=30_000)
 
                 dashboard = page.locator("#task-dashboard")

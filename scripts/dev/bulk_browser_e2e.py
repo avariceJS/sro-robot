@@ -56,7 +56,8 @@ def assert_active_section(page, expected: str) -> None:
 
 
 def open_upload_results(page, file_count: int) -> list[int]:
-    page.get_by_role("link", name=f"Открыть задания для {file_count} файлов", exact=True).click(timeout=30000)
+    label = "Список заданий" if file_count == 1 else f"Открыть задания для {file_count} файлов"
+    page.get_by_role("link", name=label, exact=True).click(timeout=30000)
     page.wait_for_url("**/debtors/intake?intake=*")
     return [int(item) for item in parse_qs(urlsplit(page.url).query)["intake"][0].split(",")]
 

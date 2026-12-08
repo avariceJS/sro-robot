@@ -991,8 +991,15 @@
         const link = document.createElement("a");
         const registry = new URL(root.location.href || "/", "http://localhost").searchParams.get("registry");
         const registryQuery = ["persons", "organizations", "assignments"].includes(registry) ? `&registry=${registry}` : "";
-        link.href = `${new URL(form.action).origin}/debtors/intake?intake=${operationIds.join(",")}${registryQuery}`;
-        link.textContent = `Открыть задания для ${result.acceptedFiles} файлов`;
+        const origin = new URL(form.action).origin;
+        if (result.acceptedFiles === 1 && registry !== "mixed") {
+          const documentLink = document.createElement("a");
+          documentLink.href = `${origin}/upload-batches/${batch.id}/work?open_document=1${registryQuery}`;
+          documentLink.textContent = "Открыть документ";
+          status.append(documentLink, document.createTextNode(" · "));
+        }
+        link.href = `${origin}/debtors/intake?intake=${operationIds.join(",")}${registryQuery}`;
+        link.textContent = result.acceptedFiles === 1 ? "Список заданий" : `Открыть задания для ${result.acceptedFiles} файлов`;
         status.appendChild(link);
       } else {
         status.appendChild(document.createTextNode(`Задания созданы для ${result.acceptedFiles} файлов.`));

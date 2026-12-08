@@ -5,7 +5,10 @@
     const target = location.hash.slice(1);
     // Preserve registry/filter query and history state without navigating or losing edits.
     history.replaceState(history.state, '', location.pathname + location.search);
-    const scroll = () => document.getElementById(target)?.scrollIntoView();
+    const scroll = () => {
+      document.getElementById(target)?.scrollIntoView();
+      if (target === 'document-upload') document.getElementById('document-files')?.focus({preventScroll: true});
+    };
     if (document.readyState === 'loading') {
       document.addEventListener('DOMContentLoaded', scroll, {once: true});
     } else {

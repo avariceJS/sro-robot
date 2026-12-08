@@ -35,6 +35,7 @@
         <label><input type="checkbox" name="kad_reprocess"> Повторно обработать тот же PDF</label>
       </details>
       <a href="{{ url_for('kad_helper_page') }}">Настроить помощник</a>
+      <a href="#document-upload">Загрузить PDF с компьютера</a>
     </div>
   </form>
   <div id="kad-candidate-choices" aria-live="polite"></div>
@@ -47,7 +48,6 @@
     <div class="intake-links">
       <a href="{{ url_for('case_packages_page') }}">Папки дел</a>
       <a href="{{ url_for('intake_history_page') }}">История загрузок</a>
-      <a href="#document-upload">Загрузить файл</a>
     </div>
   </div>
   {% include "task_rows.html" %}
@@ -59,7 +59,7 @@
   {% if mixed_upload and not recognition_only %}<p class="muted">Загрузка запускает распознавание и подготовку: для поддерживаемых типов система создаст пустую техническую карточку СРО, заполнит фотографиями и закроет форму. «Сохранить в СРО» сотрудник нажмёт отдельно после проверки.</p>{% else %}<p class="muted">До {{ upload_max_batch_files }} PDF и фотографий за загрузку.</p>{% endif %}
   <form id="document-upload-form" method="post" action="{{ url_for('upload_documents') }}" enctype="multipart/form-data"
         data-mixed-batch="true"
-        data-recognition-only="{{ 'true' if recognition_only else 'false' }}"
+        data-recognition-only="{{ 'true' if recognition_only or not mixed_upload else 'false' }}"
         data-files-per-request="{{ upload_max_files }}"
         data-max-files="{{ upload_max_batch_files }}"
         data-max-file-bytes="{{ upload_max_file_bytes }}"

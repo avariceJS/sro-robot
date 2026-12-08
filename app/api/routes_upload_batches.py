@@ -8,7 +8,7 @@ import secrets
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 from starlette.datastructures import UploadFile as StarletteUploadFile
@@ -174,6 +174,17 @@ def upload_batch_work_page(
     state = upload_transport.public_batch_state(db, batch, include_files=True, receipts=receipts)
     selected_registry = registry_filter(request)
     mixed_all = mixed_batch_state(db, batch.id, user.id)
+    if request.query_params.get("open_document") == "1" and batch.file_count == 1 and 0 in receipts:
+        # The mixed state binds the row to the accepted manifest occurrence.
+        task_id = next(
+            (row["task_id"] for rows in mixed_all["groups"].values() for row in rows if row["task_id"]),
+            None,
+        )
+        if task_id is not None:
+            target = request.url_for("task_page", task_id=task_id).include_query_params(intake=receipts[0].operation_id)
+            if selected_registry in {"persons", "organizations", "assignments"}:
+                target = target.include_query_params(registry=selected_registry)
+            return RedirectResponse(target, status_code=303)
     mixed = filtered_mixed_batch_state(mixed_all, selected_registry)
     mixed_api_url = request.url_for("get_mixed_upload_batch", batch_id=batch.id)
     if selected_registry:

@@ -2649,7 +2649,8 @@ def main() -> int:
             expect(page.locator("#document-upload-status")).to_contain_text(
                 "Все части приняты", timeout=30000
             )
-            ordinary_repeat_href = page.locator("#document-upload-status a").get_attribute("href") or ""
+            upload_results = page.locator("#document-upload-status").get_by_role("link", name="Список заданий", exact=True)
+            ordinary_repeat_href = upload_results.get_attribute("href") or ""
             ordinary_repeat_operation_ids = [
                 int(operation_id)
                 for operation_id in parse_qs(urlsplit(ordinary_repeat_href).query).get("intake", [""])[0].split(",")
@@ -2674,7 +2675,7 @@ def main() -> int:
             expect(page.locator("#document-upload-status")).to_contain_text(
                 "Все части приняты", timeout=30000
             )
-            replay_href = page.locator("#document-upload-status a").get_attribute("href") or ""
+            replay_href = upload_results.get_attribute("href") or ""
             replay_operation_ids = [
                 int(operation_id)
                 for operation_id in parse_qs(urlsplit(replay_href).query).get("intake", [""])[0].split(",")
@@ -2737,7 +2738,7 @@ def main() -> int:
             expect(page.locator("#document-upload-status")).to_contain_text(
                 "Все части приняты", timeout=30000
             )
-            new_run_href = page.locator("#document-upload-status a").get_attribute("href") or ""
+            new_run_href = upload_results.get_attribute("href") or ""
             new_run_operation_ids = [
                 int(operation_id)
                 for operation_id in parse_qs(urlsplit(new_run_href).query).get("intake", [""])[0].split(",")
@@ -2762,7 +2763,7 @@ def main() -> int:
             expect(page.locator("#document-upload-status")).to_contain_text(
                 "Все части приняты", timeout=30000
             )
-            post_new_run_href = page.locator("#document-upload-status a").get_attribute("href") or ""
+            post_new_run_href = upload_results.get_attribute("href") or ""
             post_new_run_operation_ids = [
                 int(operation_id)
                 for operation_id in parse_qs(urlsplit(post_new_run_href).query).get("intake", [""])[0].split(",")
@@ -2787,7 +2788,7 @@ def main() -> int:
             expect(page.locator("#document-upload-status")).to_contain_text(
                 "Все части приняты", timeout=30000
             )
-            next_new_run_href = page.locator("#document-upload-status a").get_attribute("href") or ""
+            next_new_run_href = upload_results.get_attribute("href") or ""
             next_new_run_operation_ids = [
                 int(operation_id)
                 for operation_id in parse_qs(urlsplit(next_new_run_href).query).get("intake", [""])[0].split(",")
@@ -2806,7 +2807,7 @@ def main() -> int:
             expect(page.locator("#document-upload-status")).to_contain_text(
                 "Все части приняты", timeout=30000
             )
-            latest_repeat_href = page.locator("#document-upload-status a").get_attribute("href") or ""
+            latest_repeat_href = upload_results.get_attribute("href") or ""
             latest_repeat_ids = [
                 int(operation_id)
                 for operation_id in parse_qs(urlsplit(latest_repeat_href).query).get("intake", [""])[0].split(",")

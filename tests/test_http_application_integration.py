@@ -1008,6 +1008,27 @@ class HTTPApplicationIntegrationTests(unittest.TestCase):
         self.assertTrue(_supported_upload_filename("Synthetic.HEIC"))
         self.assertFalse(_supported_upload_filename("Synthetic.gif"))
 
+    def test_manual_pdf_fallback_stays_local_with_external_preparation_configured(self) -> None:
+        dashboard = {
+            "task_rows": [], "counts": {"total": 0, "queued": 0}, "page": 1, "pages": 1,
+            "oldest_queued_age_seconds": None,
+        }
+        app.dependency_overrides[current_user] = lambda: self.user
+        try:
+            with (
+                patch.object(main.settings, "sro_recognition_only", False),
+                patch("app.api.routes_tasks.bulk.bulk_task_context", return_value=dashboard),
+            ):
+                ordinary = self.client.get("/debtors/intake?registry=assignments")
+                mixed = self.client.get("/debtors/intake?registry=mixed")
+        finally:
+            app.dependency_overrides.pop(current_user, None)
+        self.assertEqual((ordinary.status_code, mixed.status_code), (200, 200))
+        form = r'<form id="document-upload-form"[^>]+data-recognition-only="{}"'
+        self.assertRegex(ordinary.text, form.format("true"))
+        self.assertRegex(mixed.text, form.format("false"))
+        self.assertIn('href="#document-upload">Загрузить PDF с компьютера</a>', ordinary.text)
+
     def test_failed_kad_task_can_restore_its_verified_search_criteria(self) -> None:
         card = "11111111-2222-4333-8444-555555555555"
         pdf = f"https://kad.arbitr.ru/Kad/PdfDocument/{card}/99999999-8888-4777-8666-555555555555/act.pdf"

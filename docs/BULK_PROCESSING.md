@@ -9,6 +9,12 @@ This guide describes the local staff workflow for uploading court documents, che
 3. Keep the same browser tab/profile and user when resuming an interrupted identical selection. The browser retains its upload identity and confirmed operation IDs for that ordered selection. It tries persistent site storage, then tab storage, then memory for the open page. If only page memory is available and the response is unknown, keep the tab open until you have checked the task list; the page displays this reminder. Reopening the dashboard shows the linked work to staff members who select the same operation IDs.
 4. Use the dashboard counters and status filter to monitor the selected intake. It refreshes while any selected task is queued or processing. A completed upload can still have tasks awaiting human review or marked failed.
 
+For one accepted file, **Открыть документ** opens the exact source task from the
+shared receipt. **Список заданий** still opens the scoped worklist. Ordinary
+uploads start local recognition even when external preparation is configured.
+Automatic external preparation, where configured, belongs to the explicit
+mixed-upload workflow.
+
 Any authenticated employee can open **Intake history** from the dashboard to
 recover previously accepted uploads. Each row identifies one exact accepted
 upload operation, its submitting employee, receipt time, source filenames, and

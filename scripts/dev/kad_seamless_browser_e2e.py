@@ -45,6 +45,7 @@ from app.db.models import (
     Event,
     IntakeItem,
     IntakeOperation,
+    IntakeSource,
     JobOutbox,
     KadImportRequestReceipt,
     KadSourceRun,
@@ -54,7 +55,7 @@ from app.db.models import (
     User,
 )
 from app.services import auth
-from app.services.kad_import import check_case
+from app.services.kad_import import SOURCE_KEY, check_case
 from app.settings import settings
 from scripts.dev.manual_card_assignment_browser_e2e import allow_loopback
 from sro_robot.core.extract import parse_file
@@ -136,7 +137,7 @@ def create_staff_cookie() -> tuple[str, int]:
     return signed, user_id
 
 
-def synthetic_pdf() -> bytes:
+def synthetic_pdf(case_number: str = CASE, inn: str = "990000000041") -> bytes:
     # A searchable, one-page synthetic Russian act. This uses the repo's
     # pinned benchmark-only ReportLab dependency and an installed Cyrillic
     # TrueType font so the normal local OCR/parser can confirm the case/date.
@@ -166,9 +167,9 @@ def synthetic_pdf() -> bytes:
         (
             "Арбитражный суд Учебной области",
             "ОПРЕДЕЛЕНИЕ",
-            f"Дело № {CASE}",
+            f"Дело № {case_number}",
             "10 февраля 2026 года",
-            "Должник: Иванов Иван Иванович (ИНН 990000000041)",
+            f"Должник: Иванов Иван Иванович (ИНН {inn})",
             "УСТАНОВИЛ:",
             "СИНТЕТИЧЕСКИЙ ДОКУМЕНТ. ДАННЫЕ ВЫМЫШЛЕНЫ.",
         ),
@@ -345,13 +346,16 @@ def main() -> int:
     }
 
     app_routes = (
-        "/", "/debtors/intake", "/kad-helper", "/tasks/",
+        "/", "/debtors/intake", "/kad-helper", "/tasks/", "/assignments/",
+        "/upload-batches", "/upload-batches/",
         "/kad-helper/",
         "/static/", "/assets/", "/health", "/ready",
     )
 
     def allowed_app_path(path: str) -> bool:
-        return any(path == prefix.rstrip("/") or path.startswith(prefix) for prefix in app_routes)
+        return path in app_routes or any(
+            prefix.endswith("/") and prefix != "/" and path.startswith(prefix) for prefix in app_routes
+        )
 
     def make_interceptor(pdf_bytes: bytes):
         def intercept(route) -> None:
@@ -359,7 +363,7 @@ def main() -> int:
             request = route.request
             parsed = urlsplit(request.url)
             if parsed.scheme in {"http", "https"} and parsed.hostname == "sro-office.ru":
-                if not allowed_app_path(parsed.path):
+                if not allowed_app_path(parsed.path) or parsed.path.endswith(("/mixed/prepare", "/mixed/save")):
                     unexpected_requests.append("office:" + parsed.path)
                     route.abort()
                     return
@@ -377,6 +381,10 @@ def main() -> int:
                     )
                     response = connection.getresponse()
                     app_statuses.append(response.status)
+                    if response.status in {301, 302, 303, 307, 308}:
+                        unexpected_requests.append("office:unexpected-redirect")
+                        route.abort()
+                        return
                     forwarded = {name: value for name, value in response.getheaders()
                                  if name.lower() != "transfer-encoding"}
                     route.fulfill(status=response.status, headers=forwarded, body=response.read())
@@ -741,18 +749,66 @@ def main() -> int:
                 results["staff_confirmation"] = "reviewed debtor and same linked pending assignment"
 
                 gateway_unavailable = True
-                prod_page.goto(OFFICE_ORIGIN + "/debtors/intake", wait_until="domcontentloaded")
+                fallback_case = "А41-59/2026"
+                prod_page.goto(OFFICE_ORIGIN + "/debtors/intake?registry=assignments", wait_until="domcontentloaded")
                 wait_for_status(prod_page, "Помощник подключён и совместим")
-                case_input.fill(CASE)
+                case_input.fill(fallback_case)
                 date_input.fill(ACT_DATE)
                 submit.click()
                 wait_for_status(prod_page, "КАД временно недоступен. Повторная загрузка страницы не помогла", timeout_ms=30000)
                 prod_page.locator('#kad-browser-search button[type="submit"]:enabled').wait_for()
                 if gateway_loads != 3 or fixture_counts["pdf"] != 2:
                     raise AssertionError("Gateway failure did not stop after the bounded reloads")
-                if case_input.input_value() != CASE or date_input.input_value() != ACT_DATE:
+                if case_input.input_value() != fallback_case or date_input.input_value() != ACT_DATE:
                     raise AssertionError("Gateway failure did not restore the populated search form")
                 results["unavailable_kad"] = "two page reloads, no PDF, query retained"
+                prod_page.set_viewport_size({"width": 390, "height": 844})
+                prod_page.get_by_role("link", name="Загрузить PDF с компьютера").click()
+                prod_page.wait_for_function(
+                    "() => document.activeElement?.id === 'document-files' && !location.hash"
+                )
+                assert_no_overflow(prod_page, 390)
+                screenshot = evidence / "manual-fallback-mobile.png"
+                prod_page.screenshot(path=str(screenshot))
+                results["screenshots"].append(str(screenshot))
+                if case_input.input_value() != fallback_case or date_input.input_value() != ACT_DATE:
+                    raise AssertionError("Opening manual upload discarded the KAD query")
+                prod_page.locator("#document-files").set_input_files({
+                    "name": "synthetic-fallback-act.pdf", "mimeType": "application/pdf",
+                    "buffer": synthetic_pdf(fallback_case, "990000000115"),
+                })
+                prod_page.locator("#document-upload-form").get_by_role("button", name="Загрузить", exact=True).click()
+                manual_open = prod_page.locator("#document-upload-status").get_by_role("link", name="Открыть документ", exact=True)
+                fallback_link = urlsplit(manual_open.get_attribute("href") or "")
+                if ((fallback_link.scheme, fallback_link.netloc) != ("https", "sro-office.ru")
+                        or not re.fullmatch(r"/upload-batches/[0-9a-f]{32}/work", fallback_link.path)
+                        or fallback_link.query != "open_document=1&registry=assignments"):
+                    raise AssertionError("The upload confirmation did not name the exact office work link")
+                # Exercise HTTP redirects on loopback. The store-origin
+                # interceptor never hands live redirect responses to Chrome.
+                fallback_context = browser.new_context()
+                fallback_context.route("**/*", allow_loopback)
+                fallback_context.add_cookies([{"name": "session", "value": staff_cookie, "url": base_url}])
+                fallback_page = fallback_context.new_page()
+                fallback_page.goto(f"{base_url}{fallback_link.path}?{fallback_link.query}", wait_until="domcontentloaded")
+                fallback_page.wait_for_url(re.compile(r"/tasks/\d+\?intake=\d+&registry=assignments$"))
+                fallback_task_id = int(urlsplit(fallback_page.url).path.rsplit("/", 1)[1])
+                with SessionLocal() as db:
+                    fallback_task = db.get(Task, fallback_task_id)
+                    if fallback_task.intake_item.source != IntakeSource.upload or SOURCE_KEY in fallback_task.recognized:
+                        raise AssertionError("The manual PDF must retain its own upload provenance")
+                fallback_page.locator('#review-form button[name="prepare_assignment"]').click(timeout=30000)
+                fallback_page.wait_for_url("**/assignments/*")
+                with SessionLocal() as db:
+                    fallback_draft = db.scalar(select(AssignmentDraft).where(AssignmentDraft.source_task_id == fallback_task_id))
+                    if not fallback_draft or fallback_draft.case_number != fallback_case:
+                        raise AssertionError("The manual source did not open a linked assignment for its own docket")
+                    if fallback_draft.values.get("case_date") != "10.02.2026":
+                        raise AssertionError("The assignment did not use the printed act date")
+                fallback_context.close()
+                if gateway_loads != 3 or fixture_counts["pdf"] != 2:
+                    raise AssertionError("Manual upload unexpectedly repeated a KAD request")
+                results["manual_fallback"] = "focused file control, exact upload receipt, staff-confirmed local draft"
                 gateway_unavailable = False
 
             # Test the real update-required UI with the production artifact's

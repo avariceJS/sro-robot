@@ -94,6 +94,11 @@ After a rejected import, staff can view the stored PDF and return to search
 with the failed task's original docket and requested date. The fields remain
 editable. Opening the form leaves the receipt and task history untouched and
 requires an explicit search before any new request.
+If a search stops before PDF transfer, **Загрузить PDF с компьютера** beside
+the KAD controls takes staff to the file picker. An accepted single PDF links
+directly to its document review. The uploaded file keeps its manual intake
+receipt and staff verify the docket and date against the PDF. If transfer may
+already have started, reconcile the KAD receipt before uploading that file.
 
 The extension does not read KAD login cookies, passwords, or KAD page auth storage.
 The office service page uses its own `sessionStorage` for a pending request UUID

@@ -478,7 +478,7 @@
         if (status) status.textContent = "Партия принята, но её идентификатор не подтверждён. Проверьте общий список партий.";
         return;
       }
-      if (form.dataset.recognitionOnly === "true") {
+      if (form.dataset.recognitionOnly !== "false") {
         const workLink = link(documentApi, `/upload-batches/${batchId}/work`, "Открыть распознанные документы");
         if (status) status.replaceChildren(documentApi.createTextNode("Файлы приняты. Локальное распознавание и распределение продолжаются; подготовка карточек СРО отключена. "), workLink);
         return;
