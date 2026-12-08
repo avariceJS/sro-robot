@@ -471,11 +471,17 @@ def main() -> int:
             if candidate_buttons.count() != 2:
                 raise AssertionError("Expected both visible synthetic chronology documents")
             candidate_copy = candidates.inner_text()
-            if "09.02.2026" not in candidate_copy or "10.02.2026" not in candidate_copy or "полнота списка страниц не подтверждена" not in candidate_copy.casefold():
+            if CASE not in candidate_copy or "10.02.2026" not in candidate_copy or "полнота списка страниц не подтверждена" not in candidate_copy.casefold():
                 raise AssertionError("Candidate list did not show explicit title/date and partial-inventory note")
+            other_dates = candidates.get_by_text("PDF без совпадения по дате (1)", exact=True)
+            if earlier_row.is_visible():
+                raise AssertionError("A document with a different date should be visually secondary")
+            other_dates.focus()
+            other_dates.press("Enter")
             date_disabled = earlier_row.get_by_role("button", name="Выбрать этот PDF для распознавания")
-            if not date_disabled.is_disabled():
+            if "09.02.2026" not in earlier_row.inner_text() or not date_disabled.is_disabled():
                 raise AssertionError("Non-matching date candidate must be disabled")
+            other_dates.press("Enter")
             selected = selected_row.get_by_role("button", name="Выбрать этот PDF для распознавания")
             mobile_screenshot = evidence / "intake-candidates-mobile.png"
             prod_page.set_viewport_size({"width": 390, "height": 844})
@@ -649,10 +655,7 @@ def main() -> int:
             connection_page.goto(OFFICE_ORIGIN + "/kad-helper", wait_until="domcontentloaded")
             connection_status_element = connection_page.locator("#kad-helper-connection-status")
             connection_status_element.wait_for(state="visible", timeout=15000)
-            connection_page.wait_for_function(
-                "document.querySelector('#kad-helper-connection-status')?.dataset.state === 'ready'",
-                timeout=20000,
-            )
+            connection_page.locator('#kad-helper-connection-status[data-state="ready"]').wait_for(timeout=20000)
             connection_page.set_viewport_size({"width": 1280, "height": 800})
             assert_no_overflow(connection_page, 1280)
             connection_status = connection_page.locator("#kad-helper-connection-status").inner_text()

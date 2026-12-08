@@ -101,12 +101,20 @@
     if (signature === candidateSignature) return;
     candidateSignature = signature;
     choices.replaceChildren();
+    const matchesDate = candidate =>
+      verifyPrintedDate || !result.requestedDate || candidate.actDate === result.requestedDate;
+    const otherCount = candidates.filter(candidate => !matchesDate(candidate)).length;
     const intro = document.createElement('p');
     intro.className = 'mb-3 text-sm leading-6 text-slate-600';
     intro.textContent = verifyPrintedDate
-      ? 'В хронологии нет PDF с указанной датой. Выберите документ для сверки даты на первой странице. При совпадении задание откроется на проверку.'
-      : `В раскрытой хронологии дела ${result.caseNumber} показано видимых PDF: ${candidates.length}. Полнота списка страниц не подтверждена. Название и дата не устанавливают тип судебного акта. Проверьте строку и явно подтвердите документ для локальной проверки.`;
+      ? `Дело ${result.caseNumber}. В хронологии нет PDF с указанной датой. Выберите документ для сверки даты на первой странице. При совпадении задание откроется на проверку.`
+      : `Дело ${result.caseNumber}. Выберите PDF для распознавания. Найдено в видимой хронологии: ${candidates.length}. Полнота списка страниц не подтверждена. Тип акта сверяйте по оригиналу.`;
     choices.append(intro);
+    const otherDocuments = document.createElement('details');
+    const otherSummary = document.createElement('summary');
+    otherSummary.className = 'cursor-pointer py-2 text-sm text-slate-700';
+    otherSummary.textContent = `PDF без совпадения по дате (${otherCount})`;
+    otherDocuments.append(otherSummary);
     for (const candidate of candidates) {
       const row = document.createElement('article');
       row.className = 'kad-candidate-choice';
@@ -123,7 +131,7 @@
       button.className = 'kad-candidate-action';
       button.type = 'button';
       button.textContent = verifyPrintedDate ? 'Сверить дату по этому PDF' : 'Выбрать этот PDF для распознавания';
-      button.disabled = !verifyPrintedDate && !!result.requestedDate && candidate.actDate !== result.requestedDate;
+      button.disabled = !matchesDate(candidate);
       button.addEventListener('click', async () => {
         if (button.disabled) return;
         for (const other of choices.querySelectorAll('button')) other.disabled = true;
@@ -138,8 +146,9 @@
       });
       heading.append(title, date);
       row.append(heading, button);
-      choices.append(row);
+      (button.disabled ? otherDocuments : choices).append(row);
     }
+    if (otherCount) choices.append(otherDocuments);
   }
   function offerDateCheck(caseNumber, actDate) {
     const retry = document.createElement('button');
