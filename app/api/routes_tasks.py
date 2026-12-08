@@ -1000,8 +1000,9 @@ def task_page(
     internal_card_error = request.query_params.get("internal_card", "")
     matching_debtor = reviewed_debtor_match(db, task) if internal_card is None else None
     review_fields, selected_occurrence = fields.review_fields_with_occurrence(task)
+    disposition = fields.disposition_review_requisites(task, review_fields)
     preparation = (task.recognized or {}).get(PREPARATION_KEY) or {}
-    alternate_inn = fields.alternate_person_inn(task, review_fields)
+    alternate_inn = None if disposition and "inn" in disposition["updates"] else fields.alternate_person_inn(task, review_fields)
     refresh_eligibility = (
         tasks.mixed_refresh_eligibility(db, task, user.id)
         if task.preview_mode == "durable_closed" and not settings.sro_recognition_only
@@ -1019,6 +1020,7 @@ def task_page(
                 if task.document is not None else ""
             ),
             "fields": review_fields,
+            "disposition_review": disposition,
             "alternate_inn": alternate_inn,
             "partial_address": fields.partial_address_hint(task, review_fields, selected_occurrence),
             "has_review_uncertainty": any(

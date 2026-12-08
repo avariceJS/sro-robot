@@ -3250,23 +3250,44 @@ def _literal_self_filing_name(text: str, candidate: _ApplicationCandidate) -> tu
     return None
 
 
+def _operative_person_suggestions(variants: list[str]) -> list[dict]:
+    if not variants or len(variants) > 5:
+        return []
+    candidates = [_operative_person_candidate(text) for text in variants]
+    # A reading without a unique operative clause cannot be ignored in favor
+    # of another reading. Preserve the existing ambiguous review candidates.
+    if any(candidate is None for candidate in candidates):
+        return []
+    practitioner_ids = _practitioner_identifiers(variants)
+    return [
+        _person_review_suggestion(variants, index, candidate, .6, practitioner_ids=practitioner_ids)
+        for index, candidate in enumerate(candidates) if candidate is not None
+    ]
+
+
 def add_review_candidates(card, variants: list[str]) -> None:
     """Add evidence for the isolated reviewer without changing office extraction."""
     if not variants or len(variants) > 5:
         return
-    candidates = [_operative_person_candidate(text) for text in variants]
-    # A reading without a unique operative clause cannot be ignored in favor
-    # of another reading. Preserve the existing ambiguous review candidates.
-    if all(candidate is not None for candidate in candidates):
-        practitioner_ids = _practitioner_identifiers(variants)
-        card.review_suggestions[:0] = [
-            _person_review_suggestion(variants, index, candidate, .6, practitioner_ids=practitioner_ids)
-            for index, candidate in enumerate(candidates) if candidate is not None
-        ]
+    if suggestions := _operative_person_suggestions(variants):
+        card.review_suggestions[:0] = suggestions
     else:
         from .entity_extract import isolated_review_candidates
         card.review_suggestions[:0] = isolated_review_candidates(variants)
 
+
+
+def _retain_pdf_disposition(card: DebtorCard, variants: list[str]) -> None:
+    if (not card.case_number.value or card.case_number.warning or not card.review_suggestions_complete
+            or not card.review_suggestions or len(card.review_suggestions) >= 8):
+        return
+    suggestions = _operative_person_suggestions(variants)
+    readings = {
+        tuple((attr, item["fields"][attr]["value"]) for attr in item["copyable_fields"])
+        for item in suggestions
+    }
+    if len(readings) == 1 and {"inn", "snils", "address"}.intersection(suggestions[0]["copyable_fields"]):
+        card.review_suggestions.append(suggestions[0])
 
 
 def extract_applicant_evidence(variants: list[str], case_number: Field) -> dict | None:
@@ -3657,6 +3678,8 @@ def parse_file(
             except (OSError, ValueError, OcrProcessingTimeout, pytesseract.TesseractError) as exc:
                 logger.warning("Optional photo evidence unavailable error_type=%s", type(exc).__name__)
             card.photo_turn = budget.photo_turn
+        if path.suffix.lower() == ".pdf" and isinstance(card, DebtorCard):
+            _retain_pdf_disposition(card, variants)
         if locations is not None and card is original_card:
             locations.bind_card(card)
         _retain_ocr_review_gate(card, budget)

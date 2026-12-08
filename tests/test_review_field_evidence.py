@@ -4,7 +4,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import MagicMock, patch
 
-from app.services.fields import partial_address_hint, review_fields, review_fields_with_occurrence, summary
+from app.services.fields import disposition_review_requisites, partial_address_hint, review_fields, review_fields_with_occurrence, summary
 from app.db.models import TaskStatus
 from app.services import tasks
 from sro_robot.core.extract import parse, parse_file
@@ -232,6 +232,46 @@ class ReviewFieldEvidenceTests(unittest.TestCase):
         self.assertEqual(row.source_boxes, boxes)
         self.assertEqual(row.source_value, "Макетов")
         self.assertEqual(row.evidence_status, "uncertain")
+
+    def test_pdf_disposition_completes_matching_person_for_office_review(self) -> None:
+        text = (
+            "Арбитражный суд Учебной области\nРЕШЕНИЕ\nДело № А99-123/2099\n14 октября 2099 года\n"
+            "Рассмотрев дело по заявлению Макетовой Анны Петровны (01.01.1980 года рождения, "
+            "место рождения: г. Учебный) о признании гражданина несостоятельным (банкротом), "
+            "суд установил:\n\fРЕШИЛ:\n"
+            "Признать Макетову\nАнну\nПетровну (ИНН: 990000000041; СНИЛС: 11223344595; "
+            "адрес регистрации: г. Учебный, ул. Тестовая, д. 7) несостоятельной (банкротом).\n"
+            "Утвердить финансового управляющего Тестова Ивана Петровича (ИНН 990000000115)."
+        )
+        with patch("sro_robot.core.ocr.recognize", return_value=[text]):
+            card = parse_file("synthetic-decision.pdf", appointment_caption=True)
+        self.assertTrue(any(item["kind"] == "operative_person" for item in card.review_suggestions))
+        self.assertIsNotNone(automatic_preparation_reason(card))
+        task = SimpleNamespace(scenario="person_card", values={}, recognized={
+            **card_to_fields(card), "_review_suggestions_v1": card.review_suggestions,
+        })
+        rows = review_fields(task)
+        self.assertEqual(next(row.value for row in rows if row.attr == "inn"), "")
+        proposal = disposition_review_requisites(task, rows)
+        self.assertEqual(proposal["page"], 2)
+        self.assertEqual(proposal["updates"], {
+            "inn": "990000000041", "snils": "112-233-445 95",
+            "address": "г. Учебный, ул. Тестовая, д. 7", "address_kind": "registration",
+        })
+        for attr, value in (("case_number", "А99-124/2099"), ("first_name", "Ирина"), ("inn", "990000000115")):
+            with self.subTest(attr=attr):
+                task.values = {attr: value}
+                self.assertIsNone(disposition_review_requisites(task, review_fields(task)))
+        task.values = {"inn": ""}
+        self.assertNotIn("inn", disposition_review_requisites(task, review_fields(task))["updates"])
+
+        for filename, readings in (
+            ("synthetic-photo.jpg", [text]),
+            ("synthetic-conflict.pdf", [text, text.replace("11223344595", "11223346501")]),
+        ):
+            with self.subTest(filename=filename), patch("sro_robot.core.ocr.recognize", return_value=readings):
+                rejected = parse_file(filename, appointment_caption=True)
+                self.assertFalse(any(item["kind"] == "operative_person" for item in rejected.review_suggestions))
 
     def test_same_fio_split_blocks_copy_one_coherent_occurrence(self) -> None:
         first = self.person_suggestion(

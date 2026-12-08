@@ -98,6 +98,14 @@ Upload retry metadata stores file hashes and opaque request keys, not file conte
 
 OCR and extraction run locally. A clear, high-confidence person debtor match can prepare an internal debtor-card draft. Preparation is not approval and does not contact SROArbitr. **Нужна проверка** includes automatically prepared cards that still await source review. **Карточка проверена** lists work with a reviewed card once source review is recorded.
 
+A personal bankruptcy decision can offer missing identifiers and a complete
+address in **Реквизиты из резолютивной части**. The operative occurrence must
+agree with the displayed person's name, existing requisites and the source case.
+Verify the indicated PDF page, then use **Подставить в пустые поля**. The copy
+applies to the current form, checks for intervening edits and requires normal
+staff confirmation to persist. It does not qualify the act for automatic card
+preparation or change external preview eligibility.
+
 OCR subprocesses default to `OMP_THREAD_LIMIT=1` unless explicitly overridden. This bounds per-process threading; it does not establish a safe worker count or capacity target for another host.
 
 Open a task and compare its extracted fields with the source document using **Download source document**. Correct the fields before approval. For a task with a prepared internal card, open that card to inspect or correct its values; saved corrections advance its version and retain an attributed revision history. If the identifier matches an existing draft, the task remains in review and the interface reports a possible duplicate for staff investigation.

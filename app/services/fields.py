@@ -434,6 +434,52 @@ def partial_address_hint(task: Task, rows: list[ReviewField], occurrence: tuple[
     return value if isinstance(value, str) else ""
 
 
+def disposition_review_requisites(task: Task, rows: list[ReviewField]) -> dict | None:
+    """Offer an explicit office copy from one PDF occurrence for the person shown."""
+    if task.scenario != "person_card":
+        return None
+    candidates = [
+        item for item in (task.recognized or {}).get("_review_suggestions_v1", [])
+        if isinstance(item, dict) and item.get("kind") == "operative_person" and item.get("role") == "debtor"
+    ]
+    if len(candidates) != 1:
+        return None
+    candidate = candidates[0]
+    names = ("last_name", "first_name", "middle_name")
+    requisites = ("inn", "snils", "address", "address_kind")
+    by_attr = {row.attr: row for row in rows}
+    shown = {attr: by_attr[attr].value for attr in ("case_number", *names, *requisites)}
+    if not shown["case_number"] or not matches_source_case(task, shown["case_number"]):
+        return None
+    source = candidate["fields"]
+    copyable = candidate["copyable_fields"]
+
+    def comparable(attr: str, value: str) -> str:
+        return digits(value) if attr in {"inn", "snils"} else " ".join(value.casefold().split())
+
+    for attr in (*names, *requisites):
+        if attr in names and not shown[attr]:
+            return None
+        if shown[attr] and (
+            attr not in copyable or comparable(attr, shown[attr]) != comparable(attr, source[attr]["value"])
+        ):
+            return None
+    updates = {
+        attr: source[attr]["value"] for attr in requisites
+        if attr in copyable and not shown[attr] and attr not in (task.values or {})
+    }
+    if "address" not in updates:
+        updates.pop("address_kind", None)
+    if not updates:
+        return None
+    return {
+        "expected": shown,
+        "updates": updates,
+        "labels": {attr: by_attr[attr].title for attr in updates if attr != "address_kind"},
+        "page": (candidate.get("role_location") or {}).get("source_page"),
+    }
+
+
 def alternate_person_inn(task: Task, rows: list[ReviewField]) -> dict | None:
     """Expose an OCR INN for explicit employee copy, never merge occurrences."""
     if task.scenario != "person_card":

@@ -411,6 +411,19 @@
   {% set form_editable = review_editable or preview_refresh_editable %}
   <form method="post" id="review-form" {% if form_editable or review_conflict_dirty %}data-unsaved-guard data-unsaved-initially-dirty="{{ 'true' if review_conflict_dirty else 'false' }}"{% endif %}>
     <input type="hidden" name="review_token" value="{{ review_token }}">
+    {% if disposition_review and review_editable and document_preview_kind == '.pdf' %}
+    <details class="office-disclosure">
+      <summary>Реквизиты из резолютивной части</summary>
+      <p class="muted">Сверьте реквизиты с оригиналом{% if disposition_review.page %} на странице {{ disposition_review.page }}{% endif %}.</p>
+      <dl>
+        {% for attr, title in disposition_review.labels.items() %}
+        <dt>{{ title }}</dt><dd>{{ disposition_review.updates[attr] }}</dd>
+        {% endfor %}
+      </dl>
+      <button type="button" data-review-disposition="{{ {'expected': disposition_review.expected, 'updates': disposition_review.updates}|tojson|forceescape }}">Подставить в пустые поля</button>
+      <p role="status" data-review-disposition-status></p>
+    </details>
+    {% endif %}
     {% if preview_refresh_editable %}
     <input type="hidden" name="preview_token" value="{{ preview_token }}">
     <input type="hidden" name="refresh_key" value="{{ preview_refresh_key }}">
@@ -468,7 +481,7 @@
         </div>
         {% endfor %}
     </div>
-    {% if alternate_inn and form_editable %}<script src="{{ url_for('static', path='review-suggestions.js') }}" defer></script>{% endif %}
+    {% if (alternate_inn and form_editable) or (disposition_review and review_editable) %}<script src="{{ url_for('static', path='review-suggestions.js') }}" defer></script>{% endif %}
 
     {% if review_editable %}
     {% set debtor_review = task.scenario in ('person_card', 'entity_review') %}
