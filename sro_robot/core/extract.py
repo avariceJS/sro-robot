@@ -479,6 +479,7 @@ class _ApplicationCandidate:
     address: str | None = None
     address_kind: str | None = None
     address_partial: bool = False
+    address_display_only: bool = False
     birth_date: str | None = None
     birth_place: str | None = None
     inn_location: tuple[int, int] | None = None
@@ -705,6 +706,19 @@ def _operative_postal_address(biography: str) -> tuple[str, str, tuple[int, int]
     if raw[current:].strip():
         return None
     return address, kind, (start, end), unmarked_rural_part
+
+
+def _partial_postal_suggestion(section: str) -> tuple[str, str, tuple[int, int]] | None:
+    # Reuse the postal grammar within the candidate's existing person boundary.
+    # An opening biographical parenthesis may precede the address label.
+    offset = len(section) - len(section.lstrip(" \t\r\n"))
+    if section[offset:offset + 1] == "(":
+        offset += 1
+    postal = _operative_postal_address(section[offset:].rstrip(" \t\r\n)"))
+    if not postal or not postal[3]:
+        return None
+    value, kind, (start, end), _ = postal
+    return value, kind, (offset + start, offset + end)
 
 
 def _inside_operative_quote(prefix: str) -> bool:
@@ -1275,6 +1289,16 @@ def _morphological_person_candidates(text: str) -> tuple[list[_ApplicationCandid
         has_context = bool(_PERSON_CONTEXT.search(clause_prefix))
         if not has_attribute and not has_context:
             continue
+        address = attributes.address
+        address_kind = attributes.address_kind
+        address_location = attributes.address_location
+        address_partial = attributes.address_partial
+        address_display_only = False
+        if not address and (postal := _partial_postal_suggestion(text[name_end:end])):
+            address, address_kind, (left, right) = postal
+            address_location = name_end + left, name_end + right
+            address_partial = True
+            address_display_only = True
         name = " ".join(parts if order == "surname_first" else (parts[2], parts[0], parts[1]))
         candidate = _ApplicationCandidate(
             name=name,
@@ -1282,14 +1306,15 @@ def _morphological_person_candidates(text: str) -> tuple[list[_ApplicationCandid
             anchor_kind="morphological",
             inn=attributes.inn,
             snils=attributes.snils,
-            address=attributes.address,
-            address_kind=attributes.address_kind,
-            address_partial=attributes.address_partial,
+            address=address,
+            address_kind=address_kind,
+            address_partial=address_partial,
+            address_display_only=address_display_only,
             birth_date=attributes.birth_date,
             birth_place=attributes.birth_place,
             inn_location=attributes.inn_location,
             snils_location=attributes.snils_location,
-            address_location=attributes.address_location,
+            address_location=address_location,
             birth_date_location=attributes.birth_date_location,
             birth_place_location=attributes.birth_place_location,
         )
@@ -1396,8 +1421,14 @@ def _application_candidate(
     snils = validators.format_snils(snils_digits) if snils_digits else None
 
     address, address_kind, address_warning = _scoped_address(section, allow_glued_locality=True)
+    address_display_only = False
     if address_warning and not address:
         address, address_kind, fallback_span = _review_address_fragment(section)
+        if not address and (postal := _partial_postal_suggestion(section)):
+            # Retain a structured locality without a building in the source
+            # suggestion. It is not a complete address for card prefill.
+            address, address_kind, fallback_span = postal
+            address_display_only = True
     else:
         fallback_span = None
     address_match = None
@@ -1434,6 +1465,7 @@ def _application_candidate(
         address=address,
         address_kind=address_kind,
         address_partial=fallback_span is not None or bool(address_warning),
+        address_display_only=address_display_only,
         birth_date=(birth_date_match.group("label_date") or birth_date_match.group("birthmark_date")) if birth_date_match else None,
         birth_place=birth_place_match.group(1).strip() if birth_place_match else None,
         inn_location=(match.end() + inn_match.start(1), match.end() + inn_match.end(1)) if inn_match else None,
@@ -2589,6 +2621,7 @@ def _collect_application_candidate(
                 candidate.address,
                 candidate.address_kind,
                 candidate.address_partial,
+                candidate.address_display_only,
                 candidate.birth_date,
                 candidate.birth_place,
                 candidate.inn_location,
@@ -2664,6 +2697,8 @@ def _person_review_suggestion(
         add(attr, value, source_index, getattr(source_candidate, location_attr))
 
     warning = ROLE_CANDIDATE_WARNING
+    if source_candidate.address_display_only and "address" in suggestion_fields:
+        suggestion_fields["address"]["review_only"] = True
     if source_candidate.anchor_kind == "two_part_person":
         warning = "Двухкомпонентное имя сохранено буквально; проверьте порядок и падеж по оригиналу. " + warning
     elif literal_only:

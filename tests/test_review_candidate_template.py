@@ -10,6 +10,24 @@ from app.web.templates import templates
 
 
 class ReviewCandidateTemplateTests(unittest.TestCase):
+    def test_partial_address_from_selected_candidate_is_displayed_without_prefill(self) -> None:
+        template_text = (Path(__file__).parents[1] / "app/web/templates/review.html").read_text()
+        template = Environment(loader=DictLoader({
+            "base.html": "{% block content %}{% endblock %}",
+            "review.html": template_text,
+        }), autoescape=True).get_template("review.html")
+        rendered = template.render(
+            task=SimpleNamespace(id=1, status=TaskStatus.approved, scenario="person_card", document=None),
+            fields=[{"attr": "address", "title": "Адрес", "value": ""}],
+            partial_address="г. Учебный, Учебная область <пример>",
+            TaskStatus=TaskStatus, request=SimpleNamespace(query_params={}),
+            url_for=lambda *_args, **_kwargs: URL("/synthetic"),
+            ocr_retry_context=SimpleNamespace(incoming_run=None, outgoing_run=None),
+        )
+        self.assertIn("Фрагмент адреса в акте. г. Учебный, Учебная область &lt;пример&gt;", rendered)
+        self.assertIn('name="address" id="address" value=""', rendered)
+        self.assertNotIn('data-review-suggestion-copy="address"', rendered)
+
     def test_kad_receipt_describes_employee_choice_when_two_pdfs_share_a_date(self) -> None:
         template_text = (Path(__file__).parents[1] / "app/web/templates/review.html").read_text()
         template = Environment(loader=DictLoader({

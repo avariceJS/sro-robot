@@ -1100,7 +1100,7 @@ class HTTPApplicationIntegrationTests(unittest.TestCase):
         try:
             with (
                 patch("app.api.routes_tasks._require_task", return_value=task),
-                patch("app.api.routes_tasks.fields.review_fields", return_value=[]),
+                patch("app.api.routes_tasks.fields.review_fields_with_occurrence", return_value=([], None)),
                 patch("app.api.routes_tasks.tasks.status_label", return_value="Проверить"),
                 patch("app.api.routes_tasks.tasks.review_token", return_value="synthetic-review-token"),
             ):
@@ -1134,7 +1134,7 @@ class HTTPApplicationIntegrationTests(unittest.TestCase):
             with (
                 patch("app.api.routes_tasks._require_task", return_value=task),
                 patch("app.api.routes_tasks._review_operation_scope", return_value=[1]),
-                patch("app.api.routes_tasks.fields.review_fields", return_value=[]),
+                patch("app.api.routes_tasks.fields.review_fields_with_occurrence", return_value=([], None)),
                 patch("app.api.routes_tasks.tasks.status_label", return_value="Проверить"),
                 patch("app.api.routes_tasks.tasks.review_token", return_value="synthetic-review-token"),
             ):
@@ -1212,7 +1212,7 @@ class HTTPApplicationIntegrationTests(unittest.TestCase):
         try:
             with (
                 patch("app.api.routes_tasks._require_task", return_value=task),
-                patch("app.api.routes_tasks.fields.review_fields", return_value=[evidence]),
+                patch("app.api.routes_tasks.fields.review_fields_with_occurrence", return_value=([evidence], None)),
                 patch("app.api.routes_tasks.tasks.status_label", return_value="Проверить"),
                 patch("app.api.routes_tasks.tasks.review_token", return_value="synthetic-review-token"),
             ):
@@ -1243,7 +1243,7 @@ class HTTPApplicationIntegrationTests(unittest.TestCase):
         try:
             with (
                 patch("app.api.routes_tasks._require_task", return_value=task),
-                patch("app.api.routes_tasks.fields.review_fields", return_value=[uncertain_field]),
+                patch("app.api.routes_tasks.fields.review_fields_with_occurrence", return_value=([uncertain_field], None)),
                 patch("app.api.routes_tasks.tasks.status_label", return_value="Проверить"),
                 patch("app.api.routes_tasks.tasks.review_token", return_value="synthetic-review-token"),
             ):
@@ -1273,7 +1273,7 @@ class HTTPApplicationIntegrationTests(unittest.TestCase):
         try:
             with (
                 patch("app.api.routes_tasks._require_task", return_value=task),
-                patch("app.api.routes_tasks.fields.review_fields", return_value=[review_field]),
+                patch("app.api.routes_tasks.fields.review_fields_with_occurrence", return_value=([review_field], None)),
                 patch("app.api.routes_tasks.tasks.status_label", return_value="В очереди"),
                 patch("app.api.routes_tasks.tasks.review_token", return_value="synthetic-review-token"),
             ):
@@ -1309,7 +1309,7 @@ class HTTPApplicationIntegrationTests(unittest.TestCase):
         try:
             with (
                 patch("app.api.routes_tasks._require_task", return_value=task),
-                patch("app.api.routes_tasks.fields.review_fields", return_value=[]),
+                patch("app.api.routes_tasks.fields.review_fields_with_occurrence", return_value=([], None)),
                 patch("app.api.routes_tasks.tasks.status_label", return_value="Проверить"),
                 patch("app.api.routes_tasks.tasks.review_token", return_value="synthetic-review-token"),
             ):

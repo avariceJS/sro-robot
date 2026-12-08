@@ -39,6 +39,32 @@ def office_fields(card):
 
 
 class RoleAttributionRegressions(unittest.TestCase):
+    def test_registration_locality_without_building_remains_a_literal_review_suggestion(self):
+        locality = "г. Учебный, Учебный район, Учебная область"
+        text = f"{CAPTION}Рассмотрев заявление {NAME} (адрес регистрации:\n{locality}; СНИЛС 112-233-445 95)"
+        card = parse([text])
+        suggestion = next(item for item in card.review_suggestions if "address" in item["fields"])
+        address = suggestion["fields"]["address"]
+        self.assertEqual(address["value"], locality)
+        self.assertEqual(text[address["source_start"]:address["source_end"]], locality)
+        self.assertEqual(suggestion["fields"]["address_kind"]["value"], "registration")
+        self.assertNotIn("address", suggestion["copyable_fields"])
+        self.assertNotIn("address_kind", suggestion["copyable_fields"])
+        self.assertIsNone(card.address.value)
+        city_card = parse([text.replace(locality, "г. Учебный")])
+        city_task = SimpleNamespace(
+            scenario="person_card",
+            recognized={**card_to_fields(city_card), REVIEW_SUGGESTIONS_KEY: city_card.review_suggestions},
+            values={},
+        )
+        self.assertTrue(city_card.review_suggestions[0]["fields"]["address"]["review_only"])
+        visible_fields = {field.attr: field.value for field in review_fields(city_task)}
+        self.assertEqual(visible_fields["address"], "")
+        self.assertEqual(visible_fields["address_kind"], "")
+        self.assertFalse(any("address" in item["fields"] for item in parse([
+            text.replace(locality, "в материалах указана только Учебная область"),
+        ]).review_suggestions))
+
     def test_explicit_extension_corroborates_same_case_judgment_for_review_only(self):
         caption = CAPTION.replace("РЕШЕНИЕ", "ОПРЕДЕЛЕНИЕ") + "УСТАНОВИЛ:\n"
         address = "654321, г. Учебный, ул. Макетная, д. 8, кв. 21"

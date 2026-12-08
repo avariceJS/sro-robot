@@ -4,7 +4,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from app.services.fields import review_fields
+from app.services.fields import partial_address_hint, review_fields, review_fields_with_occurrence
 from sro_robot.core.extract import parse, parse_file
 from sro_robot.core.entity_extract import parse_entity
 from sro_robot.core.models import card_to_fields
@@ -39,6 +39,26 @@ class ReviewFieldEvidenceTests(unittest.TestCase):
             "copyable_fields": list(fields),
             "fields": fields,
         }
+
+    def test_partial_address_hint_keeps_a_matched_identity_and_rejects_conflicts(self) -> None:
+        candidate = self.person_suggestion(
+            variant=0, start=30, inn="990014232035", snils="112-233-445 95",
+            address="г. Учебный, Учебная область",
+        )
+        candidate["fields"]["address"]["review_only"] = True
+        candidate["copyable_fields"].remove("address")
+        task = SimpleNamespace(
+            scenario="person_card",
+            recognized={"_review_suggestions_v1": [candidate]},
+            values={},
+        )
+        self.assertEqual(partial_address_hint(*review_fields_with_occurrence(task)), "г. Учебный, Учебная область")
+        for key, value in (("inn", "990004321007"), ("snils", "112-233-465 01")):
+            task.values = {key: value}
+            self.assertEqual(partial_address_hint(*review_fields_with_occurrence(task)), "")
+        task.values = {}
+        candidate["fields"]["address"].pop("review_only")
+        self.assertEqual(partial_address_hint(*review_fields_with_occurrence(task)), "")
 
     def test_image_locations_survive_storage_and_unchanged_review_values(self) -> None:
         card = parse(["РЕШЕНИЕ. Дело № А41-61776/2026."])

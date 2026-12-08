@@ -11,7 +11,7 @@ import re
 from typing import TYPE_CHECKING
 
 from sro_robot.core.models import Field, card_from_fields, confidence_at_least
-from sro_robot.core.validators import valid_inn
+from sro_robot.core.validators import digits, valid_inn
 from sro_robot.scenarios import Scenario, get_scenario
 
 if TYPE_CHECKING:
@@ -128,10 +128,11 @@ def review_fields_with_occurrence(task: Task) -> tuple[list[ReviewField], tuple[
         # The parser already retains short, explicitly labeled city addresses.
         # Show these in employee review even in previously processed documents;
         # keep authoritative extraction and automatic preparation unchanged.
-        if address and kind and kind["value"] in {"registration", "actual"} and re.fullmatch(
+        if (address and address.get("review_only") is not True
+                and kind and kind["value"] in {"registration", "actual"} and re.fullmatch(
             r"(?i:город|г\.)\s+[А-ЯЁ][А-ЯЁа-яё-]*(?:\s+[А-ЯЁ][А-ЯЁа-яё-]*)*\.?",
             address["value"].strip(),
-        ):
+        )):
             attrs.update(("address", "address_kind"))
         return attrs
 
@@ -339,6 +340,27 @@ def review_fields_with_occurrence(task: Task) -> tuple[list[ReviewField], tuple[
 
 def review_fields(task: Task) -> list[ReviewField]:
     return review_fields_with_occurrence(task)[0]
+
+
+def partial_address_hint(rows: list[ReviewField], occurrence: tuple[int, dict] | None) -> str:
+    """Display an incomplete locality only alongside its selected identity."""
+    if occurrence is None:
+        return ""
+    shown = {row.attr: row.value for row in rows}
+    if shown.get("address"):
+        return ""
+    attributes = occurrence[1].get("fields")
+    address = attributes.get("address") if isinstance(attributes, dict) else None
+    if not isinstance(address, dict) or address.get("review_only") is not True:
+        return ""
+    for key in ("inn", "snils"):
+        candidate = attributes.get(key)
+        candidate_value = candidate.get("value") if isinstance(candidate, dict) else None
+        if shown.get(key) and isinstance(candidate_value, str) and candidate_value:
+            if digits(shown[key]) != digits(candidate_value):
+                return ""
+    value = address.get("value")
+    return value if isinstance(value, str) else ""
 
 
 def alternate_person_inn(task: Task, rows: list[ReviewField]) -> dict | None:

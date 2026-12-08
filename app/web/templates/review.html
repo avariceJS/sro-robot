@@ -387,6 +387,9 @@
             {% else %}
             <input type="text" name="{{ f.attr }}" id="{{ f.attr }}" value="{{ f.value }}"{% if warning_id %} aria-describedby="{{ warning_id }}"{% endif %} {% if f.attr == "case_number" %}maxlength="64" {% endif %}{% if not form_editable %}disabled{% endif %}>
             {% endif %}
+            {% if f.attr == 'address' and not f.value and partial_address %}
+            <small class="field-warning" role="note">Фрагмент адреса в акте. {{ partial_address }}</small>
+            {% endif %}
             {% if warning_id %}<small id="{{ warning_id }}" class="field-warning" role="note">
               {% if f.warning == "Распознавание даты расходится при другом масштабе; проверьте заголовок" %}Распознавание даты расходится при другом масштабе. Проверьте заголовок.
               {% elif f.warning == "Принадлежность реквизита противоречива: он указан у назначенного управляющего" %}Реквизит также указан у управляющего. Сверьте принадлежность по оригиналу.

@@ -978,7 +978,7 @@ def task_page(
     internal_card = db.query(DebtorCardDraft).filter_by(source_task_id=task.id).one_or_none()
     internal_assignment = db.query(AssignmentDraft).filter_by(source_task_id=task.id).one_or_none()
     preparation = (task.recognized or {}).get(PREPARATION_KEY) or {}
-    review_fields = fields.review_fields(task)
+    review_fields, selected_occurrence = fields.review_fields_with_occurrence(task)
     alternate_inn = fields.alternate_person_inn(task, review_fields)
     refresh_eligibility = (
         tasks.mixed_refresh_eligibility(db, task, user.id)
@@ -998,6 +998,7 @@ def task_page(
             ),
             "fields": review_fields,
             "alternate_inn": alternate_inn,
+            "partial_address": fields.partial_address_hint(review_fields, selected_occurrence),
             "has_review_uncertainty": any(
                 getattr(field, "warning", "") or getattr(field, "uncertain", False)
                 for field in review_fields
