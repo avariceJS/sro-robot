@@ -2,9 +2,11 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from app.services.fields import partial_address_hint, review_fields, review_fields_with_occurrence
+from app.db.models import TaskStatus
+from app.services import tasks
 from sro_robot.core.extract import parse, parse_file
 from sro_robot.core.entity_extract import parse_entity
 from sro_robot.core.models import card_to_fields
@@ -117,6 +119,72 @@ class ReviewFieldEvidenceTests(unittest.TestCase):
                 other_rows, other_occurrence = review_fields_with_occurrence(task)
                 self.assertEqual(partial_address_hint(task, other_rows, other_occurrence), "")
                 self.assertFalse(any(row.value for row in other_rows if row.attr in ("address", "address_kind")))
+
+    def test_complete_labelled_address_from_closed_biography_is_bound_to_the_recognized_case(self) -> None:
+        address = "123456, Северная Учебная Республика, г. Учебный, ул. Садовая, д. 17, кв. 8"
+        source = (
+            "Арбитражный суд Учебной области\nРЕШЕНИЕ\nДело № А99-123/2026\n10.02.2026\n"
+            "Рассмотрев дело по заявлению\n"
+            "Макетова Ивана Ивановича (01.01.1980 года рождения, место рождения: г. Учебный, "
+            "ИНН 990000000041, СНИЛС 112-233-445 95, адрес регистрации: "
+            + address
+            + ") о признании гражданина несостоятельным (банкротом), суд установил:\n"
+        )
+        card = parse([source])
+        task = SimpleNamespace(
+            id=34,
+            scenario="person_card",
+            recognized={**card_to_fields(card), "_review_suggestions_v1": card.review_suggestions},
+            status=TaskStatus.needs_review,
+            values={},
+        )
+        rows = {row.attr: row for row in review_fields(task)}
+        self.assertEqual(rows["address"].value, address)
+        self.assertEqual(rows["address_kind"].value, "registration")
+        self.assertEqual(source[rows["address"].source_start:rows["address"].source_end], address)
+        self.assertTrue(rows["address"].warning)
+        self.assertIsNotNone(automatic_preparation_reason(card))
+        submission = {name: row.value for name, row in rows.items()}
+        for changed in (
+            {"case_number": "А99-456/2026"},
+            {"inn": "990014232035"},
+            {"snils": "112-233-465 01"},
+        ):
+            with self.subTest(changed=changed):
+                task.values = changed
+                self.assertFalse(any(row.value for row in review_fields(task) if row.attr in ("address", "address_kind")))
+                task.values = {}
+                with patch.object(tasks, "lock_task_for_update"), self.assertRaisesRegex(ValueError, "Адрес из OCR"):
+                    tasks.save_values(MagicMock(), task, {**submission, **changed}, 7)
+                self.assertEqual(task.values, {})
+        with patch.object(tasks, "lock_task_for_update"), patch.object(tasks, "log"):
+            tasks.save_values(MagicMock(), task, submission, 7)
+        self.assertEqual(task.values["address"], address)
+        task.values = {}
+        with patch.object(tasks, "lock_task_for_update"), self.assertRaisesRegex(ValueError, "Адрес из OCR"):
+            tasks.save_values(MagicMock(), task, {
+                **submission, "case_number": "А99-456/2026", "address": address.replace(", ", ","),
+            }, 7)
+        for altered in (
+            source.replace("адрес регистрации:", "адрес:"),
+            source.replace("СНИЛС 112-233-445 95, ", ""),
+            source.replace("ИНН 990000000041", "ИНН 990000000041, ИНН 990014232035"),
+            source + "\fДело № А99-456/2026\n",
+            source.replace("Дело № А99-123/2026", "В материалах дела А99-123/2026 находится обращение."),
+            source.replace("Дело № А99-123/2026", "В приложении указывается дело № А99-123/2026."),
+            source.replace("Дело № А99-123/2026", "Дело № А99-123/2026 направлено на архивное хранение."),
+            source.replace("Рассмотрев дело", "Суд приводит содержание предыдущего решения:\n«\n\fРассмотрев дело") + "»\n",
+            source.replace("Рассмотрев дело", "Арбитражный суд приводит текст предыдущего решения:\nРассмотрев дело"),
+            source.replace("Рассмотрев дело", "Суд установил:\nРассмотрев дело"),
+            source.replace("Рассмотрев дело", "Арбитражный суд установил:\nРассмотрев дело"),
+            source.replace("ИНН 990000000041", "бывший супруг, ИНН 990000000041"),
+            source + "РЕШИЛ:\nУтвердить финансовым управляющим Петрова Петра Петровича (ИНН 990000000041)\n",
+        ):
+            with self.subTest(altered=altered):
+                other = parse([altered])
+                task.recognized = {**card_to_fields(other), "_review_suggestions_v1": other.review_suggestions}
+                task.values = {}
+                self.assertFalse(any(row.value for row in review_fields(task) if row.attr in ("address", "address_kind")))
 
     def test_image_locations_survive_storage_and_unchanged_review_values(self) -> None:
         card = parse(["РЕШЕНИЕ. Дело № А41-61776/2026."])

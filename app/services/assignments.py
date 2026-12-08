@@ -989,7 +989,11 @@ def sync_card_to_approved_task(db: Session, card: DebtorCardDraft, task: Task,
         if spec.attr in card.values:
             values[spec.attr] = str((card.values[spec.attr] or {}).get("value") or "")
     if values != (task.values or {}):
-        task_service.save_values(db, task, values, user_id, request_id)
+        from .fields import BoundAddressConflict
+        try:
+            task_service.save_values(db, task, values, user_id, request_id)
+        except BoundAddressConflict as exc:
+            raise DraftNotReady(str(exc)) from exc
         task_service.approve(db, task, user_id, request_id)
 
 

@@ -134,6 +134,16 @@ def review_fields_with_occurrence(task: Task) -> tuple[list[ReviewField], tuple[
             address["value"].strip(),
         )):
             attrs.update(("address", "address_kind"))
+        address_case = address.get("source_case_number") if address else None
+        if address_case:
+            case_row = rows_by_attr.get("case_number")
+            displayed_ids = {
+                key: rows_by_attr[key].value for key in ("inn", "snils")
+                if key in rows_by_attr and (rows_by_attr[key].value or key in operator_values)
+            }
+            if (not _matches_source_case(task, case_row.value if case_row else "", address_case)
+                    or not _matches_address_identifiers(item["fields"], displayed_ids)):
+                attrs.difference_update(("address", "address_kind"))
         return attrs
 
     selected_occurrence_ref: tuple[int, dict] | None = None
@@ -342,6 +352,65 @@ def review_fields(task: Task) -> list[ReviewField]:
     return review_fields_with_occurrence(task)[0]
 
 
+def _matches_source_case(task: Task, shown_number: str, expected: str | None = None) -> bool:
+    recorded_case = (task.recognized or {}).get("case_number")
+    if recorded_case is None:
+        recorded_case = {}
+    if not isinstance(recorded_case, dict):
+        return False
+    source_number = recorded_case.get("value")
+    if source_number is not None and not isinstance(source_number, str):
+        return False
+    if source_number and recorded_case.get("warning"):
+        return False
+    source_number = normalize_case_number(source_number or "")
+    if expected is not None and (not isinstance(expected, str) or normalize_case_number(expected) != source_number):
+        return False
+    return isinstance(shown_number, str) and normalize_case_number(shown_number) == source_number
+
+
+def _matches_address_identifiers(source_fields: dict, supplied: dict[str, str]) -> bool:
+    for key, value in supplied.items():
+        field = source_fields.get(key)
+        expected = field.get("value") if isinstance(field, dict) else None
+        if not isinstance(expected, str) or digits(value) != digits(expected):
+            return False
+    return True
+
+
+class BoundAddressConflict(ValueError):
+    """An unchanged OCR address was submitted under a different identity."""
+
+
+def _address_comparison_key(value: str) -> str:
+    return " ".join(re.sub(r"[,.;]", " ", value.casefold()).split())
+
+
+def assert_bound_address_matches(task: Task, values: dict[str, str]) -> None:
+    """Do not save an unchanged suggestion under another case or identity."""
+    address = _address_comparison_key(values.get("address", ""))
+    if not address:
+        return
+    supplied = {key: values.get(key, "") for key in ("inn", "snils")}
+    matches_bound_address = False
+    for suggestion in (task.recognized or {}).get("_review_suggestions_v1") or []:
+        fields = suggestion.get("fields") if isinstance(suggestion, dict) else None
+        evidence = fields.get("address") if isinstance(fields, dict) else None
+        if not isinstance(evidence, dict) or not evidence.get("source_case_number"):
+            continue
+        original = evidence.get("value")
+        if not isinstance(original, str) or _address_comparison_key(original) != address:
+            continue
+        matches_bound_address = True
+        if (_matches_source_case(task, values.get("case_number", ""), evidence["source_case_number"])
+                and _matches_address_identifiers(fields, supplied)):
+            return
+    if matches_bound_address:
+        raise BoundAddressConflict(
+            "Адрес из OCR относится к исходному делу и реквизитам. Проверьте адрес после их изменения."
+        )
+
+
 def partial_address_hint(task: Task, rows: list[ReviewField], occurrence: tuple[int, dict] | None) -> str:
     """Display an incomplete locality only alongside its selected identity."""
     if occurrence is None:
@@ -349,16 +418,7 @@ def partial_address_hint(task: Task, rows: list[ReviewField], occurrence: tuple[
     shown = {row.attr: row.value for row in rows}
     if shown.get("address"):
         return ""
-    recorded_case = (task.recognized or {}).get("case_number")
-    if recorded_case is None:
-        recorded_case = {}
-    if not isinstance(recorded_case, dict):
-        return ""
-    source_number = recorded_case.get("value")
-    if source_number is not None and not isinstance(source_number, str):
-        return ""
-    if (recorded_case.get("warning") and source_number
-            or normalize_case_number(shown.get("case_number") or "") != normalize_case_number(source_number or "")):
+    if not _matches_source_case(task, shown.get("case_number") or ""):
         return ""
     attributes = occurrence[1].get("fields")
     address = attributes.get("address") if isinstance(attributes, dict) else None

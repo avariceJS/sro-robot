@@ -492,6 +492,7 @@ class _ApplicationCandidate:
     birth_place_location: tuple[int, int] | None = None
     role_location: tuple[int, int] | None = None
     normalized_name: tuple[str, str, str] | None = None
+    address_case_number: str | None = None
 
 
 _DECISION_HEADING = re.compile(r"(?:^|(?<=\f))[ \t]*р[ \t]*е[ \t]*ш[ \t]*и[ \t]*л[ао]?[ \t]*:[ \t]*\r?$", re.I | re.M)
@@ -718,20 +719,49 @@ def _operative_postal_address(biography: str) -> tuple[str, str, tuple[int, int]
     return address, kind, (start, end), unmarked_rural_part
 
 
-def _candidate_postal_address(section: str) -> tuple[str, str, tuple[int, int], bool] | None:
+_ADDRESS_CAPTION_END = re.compile(
+    r"(?im)^[ \t]*(?:(?:арбитражный[ \t]+)?суд(?:[ \t]*,[^\r\n:]{1,150},)?[ \t]+)?"
+    r"(?:у[ \t]*с[ \t]*т[ \t]*а[ \t]*н[ \t]*о[ \t]*в[ \t]*и[ \t]*л[ао]?"
+    r"|решил[ао]?|определил[ао]?)[ \t]*:",
+)
+
+
+def _address_caption_case(text: str, offset: int, case_number: str | None) -> str | None:
+    if not case_number or offset > 2200 or "\f" in text[:offset]:
+        return None
+    title = _DECISION_TITLE.search(text, 0, min(650, offset)) or _OTHER_ACT_TITLE.search(text, 0, min(650, offset))
+    if (not title or not re.search(r"\bарбитражный[ \t]+суд\b", text[:title.start()], re.I)
+            or not _outside_quotes(text, offset) or not _party_context_current(text, offset)
+            or _CAPTION_REPORT.search(text, 0, offset) or _ADDRESS_CAPTION_END.search(text, title.end(), offset)):
+        return None
+    docket = _DECISION_CASE_LINE.search(text, 0, min(650, offset))
+    if docket and _outside_quotes(text, docket.start()) and (
+        validators.normalize_case_number(docket["number"]) == case_number
+    ):
+        return case_number
+    return None
+
+
+def _candidate_postal_address(
+    section: str, *, confirmed_case: str | None = None,
+) -> tuple[str, str, tuple[int, int], bool, str | None] | None:
     # Reuse the postal grammar within the candidate's existing person boundary.
     offset = len(section) - len(section.lstrip(" \t\r\n"))
     opening = offset
     if section[offset:offset + 1] == "(":
         offset += 1
     postal = _operative_postal_address(section[offset:].rstrip(" \t\r\n)"))
+    address_case_number = None
     if not postal and (biography := _PARENTHESIZED_POSTAL_BIOGRAPHY.match(section, opening)):
         # A closed biography may be followed by the petition text. Recover
-        # only an incomplete locality with a valid identifier inside the
-        # same biography and no competing identifier label outside it.
+        # an incomplete locality or explicitly typed address with valid
+        # identifiers inside the biography and no competing outside labels.
         body = biography["body"]
         fragment = _operative_postal_address(body)
-        if (fragment and fragment[3]
+        explicitly_typed = any(label["registration"] or label["residence"]
+                               for label in _OPERATIVE_ADDRESS_LABEL.finditer(body))
+        if (fragment and (fragment[3] or (confirmed_case and explicitly_typed
+                                         and not _FOREIGN_BIOGRAPHY_PERSON.search(body)))
                 and not re.search(r"\b(?:ИНН|СНИЛС)\b", section[biography.end():], re.I)):
             personal = detect_person_attributes(body, 0, len(body))
             labelled_inn = (
@@ -742,8 +772,11 @@ def _candidate_postal_address(section: str) -> tuple[str, str, tuple[int, int], 
                 personal.snils_location and personal.snils and validators.valid_snils(personal.snils)
                 and _OPERATIVE_SNILS_LABEL.search(body, 0, personal.snils_location[0])
             )
-            if {"inn", "snils"}.isdisjoint(personal.ambiguous_fields) and (labelled_inn or labelled_snils):
+            identifiers_agree = (labelled_inn or labelled_snils) if fragment[3] else (labelled_inn and labelled_snils)
+            if {"inn", "snils"}.isdisjoint(personal.ambiguous_fields) and identifiers_agree:
                 offset, postal = biography.start("body"), fragment
+                if not fragment[3]:
+                    address_case_number = confirmed_case
     if not postal:
         return None
     value, kind, (start, end), partial = postal
@@ -760,14 +793,14 @@ def _candidate_postal_address(section: str) -> tuple[str, str, tuple[int, int], 
         if (address_text[left.end():right.start()].isspace()
                 and (morph.person_pair((left[0], right[0])) or morph.person_pair((right[0], left[0])))):
             return None
-    return value, kind, (start, end), partial
+    return value, kind, (start, end), partial, address_case_number
 
 
-def _prefer_candidate_postal_address(postal: tuple[str, str, tuple[int, int], bool],
+def _prefer_candidate_postal_address(postal: tuple[str, str, tuple[int, int], bool, str | None],
                                      value: str | None, partial: bool) -> bool:
     if not value:
         return True
-    address, _, _, incomplete = postal
+    address, _, _, incomplete, _ = postal
     existing = _REPEATED_POSTAL_COMMAS.sub(",", value)
     if incomplete:
         # A structured fragment can complete an earlier truncated reading
@@ -1017,7 +1050,7 @@ def _opening_filer_review_candidate(text: str) -> _ApplicationCandidate | None:
             or not _PETITION_INN_LABEL.search(text, start, attrs.inn_location[0])
             or not _PETITION_SNILS_LABEL.search(text, start, attrs.snils_location[0])):
         return None
-    address, kind, span, partial = postal if postal else (None, None, None, False)
+    address, kind, span, partial, _ = postal if postal else (None, None, None, False, None)
     if kind == "actual" and not any(label["residence"] for label in _OPERATIVE_ADDRESS_LABEL.finditer(biography)):
         kind = None
     name = tuple(filing['name'].split())
@@ -1172,7 +1205,9 @@ def _continued_proceeding_person(text: str) -> _ApplicationCandidate | None:
     )
 
 
-def _application_candidates(text: str) -> tuple[list[_ApplicationCandidate], bool]:
+def _application_candidates(
+    text: str, *, confirmed_case: str | None = None,
+) -> tuple[list[_ApplicationCandidate], bool]:
     candidates: list[_ApplicationCandidate] = []
     for anchor_kind, pattern in (
         ("application", APPLICATION_NAME),
@@ -1185,7 +1220,8 @@ def _application_candidates(text: str) -> tuple[list[_ApplicationCandidate], boo
             if pattern is REVERSE_PERSON_DEBTOR_NAME else pattern.finditer(text)
         )
         for match in matches:
-            candidate = _application_candidate(text, match, anchor_kind=anchor_kind)
+            candidate = _application_candidate(text, match, anchor_kind=anchor_kind,
+                                               confirmed_case=confirmed_case)
             if candidate is not None:
                 candidates.append(candidate)
     pairs = []
@@ -1199,7 +1235,7 @@ def _application_candidates(text: str) -> tuple[list[_ApplicationCandidate], boo
     ordered = sorted(candidates + pairs, key=lambda item: item.name_location)
     if candidates:
         return ordered[:8], len(ordered) > 8 or pair_scan_truncated
-    morphological, truncated = _morphological_person_candidates(text)
+    morphological, truncated = _morphological_person_candidates(text, confirmed_case=confirmed_case)
     if morphological or pairs:
         ordered = sorted(morphological + pairs, key=lambda item: item.name_location)
         return ordered[:8], truncated or pair_scan_truncated or len(ordered) > 8
@@ -1318,7 +1354,9 @@ def _identifier_block_person_candidates(text: str) -> tuple[list[_ApplicationCan
     return candidates[:8], truncated
 
 
-def _morphological_person_candidates(text: str) -> tuple[list[_ApplicationCandidate], bool]:
+def _morphological_person_candidates(
+    text: str, *, confirmed_case: str | None = None,
+) -> tuple[list[_ApplicationCandidate], bool]:
     """Find bounded, review-only persons when exact application wording is absent.
 
     Morphology validates name roles and agreement; nearby personal evidence or
@@ -1385,7 +1423,9 @@ def _morphological_person_candidates(text: str) -> tuple[list[_ApplicationCandid
         # Overlapping alternative readings may stop ownership inside this
         # name. Retain an empty continuation rather than an invalid span.
         end = max(name_end, end)
-        postal = _candidate_postal_address(text[name_end:end])
+        postal = _candidate_postal_address(
+            text[name_end:end], confirmed_case=_address_caption_case(text, name_start, confirmed_case),
+        )
         # A second capitalized triple with an unfamiliar surname may still be
         # another person. Keep proven postal components within their own span.
         for possible_next in NAME_TRIPLE.finditer(text, name_end, end):
@@ -1411,9 +1451,10 @@ def _morphological_person_candidates(text: str) -> tuple[list[_ApplicationCandid
         address_location = attributes.address_location
         address_partial = attributes.address_partial
         address_display_only = False
+        address_case_number = None
         if (postal and name_end + postal[2][1] <= end
                 and _prefer_candidate_postal_address(postal, address, address_partial)):
-            address, address_kind, (left, right), address_partial = postal
+            address, address_kind, (left, right), address_partial, address_case_number = postal
             address_location = name_end + left, name_end + right
             address_display_only = address_partial
         name = " ".join(parts if order == "surname_first" else (parts[2], parts[0], parts[1]))
@@ -1427,6 +1468,7 @@ def _morphological_person_candidates(text: str) -> tuple[list[_ApplicationCandid
             address_kind=address_kind,
             address_partial=address_partial,
             address_display_only=address_display_only,
+            address_case_number=address_case_number,
             birth_date=attributes.birth_date,
             birth_place=attributes.birth_place,
             inn_location=attributes.inn_location,
@@ -1444,6 +1486,7 @@ def _morphological_person_candidates(text: str) -> tuple[list[_ApplicationCandid
 
 def _application_candidate(
     text: str, match: re.Match[str] | None = None, *, anchor_kind: str = "application",
+    confirmed_case: str | None = None,
 ) -> _ApplicationCandidate | None:
     """Find one review-only name and nearby labeled fields in an application.
 
@@ -1453,7 +1496,7 @@ def _application_candidate(
     internal debtor-card preparation.
     """
     if match is None:
-        matches, truncated = _application_candidates(text)
+        matches, truncated = _application_candidates(text, confirmed_case=confirmed_case)
         return matches[0] if not truncated and len(matches) == 1 else None
     if "\f" in match[0]:
         return None
@@ -1498,7 +1541,9 @@ def _application_candidate(
     # Keep its bounded comma-delimited span; another person outside it still
     # closes the candidate before any subsequent identifiers can be attached.
     birthplace = re.search(r"\bместо\s+рождения\s*[:—-]?\s*[^,;]{2,100}", section, re.I)
-    postal = _candidate_postal_address(section)
+    postal = _candidate_postal_address(
+        section, confirmed_case=_address_caption_case(text, match.start("name"), confirmed_case),
+    )
     next_name = next((
         item for item in NAME_TRIPLE.finditer(section)
         if not (birthplace and birthplace.start() <= item.start() and item.end() <= birthplace.end())
@@ -1557,9 +1602,10 @@ def _application_candidate(
 
     address_partial = fallback_span is not None or bool(address_warning)
     address_location = address_match.span() if address_match else fallback_span
+    address_case_number = None
     if (postal and postal[2][1] <= len(section)
             and _prefer_candidate_postal_address(postal, address, address_partial)):
-        address, address_kind, address_location, address_partial = postal
+        address, address_kind, address_location, address_partial, address_case_number = postal
         address_display_only = address_partial
 
     birth_date_match = re.search(
@@ -1587,6 +1633,7 @@ def _application_candidate(
         address_kind=address_kind,
         address_partial=address_partial,
         address_display_only=address_display_only,
+        address_case_number=address_case_number,
         birth_date=(birth_date_match.group("label_date") or birth_date_match.group("birthmark_date")) if birth_date_match else None,
         birth_place=birth_place_match.group(1).strip() if birth_place_match else None,
         inn_location=(match.end() + inn_match.start(1), match.end() + inn_match.end(1)) if inn_match else None,
@@ -2792,6 +2839,7 @@ def _collect_application_candidate(
     # Only dedupe an identical anchored occurrence at the same offsets in
     # another OCR variant. Never merge field values across separate anchors.
     occurrence_map: dict[tuple, tuple[int, _ApplicationCandidate, int]] = {}
+    confirmed_case = card.case_number.value if not card.case_number.warning else None
     if len(variants) > 4:
         card.review_suggestions_complete = False
     # The original-photo pass is the fifth variant for image OCR. Keep its
@@ -2799,7 +2847,7 @@ def _collect_application_candidate(
     # marks the bounded candidate scan incomplete; every suggestion remains
     # uncertain and outside authoritative card fields.
     for index, text in enumerate(variants[:5]):
-        variant_candidates, truncated = _application_candidates(text)
+        variant_candidates, truncated = _application_candidates(text, confirmed_case=confirmed_case)
         if not role_evidence[index].fio:
             if opening := _opening_filer_review_candidate(text):
                 # The matched biography owns this exact occurrence of the INN.
@@ -2842,6 +2890,7 @@ def _collect_application_candidate(
                 candidate.address_kind,
                 candidate.address_partial,
                 candidate.address_display_only,
+                candidate.address_case_number,
                 candidate.birth_date,
                 candidate.birth_place,
                 candidate.inn_location,
@@ -2917,6 +2966,12 @@ def _person_review_suggestion(
         add(attr, value, source_index, getattr(source_candidate, location_attr))
 
     warning = ROLE_CANDIDATE_WARNING
+    if source_candidate.address_case_number and "address" in suggestion_fields:
+        if {"inn", "snils"}.issubset(suggestion_fields):
+            suggestion_fields["address"]["source_case_number"] = source_candidate.address_case_number
+        else:
+            suggestion_fields.pop("address", None)
+            suggestion_fields.pop("address_kind", None)
     if source_candidate.address_display_only and "address" in suggestion_fields:
         suggestion_fields["address"]["review_only"] = True
     if source_candidate.anchor_kind == "two_part_person":

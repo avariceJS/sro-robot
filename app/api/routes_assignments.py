@@ -375,7 +375,7 @@ async def approve_internal_debtor_card(
         # usable. Preserve the employee's corrections and approval for review.
         db.commit()
         return RedirectResponse(f"/tasks/{task_id}?internal_card=duplicate", status_code=303)
-    except (assignments.DraftNotReady, assignments.DraftConflict) as exc:
+    except (assignments.DraftNotReady, assignments.DraftConflict, fields.BoundAddressConflict) as exc:
         db.rollback()
         tasks.log_operator_action_not_applied(
             db,

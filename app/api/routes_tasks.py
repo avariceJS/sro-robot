@@ -1245,7 +1245,7 @@ async def task_save(
             user.id,
             request_id=request_id,
         )
-    except ValueError:
+    except ValueError as exc:
         tasks.log_operator_action_not_applied(
             db,
             task,
@@ -1257,6 +1257,7 @@ async def task_save(
         return review_conflict_response(
             request, task, user, db, values, operation_ids=review_operation_ids,
             ocr_review_operation_id=ocr_review_operation_id,
+            **({"message": str(exc)} if isinstance(exc, fields.BoundAddressConflict) else {}),
         )
     db.commit()
     return RedirectResponse(
@@ -1313,7 +1314,7 @@ async def task_approve(
     try:
         tasks.save_values(db, task, values, user.id, request_id=request_id)
         tasks.approve(db, task, user.id, request_id=request_id)
-    except ValueError:
+    except ValueError as exc:
         tasks.log_operator_action_not_applied(
             db,
             task,
@@ -1325,6 +1326,7 @@ async def task_approve(
         return review_conflict_response(
             request, task, user, db, values, operation_ids=review_operation_ids,
             ocr_review_operation_id=ocr_review_operation_id,
+            **({"message": str(exc)} if isinstance(exc, fields.BoundAddressConflict) else {}),
         )
     db.commit()
     return RedirectResponse(

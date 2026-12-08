@@ -941,6 +941,8 @@ def save_values(
     if task.status not in (TaskStatus.needs_review, TaskStatus.approved):
         raise ValueError(f"Нельзя редактировать поля задания в статусе {task.status.value}")
     normalized = {k: (v or "").strip() for k, v in values.items()}
+    from .fields import assert_bound_address_matches
+    assert_bound_address_matches(task, normalized)
     changed = normalized != (task.values or {})
     task.values = normalized
     payload = {
