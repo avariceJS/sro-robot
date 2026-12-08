@@ -36,6 +36,10 @@ review shows that card and lets staff start the assignment from the current
 act. The server rechecks the approval snapshot and debtor identifiers during
 the link. The existing card stays intact and a repeated submission opens the
 same assignment. Conflicting identifiers require manual review.
+When staff finish an office assignment linked this way, the server checks
+the current approved act and the current debtor identifiers again. If they
+no longer identify the linked card, the assignment stays at its saved state
+and the form keeps the submitted values for correction.
 If the exact PDF arrives both through KAD and as an upload, the two receipts
 remain in history. After review, **Открыть назначение по этому PDF** opens the
 one existing assignment when the debtor, case and act date agree. Several

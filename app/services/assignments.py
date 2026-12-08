@@ -12,7 +12,7 @@ import hmac
 import json
 import re
 
-from sqlalchemy import and_, or_, select, text
+from sqlalchemy import or_, select, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
@@ -1397,10 +1397,7 @@ def update_assignment_draft(
                 AssignmentDraft.id == assignment_id,
                 or_(
                     AssignmentDraft.values[_KAD_SOURCE_REVIEW].as_boolean().is_(True),
-                    and_(
-                        AssignmentDraft.values[_OFFICE_HANDOFF].as_boolean().is_(True),
-                        Task.recognized[kad_import.SOURCE_KEY]["provider"].astext == "kad.arbitr.ru",
-                    ),
+                    AssignmentDraft.values[_OFFICE_HANDOFF].as_boolean().is_(True),
                 ),
             )
             .with_for_update(of=Task).execution_options(populate_existing=True)
@@ -1433,7 +1430,9 @@ def update_assignment_draft(
     staged_kad_review = current_values.get(_KAD_SOURCE_REVIEW) is True
     if staged_kad_review:
         normalized_values[_KAD_SOURCE_REVIEW] = True
-    if status == "ready_for_review" and (source is not None or staged_kad_review):
+    kad_source = (source.recognized or {}).get(kad_import.SOURCE_KEY) if source is not None else None
+    from_kad = isinstance(kad_source, dict) and kad_source.get("provider") == "kad.arbitr.ru"
+    if status == "ready_for_review" and (from_kad or staged_kad_review):
         if (source is None or source.status != TaskStatus.approved
                 or not task_service.approval_matches(db, source)):
             raise DraftNotReady("Сначала подтвердите актуальные данные в исходном задании КАД")
@@ -1488,19 +1487,25 @@ def update_assignment_draft(
         normalized_values["outgoing_debtor_card_id"] = str(debtor_card_id)
 
     if office_handoff and status == "ready_for_review":
-        debtor_state = db.scalar(
-            select(DebtorCardDraft.preparation_state)
+        debtor = db.scalar(
+            select(DebtorCardDraft)
             .where(DebtorCardDraft.id == assignment.debtor_card_id)
             .with_for_update(read=True)
+            .execution_options(populate_existing=True)
         )
-        if debtor_state != "reviewed":
+        if debtor is None or debtor.preparation_state != "reviewed":
             raise DraftNotReady("Подтвердите связанную карточку должника перед завершением назначения")
         if source is not None and staged_kad_review:
-            debtor = db.get(DebtorCardDraft, assignment.debtor_card_id, populate_existing=True)
             reviewed_card = card_of(source)
-            if (debtor is None or debtor.display_name != reviewed_card.fio
+            if (debtor.display_name != reviewed_card.fio
                     or (debtor.inn or "") != digits(reviewed_card.inn.value or "")):
                 raise DraftNotReady("Данные должника в карточке и исходном задании КАД расходятся")
+        elif source is not None and debtor.source_task_id != source.id:
+            # Reuse was established from the approved identifiers. The card
+            # or source review may have changed since that selection.
+            match = reviewed_debtor_match(db, source)
+            if match is None or match.id != debtor.id:
+                raise DraftNotReady("Сверьте реквизиты должника в связанной карточке и исходном акте")
         missing = missing_office_completion_fields(normalized_case, normalized_values, mode)
         if missing:
             raise DraftNotReady("Чтобы завершить назначение, заполните поля: " + ", ".join(label for _, label in missing))

@@ -26,7 +26,7 @@ from app.db.models import (
     TaskStatus,
     User,
 )
-from app.services import bulk, kad_import, kad_operations, leases, tasks
+from app.services import assignments, bulk, kad_import, kad_operations, leases, tasks
 from tests.postgres_safety import assert_disposable_postgres
 
 
@@ -226,6 +226,53 @@ class KadSourceIdentityPostgreSQLTests(unittest.TestCase):
             draft.version += 1
             db.flush()
             self.assertEqual(kad_operations.previous_assignment_for_run(db, second, case), draft.id)
+
+    def test_finishing_a_kad_assignment_rechecks_the_reused_debtor_after_an_edit(self) -> None:
+        source = self.source()
+        task_id = self.create_run(self.users[0], "1" * 48, source)
+        card_values = {"legal_name": "ООО «Учебная организация»", "inn": "9900012340", "ogrn": "1999900000000"}
+        with session_scope() as db:
+            task = db.get(Task, task_id)
+            self.assertTrue(tasks.claim_unleased_task(db, task))
+            task.scenario = "entity_review"
+            tasks.transition_task_status(task, TaskStatus.needs_review)
+            task.values = {**card_values, "entity_kind": "legal_entity", "case_number": source["caseNumber"],
+                           "doc_date": "10.02.2026", "court": "Арбитражный суд Учебной области"}
+            db.flush()
+            tasks.approve(db, task, self.users[0])
+            card = assignments.create_manual_debtor_card(db, self.users[0], "legal_entity")
+            assignments.update_debtor_card(db, card.id, self.users[0], card.version, card_values, confirm=True)
+            draft = assignments.create_assignment_draft(
+                db, card.id, self.users[0], source_task_id=task.id,
+                source_review_token=tasks.review_token(task), office_handoff=True, initial_status="awaiting_information",
+            )
+            card_id, draft_id, draft_version = card.id, draft.id, draft.version
+            completion = {**draft.values, "workflow_mode": "refusal", "outgoing_number": "17",
+                          "protocol_number": "4", "protocol_item_number": "2", "protocol_date": "20.02.2026"}
+
+        with session_scope() as db:
+            card = db.get(DebtorCardDraft, card_id)
+            assignments.update_debtor_card(db, card.id, self.users[1], card.version,
+                                           {**card_values, "inn": "9900098764"}, confirm=True)
+
+        with session_scope() as db:
+            with self.assertRaisesRegex(assignments.DraftNotReady, "реквизиты должника"):
+                assignments.update_assignment_draft(
+                    db, draft_id, self.users[0], draft_version, source["caseNumber"], completion, "ready_for_review",
+                )
+            draft = db.get(AssignmentDraft, draft_id)
+            self.assertEqual((draft.status, draft.version), ("awaiting_information", draft_version))
+            self.assertFalse(draft.values["outgoing_number"])
+
+        with session_scope() as db:
+            card = db.get(DebtorCardDraft, card_id)
+            assignments.update_debtor_card(db, card.id, self.users[1], card.version,
+                                           {**card_values, "legal_name": "ООО «Учебная организация 2»"}, confirm=True)
+            result = assignments.update_assignment_draft(
+                db, draft_id, self.users[0], draft_version, source["caseNumber"], completion, "ready_for_review",
+            )
+            self.assertEqual((result.status, result.version), ("ready_for_review", draft_version + 1))
+            self.assertEqual(result.values["outgoing_debtor_card_id"], str(card_id))
 
     def test_current_kad_helper_ocr_claims_shared_upload_origin_in_both_worker_modes(self) -> None:
         with session_scope() as db:
