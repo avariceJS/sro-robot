@@ -15,6 +15,7 @@ from app.db.models import IntakeOperation, IntakeSource, TaskStatus, User
 from app.main import app
 from app.services import kad_import, kad_operations, tasks
 from app.workers.queues import QueueUnavailable
+from sro_robot.core.extract import ACT_CAPTION_DATE_SOURCE
 
 
 RUN_ID = "12345678-1234-1234-1234-123456789abc"
@@ -162,6 +163,68 @@ class KadImportProvenanceTests(unittest.TestCase):
         self.assertIsNone(kad_import.check_case(source, matching))
         with self.assertRaisesRegex(kad_import.KadDocumentMismatch, "act date"):
             kad_import.check_case(source, mismatch)
+
+    def test_pdf_date_check_requires_both_literal_fields_and_no_exact_visible_date(self) -> None:
+        date = "2026-02-10"
+        candidates = [{"url": PDF_URL, "label": "Synthetic act", "actDate": "2026-02-12"}]
+        payload = source_payload(actDate=date, selectionReason=kad_import.PDF_DATE_CHECK, candidates=candidates)
+        source = kad_import.validate_source(payload)
+        occurrence = dict(source_page=1, source_start=5, source_end=10, source_variant=0, warning=None)
+        card = SimpleNamespace(
+            case_number=SimpleNamespace(value=CASE_NUMBER, **occurrence),
+            doc_date=SimpleNamespace(value="10.02.2026", source=ACT_CAPTION_DATE_SOURCE, **occurrence),
+        )
+        self.assertIsNone(kad_import.check_case(source, card))
+        for field, attr, value in (
+            ("case_number", "source_page", 2),
+            ("case_number", "value", "А99-999/2026"),
+            ("doc_date", "source_start", None),
+            ("doc_date", "source", "regex_vote"),
+            ("doc_date", "warning", "uncertain"),
+            ("doc_date", "value", "12.02.2026"),
+        ):
+            checked = getattr(card, field)
+            original = getattr(checked, attr)
+            setattr(checked, attr, value)
+            with self.subTest(field=field, attr=attr), self.assertRaises(kad_import.KadDocumentMismatch):
+                kad_import.check_case(source, card)
+            setattr(checked, attr, original)
+        for changes in (
+            {"actDate": None},
+            {"candidates": [*candidates, {"url": PDF_URL.replace("act.pdf", "other.pdf"),
+                                         "label": "Exact visible act", "actDate": date}]},
+        ):
+            with self.subTest(changes=changes), self.assertRaisesRegex(ValueError, "invalid_selection"):
+                kad_import.validate_source({**payload, **changes})
+
+    def test_pdf_date_check_rejects_other_first_page_dates(self) -> None:
+        from sro_robot.core.extract import parse
+
+        source = kad_import.validate_source(source_payload(
+            actDate="2026-02-10", selectionReason=kad_import.PDF_DATE_CHECK,
+            candidates=[{"url": PDF_URL, "label": "Synthetic act", "actDate": "2026-02-12"}],
+        ))
+        for label in (
+            "Дата вступления в законную силу:",
+            "Резолютивная часть оглашена",
+            "Дата обжалуемого судебного акта:",
+            "Подписано электронной подписью:",
+        ):
+            card = parse(["Арбитражный суд Учебной области\nОПРЕДЕЛЕНИЕ\n"
+                          f"Дело № {CASE_NUMBER}\n{label} 10.02.2026\n"
+                          "Арбитражный суд Учебной области в составе судьи.\n\f"])
+            self.assertEqual(card.doc_date.value, "10.02.2026")
+            with self.subTest(label=label), self.assertRaisesRegex(kad_import.KadDocumentMismatch, "act date"):
+                kad_import.check_case(source, card)
+        pair = (f"Дело № {CASE_NUMBER}\n"
+                "Резолютивная часть решения оглашена 09.02.2026\n"
+                "Полный текст решения изготовлен 10.02.2026\n")
+        for quoted in ("«\n" + pair + "»\n", "Суд приводит содержание приложенного судебного акта:\n" + pair):
+            card = parse(["Арбитражный суд Учебной области\nРЕШЕНИЕ\n"
+                          + quoted + "Рассмотрев заявление.\n\f"])
+            self.assertEqual(card.doc_date.value, "10.02.2026")
+            with self.assertRaisesRegex(kad_import.KadDocumentMismatch, "act date"):
+                kad_import.check_case(source, card)
 
     def test_source_digest_is_stable_and_binds_selection_metadata(self) -> None:
         source = kad_import.validate_source(source_payload())
@@ -458,6 +521,32 @@ class KadBrowserImportHttpTests(unittest.TestCase):
 
 
 class KadTaskProvenanceTests(unittest.TestCase):
+    def test_pdf_date_check_retains_recognition_for_review_without_automatic_drafts(self):
+        from app.services import assignments
+        from sro_robot.core.extract import parse
+
+        provenance = kad_import.validate_source(source_payload(
+            actDate="2026-02-10", selectionReason=kad_import.PDF_DATE_CHECK,
+            candidates=[{"url": PDF_URL, "label": "Synthetic act", "actDate": "2026-02-12"}],
+        ))
+        card = parse(["Арбитражный суд Учебной области\nОПРЕДЕЛЕНИЕ\n"
+                      f"Дело № {CASE_NUMBER}\n10 февраля 2026 г.\n"
+                      "Арбитражный суд Учебной области в составе судьи.\n"
+                      "Должник: Иванов Иван Иванович (ИНН 990000000041)\nУСТАНОВИЛ:\n\f"])
+        self.assertIsNone(assignments.automatic_preparation_reason(card))
+        task = SimpleNamespace(id=70, status=TaskStatus.recognizing,
+                               recognized={kad_import.SOURCE_KEY: provenance},
+                               assignee_id=4, scenario="person_card")
+        db = MagicMock()
+        with (patch.object(tasks, "lock_task_for_update"),
+              patch.object(assignments, "prepare_debtor_card_from_ocr") as prepare,
+              patch.object(assignments, "prepare_kad_assignment") as create):
+            self.assertTrue(tasks.save_recognized(db, task, card))
+        prepare.assert_not_called()
+        create.assert_not_called()
+        self.assertEqual(task.status, TaskStatus.needs_review)
+        self.assertEqual(task.recognized[kad_import.SOURCE_KEY], provenance)
+
     def test_dated_kad_recognition_stages_assignment_only_from_qualified_debtor(self):
         from app.services import assignments
         from sro_robot.core.extract import parse

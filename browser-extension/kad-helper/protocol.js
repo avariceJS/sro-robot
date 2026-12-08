@@ -38,16 +38,20 @@
     if (matches.length !== 1) return {error: date ? 'ambiguous_document_date' : 'ambiguous_documents'};
     return {candidate: matches[0], reason: date ? 'unique_act_date' : 'only_visible_document'};
   }
-  function documentSelection(candidates, requestedDate, selectedUrl, automatic) {
-    const automaticChoice = automaticDocument(candidates, requestedDate);
+  function documentSelection(candidates, requestedDate, selectedUrl, automatic, verifyPrintedDate = false) {
     if (automatic) {
+      const automaticChoice = automaticDocument(candidates, requestedDate);
       if (automaticChoice.error || automaticChoice.candidate.url !== selectedUrl)
         return {error: 'invalid_auto_selection'};
       return {...automaticChoice, automatic: true};
     }
     const candidate = candidates.find(item => item.url === selectedUrl);
-    if (!candidate || (requestedDate && candidate.actDate !== requestedDate))
-      return {error: 'invalid_selection'};
+    if (!candidate) return {error: 'invalid_selection'};
+    if (requestedDate && candidate.actDate !== requestedDate) {
+      if (verifyPrintedDate !== true || candidates.some(item => item.actDate === requestedDate))
+        return {error: 'invalid_selection'};
+      return {candidate, reason: 'employee_selected_for_pdf_date_check', automatic: false};
+    }
     return {candidate, reason: 'employee_selected_visible_document', automatic: false};
   }
   function launchURL(number, id, requestedDate) {

@@ -151,7 +151,8 @@ async function handle(message, sender) {
       if (job.phase !== 'documents' || P.cardURL(url.href) !== job.cardUrl || !job.candidates.some(item => item.url === message.url)) throw new Error('invalid_selection');
       if (job.selectedUrl) throw new Error('invalid_selection');
       if (message.automatic === true || job.candidateInventoryComplete !== false) throw new Error('invalid_auto_selection');
-      const selection = P.documentSelection(job.candidates, job.actDate, message.url, false);
+      const selection = P.documentSelection(job.candidates, job.actDate, message.url, false,
+        !!job.bridge && job.verifyPrintedDate === true);
       if (selection.error) throw new Error(selection.error);
       job = {...job, selectedUrl: message.url, selectionReason: selection.reason};
     } else if (message.type === 'acquire') {

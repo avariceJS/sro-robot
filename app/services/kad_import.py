@@ -7,9 +7,12 @@ import re
 from datetime import date, datetime
 from urllib.parse import urlsplit
 
+from sro_robot.core.extract import ACT_CAPTION_DATE_SOURCE
 from sro_robot.core.validators import normalize_case_number
 
 SOURCE_KEY = "_kad_source_v1"
+PDF_DATE_CHECK = "employee_selected_for_pdf_date_check"
+ACT_DATE_MISMATCH = "Дата акта в PDF не совпала с запросом КАД. Проверьте дату акта и выбранный документ."
 UUID = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
 
 
@@ -17,11 +20,11 @@ class KadDocumentMismatch(ValueError):
     """The local parser did not confirm the requested case or act date."""
 
     def __init__(self, field: str):
-        self.employee_message = (
-            "Номер дела в PDF не совпал с запросом КАД. Проверьте выбранный судебный акт."
-            if field == "case"
-            else "Дата акта в PDF не совпала с запросом КАД. Проверьте дату акта и выбранный документ."
-        )
+        self.employee_message = {
+            "case": "Номер дела в PDF не совпал с запросом КАД. Проверьте выбранный судебный акт.",
+            "act date": ACT_DATE_MISMATCH,
+            "act date caption": "Не удалось подтвердить номер дела и дату по заголовку на первой странице PDF.",
+        }[field]
         super().__init__(f"KAD document {field} mismatch")
 
 
@@ -83,11 +86,14 @@ def validate_source(value: dict) -> dict:
     selected_candidate = next((item for item in normalized if item["url"] == selected), None)
     if not selected_candidate:
         raise ValueError("invalid_selection")
-    if reason != "employee_selected_visible_document":
+    if reason not in ("employee_selected_visible_document", PDF_DATE_CHECK):
         raise ValueError("invalid_reason")
     # Visible chronology stability does not prove that the full case inventory
     # loaded, so the service intake path always requires an employee choice.
-    if requested_date and selected_candidate.get("actDate") != requested_date:
+    if reason == PDF_DATE_CHECK:
+        if not requested_date or any(item.get("actDate") == requested_date for item in normalized):
+            raise ValueError("invalid_selection")
+    elif requested_date and selected_candidate.get("actDate") != requested_date:
         raise ValueError("invalid_selection")
     return {"provider": "kad.arbitr.ru", "requestId": run, "caseNumber": number,
             "candidateInventoryComplete": False,
@@ -99,21 +105,41 @@ def source_digest(source: dict) -> str:
     return hashlib.sha256(json.dumps(source, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
+def _literal_on_first_page(field) -> bool:
+    start = getattr(field, "source_start", None)
+    end = getattr(field, "source_end", None)
+    variant = getattr(field, "source_variant", None)
+    return (
+        getattr(field, "source_page", None) == 1
+        and not getattr(field, "warning", None)
+        and type(variant) is int and variant >= 0
+        and type(start) is int and type(end) is int and 0 <= start < end
+    )
+
+
 def check_case(source: dict | None, card) -> None:
     if source is None:
         return
     validated = validate_source(source)
     expected = validated["caseNumber"]
-    actual = getattr(getattr(card, "case_number", None), "value", None)
+    verify_pdf_date = validated["selectionReason"] == PDF_DATE_CHECK
+    case = getattr(card, "case_number", None)
+    actual = getattr(case, "value", None)
     if not actual or normalize_case_number(str(actual)) != expected:
         raise KadDocumentMismatch("case")
 
     requested_date = validated.get("actDate")
     if requested_date:
-        actual_date = getattr(getattr(card, "doc_date", None), "value", None)
+        document_date = getattr(card, "doc_date", None)
+        actual_date = getattr(document_date, "value", None)
         try:
             parsed_date = datetime.strptime(str(actual_date), "%d.%m.%Y").date().isoformat()
         except (ValueError, TypeError):
             parsed_date = None
         if parsed_date != requested_date:
             raise KadDocumentMismatch("act date")
+        if verify_pdf_date and (
+            not _literal_on_first_page(case) or not _literal_on_first_page(document_date)
+            or getattr(document_date, "source", None) != ACT_CAPTION_DATE_SOURCE
+        ):
+            raise KadDocumentMismatch("act date caption")

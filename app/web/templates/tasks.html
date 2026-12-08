@@ -22,7 +22,7 @@
   </div>
   <div class="grid gap-6 p-5 sm:p-7 lg:grid-cols-[minmax(0,1fr)_18rem]">
     <div>
-      <form id="kad-browser-search" action="{{ url_for('tasks_page') }}" method="get" class="space-y-5">
+      <form id="kad-browser-search" data-kad-verify-pdf-date="1" action="{{ url_for('tasks_page') }}" method="get" class="space-y-5">
         <div>
           <label for="kad-case-number" class="mb-2 block text-sm font-semibold text-slate-800">Номер дела</label>
           <input id="kad-case-number" type="text" name="case_number" placeholder="А99-12345/2099" maxlength="64" required autocomplete="off" class="block w-full rounded-lg border border-slate-300 bg-white p-3 text-base text-slate-900 shadow-sm placeholder:text-slate-400 focus:border-blue-600 focus:ring-2 focus:ring-blue-200">
@@ -30,7 +30,7 @@
         <div>
           <label for="kad-act-date" class="mb-2 block text-sm font-semibold text-slate-800">Дата судебного акта <span class="font-normal text-slate-500">(необязательно)</span></label>
           <input id="kad-act-date" type="date" name="act_date" class="block w-full rounded-lg border border-slate-300 bg-white p-3 text-sm text-slate-900 shadow-sm focus:border-blue-600 focus:ring-2 focus:ring-blue-200 sm:max-w-xs">
-          <p class="mt-1.5 text-xs leading-5 text-slate-500">Укажите дату на самом документе, а не дату публикации. Если дата задана, выбор ограничивается точным совпадением.</p>
+          <p class="mt-1.5 text-xs leading-5 text-slate-500">Укажите дату на самом акте. Обычный поиск предложит PDF с такой датой в хронологии КАД.</p>
         </div>
         <label class="flex items-start gap-3 rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm text-slate-700">
           <input type="checkbox" name="kad_reprocess" class="mt-0.5 h-4 w-4 rounded border-slate-300 text-blue-700 focus:ring-blue-600">

@@ -856,7 +856,7 @@ def save_recognized(db: Session, task: Task, card) -> bool:
     lock_task_for_update(db, task)
     if task.status != TaskStatus.recognizing:
         return False
-    from .kad_import import SOURCE_KEY, check_case
+    from .kad_import import PDF_DATE_CHECK, SOURCE_KEY, check_case
     from sro_robot.core.entity_extract import EntityDebtorCard
     source = (task.recognized or {}).get(SOURCE_KEY)
     check_case(source, card)
@@ -888,6 +888,8 @@ def save_recognized(db: Session, task: Task, card) -> bool:
     transition_task_status(task, TaskStatus.needs_review)
     log(db, task, "recognized", "Документ распознан")
     db.flush()
+    if source and source.get("selectionReason") == PDF_DATE_CHECK:
+        return True
     route = (task.recognized or {}).get(MIXED_ROUTE_KEY)
     actor_id = getattr(task, "assignee_id", None)
     if source and source.get("actDate") and type(actor_id) is int:

@@ -20,6 +20,7 @@ from app.db.models import (
     KadImportRequestReceipt,
     KadSourceRun,
     Task,
+    TaskStatus,
     User,
 )
 from app.services import kad_import, kad_operations, leases, tasks
@@ -248,3 +249,52 @@ class KadSourceIdentityPostgreSQLTests(unittest.TestCase):
             self.assertEqual(db.scalar(select(func.count()).select_from(KadSourceRun).where(
                 KadSourceRun.source_identity_sha256 == identity
             )), 1)
+
+    def test_correcting_a_failed_pdf_date_check_creates_a_linked_run_without_rewriting_receipts(self) -> None:
+        dated = self.source()
+        dated["candidates"][0]["actDate"] = "2026-02-12"
+        dated["actDate"] = "2026-02-12"
+        check = kad_import.validate_source({
+            **dated, "actDate": "2026-02-10", "selectionReason": kad_import.PDF_DATE_CHECK,
+        })
+        first = self.create_run(self.users[0], "1" * 48, check)
+        with self.assertRaises(kad_operations.KadSourceConflict):
+            self.create_run(self.users[1], "2" * 48, dated)
+        with session_scope() as db:
+            task = db.get(Task, first)
+            self.assertTrue(tasks.claim_unleased_task(db, task))
+            self.assertTrue(tasks.fail(db, task, "Synthetic date mismatch"))
+        with self.assertRaises(kad_operations.KadSourceConflict):
+            self.create_run(self.users[1], "2" * 48, {**dated, "caseNumber": "А40-98765/2026"})
+        second = self.create_run(self.users[1], "2" * 48, dated)
+        self.assertNotEqual(second, first)
+        self.assertEqual(self.create_run(self.users[0], "1" * 48, check), first)
+        self.assertEqual(self.create_run(self.users[1], "3" * 48, dated), second)
+        with session_scope() as db:
+            original = db.get(Task, first)
+            corrected = db.get(Task, second)
+            self.assertEqual(original.status, TaskStatus.failed)
+            self.assertEqual(original.recognized[kad_import.SOURCE_KEY]["actDate"], "2026-02-10")
+            source = corrected.recognized[kad_import.SOURCE_KEY]
+            self.assertEqual(source["actDate"], "2026-02-12")
+            self.assertEqual(source["run_generation"], 2)
+            self.assertEqual(source["reprocessed_from_task_id"], first)
+
+    def test_explicit_pdf_date_check_can_correct_an_ordinary_ocr_date_mismatch(self) -> None:
+        dated = self.source()
+        dated["candidates"][0]["actDate"] = "2026-02-12"
+        dated["actDate"] = "2026-02-12"
+        check = kad_import.validate_source({
+            **dated, "actDate": "2026-02-10", "selectionReason": kad_import.PDF_DATE_CHECK,
+        })
+        first = self.create_run(self.users[0], "1" * 48, dated)
+        with session_scope() as db:
+            task = db.get(Task, first)
+            self.assertTrue(tasks.claim_unleased_task(db, task))
+            self.assertTrue(tasks.fail(db, task, kad_import.ACT_DATE_MISMATCH))
+        checked = self.create_run(self.users[0], "2" * 48, check)
+        with session_scope() as db:
+            source = db.get(Task, checked).recognized[kad_import.SOURCE_KEY]
+            self.assertEqual(source["run_generation"], 2)
+            self.assertEqual(source["reprocessed_from_task_id"], first)
+            self.assertEqual(source["selectionReason"], kad_import.PDF_DATE_CHECK)

@@ -214,6 +214,7 @@
 
   {% set kad_source = (task.recognized or {}).get('_kad_source_v1') %}
   {% if kad_source %}
+  {% set kad_pdf_date_check = kad_source.selectionReason == 'employee_selected_for_pdf_date_check' %}
   <div class="panel">
     <strong>Источник по данным браузерного помощника: КАД</strong>
     {% if kad_source.get('run_generation', 1) > 1 %}
@@ -224,7 +225,10 @@
     </p>
     {% endif %}
     <p>Дело {{ kad_source.caseNumber }}.
-      {% if kad_source.get('actDate') %}
+      {% if kad_pdf_date_check %}
+        Дата для сверки с первой страницей PDF — {{ kad_source.actDate[8:10] }}.{{ kad_source.actDate[5:7] }}.{{ kad_source.actDate[0:4] }}.
+        {% if task.status in (TaskStatus.needs_review, TaskStatus.approved) %}Номер дела и дата совпали с запросом. Проверьте выбранный акт перед подтверждением.{% endif %}
+      {% elif kad_source.get('actDate') %}
         Выбран PDF с датой акта {{ kad_source.actDate[8:10] }}.{{ kad_source.actDate[5:7] }}.{{ kad_source.actDate[0:4] }}.
       {% else %}
         Выбран PDF из раскрытой хронологии.
@@ -237,12 +241,12 @@
       <li>
         {% if candidate.url == kad_source.selectedUrl %}<strong>Выбран для обработки:</strong> {% endif %}
         <a href="{{ candidate.url }}" target="_blank" rel="noopener noreferrer">{{ candidate.label }}</a>
-        · {% if candidate.get('actDate') %}дата акта {{ candidate.actDate[8:10] }}.{{ candidate.actDate[5:7] }}.{{ candidate.actDate[0:4] }}{% else %}дата не указана{% endif %}
+        · {% if candidate.get('actDate') %}дата в хронологии КАД {{ candidate.actDate[8:10] }}.{{ candidate.actDate[5:7] }}.{{ candidate.actDate[0:4] }}{% else %}дата в хронологии не указана{% endif %}
       </li>
       {% endfor %}
     </ul>
     <small>
-      {% if kad_source.selectionReason == 'employee_selected_visible_document' %}Документ выбрал сотрудник в списке найденных PDF.{% elif kad_source.selectionReason == 'unique_act_date' %}В прежнем импорте был записан автоматический выбор по дате.{% else %}В прежнем импорте был записан выбор единственного видимого PDF.{% endif %}
+      {% if kad_pdf_date_check %}Сотрудник выбрал PDF для сверки даты.{% elif kad_source.selectionReason == 'employee_selected_visible_document' %}Документ выбрал сотрудник в списке найденных PDF.{% elif kad_source.selectionReason == 'unique_act_date' %}В прежнем импорте был записан автоматический выбор по дате.{% else %}В прежнем импорте был записан выбор единственного видимого PDF.{% endif %}
     </small>
     <a href="{{ kad_source.cardUrl }}" target="_blank" rel="noopener noreferrer">Карточка дела</a> ·
     <a href="{{ kad_source.selectedUrl }}" target="_blank" rel="noopener noreferrer">Ссылка на PDF в КАД</a>

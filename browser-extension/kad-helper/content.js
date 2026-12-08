@@ -73,13 +73,13 @@
     const scopes = A.chronologySections(document, job.caseNumber)
       .filter(section => section.expanded && section.items).map(section => section.items);
     const current = A.collectPdfCandidates(document, job.caseNumber, job.cardUrl, scopes);
-    const inventorySignature = items => JSON.stringify(items.map(item => ({
+    const normalizedInventory = items => items.map(item => ({
       url: item.url || item.href, label: item.label, actDate: item.actDate || null,
-    })).sort((left, right) => left.url.localeCompare(right.url)));
-    const sameInventory = inventorySignature(current) === inventorySignature(job.candidates || []);
-    const selection = P.automaticDocument(current, job.actDate);
-    return sameInventory && (!automatic || (!selection.error && selection.candidate.href === candidate.url)) &&
-      current.some(item => item.href === candidate.url && (!job.actDate || item.actDate === job.actDate));
+    })).sort((left, right) => left.url.localeCompare(right.url));
+    const inventory = normalizedInventory(current);
+    if (JSON.stringify(inventory) !== JSON.stringify(normalizedInventory(job.candidates || []))) return false;
+    return !P.documentSelection(inventory, job.actDate, candidate.url, automatic,
+      !!job.bridge && job.verifyPrintedDate === true).error;
   }
   async function openDocument(candidate, automatic, onReadyToAcquire = null) {
     if (opening) throw Object.assign(new Error('selection_in_progress'), {code: 'invalid_selection'});
@@ -134,10 +134,14 @@
   }
   extensionApi.runtime.onMessage.addListener((message, _sender, reply) => {
     if (message?.type !== 'service-select') return false;
-    const candidate = job?.candidates?.find(item => item.url === message.url);
-    if (!job?.bridge || message.requestId !== job.requestId || !candidate || opening ||
-        (job.actDate && candidate.actDate !== job.actDate)) {
+    if (!job?.bridge || message.requestId !== job.requestId || opening) {
       reply({error: 'invalid_selection'});
+      return false;
+    }
+    const {candidate, error} = P.documentSelection(job.candidates || [], job.actDate, message.url, false,
+      job.verifyPrintedDate);
+    if (error) {
+      reply({error});
       return false;
     }
     let acknowledged = false;

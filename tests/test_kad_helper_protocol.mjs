@@ -130,6 +130,13 @@ test('protocol normalizes the synthetic case and rejects malicious case and URL 
     {url: PDF, label: 'Dated act', actDate: '2024-02-29'},
     {url: OTHER_PDF, label: 'Other act', actDate: '2024-03-01'},
   ], '2024-02-29', OTHER_PDF, false).error, 'invalid_selection');
+  const differentDates = [{url: PDF, actDate: '2024-03-01'}, {url: OTHER_PDF}];
+  assert.equal(p.documentSelection(differentDates, '2024-02-29', PDF, false, true).reason,
+    'employee_selected_for_pdf_date_check');
+  assert.equal(p.documentSelection(differentDates, '2024-02-29', PDF, true, true).error,
+    'invalid_auto_selection');
+  assert.equal(p.documentSelection([...differentDates, {url: 'another-pdf', actDate: '2024-02-29'}],
+    '2024-02-29', PDF, false, true).error, 'invalid_selection');
   for (const value of [
     CARD.replace('https://', 'http://'),
     CARD.replace('kad.arbitr.ru', 'kad.arbitr.ru.evil.test'),

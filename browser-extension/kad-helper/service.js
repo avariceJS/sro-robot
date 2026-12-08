@@ -47,6 +47,7 @@
   let busy = false;
   let candidateSignature = '';
   let candidateError = null;
+  let dateCheckRetry = null;
   const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
   const save = () => pending ? sessionStorage.setItem(storageKey, JSON.stringify(pending)) : sessionStorage.removeItem(storageKey);
   const keyFor = id => id.replace(/-/g, '').toLowerCase() + '0000000000000000';
@@ -94,13 +95,17 @@
   }
   function showCandidateChoices(result) {
     const candidates = Array.isArray(result.candidates) ? result.candidates : [];
-    const signature = JSON.stringify([result.caseNumber, result.requestedDate, candidates]);
+    const verifyPrintedDate = result.verifyPrintedDate === true && !!result.requestedDate &&
+      !candidates.some(item => item.actDate === result.requestedDate);
+    const signature = JSON.stringify([result.caseNumber, result.requestedDate, verifyPrintedDate, candidates]);
     if (signature === candidateSignature) return;
     candidateSignature = signature;
     choices.replaceChildren();
     const intro = document.createElement('p');
     intro.className = 'mb-3 text-sm leading-6 text-slate-600';
-    intro.textContent = `В раскрытой хронологии дела ${result.caseNumber} показано видимых PDF: ${candidates.length}. Полнота списка страниц не подтверждена. Название и дата не устанавливают тип судебного акта. Проверьте строку и явно подтвердите документ для локальной проверки.`;
+    intro.textContent = verifyPrintedDate
+      ? 'В хронологии нет PDF с указанной датой. Выберите документ для сверки даты на первой странице. При совпадении задание откроется на проверку.'
+      : `В раскрытой хронологии дела ${result.caseNumber} показано видимых PDF: ${candidates.length}. Полнота списка страниц не подтверждена. Название и дата не устанавливают тип судебного акта. Проверьте строку и явно подтвердите документ для локальной проверки.`;
     choices.append(intro);
     for (const candidate of candidates) {
       const row = document.createElement('article');
@@ -117,8 +122,8 @@
       const button = document.createElement('button');
       button.className = 'kad-candidate-action';
       button.type = 'button';
-      button.textContent = 'Выбрать этот PDF для распознавания';
-      button.disabled = !!result.requestedDate && candidate.actDate !== result.requestedDate;
+      button.textContent = verifyPrintedDate ? 'Сверить дату по этому PDF' : 'Выбрать этот PDF для распознавания';
+      button.disabled = !verifyPrintedDate && !!result.requestedDate && candidate.actDate !== result.requestedDate;
       button.addEventListener('click', async () => {
         if (button.disabled) return;
         for (const other of choices.querySelectorAll('button')) other.disabled = true;
@@ -135,13 +140,24 @@
       row.append(heading, button);
       choices.append(row);
     }
-    if (result.requestedDate && !candidates.some(item => item.actDate === result.requestedDate)) {
-      const note = document.createElement('p');
-      note.className = 'rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm leading-6 text-amber-900';
-      note.setAttribute('role', 'alert');
-      note.textContent = 'Среди видимых документов нет PDF с указанной датой акта. Ничего не выбрано.';
-      choices.append(note);
-    }
+  }
+  function offerDateCheck(caseNumber, actDate) {
+    const retry = document.createElement('button');
+    retry.type = 'button';
+    retry.className = 'kad-candidate-action';
+    retry.textContent = 'Повторить поиск для сверки даты по PDF';
+    retry.addEventListener('click', () => {
+      if (busy) return;
+      if (form.elements.case_number.value !== caseNumber || form.elements.act_date.value !== actDate) {
+        status.textContent = 'Номер дела или дата изменились. Запустите обычный поиск с новыми данными.';
+        choices.replaceChildren();
+        return;
+      }
+      dateCheckRetry = {caseNumber, actDate};
+      form.requestSubmit();
+      dateCheckRetry = null;
+    });
+    choices.append(retry);
   }
   let initialized = Promise.resolve();
   let checking = null;
@@ -202,6 +218,11 @@
     event.preventDefault(); event.stopImmediatePropagation();
     if (busy) return;
     busy = true;
+    const caseNumber = form.elements.case_number.value;
+    const actDate = form.elements.act_date?.value || null;
+    const verifyPrintedDate = !!actDate && dateCheckRetry?.caseNumber === caseNumber &&
+      dateCheckRetry.actDate === actDate;
+    let offerPrintedDate = false;
     const button = form.querySelector('button[type=submit]');
     if (button) button.disabled = true;
     candidateSignature = '';
@@ -222,8 +243,7 @@
         if (form.elements.kad_reprocess) form.elements.kad_reprocess.disabled = true;
         save();
         await send('bridge-start', pending.requestId, {
-          caseNumber: form.elements.case_number.value,
-          actDate: form.elements.act_date?.value || null,
+          caseNumber, actDate, ...(verifyPrintedDate ? {verifyPrintedDate} : {}),
         });
       }
       const deadline = Date.now() + 5 * 60 * 1000;
@@ -241,9 +261,13 @@
             pending = null; save();
             throw new Error('В раскрытой хронологии не видно PDF. Полнота списка не подтверждена; ничего не импортировано. Проверьте страницу КАД и при необходимости запустите новый поиск.');
           }
-          if (result.requestedDate && !(result.candidates || []).some(item => item.actDate === result.requestedDate)) {
+          if (result.requestedDate && result.verifyPrintedDate !== true &&
+              !(result.candidates || []).some(item => item.actDate === result.requestedDate)) {
             await send('bridge-finish', pending.requestId, {keepTab: true});
             pending = null; save();
+            if (form.elements.kad_reprocess) form.elements.kad_reprocess.disabled = false;
+            offerPrintedDate = form.dataset.kadVerifyPdfDate === '1' && actDate === result.requestedDate &&
+              (caseNumber.trim().toUpperCase().replace(/^A/, 'А') === result.caseNumber);
             throw new Error('В видимой хронологии нет PDF с указанной датой. Ничего не импортировано; проверьте дату или запустите новый поиск.');
           }
           await pause(750);
@@ -285,6 +309,7 @@
       status.textContent = error.message || 'Запуск остановлен. Проверьте список заданий.';
       candidateSignature = '';
       choices.replaceChildren();
+      if (offerPrintedDate) offerDateCheck(caseNumber, actDate);
       if (pending?.importStarted) {
         // Keep the same run and bytes; a later explicit click resolves/replays only local intake.
         try { const known = await receipt(keyFor(pending.requestId)); if (known) await complete(known); } catch { /* uncertain receipt stays pending */ }

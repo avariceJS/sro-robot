@@ -15,6 +15,7 @@ from ..db.models import (
     KadImportRequestReceipt,
     KadSourceRun,
     Task,
+    TaskStatus,
 )
 from . import kad_import, tasks
 
@@ -86,6 +87,29 @@ def _assert_source_claim_matches(task: Task, source: dict) -> None:
         raise KadSourceConflict(
             "Для того же PDF указаны другие дело или дата акта. Сверьте выбранный документ."
         )
+    if (prior.get("selectionReason") == kad_import.PDF_DATE_CHECK) != (
+        source.get("selectionReason") == kad_import.PDF_DATE_CHECK
+    ):
+        raise KadSourceConflict("Для выбранного PDF уже есть задание с другим способом сверки даты.")
+
+
+def _corrects_unrecognized_date_claim(task: Task, source: dict) -> bool:
+    recognized = task.recognized or {}
+    prior = recognized.get(kad_import.SOURCE_KEY)
+    if (task.status != TaskStatus.failed or set(recognized) != {kad_import.SOURCE_KEY}
+            or not isinstance(prior, dict) or prior.get("caseNumber") != source.get("caseNumber")):
+        return False
+    prior_check = prior.get("selectionReason") == kad_import.PDF_DATE_CHECK
+    new_check = source.get("selectionReason") == kad_import.PDF_DATE_CHECK
+    date_changed = prior.get("actDate") != source.get("actDate")
+    if prior_check:
+        return date_changed or not new_check
+    # An ordinary import rejected by OCR for its chronology date can be
+    # followed by an explicit first-page check of the printed date.
+    return (
+        new_check and date_changed and bool(prior.get("actDate"))
+        and task.error == kad_import.ACT_DATE_MISMATCH
+    )
 
 
 def _lock_source(db: Session, identity: str) -> None:
@@ -107,6 +131,7 @@ def begin_import(
     Same-source, same-byte imports reuse the canonical task. Explicitly selected
     changed bytes create a linked source version, as does an explicit reprocess. The
     source-identity advisory lock serializes two employees arriving together.
+    A failed date-check attempt can be superseded without changing its receipt.
     """
     if db.get_bind().dialect.name != "postgresql":
         raise RuntimeError("Cross-employee KAD operation identity requires PostgreSQL")
@@ -229,10 +254,14 @@ def begin_import(
 
     latest = runs[0] if runs else None
     latest_task = None
+    corrected_date_check = False
     if latest is not None:
         latest_task = _task_for_operation(db, latest.operation_id)
-        _assert_source_claim_matches(latest_task, source)
-    if latest is not None and not reprocess:
+        tasks.lock_task_for_update(db, latest_task)
+        corrected_date_check = _corrects_unrecognized_date_claim(latest_task, source)
+        if not corrected_date_check:
+            _assert_source_claim_matches(latest_task, source)
+    if latest is not None and not reprocess and not corrected_date_check:
         operation = db.get(IntakeOperation, latest.operation_id)
         if operation is None:
             raise KadSourceConflict("Операция выбранного PDF недоступна")

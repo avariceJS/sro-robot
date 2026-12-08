@@ -57,9 +57,12 @@
       const requestId = P.requestId(message.requestId);
       const caseNumber = P.normalizeCase(message.caseNumber);
       const actDate = P.actDate(message.actDate);
+      const verifyPrintedDate = message.verifyPrintedDate === true;
+      if (verifyPrintedDate && !actDate) throw new Error('invalid_act_date');
       const tab = await api.tabs.create({url: 'about:blank', active: false});
       binding = {requestId, tabId: tab.id, origin};
       const job = {requestId, caseNumber, actDate, phase: 'prepared', startedAt: Date.now(),
+                   ...(verifyPrintedDate ? {verifyPrintedDate} : {}),
                    bridge: {serviceTab: sender.tab.id, origin}};
       await api.storage.session.set({[key]: binding, [kadKey(tab.id)]: job});
       await api.tabs.update(tab.id, {url: P.launchURL(caseNumber, requestId, actDate)});
@@ -90,7 +93,7 @@
     }
     if (message.type === 'bridge-select') {
       if (binding.terminalReason || job?.phase !== 'documents' || job.selectedUrl || job.candidateInventoryComplete !== false) throw new Error('invalid_selection');
-      const selection = P.documentSelection(job.candidates || [], job.actDate, message.url, false);
+      const selection = P.documentSelection(job.candidates || [], job.actDate, message.url, false, job.verifyPrintedDate);
       if (selection.error) throw new Error(selection.error);
       const response = await api.tabs.sendMessage(binding.tabId, {
         type: 'service-select', requestId: job.requestId, url: selection.candidate.url,
@@ -113,6 +116,7 @@
     const status = {phase: job.selectedUrl && job.phase === 'documents' ? 'acquiring' : job.phase, reason: job.reason};
     if (job.phase === 'documents' && !job.selectedUrl)
       Object.assign(status, {caseNumber: job.caseNumber, requestedDate: job.actDate || null,
+        ...(job.verifyPrintedDate ? {verifyPrintedDate: true} : {}),
         candidateInventoryComplete: false,
         candidates: job.candidates.map(({url, label, actDate}) => ({url, label, ...(actDate ? {actDate} : {})}))});
     if (job.gatewayResume && (job.phase === 'searching' || job.phase === 'card'))
@@ -120,9 +124,9 @@
     return status;
   }
   async function acquire(job, tabId) {
-    const selection = P.documentSelection(job.candidates || [], job.actDate, job.selectedUrl, job.selectionReason !== 'employee_selected_visible_document');
+    const selection = P.documentSelection(job.candidates || [], job.actDate, job.selectedUrl, false, job.verifyPrintedDate);
     if (!job.bridge || job.candidateInventoryComplete !== false || job.phase !== 'documents' || selection.error ||
-        job.selectionReason !== 'employee_selected_visible_document' || job.selectionReason !== selection.reason)
+        job.selectionReason !== selection.reason)
       throw new Error('invalid_acquisition');
     const controller = new AbortController();
     controllers.set(tabId, controller);

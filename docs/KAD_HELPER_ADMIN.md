@@ -79,6 +79,13 @@ shows that limitation and still requires an employee to choose a candidate. Stop
 and escalate when a candidate is missing or changes, or when an access challenge,
 acquisition failure, or unknown receipt prevents a safe handoff.
 
+When no visible document matches the requested act date, the office can offer
+an explicit repeat search to check the printed date. Staff choose one PDF
+from the same case. The worker verifies the docket and date in the current
+determination's first-page caption. The selected chronology date and requested
+act date remain separate in the task. A successful check opens local review;
+staff confirmation is required to create any cards or assignments.
+
 The extension does not read KAD login cookies, passwords, or KAD page auth storage.
 The office service page uses its own `sessionStorage` for a pending request UUID
 and resume flags; it stores no PDF bytes. The selected-document response chain can

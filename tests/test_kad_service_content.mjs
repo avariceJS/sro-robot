@@ -47,6 +47,7 @@ async function harness({initialPending = null, resumed = null, receiptQueue = []
     elements: {case_number: {value: CASE}, act_date: {value: ''}, kad_reprocess: {checked: false, disabled: false}},
     querySelector(selector) { return selector === 'button[type=submit]' || selector === 'button[type="submit"]' ? button : null; },
     addEventListener(type, fn) { listeners.set(type, fn); },
+    requestSubmit() { form.requestedSubmit = submit(); },
   };
   const location = {
     origin: 'http://localhost:8000',
@@ -394,6 +395,40 @@ test('a requested act date with no visible match stops without importing or star
   assert.equal(h.messages.filter(message => message.type === 'bridge-select').length, 0);
   assert.equal(h.messages.find(message => message.type === 'bridge-finish').keepTab, true);
   assert.equal(h.session.has(STORAGE_KEY), false);
+});
+
+test('checking the printed date requires a new same-input search and an explicit PDF choice', async () => {
+  const candidate = {url: SOURCE.selectedUrl, label: 'Synthetic act', actDate: '2024-03-01'};
+  const documents = {phase: 'documents', caseNumber: CASE, requestedDate: '2024-02-29', candidates: [candidate]};
+  const source = {...SOURCE, candidates: [candidate], actDate: documents.requestedDate,
+    selectionReason: 'employee_selected_for_pdf_date_check'};
+  const h = await harness({
+    bridgeStatus: [documents, documents, {...documents, verifyPrintedDate: true}, {phase: 'ready', body: BODY, source}],
+    importQueue: [{ok: true, status: 201, async json() { return {task_url: '/tasks/91'}; }}],
+  });
+  h.form.dataset.kadVerifyPdfDate = '1';
+  h.form.elements.act_date.value = documents.requestedDate;
+  await h.submit();
+  assert.equal(h.messages.filter(message => message.type === 'bridge-start').length, 1);
+  assert.equal(h.requests.length, 0);
+  const [retry] = h.choices.querySelectorAll('button');
+  assert.match(retry.textContent, /Повторить поиск/);
+  h.form.elements.act_date.value = '2024-02-28';
+  retry.listeners.click();
+  assert.equal(h.messages.filter(message => message.type === 'bridge-start').length, 1);
+  assert.equal(h.choices.querySelectorAll('button').length, 0);
+  h.form.elements.act_date.value = documents.requestedDate;
+  await h.submit();
+  h.choices.querySelectorAll('button')[0].listeners.click();
+  await new Promise(resolve => setTimeout(resolve, 50));
+  assert.equal(h.messages.filter(message => message.type === 'bridge-start')[2].verifyPrintedDate, true);
+  assert.equal(h.messages.some(message => message.type === 'bridge-select'), false);
+  const [select] = h.choices.querySelectorAll('button');
+  assert.match(select.textContent, /Сверить дату/);
+  await select.listeners.click();
+  await h.form.requestedSubmit;
+  assert.equal(h.messages.find(message => message.type === 'bridge-select').url, candidate.url);
+  assert.deepEqual(h.location.assigned, ['/tasks/91']);
 });
 
 test('an empty visible PDF inventory stops promptly without claiming the case has no documents', async () => {

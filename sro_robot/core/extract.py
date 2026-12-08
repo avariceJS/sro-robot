@@ -1898,7 +1898,7 @@ _DETERMINATION_OPENING_SUBTITLE = re.compile(
 )
 
 
-def _determination_caption_date(text: str, expected_case: str) -> str | None:
+def _determination_caption_date(text: str, expected_case: str) -> tuple[str, int, int] | None:
     """Confirm a single printed date within a current determination caption."""
     from .appointment_extract import _CASE_LINE, _REPRODUCED_ORDER, _appointment_caption_dates
 
@@ -1975,7 +1975,10 @@ def _determination_caption_date(text: str, expected_case: str) -> str | None:
         suffix = header[end:case.start()] + ("" if has_sub_docket else header[case.end():line_end])
     if not _DETERMINATION_DATE_SUFFIX.fullmatch(suffix):
         return None
-    return value
+    return dates[0]
+
+
+ACT_CAPTION_DATE_SOURCE = "act_caption_date"
 
 
 def _metadata_warnings(card: DebtorCard, variants: list[str], *, date_variants: list[str] | None = None) -> None:
@@ -1998,12 +2001,16 @@ def _metadata_warnings(card: DebtorCard, variants: list[str], *, date_variants: 
     except ValueError:
         card.doc_date.warning = "Недопустимая дата документа"
         return
+    determination_dates = []
     for text, candidates in zip(date_variants, dates):
         full_text = _decision_full_text_date(text)
         if full_text and full_text[0] == chosen:
             continue
-        if card.case_number.value and _determination_caption_date(text, card.case_number.value) == chosen:
-            continue
+        if card.case_number.value:
+            determination = _determination_caption_date(text, card.case_number.value)
+            if determination and determination[0] == chosen:
+                determination_dates.append(determination)
+                continue
         heading = re.search(r"\b(?:ОПРЕДЕЛЕНИЕ|РЕШЕНИЕ|ПОСТАНОВЛЕНИЕ)\b", text[:600], re.I)
         date_offset = candidates[0][1] if len(candidates) == 1 else -1
         preceding = text[max(0, date_offset - 80) : date_offset] if date_offset >= 0 else ""
@@ -2033,6 +2040,14 @@ def _metadata_warnings(card: DebtorCard, variants: list[str], *, date_variants: 
         ):
             card.doc_date.warning = "Дата судебного акта неоднозначна; проверьте заголовок"
             return
+    field = card.doc_date
+    # Only the determination detector binds the current, unquoted docket
+    # and printed issue date tightly enough for an explicit KAD date check.
+    if (card.case_number.value and not card.case_number.warning
+            and len(determination_dates) == len(date_variants)
+            and type(field.source_variant) is int and field.source_page == 1
+            and determination_dates[field.source_variant] == (chosen, field.source_start, field.source_end)):
+        field.source = ACT_CAPTION_DATE_SOURCE
 
 
 def valid_person_inn(value: str) -> bool:
