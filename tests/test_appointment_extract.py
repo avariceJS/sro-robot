@@ -82,13 +82,44 @@ class AppointmentExtractionTests(unittest.TestCase):
         clause = (name + ' обратилась в арбитражный суд Учебной области '
                   'с заявлением о признании себя несостоятельной (банкротом).')
         hearing = OPERATIVE + 'Назначить судебное заседание на 21.06.2099.'
-        for prefix in ('', 'Должник ', 'Гражданка '):
-            text = CAPTION + 'УСТАНОВИЛ:\n' + prefix + clause + hearing
-            fields = extract_appointment_fields([text])
-            debtor = fields['debtor_name']
-            self.assertEqual(debtor['value'], name)
-            self.assertEqual(text[debtor['source_start']:debtor['source_end']], name)
-            self.assertNotIn('applicant', fields)
+        for heading in ('УСТАНОВИЛ:', 'У С Т А Н О В И Л :', 'суд у с т а н о в и л а:'):
+            for prefix in ('', 'Должник ', 'Гражданка '):
+                with self.subTest(heading=heading, prefix=prefix):
+                    text = CAPTION + heading + '\n' + prefix + clause + hearing
+                    fields = extract_appointment_fields([text])
+                    debtor = fields['debtor_name']
+                    self.assertEqual(debtor['value'], name)
+                    self.assertEqual(text[debtor['source_start']:debtor['source_end']], name)
+                    self.assertNotIn('applicant', fields)
+        for heading in ('«У С Т А Н О В И Л:', 'У С Т А Н\fО В И Л:', 'У С Т А Н О В И Л\f:'):
+            with self.subTest(heading=heading):
+                text = CAPTION + heading + '\n' + clause + hearing
+                self.assertNotIn('debtor_name', extract_appointment_fields([text]))
+        quoted_copy = ('Приведена копия судебного акта «\n\f' + CAPTION
+                       + 'У С Т А Н О В И Л :\n' + clause + hearing + '»')
+        self.assertNotIn('debtor_name', extract_appointment_fields([quoted_copy]))
+        quoted_context = '«\nУ С Т А Н О В И Л :\nЗдесь приведён другой фрагмент.\n»\n'
+        text = CAPTION + quoted_context + 'УСТАНОВИЛ:\n' + clause + hearing
+        self.assertEqual(extract_appointment_fields([text])['debtor_name']['value'], name)
+        for conflict in ('Кредитор Образцов Иван Олегович.\n', 'Иное дело № А99-7777/2099.\n'):
+            with self.subTest(conflict=conflict):
+                text = CAPTION + conflict + 'У С Т А Н О В И Л :\n' + clause + hearing
+                self.assertNotIn('debtor_name', extract_appointment_fields([text]))
+        mention = CAPTION.replace('Дело № А99-4321/2099\n', '') + 'У С Т А Н О В И Л :\n' + clause
+        mention += '\nВ материалах дела упоминается А99-4321/2099.\n' + hearing
+        self.assertNotIn('debtor_name', extract_appointment_fields([mention]))
+        self.assertNotIn('debtor_name', extract_appointment_fields([CAPTION + hearing, mention]))
+        late_short_docket = CAPTION.split('Дело №', 1)[0] + 'У С Т А Н О В И Л :\n' + clause
+        late_short_docket += '\nДело № А99-4321/99\n5 мая 2099 г.\n' + hearing
+        fields = extract_appointment_fields([late_short_docket])
+        self.assertNotIn('case_number', fields)
+        self.assertNotIn('debtor_name', fields)
+        for header in ('5 мая 2099 года Дело № А99-4321/2099\n',
+                       'г. Учебный Дело № А99-4321/2099\n5 мая 2099 г.\n'):
+            with self.subTest(header=header):
+                docket = CAPTION.replace('Дело № А99-4321/2099\n5 мая 2099 г.\n', header)
+                text = docket + 'У С Т А Н О В И Л :\n' + clause + hearing
+                self.assertEqual(extract_appointment_fields([text])['debtor_name']['value'], name)
         for report in ('«' + clause + '»', 'В другом деле ранее суд указал:\n' + clause,
                        clause.replace('себя', 'её'), clause.replace('с заявлением', 'в интересах другого лица с заявлением'),
                        '\f' + clause):

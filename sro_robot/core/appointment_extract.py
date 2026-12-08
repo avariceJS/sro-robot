@@ -9,7 +9,7 @@ from . import morph
 from .extract import (
     CASE_NUMBER_TOKEN, MONTHS, MONTHS_RE, NAME_TRIPLE, WORD,
     ROLE_BOUNDARY, _FOREIGN_BIOGRAPHY_PERSON, _PATRONYMIC_SHAPE, _QUOTE_PAIRS,
-    _APPEAL_ARGUMENT_INTRO, _DETERMINATION_DATE_REFERENCE, _REFERENCED_DECISION_TITLE,
+    _APPEAL_ARGUMENT_INTRO, _DECISION_CASE_LINE, _DETERMINATION_DATE_REFERENCE, _REFERENCED_DECISION_TITLE,
     _case_candidate_locations, _case_candidates, _court_candidates,
     _operative_postal_address, _outside_quotes, _practitioner_identifiers, _role_identity_key, _source_page_at,
     extract_applicant_evidence, _party_context_current,
@@ -39,6 +39,11 @@ _CASE_LINE = re.compile(rf"\bдело\s*(?:№|N[оoº°]?|Мº)?\s*(?P<value>{C
 _CAPTION_CASE_ROW = re.compile(
     rf"^[ \t]*(?:(?:дело[ \t]+(?:№|N[оoº°]?|М[оoº°]?)?[ \t]*)|(?:№[ \t]*))?"
     rf"(?P<value>{CASE_NUMBER_TOKEN})[ \t]*\r?$", re.I | re.M,
+)
+_CITY_DOCKET_ROW = re.compile(
+    rf"^[ \t]*(?i:г\.)[ \t]+[А-ЯЁ][а-яё-]{{1,48}}"
+    rf"(?:[ \t]+[А-ЯЁ][а-яё-]{{1,48}}){{0,2}}[ \t]+(?i:дело)[ \t]+[№N][ \t]*"
+    rf"(?P<value>{CASE_NUMBER_TOKEN})[ \t]*\r?$", re.M,
 )
 _SHORT_CAPTION_CASE = re.compile(
     r"^[ \t]*дело[ \t]*(?:№|N[оoº°]?|М[оoº°]?)[ \t]*"
@@ -212,6 +217,10 @@ _CAPTION_DAY_QUOTE = re.compile(rf"^([ \t]*[(<]?\d{{1,2}})»(?=[ \t]+(?:{MONTHS_
 _SELF_FILING_ARTICLE = re.compile(r"(?<![\d.])213\s*\.\s*4(?!\d|\.\s*\d)")
 _CREDITOR_FILING_ARTICLE = re.compile(r"(?<![\d.])213\s*\.\s*5(?!\d|\.\s*\d)")
 _COURT_FINDINGS = re.compile(r"^[ \t]*(?:суд\s+)?установил[ао]?\s*:", re.I | re.M)
+_DIRECT_COURT_FINDINGS = re.compile(
+    r"^[ \t]*(?:суд[ \t]+)?у[ \t]*с[ \t]*т[ \t]*а[ \t]*н[ \t]*о[ \t]*в[ \t]*и[ \t]*л"
+    r"(?:[ \t]*[ао])?[ \t]*:", re.I | re.M,
+)
 _FILED_WITH_COURT = re.compile(
     rf"\s*в\s+(?:данный\s+)?арбитражный\s+суд\b(?:[ \t\r\n]+[а-яё-]{{2,32}}){{0,5}}"
     rf"(?:[ \t\r\n]+{_DATE.pattern}(?:[ \t]+(?:г\.|года))?)?[ \t\r\n]*\Z", re.I,
@@ -343,6 +352,26 @@ def _party_evidence_current(text, start, end):
     if not _outside_quotes(quote_check, start) or not _outside_quotes(quote_check, end):
         return False
     return _party_context_current(quote_check, start)
+
+
+def _direct_court_findings(text, start, end):
+    quote_check = _CAPTION_DAY_QUOTE.sub(r'\1 ', text)
+    return next((
+        match for match in _DIRECT_COURT_FINDINGS.finditer(text, start, end)
+        if _outside_quotes(quote_check, match.start(), across_pages=True)
+    ), None)
+
+
+def _findings_caption_cases(header):
+    header = header.split('\f', 1)[0]
+    return {
+        normalize_case_number(match[group])
+        for pattern, group in (
+            (_CAPTION_CASE_ROW, 'value'), (_DECISION_CASE_LINE, 'number'), (_CITY_DOCKET_ROW, 'value'),
+        )
+        for match in pattern.finditer(header)
+        if _party_evidence_current(header, match.start(), match.end())
+    }
 
 
 def _party_label_identity(raw):
@@ -1077,7 +1106,10 @@ def extract_appointment_fields(
         initial_end = min(heading.start() if heading else len(text), 5000)
         title = _TITLE.search(text, 0, initial_end)
         body = _BODY.search(text, title.end() if title else 0, initial_end)
+        narrative = _direct_court_findings(text, title.end(), initial_end) if title else None
         header_end = min(body.start() if body else initial_end, (title.end() + 440) if title else 1900)
+        if narrative:
+            header_end = min(header_end, narrative.start())
         header = text[:header_end]
         title_petition = title and _DEBTOR_PETITION_TITLE.search(text, title.end(), header_end)
 
@@ -1145,32 +1177,32 @@ def extract_appointment_fields(
         matches = list(_APPLICATION.finditer(text, 0, min(len(text), initial_end + 800)))
         matches.extend(_SELF_APPLICANT.finditer(text, 0, initial_end))
         matches.extend(_SELF_APPLICANT_WITH_BIO.finditer(text, 0, initial_end))
-        if title and (narrative := _COURT_FINDINGS.search(text, title.end(), initial_end)):
+        case_tokens = ({case for case, *_ in cases}
+                       | {case for case, *_ in _case_candidate_locations(text[:initial_end])}) if narrative else set()
+        if (narrative and len(case_tokens) == 1
+                and (short_case or case_tokens == _findings_caption_cases(header))
+                and not _CAPTION_NAMED_ADVERSE_ROLE.search(text[title.end():narrative.start()])):
+            current_case = next(iter(case_tokens))
             narrative_tail = text[narrative.end():initial_end]
             direct_start = narrative.end() + len(narrative_tail) - len(narrative_tail.lstrip())
             direct = _DIRECT_SELF_FILER.match(text, direct_start, initial_end)
             if (direct and not text[narrative.end():direct.start()].strip()
-                    and len({case for case, *_ in cases}) == 1
                     and '\f' not in text[title.start():direct.end()]
                     and not appointment_caption_subject_conflicts(text[direct.start():initial_end],
-                                                                  _name_value(direct['name']), cases[0][0])
+                                                                  _name_value(direct['name']), current_case)
                     and not any(debtor_filing_contradicts(reading) for reading in (*variants, *captions))):
                 matches.append(direct)
-        if (title and (narrative := _COURT_FINDINGS.search(text, title.end(), initial_end))
-                and not text[title.end():narrative.start()].rstrip().endswith(':')
-                and not _CAPTION_NAMED_ADVERSE_ROLE.search(text[title.end():narrative.start()])):
-            for match in _NAMED_DEBTOR_FILER.finditer(text, narrative.end(), initial_end):
-                case_tokens = ({case for case, *_ in cases}
-                               | {case for case, *_ in _case_candidate_locations(text[:initial_end])})
-                if (len(case_tokens) == 1 and not text[narrative.end():match.start()].strip()
-                        and '\f' not in text[title.start():match.end()] and _outside_quotes(text, match.start())
-                        and _outside_quotes(text, match.end())
-                        and not _CAPTION_CITIZEN_CONFLICT.search(match[0])
-                        and _named_debtor_filing_dates_agree(match)
-                        and not any(debtor_filing_contradicts(reading) for reading in (*variants, *captions))
-                        and not appointment_caption_subject_conflicts(text[match.start():initial_end],
-                                                                     _name_value(match['name']), next(iter(case_tokens)))):
-                    matches.append(match)
+            if not text[title.end():narrative.start()].rstrip().endswith(':'):
+                for match in _NAMED_DEBTOR_FILER.finditer(text, narrative.end(), initial_end):
+                    if (not text[narrative.end():match.start()].strip()
+                            and '\f' not in text[title.start():match.end()] and _outside_quotes(text, match.start())
+                            and _outside_quotes(text, match.end())
+                            and not _CAPTION_CITIZEN_CONFLICT.search(match[0])
+                            and _named_debtor_filing_dates_agree(match)
+                            and not any(debtor_filing_contradicts(reading) for reading in (*variants, *captions))
+                            and not appointment_caption_subject_conflicts(text[match.start():initial_end],
+                                                                         _name_value(match['name']), current_case)):
+                        matches.append(match)
         for match in matches:
             if '\f' in match[0] or not _party_evidence_current(text, match.start(), match.end()):
                 continue
