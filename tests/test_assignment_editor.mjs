@@ -16,6 +16,7 @@ class Control {
 class Option {
   constructor(text, value, defaultSelected = false, selected = false) {
     this.textContent = text; this.value = value; this.defaultSelected = defaultSelected; this.selected = selected;
+    this.dataset = {};
   }
 }
 class Select extends Control {
@@ -31,6 +32,34 @@ function start(elements, fetch, selectors = {}) {
   };
   vm.runInNewContext(script, { document, window: { location: { origin: "http://office.test" } }, fetch, URL, Option, Event });
 }
+
+test("editing a debtor lookup permits a fresh search and keeps its results", async () => {
+  const picker = new Control();
+  picker.dataset.optionsUrl = "/assignments/1/debtor-options";
+  const query = new Control("Заявитель");
+  const search = new Control();
+  const options = new Select([]);
+  const pendingRequests = new Map();
+  start({
+    "applicant-debtor-picker": picker, "applicant-debtor-query": query,
+    "applicant-debtor-search": search, "applicant-debtor-options": options,
+    "applicant-debtor-bind": new Control(), "applicant-debtor-bind-button": new Control(),
+    "applicant-debtor-search-status": new Control(),
+  }, (url) => new Promise(resolve => pendingRequests.set(url.searchParams.get("q"), resolve)));
+
+  const oldSearch = search.fire("click");
+  assert.equal(search.disabled, true);
+  query.value = "Должник";
+  await query.fire("input");
+  assert.equal(search.disabled, false);
+  const newSearch = search.fire("click");
+  pendingRequests.get("Должник")({ok: true, json: async () => ({options: [{id: 20, display_name: "Должник"}]})});
+  await newSearch;
+  pendingRequests.get("Заявитель")({ok: true, json: async () => ({options: [{id: 30, display_name: "Заявитель"}]})});
+  await oldSearch;
+  assert.deepEqual(options.options.map(option => option.value), ["", "20"]);
+  assert.equal(options.value, "");
+});
 
 test("court lookup does not apply a response after case/date changed", async () => {
   let resolveResponse;

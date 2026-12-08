@@ -56,9 +56,11 @@ keeps unsaved form entries. The exact original remains available to download.
 
 1. Open an OCR task that has a source-supported case number, act date and
    operative appointment event. Choose **Выбрать проверенную карточку для
-   назначения** and select a reviewed debtor card. A name in OCR helps with
-   selection. The employee decides which card to link. Legacy applicant-origin
-   drafts retain their explicit debtor binding action.
+   назначения** and select a reviewed debtor card. The search starts with the
+   debtor name from the act when its reading is sufficiently clear. Staff can
+   edit the search or choose **Показать все карточки**. Legacy applicant-origin
+   drafts keep the applicant visible and use the debtor name for the search
+   when it is available. Both flows require an explicit choice before linking.
 2. Check the case number and act date. **Найти суд по делу и дате акта** uses
    the named issuer from the matching source act first and then a local court
    prefix catalogue. The prefix identifies the docket court and can differ

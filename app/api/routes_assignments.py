@@ -1209,7 +1209,10 @@ def new_assignment_page(
         if source_task.status != TaskStatus.needs_review or not proposal:
             raise HTTPException(status_code=409, detail="Нужен текущий акт с номером дела и датой")
         evidence = source_task.recognized[assignments.APPOINTMENT_EVIDENCE_KEY]
-    query = request.query_params.get("q", "").strip()[:120]
+    uncertain_debtor_name = evidence.get("fields", {}).get("debtor_name", {}).get("name_case_uncertain")
+    debtor_name = proposal.get("debtor_name", "")
+    suggested_query = debtor_name if len(debtor_name) <= 120 and not uncertain_debtor_name else ""
+    query = request.query_params.get("q", suggested_query).strip()[:120]
     statement = select(DebtorCardDraft).where(DebtorCardDraft.preparation_state == "reviewed")
     if query:
         pattern = _literal_contains_pattern(query)
@@ -1219,7 +1222,7 @@ def new_assignment_page(
         ))
     filters = {"q": query} if query else {}
     if source_task is not None:
-        filters["task_id"] = str(source_task.id)
+        filters.update(task_id=str(source_task.id), q=query)
     cards, total, page, pages, previous_url, next_url = _worklist_page(
         request, db, statement, DebtorCardDraft, "/assignments/new", filters,
     )
@@ -1230,7 +1233,7 @@ def new_assignment_page(
         "source_review_token": tasks.review_token(source_task) if source_task is not None else "",
         "appointment_source_values": proposal,
         "filing_actor_for_review": evidence.get("filing_actor_for_review", {}).get("value", ""),
-        "uncertain_debtor_name": evidence.get("fields", {}).get("debtor_name", {}).get("name_case_uncertain"),
+        "uncertain_debtor_name": uncertain_debtor_name,
         "assignment_prefill_previews": {
             card.id: {
                 name: assignments.assignment_prefill_preview((card.values or {}).get(name) or {})

@@ -65,8 +65,15 @@ if (applicantPicker) {
   }
 
   searchButton.addEventListener("click", searchCards);
+  query.addEventListener("keydown", (event) => {
+    if (event.key === "Enter" && !event.isComposing) {
+      event.preventDefault();
+      searchButton.click();
+    }
+  });
   query.addEventListener("input", () => {
     searchSequence += 1;
+    searchButton.disabled = false;
     clearOptions("Повторите поиск после изменения запроса");
     status.textContent = "";
   });

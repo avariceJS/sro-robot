@@ -81,7 +81,8 @@
       <div id="applicant-debtor-picker" data-options-url="{{ debtor_options_url }}" aria-labelledby="applicant-debtor-picker-title">
         <h3 id="applicant-debtor-picker-title">Выбрать проверенную карточку должника</h3>
         <p class="muted">Связь выполняется только после вашего выбора и сохраняет заявителя как источник назначения.</p>
-        <label for="applicant-debtor-query">Имя или ИНН</label><input id="applicant-debtor-query" form="applicant-debtor-bind" type="search" maxlength="120" value="{{ draft.values.get('applicant', '') }}" autocomplete="off">
+        {% set debtor_name = source_values.get('debtor_name') or '' %}
+        <label for="applicant-debtor-query">ФИО, наименование или ИНН должника</label><input id="applicant-debtor-query" form="applicant-debtor-bind" type="search" maxlength="120" value="{{ debtor_name if debtor_name|length <= 120 else '' }}" autocomplete="off">
         <button type="button" id="applicant-debtor-search">Найти проверенные карточки</button>
         <label for="applicant-debtor-options">Проверенные внутренние карточки</label>
         <select id="applicant-debtor-options" form="applicant-debtor-bind" name="debtor_card_id" required disabled><option value="">Сначала выполните поиск</option></select>

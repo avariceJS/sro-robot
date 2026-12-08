@@ -13,7 +13,12 @@
   {% else %}
   <div class="notice info"><strong>Импорт сведений из карточки</strong><span>Номер дела и суд переносятся из подтверждённых данных. Арбитражный управляющий выбирается отдельно.</span></div>
   {% endif %}
-  <form method="get" action="{{ url_for('new_assignment_page') }}" class="filters">{% if source_task_id|default(none) %}<input type="hidden" name="task_id" value="{{ source_task_id }}">{% endif %}<label>ФИО, наименование, ИНН, ОГРН/ОГРНИП, КПП или номер дела<input name="q" value="{{ query }}" maxlength="120" autofocus></label><button type="submit">Найти карточку</button></form>
+  <form method="get" action="{{ url_for('new_assignment_page') }}" class="filters app-filters">
+    {% if source_task_id|default(none) %}<input type="hidden" name="task_id" value="{{ source_task_id }}">{% endif %}
+    <label>Карточка должника<input type="search" name="q" value="{{ query }}" maxlength="120" placeholder="ФИО, наименование, ИНН, ОГРН/ОГРНИП, КПП или дело" autofocus></label>
+    <button type="submit">Найти карточку</button>
+    {% if source_task_id|default(none) and query %}<a href="{{ url_for('new_assignment_page').include_query_params(task_id=source_task_id, q='') }}">Показать все карточки</a>{% endif %}
+  </form>
   {% if cards %}<div class="table-wrap"><table><thead><tr><th>Должник</th><th>ИНН</th><th>Номер дела</th><th>Суд</th><th></th></tr></thead><tbody>
     {% for card in cards %}{% set preview = assignment_prefill_previews[card.id] %}<tr><td><a class="primary-link" href="{{ url_for('debtor_card_page', debtor_id=card.id) }}">{{ card.display_name }}</a></td><td>{{ card.inn or "—" }}</td>
       {% for name in ('case_number', 'court') %}{% set item = preview[name] %}<td>{% if item.state == 'confirmed' %}{{ item.value }}{% elif item.state == 'review' %}<span class="field-warning">Не перенесётся: проверьте в карточке</span>{% else %}—{% endif %}</td>{% endfor %}
