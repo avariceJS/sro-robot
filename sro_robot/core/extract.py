@@ -508,6 +508,7 @@ _OPERATIVE_NAME = rf"{WORD}(?:[ \t]*\({WORD}\))?[ \t\r\n]+{WORD}[ \t\r\n]+{WORD}
 _REGISTRATION_RESIDENCE_LABEL = r"\bадрес[ \t]+регистрации[ \t]*(?P<adjunct>\([ \t]*проживания[ \t]*\))(?=[ \t]*:)"
 _REGISTRATION_RESIDENCE_ADJUNCT = re.compile(_REGISTRATION_RESIDENCE_LABEL, re.I)
 _OPERATIVE_BIOGRAPHY = rf"(?:[^()\f«»\"“”]|\([ \t]*(?:ИНН|СНИЛС)[ \t]*\)|{_REGISTRATION_RESIDENCE_LABEL}){{1,500}}"
+_PARENTHESIZED_POSTAL_BIOGRAPHY = re.compile(rf"\((?P<body>{_OPERATIVE_BIOGRAPHY})\)", re.I)
 _PETITION_BIOGRAPHY = re.compile(
     rf"\bзаявлени[ея][ \t]+(?:граждан(?:ина|ки)[ \t]+)?"
     rf"(?P<name>{WORD}[ \t]+{WORD}[ \t]+{WORD})[ \t]*"
@@ -719,11 +720,30 @@ def _operative_postal_address(biography: str) -> tuple[str, str, tuple[int, int]
 
 def _candidate_postal_address(section: str) -> tuple[str, str, tuple[int, int], bool] | None:
     # Reuse the postal grammar within the candidate's existing person boundary.
-    # An opening biographical parenthesis may precede the address label.
     offset = len(section) - len(section.lstrip(" \t\r\n"))
+    opening = offset
     if section[offset:offset + 1] == "(":
         offset += 1
     postal = _operative_postal_address(section[offset:].rstrip(" \t\r\n)"))
+    if not postal and (biography := _PARENTHESIZED_POSTAL_BIOGRAPHY.match(section, opening)):
+        # A closed biography may be followed by the petition text. Recover
+        # only an incomplete locality with a valid identifier inside the
+        # same biography and no competing identifier label outside it.
+        body = biography["body"]
+        fragment = _operative_postal_address(body)
+        if (fragment and fragment[3]
+                and not re.search(r"\b(?:ИНН|СНИЛС)\b", section[biography.end():], re.I)):
+            personal = detect_person_attributes(body, 0, len(body))
+            labelled_inn = (
+                personal.inn_location and personal.inn and valid_person_inn(personal.inn)
+                and _OPERATIVE_INN_LABEL.search(body, 0, personal.inn_location[0])
+            )
+            labelled_snils = (
+                personal.snils_location and personal.snils and validators.valid_snils(personal.snils)
+                and _OPERATIVE_SNILS_LABEL.search(body, 0, personal.snils_location[0])
+            )
+            if {"inn", "snils"}.isdisjoint(personal.ambiguous_fields) and (labelled_inn or labelled_snils):
+                offset, postal = biography.start("body"), fragment
     if not postal:
         return None
     value, kind, (start, end), partial = postal
@@ -749,7 +769,11 @@ def _prefer_candidate_postal_address(postal: tuple[str, str, tuple[int, int], bo
         return True
     address, _, _, incomplete = postal
     existing = _REPEATED_POSTAL_COMMAS.sub(",", value)
-    return not incomplete and (partial or address == existing or address.endswith(", " + existing))
+    if incomplete:
+        # A structured fragment can complete an earlier truncated reading
+        # inside the same postal component. It stays review-only.
+        return partial and bool(re.search(rf"(?:^|, ){re.escape(existing)}(?=[ ,]|$)", address))
+    return partial or address == existing or address.endswith(", " + existing)
 
 
 def _is_postal_jurisdiction(text: str, span: tuple[int, int], words: re.Match[str]) -> bool:

@@ -52,13 +52,71 @@ class ReviewFieldEvidenceTests(unittest.TestCase):
             recognized={"_review_suggestions_v1": [candidate]},
             values={},
         )
-        self.assertEqual(partial_address_hint(*review_fields_with_occurrence(task)), "г. Учебный, Учебная область")
+        self.assertEqual(partial_address_hint(task, *review_fields_with_occurrence(task)), "г. Учебный, Учебная область")
         for key, value in (("inn", "990004321007"), ("snils", "112-233-465 01")):
             task.values = {key: value}
-            self.assertEqual(partial_address_hint(*review_fields_with_occurrence(task)), "")
+            self.assertEqual(partial_address_hint(task, *review_fields_with_occurrence(task)), "")
         task.values = {}
         candidate["fields"]["address"].pop("review_only")
-        self.assertEqual(partial_address_hint(*review_fields_with_occurrence(task)), "")
+        self.assertEqual(partial_address_hint(task, *review_fields_with_occurrence(task)), "")
+        candidate["fields"]["address"]["review_only"] = True
+        task.recognized["case_number"] = {"value": "А99-123/2026", "confidence": 0.9}
+        task.values = {"case_number": "А99-456/2026"}
+        self.assertEqual(partial_address_hint(task, *review_fields_with_occurrence(task)), "")
+        task.values = {"case_number": "A99-123/2026"}
+        self.assertEqual(partial_address_hint(task, *review_fields_with_occurrence(task)), "г. Учебный, Учебная область")
+        task.recognized["case_number"]["warning"] = "Номер дела расходится между страницами или вариантами OCR"
+        self.assertEqual(partial_address_hint(task, *review_fields_with_occurrence(task)), "")
+        for malformed in ("А99-123/2026", {"value": 123}):
+            task.recognized["case_number"] = malformed
+            self.assertEqual(partial_address_hint(task, *review_fields_with_occurrence(task)), "")
+
+    def test_partial_address_in_closed_person_biography_remains_visible_under_review(self) -> None:
+        address = "123456, Учебная область, Учебно-Опытный район, с. Ясная Поляна"
+        wrapped_address = address.replace("Ясная Поляна", "Ясная\nПоляна")
+        source = (
+            "Рассмотрев дело по заявлению\n"
+            "Макетова Ивана Ивановича (01.01.1980 года рождения, место рождения: г. Учебный, "
+            "ИНН 990000000041, СНИЛС 112-233-445 95, адрес регистрации: "
+            + wrapped_address
+            + ") о признании гражданина несостоятельным (банкротом) и введении процедуры "
+              "реализации имущества должника, суд установил:\n"
+        )
+        card = parse([source])
+        task = SimpleNamespace(
+            scenario="person_card",
+            recognized={**card_to_fields(card), "_review_suggestions_v1": card.review_suggestions},
+            values={},
+        )
+        rows, occurrence = review_fields_with_occurrence(task)
+        fields = {row.attr: row.value for row in rows}
+        self.assertEqual(fields["inn"], "990000000041")
+        self.assertEqual(fields["snils"], "112-233-445 95")
+        self.assertFalse(fields["address"])
+        self.assertFalse(fields["address_kind"])
+        self.assertEqual(partial_address_hint(task, rows, occurrence), address)
+        field = occurrence[1]["fields"]["address"]
+        self.assertEqual(source[field["source_start"]:field["source_end"]], wrapped_address)
+        self.assertIsNotNone(automatic_preparation_reason(card))
+        for altered in (
+            source.replace(wrapped_address, wrapped_address + ", дом 5"),
+            source.replace("ИНН 990000000041, СНИЛС 112-233-445 95, ", "").replace(
+                ") о признании", "), ИНН 990004321007, СНИЛС 112-233-465 01, о признании",
+            ),
+            source.replace(") о признании", "), ИНН 990004321007, о признании"),
+            source.replace("ИНН 990000000041", "ИНН 990000000041, ИНН 990014232035"),
+            source.replace("ИНН 990000000041, СНИЛС 112-233-445 95", "исходящий технический номер 990014232035"),
+            (
+                "Арбитражный суд Учебной области\nРЕШЕНИЕ\nДело № А99-123/2026\n10.02.2026\n\f"
+                "Арбитражный суд Учебной области\nРЕШЕНИЕ\nДело № А99-456/2026\n10.02.2026\n" + source
+            ),
+        ):
+            with self.subTest(altered=altered):
+                other = parse([altered])
+                task.recognized = {**card_to_fields(other), "_review_suggestions_v1": other.review_suggestions}
+                other_rows, other_occurrence = review_fields_with_occurrence(task)
+                self.assertEqual(partial_address_hint(task, other_rows, other_occurrence), "")
+                self.assertFalse(any(row.value for row in other_rows if row.attr in ("address", "address_kind")))
 
     def test_image_locations_survive_storage_and_unchanged_review_values(self) -> None:
         card = parse(["РЕШЕНИЕ. Дело № А41-61776/2026."])

@@ -998,7 +998,7 @@ def task_page(
             ),
             "fields": review_fields,
             "alternate_inn": alternate_inn,
-            "partial_address": fields.partial_address_hint(review_fields, selected_occurrence),
+            "partial_address": fields.partial_address_hint(task, review_fields, selected_occurrence),
             "has_review_uncertainty": any(
                 getattr(field, "warning", "") or getattr(field, "uncertain", False)
                 for field in review_fields

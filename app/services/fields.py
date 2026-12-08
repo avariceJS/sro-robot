@@ -11,7 +11,7 @@ import re
 from typing import TYPE_CHECKING
 
 from sro_robot.core.models import Field, card_from_fields, confidence_at_least
-from sro_robot.core.validators import digits, valid_inn
+from sro_robot.core.validators import digits, normalize_case_number, valid_inn
 from sro_robot.scenarios import Scenario, get_scenario
 
 if TYPE_CHECKING:
@@ -342,12 +342,23 @@ def review_fields(task: Task) -> list[ReviewField]:
     return review_fields_with_occurrence(task)[0]
 
 
-def partial_address_hint(rows: list[ReviewField], occurrence: tuple[int, dict] | None) -> str:
+def partial_address_hint(task: Task, rows: list[ReviewField], occurrence: tuple[int, dict] | None) -> str:
     """Display an incomplete locality only alongside its selected identity."""
     if occurrence is None:
         return ""
     shown = {row.attr: row.value for row in rows}
     if shown.get("address"):
+        return ""
+    recorded_case = (task.recognized or {}).get("case_number")
+    if recorded_case is None:
+        recorded_case = {}
+    if not isinstance(recorded_case, dict):
+        return ""
+    source_number = recorded_case.get("value")
+    if source_number is not None and not isinstance(source_number, str):
+        return ""
+    if (recorded_case.get("warning") and source_number
+            or normalize_case_number(shown.get("case_number") or "") != normalize_case_number(source_number or "")):
         return ""
     attributes = occurrence[1].get("fields")
     address = attributes.get("address") if isinstance(attributes, dict) else None
