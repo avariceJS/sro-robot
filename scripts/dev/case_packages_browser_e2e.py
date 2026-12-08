@@ -732,6 +732,19 @@ def main() -> int:
                 )
             if tiff_task_id is None:
                 raise AssertionError("Browser TIFF upload did not create its exact intake task")
+            initial_tiff_preview_responses: list[tuple[int, str | None]] = []
+            page.on(
+                "response",
+                lambda response: initial_tiff_preview_responses.append((
+                    response.status,
+                    response.headers.get("content-type"),
+                )) if "/document/preview?page=1" in response.url else None,
+            )
+            page.goto(f"{base}/tasks/{tiff_task_id}", wait_until="domcontentloaded")
+            progress_note = page.get_by_text("Поля появятся автоматически после распознавания.")
+            review_case_input = page.locator('#review-form [name="case_number"]')
+            expect(progress_note).to_be_visible()
+            expect(review_case_input).to_be_disabled()
             tiff_worker = Worker(
                 [ocr_queue],
                 name="synthetic-multipage-tiff-browser-worker",
@@ -755,16 +768,9 @@ def main() -> int:
                     f"fio={(tiff_values.get('fio_raw') or {}).get('value')!r}, "
                     f"inn={(tiff_values.get('inn') or {}).get('value')!r}"
                 )
-            initial_tiff_preview_responses: list[tuple[int, str | None]] = []
-            page.on(
-                "response",
-                lambda response: initial_tiff_preview_responses.append((
-                    response.status,
-                    response.headers.get("content-type"),
-                )) if "/document/preview?page=1" in response.url else None,
-            )
-            page.goto(f"{base}/tasks/{tiff_task_id}", wait_until="domcontentloaded")
-            page.locator('#review-form [name="case_number"]').wait_for(state="visible")
+            expect(progress_note).to_be_hidden(timeout=15000)
+            expect(review_case_input).to_be_enabled()
+            expect(review_case_input).to_have_value("А41-61776/2026")
             tiff_source_hash = hashlib.sha256(tiff_path.read_bytes()).hexdigest()
             with SessionLocal() as db:
                 tiff_task_before_preview = db.get(Task, tiff_task_id)
@@ -776,7 +782,6 @@ def main() -> int:
                         Event.task_id == tiff_task_id,
                     )) or 0),
                 )
-            review_case_input = page.locator('#review-form [name="case_number"]')
             unsaved_tiff_case = "А41-99999/2026"
             review_case_input.fill(unsaved_tiff_case)
             tiff_viewer = page.locator("[data-tiff-preview]")

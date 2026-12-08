@@ -31,10 +31,10 @@ for employee review and the usual one-action handoff.
 ## From act to draft
 
 1. Open an OCR task that has a source-supported case number, act date and
-   operative appointment event. Choose **Подготовить назначение по акту** and
-   select a reviewed debtor card. A name in OCR helps with selection. The
-   employee decides which card to link. Legacy applicant-origin drafts retain
-   their explicit debtor binding action.
+   operative appointment event. Choose **Выбрать проверенную карточку для
+   назначения** and select a reviewed debtor card. A name in OCR helps with
+   selection. The employee decides which card to link. Legacy applicant-origin
+   drafts retain their explicit debtor binding action.
 2. Check the case number and act date. **Найти суд по делу и дате акта** uses
    the named issuer from the matching source act first and then a local court
    prefix catalogue. The prefix identifies the docket court and can differ

@@ -1277,7 +1277,7 @@ class HTTPApplicationIntegrationTests(unittest.TestCase):
                 patch("app.api.routes_tasks.tasks.status_label", return_value="В очереди"),
                 patch("app.api.routes_tasks.tasks.review_token", return_value="synthetic-review-token"),
             ):
-                response = self.client.get("/tasks/906", follow_redirects=False)
+                response = self.client.get("/tasks/906?registry=organizations", follow_redirects=False)
                 task.status = TaskStatus.recognizing
                 recognizing_response = self.client.get("/tasks/906", follow_redirects=False)
         finally:
@@ -1290,6 +1290,8 @@ class HTTPApplicationIntegrationTests(unittest.TestCase):
         self.assertIn('name="last_name" id="last_name" value="Synthetic" disabled', response.text)
         self.assertIn('hx-get="http://testserver/tasks/906/status?since=new"', response.text)
         self.assertIn("Документ ожидает распознавания", response.text)
+        self.assertIn("Поля появятся автоматически после распознавания.", response.text)
+        self.assertIn('href="/tasks/906?registry=organizations">Обновить страницу', response.text)
         self.assertIn('href="http://testserver/tasks/906/confirm-reject"', response.text)
 
         self.assertEqual(recognizing_response.status_code, 200)

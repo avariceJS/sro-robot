@@ -95,7 +95,7 @@ class ReviewCandidateTemplateTests(unittest.TestCase):
         self.assertIn("КАД вернул другую версию файла. Создан повторный OCR-запуск №2.", rendered)
         self.assertIn("Основан на задании", rendered)
         self.assertIn("Открыть назначение по предыдущей версии PDF", rendered)
-        self.assertNotIn("Подготовить назначение по акту", rendered)
+        self.assertNotIn("Выбрать проверенную карточку для назначения", rendered)
         self.assertNotIn("Подтвердить и подготовить назначение", rendered)
         self.assertRegex(rendered, r'<strong>Выбран для обработки:</strong>\s*<a href="https://example\.test/second\.pdf"')
         self.assertNotIn("единственный PDF", rendered)
@@ -106,12 +106,12 @@ class ReviewCandidateTemplateTests(unittest.TestCase):
         context["task"].status = TaskStatus.needs_review
         context["previous_kad_assignment"] = None
         without_previous = template.render(**context)
-        self.assertIn("Подготовить назначение по акту", without_previous)
+        self.assertIn("Выбрать проверенную карточку для назначения", without_previous)
         self.assertIn("Подтвердить и подготовить назначение", without_previous)
         self.assertNotIn("Назначение по этому акту</summary>", without_previous)
         context["appointment_source_available"] = False
         without_appointment_evidence = template.render(**context)
-        self.assertNotIn("Подготовить назначение по акту", without_appointment_evidence)
+        self.assertNotIn("Выбрать проверенную карточку для назначения", without_appointment_evidence)
         self.assertRegex(
             without_appointment_evidence,
             r'class="btn-primary">Подтвердить</button>\s+<details>\s+'

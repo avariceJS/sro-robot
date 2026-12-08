@@ -140,9 +140,6 @@
   <a href="{{ url_for('debtor_card_page', debtor_id=internal_assignment.debtor_card_id) }}">Открыть связанную карточку</a>{% endif %}
 </div>
 {% endif %}
-{% if appointment_source_available|default(false) and not internal_assignment and not previous_kad_assignment %}
-<div class="panel"><a class="btn btn-primary" href="{{ url_for('new_assignment_page').include_query_params(task_id=task.id) }}">Подготовить назначение по акту</a></div>
-{% endif %}
 {% if task.status == TaskStatus.approved and approval_current and not internal_assignment and not previous_kad_assignment %}
 <div class="panel">
   {% if internal_card and internal_card.preparation_state == "reviewed" %}
@@ -183,6 +180,7 @@
     Статус:
     <span
       id="task-status"
+      role="status"
       {% if task.status in (TaskStatus.new, TaskStatus.recognizing, TaskStatus.writing, TaskStatus.awaiting_preview) %}
       hx-get="{{ url_for('task_status', task_id=task.id) }}?since={{ task.status.value }}{% if task.status == TaskStatus.awaiting_preview %}&decision={{ task.browser_decision or '' }}{% endif %}"
       hx-trigger="every 2s"
@@ -204,15 +202,16 @@
   </p>
   {% endif %}
 
+  {% if appointment_source_available|default(false) and not internal_assignment and not previous_kad_assignment %}
+  <p><a href="{{ url_for('new_assignment_page').include_query_params(task_id=task.id) }}">Выбрать проверенную карточку для назначения</a></p>
+  {% endif %}
+
   {% if task.status in (TaskStatus.new, TaskStatus.recognizing) %}
-  <div class="panel" role="status">
-    {% if task.status == TaskStatus.new %}
-    <p>Документ ожидает распознавания. Проверка и редактирование полей пока недоступны.</p>
-    {% else %}
-    <p>Документ распознаётся. Проверка и редактирование полей пока недоступны.</p>
-    {% endif %}
-    <p>Статус обновляется автоматически. После завершения распознавания <a href="{{ url_for('task_page', task_id=task.id).include_query_params(**({'registry': request.query_params.get('registry')} if request.query_params.get('registry') else {})) }}">обновите страницу</a>, чтобы проверить результат OCR.</p>
-  </div>
+  <p class="muted">
+    {{ "Документ ожидает распознавания." if task.status == TaskStatus.new else "Документ распознаётся." }}
+    Поля появятся автоматически после распознавания.
+    <a href="{{ request.url.path }}{% if request.url.query %}?{{ request.url.query }}{% endif %}">Обновить страницу</a>
+  </p>
   {% endif %}
 
   {% if kad_source %}
@@ -267,10 +266,6 @@
       </small>
     </details>
   </div>
-  {% if task.status in (TaskStatus.new, TaskStatus.recognizing) %}
-  <span data-kad-pending="{{ task.status.value }}"></span>
-  <script src="{{ url_for('static', path='kad-review-refresh.js') }}" defer></script>
-  {% endif %}
   {% endif %}
 
 {% if task.status == TaskStatus.awaiting_preview and (not recognition_only or manual_sro_preview_enabled|default(false)) %}
