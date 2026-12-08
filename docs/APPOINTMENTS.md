@@ -75,9 +75,14 @@ keeps unsaved form entries. The exact original remains available to download.
    names found in the act remain visible as source evidence. Select a specific
    practitioner from the private office catalogue. Search results alone
    never establish a link.
-4. Enter the outgoing number from the employee's allocation and the protocol
-   number, item and date. The draft associates the outgoing number with its
-   selected debtor card. The office supplies these values.
+4. Enter the outgoing number allocated on the office list for this act. Enter
+   the protocol number, item and date in their own fields. Saving binds the
+   outgoing number to the selected debtor card in this assignment. The editor
+   shows the saved number, case, act date and debtor together. Search by this
+   number in **Назначения** to reopen the assignment.
+   In SROArbitr, the arrow beside the number opens its **Исходящие** record.
+   Staff can copy the saved name from the editor for that record's **Должник**
+   field. Copying is available once the assignment edits have been saved.
 5. Choose whether to present a candidate or record a refusal. A normal draft
    retains the hearing date and marks publication. A refusal records
    `Отказ`, marks refusal, archive and publication, and clears the saved

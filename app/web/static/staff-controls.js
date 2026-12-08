@@ -204,6 +204,29 @@
     }
   }
 
+  const outgoingCopy = document.getElementById("assignment-outgoing-copy");
+  if (outgoingCopy && navigator.clipboard?.writeText) {
+    const form = outgoingCopy.form;
+    const associationFields = ["case_number", "case_date", "outgoing_number"]
+      .map((name) => form.elements.namedItem(name));
+    const debtor = document.getElementById("assignment-outgoing-debtor");
+    const status = document.getElementById("assignment-outgoing-copy-status");
+    outgoingCopy.hidden = false;
+    outgoingCopy.addEventListener("click", async () => {
+      if (form.dataset.unsavedInitiallyDirty === "true" ||
+          associationFields.some((field) => field.value !== field.defaultValue)) {
+        status.textContent = "Сохраните изменения перед копированием.";
+        return;
+      }
+      try {
+        await navigator.clipboard.writeText(debtor.textContent.trim());
+        status.textContent = "Имя должника скопировано.";
+      } catch {
+        status.textContent = "Выделите и скопируйте имя должника вручную.";
+      }
+    });
+  }
+
   document.addEventListener("error", (event) => {
     const image = event.target;
     if (!(image instanceof HTMLImageElement) || image.id !== "source-image") return;

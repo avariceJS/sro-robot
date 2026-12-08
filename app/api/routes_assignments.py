@@ -1169,6 +1169,7 @@ def assignments_page(
         pattern = _literal_contains_pattern(query)
         statement = statement.outerjoin(AssignmentDraft.debtor_card).where(
             or_(AssignmentDraft.case_number.ilike(pattern, escape="\\"),
+                AssignmentDraft.values["outgoing_number"].astext.ilike(pattern, escape="\\"),
                 AssignmentDraft.values["practitioner"].astext.ilike(pattern, escape="\\"),
                 AssignmentDraft.values["applicant"].astext.ilike(pattern, escape="\\"),
                 *_debtor_identity_search_predicates(pattern))

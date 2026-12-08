@@ -112,10 +112,21 @@
       <p id="assignment-practitioner-status" class="muted" role="status" aria-live="polite"></p>
     </section>
     <h2 class="office-form-heading">Исходящий номер и протокол</h2>
-    <p><label for="assignment-outgoing-number">Исходящий номер</label><input id="assignment-outgoing-number" type="text" name="outgoing_number" maxlength="2000" value="{{ form_values.get('outgoing_number', draft.values.get('outgoing_number', '')) }}">{% if not draft.debtor_card %}<small>Сначала выберите проверенную карточку должника.</small>{% endif %}</p>
+    <p><label for="assignment-outgoing-number">Исходящий номер</label>
+      <input id="assignment-outgoing-number" type="text" name="outgoing_number" maxlength="2000" value="{{ form_values.get('outgoing_number', draft.values.get('outgoing_number', '')) }}" aria-describedby="assignment-outgoing-hint">
+      <small id="assignment-outgoing-hint">{{ 'Номер из списка, выданный для этого судебного акта.' if draft.debtor_card else 'Сначала выберите проверенную карточку должника.' }}</small>
+    </p>
     <p><label for="assignment-protocol-number">Номер протокола</label><input id="assignment-protocol-number" type="text" name="protocol_number" maxlength="2000" value="{{ form_values.get('protocol_number', draft.values.get('protocol_number', '')) }}"></p>
     <p><label for="assignment-protocol-item">Порядковый номер в протоколе</label><input id="assignment-protocol-item" type="text" name="protocol_item_number" maxlength="2000" value="{{ form_values.get('protocol_item_number', draft.values.get('protocol_item_number', '')) }}"></p>
     <p><label for="assignment-protocol-date">Дата протокола</label><input id="assignment-protocol-date" type="text" name="protocol_date" maxlength="32" placeholder="ДД.ММ.ГГГГ" value="{{ form_values.get('protocol_date', draft.values.get('protocol_date', '')) }}"></p>
+    {% if draft.debtor_card and draft.case_number and draft.values.get('case_date') and draft.values.get('outgoing_number') and draft.values.get('outgoing_debtor_card_id') == draft.debtor_card.id|string %}
+    <div class="notice info office-form-wide">
+      <strong style="overflow-wrap: anywhere">Исходящий {{ draft.values['outgoing_number'] }} · дело {{ draft.case_number }} · акт от {{ draft.values['case_date'] }}</strong>
+      <span>Должник в сохранённой привязке: <span id="assignment-outgoing-debtor">{{ draft.debtor_card.display_name }}</span></span>
+      <div><button id="assignment-outgoing-copy" type="button" hidden>Скопировать имя должника</button></div>
+      <span id="assignment-outgoing-copy-status" role="status"></span>
+    </div>
+    {% endif %}
     <details class="office-disclosure">
       <summary>Публикация, архив и отказ</summary>
       {% for name, label in [('publication', 'Публикация'), ('archive', 'Архив'), ('refusal', 'Отказ')] %}
