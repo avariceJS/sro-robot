@@ -34,6 +34,71 @@ def make_inn(prefix: str, length: int) -> str:
 
 
 class EntityExtractionTests(unittest.TestCase):
+    def test_company_target_repeated_in_caption_and_accepted_petition_is_review_only(self):
+        inn = make_inn("9944", 10)
+        creditor_inn = make_inn("9955", 10)
+        target = "общества с ограниченной ответственностью «Учебное предприятие «Север»"
+        caption = (
+            "Арбитражный суд Учебной области\nОПРЕДЕЛЕНИЕ\n"
+            "Дело № А91-14/2099\n07 февраля 2099 года\n"
+            f"рассмотрев вопрос о принятии заявления уполномоченного органа (ИНН {creditor_inn}) "
+            f"о признании {target} (ОГРН 1999900000010, ИНН {inn}) несостоятельным (банкротом),\n"
+            "Установил:\nМатериалы поступили в суд.\n\f\n"
+        )
+        order = (
+            "ОПРЕДЕЛИЛ:\n"
+            f"1. Принять заявление уполномоченного органа о признании {target} несостоятельным (банкротом).\n"
+            "2. Назначить судебное заседание на 28.02.2099."
+        )
+        repeated_filing = caption.replace(
+            "Материалы поступили в суд.",
+            "05.02.2099 в Арбитражный суд Учебной области поступило заявление уполномоченного органа "
+            f"о признании {target} несостоятельным (банкротом).",
+        )
+        for text, expected_name in (
+            (caption + order, target), (repeated_filing + order, target),
+            ((caption + order).replace(target, target + "»"), target + "»"),
+        ):
+            with self.subTest(expected_name=expected_name):
+                result = parse_variants_for_review([text])
+                self.assertIsInstance(result, EntityDebtorCard)
+                self.assertEqual(result.legal_name.value, expected_name)
+                self.assertEqual(result.inn.value, inn)
+                self.assertEqual(result.ogrn.value, "1999900000010")
+                self.assertEqual(text[result.inn.source_start:result.inn.source_end], inn)
+                self.assertEqual(result.legal_name.source, "debtor_entity_candidate:v1")
+                self.assertTrue(result.legal_name.warning)
+                self.assertIsNone(result.address.value)
+        for text in (
+            caption + order.replace(target, "общества с ограниченной ответственностью «Иной завод»"),
+            caption + order.replace("1. Принять заявление уполномоченного органа",
+                                    "1. Принять заявление в материалы дела.\n2. Отказать"),
+            caption + order.replace("1. Принять заявление уполномоченного органа",
+                                    "1. Принять заявление об отзыве заявления уполномоченного органа"),
+            caption + order.replace("1. Принять заявление уполномоченного органа",
+                                    "1. Принять заявление в материалы дела.\n2.\nУказать сведения"),
+            caption + order.replace("1. Принять заявление уполномоченного органа",
+                                    "1. Принять заявление в материалы дела. 2. Указать сведения"),
+            caption + order.replace("1. Принять заявление уполномоченного органа",
+                                    "1. Принять заявление в материалы дела. Указать сведения"),
+            caption + order.replace("(банкротом).", "(банкротом) к сведению; в принятии к производству отказать."),
+            caption + order.replace(target, f"{target} (ОГРН 1999900000010, ИНН {creditor_inn})"),
+            caption.replace(f"ИНН {creditor_inn}", f"ОГРН 1999900000010, ИНН {inn}") + order,
+            caption.replace("рассмотрев", f"Источник из реестра: {target}\nрассмотрев") + order,
+            "Приведена копия другого судебного акта «\n\f" + caption + order + "\n»",
+            caption + "ОПРЕДЕЛЕНИЕ\nДело № А91-14/2099\n14 февраля 2099 года\n" + order,
+            caption.replace("Дело № А91-14/2099\n", "") + order + "\nДело № А91-14/2099.",
+            caption.replace("ОГРН 1999900000010", "ОГРН 1999900000011") + order,
+            (caption + order).replace(target, "общества с ограниченной ответственностью ««»"),
+            (caption + order).replace(target, "общества с ограниченной ответственностью ««» Лишние сведения"),
+        ):
+            with self.subTest(text=text):
+                self.assertIsInstance(parse_variants_for_review([text]), DebtorCard)
+        text = caption + order
+        self.assertIsInstance(
+            parse_variants_for_review([text, text.replace("А91-14/2099", "А91-15/2099")]), DebtorCard
+        )
+
     def test_company_opening_order_binds_a_persons_petition_to_the_same_company(self):
         inn = make_inn("9944", 10)
         applicant_inn = make_inn("9966", 12)

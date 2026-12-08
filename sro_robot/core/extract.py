@@ -3340,12 +3340,16 @@ def parse_variants_for_review(variants: list[str]):
     Entity-primary results retain those exact person occurrences for selection;
     fields from different people or organizations are never merged.
     """
-    from .entity_extract import has_explicit_entity_marker, has_entity_participant, parse_entity
+    from .entity_extract import (
+        has_explicit_entity_marker, has_entity_participant, parse_entity, review_company_acceptance,
+    )
     person = parse(variants)
     established_person = bool(person.fio_raw.value and person.fio_raw.source in {ROLE_SOURCE, "role_partial"})
     strict_entity = any(has_explicit_entity_marker(text, allow_opening=False) for text in variants)
     if not strict_entity and not established_person:
         strict_entity = all(has_explicit_entity_marker(text) for text in variants)
+        if not strict_entity and not person.review_suggestions and (company := review_company_acceptance(variants)):
+            return company
     if not strict_entity and not any(has_entity_participant(text) for text in variants):
         return person
     entity = parse_entity(variants)

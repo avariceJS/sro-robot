@@ -135,6 +135,23 @@ _OPENING_ORDER = re.compile(
 )
 _OTHER_OPENING = re.compile(_OPEN_BANKRUPTCY, re.I)
 _CORPORATE_DETAILS = re.compile(r"[ \t\r\n]*\((?P<details>[^()\f]{4,360})\)")
+_ACCEPTANCE_CAPTION = re.compile(
+    r"\b(?:рассмотрев\s+(?:вопрос\s+о\s+принятии\s+)?заявлени[ея]|"
+    r"ознакомившись\s+с\s+заявлением)\s+", re.I,
+)
+_ACCEPTANCE_ORDER = re.compile(
+    r"[ \t\r\n]*(?:1[.)][ \t]*)?принять\s+(?:к\s+производству\s+)?заявление\b", re.I,
+)
+_NEXT_ORDER_ITEM = re.compile(r"^[ \t]*\d{1,2}[.)](?=[ \t\r\n]|$)", re.M)
+_ACCEPTANCE_SUBJECT = re.compile(r"\bо[ \t\r\n]+признании[ \t\r\n]+", re.I)
+_CORPORATE_FILING = re.compile(r"\bпоступил[оа][ \t\r\n]+заявление\b", re.I)
+_CONTRARY_ACCEPTANCE = re.compile(
+    r"\b(?:к\s+сведению|отказать|возвратить|оставить\s+без\s+(?:движения|рассмотрения))\b", re.I,
+)
+_OTHER_REQUEST = re.compile(
+    r"\b(?:заявлени[а-яё]*|ходатайств[а-яё]*|жалоб[а-яё]*|отказ[а-яё]*|возврат[а-яё]*|отзыв[а-яё]*)\b", re.I,
+)
+_BANKRUPTCY_PREDICATE = re.compile(r"\s+несостоятельн(?:ым|ой)\s*\(\s*банкротом\s*\)", re.I)
 _CORPORATE_ID_LABEL = re.compile(r"\b(?:ИНН|ОГРН|КПП)\b", re.I)
 _CORPORATE_ID_LIST = re.compile(
     r"\s*(?:(?:ИНН|ОГРН|КПП)\s*[:№-]?\s*\d{9,13}\s*(?:,\s*|(?=\Z))){2,3}", re.I,
@@ -571,6 +588,143 @@ def _opening_debtor_section(text: str) -> tuple[str, int, tuple[int, int] | None
         address_span = block.start("details") + begin, block.start("details") + end
     details_end = block.start("details") + requisites[3]
     return tail[:details_end], start, address_span
+
+
+def _company_acceptance_target(text, start, end):
+    subjects = list(_ACCEPTANCE_SUBJECT.finditer(text, start, min(end, start + 650)))
+    if len(subjects) != 1:
+        return None
+    subject, = subjects
+    lead = text[start:subject.start()]
+    if _sentence_end(lead) or any(_outside_quotes(lead, marker.start()) for marker in _OTHER_REQUEST.finditer(lead)):
+        return None
+    tail = text[subject.end():min(end, subject.end() + 450)]
+    form, predicate = LEGAL_PREFIX.match(tail), _BANKRUPTCY_PREDICATE.search(tail)
+    if not form or not predicate:
+        return None
+    before = tail[:predicate.start()]
+    block = next((
+        match for match in _CORPORATE_DETAILS.finditer(before, form.end())
+        if not before[match.end():].strip() and _CORPORATE_ID_LABEL.search(match["details"])
+    ), None)
+    name = before[:block.start() if block else len(before)].rstrip()
+    quoted = name[form.end():].lstrip()
+    marks = "".join(_QUOTE_MARK.findall(quoted))
+    if not quoted or quoted[0] not in _QUOTE_PAIRS or not re.search(r"[А-ЯЁа-яёA-Za-z0-9]", quoted[1:-1]) or (
+        _quoted_name_end(quoted) != len(quoted) and not (marks == '««»' and quoted.endswith('»'))
+    ):
+        return None
+    return subject, name, form, block, marks == '««»'
+
+
+def _accepted_company_fields(text, variant):
+    from .appointment_extract import _filed_with_court, _findings_caption_cases, _operative
+
+    first_page = _page_window_end(text, 0, len(text))
+    if "огрн" not in text[:min(first_page, 6000)].casefold():
+        return None
+    title = _OTHER_ACT_TITLE.search(text, 0, min(first_page, 1600))
+    order = _operative(text)
+    if (not title or not title["determination"] or not order or not title.end() <= order.start()
+            or _OTHER_ACT_TITLE.search(text, title.end(), order.start())
+            or _DECISION_TITLE.search(text, 0, order.start())
+            or _APPEAL_ARGUMENT_INTRO.search(text, 0, order.start())
+            or _REPRODUCED_ORDER.search(text, 0, order.start())):
+        return None
+    findings = _FINDINGS.search(text, title.end(), first_page)
+    intro = _ACCEPTANCE_CAPTION.search(text, title.end(), findings.start()) if findings else None
+    acceptance = _ACCEPTANCE_ORDER.match(text, order.end())
+    if not intro or not acceptance or '\f' in acceptance[0]:
+        return None
+    cases = _findings_caption_cases(text[:intro.start()])
+    if len(cases) != 1 or _case_candidates(text) != cases:
+        return None
+    caption = _company_acceptance_target(text, intro.end(), findings.start())
+    order_end = _page_window_end(text, order.start(), len(text))
+    if next_item := _NEXT_ORDER_ITEM.search(text, acceptance.end(), order_end):
+        order_end = next_item.start()
+    if _CONTRARY_ACCEPTANCE.search(text, acceptance.end(), order_end):
+        return None
+    disposition = _company_acceptance_target(text, acceptance.end(), order_end)
+    if not caption or not disposition:
+        return None
+    subject, name, form, block, malformed = caption
+    order_subject, ordered_name, _, order_block, order_malformed = disposition
+    identity = name.casefold().split()
+    if not block or identity != ordered_name.casefold().split():
+        return None
+    requisites = _corporate_requisites(block["details"], allow_labeled_address=True)
+    if not requisites:
+        return None
+    inn, ogrn, _, _ = requisites
+    if order_block:
+        confirmed = _corporate_requisites(order_block["details"], allow_labeled_address=True)
+        if not confirmed or confirmed[:2] != requisites[:2]:
+            return None
+    applicant_ranges = [(intro.end(), subject.start()), (acceptance.end(), order_subject.start())]
+    contexts = [intro.start(), subject.start(), order.start(), order_subject.start()]
+    quote_check = text
+    if malformed and order_malformed:
+        # Preserve source offsets and unrelated quotes. A literal repetition in
+        # the court's opening filing sentence can carry the same missing closer.
+        openers = [subject.end() + name.index('«'), order_subject.end() + ordered_name.index('«')]
+        if (filing := _CORPORATE_FILING.search(text, findings.end(), first_page)) and _filed_with_court(
+            text[findings.end():filing.start()]
+        ):
+            repeated = _company_acceptance_target(text, filing.end(), first_page)
+            if repeated and repeated[4] and repeated[1].casefold().split() == identity:
+                if repeated[3]:
+                    repeated_ids = _corporate_requisites(repeated[3]["details"], allow_labeled_address=True)
+                    if not repeated_ids or repeated_ids[:2] != requisites[:2]:
+                        return None
+                openers.append(repeated[0].end() + repeated[1].index('«'))
+                contexts.append(filing.start())
+                applicant_ranges.append((filing.end(), repeated[0].start()))
+        quote_chars = list(text)
+        for opener in openers:
+            quote_chars[opener] = ' '
+        quote_check = "".join(quote_chars)
+    if any(not _outside_quotes(quote_check, pos, across_pages=True)
+           or not _party_context_current(quote_check, pos) for pos in contexts):
+        return None
+    for left, right in applicant_ranges:
+        lead = quote_check[left:right]
+        if (_identifier_span(lead, left, "ИНН", inn, 10, variant, text)
+                or _identifier_span(lead, left, "ОГРН", ogrn, 13, variant, text)):
+            return None
+    start = subject.end()
+    details = block["details"]
+    details_start = start + block.start("details")
+    warning = "Сверьте наименование и реквизиты должника в заявлении с оригиналом"
+    legal_form = form[0].strip()
+    legal_form_span = _literal_span(name, start, legal_form, variant, text)
+    return next(iter(cases)), {
+        "entity_kind": _field("legal_entity", warning, ENTITY_CANDIDATE_SOURCE, legal_form_span),
+        "legal_form": _field(legal_form, warning, ENTITY_CANDIDATE_SOURCE, legal_form_span),
+        "legal_name": _field(" ".join(name.split()), warning, ENTITY_CANDIDATE_SOURCE,
+                             _literal_span(name, start, name, variant, text)),
+        "inn": _field(inn, warning, ENTITY_CANDIDATE_SOURCE,
+                      _identifier_span(details, details_start, "ИНН", inn, 10, variant, text)),
+        "ogrn": _field(ogrn, warning, ENTITY_CANDIDATE_SOURCE,
+                       _identifier_span(details, details_start, "ОГРН", ogrn, 13, variant, text)),
+    }
+
+
+def review_company_acceptance(variants):
+    evidence = [_accepted_company_fields(_clean(text), index) for index, text in enumerate(variants)]
+    if not all(evidence) or len({
+        (docket, fields["legal_name"].value, fields["inn"].value, fields["ogrn"].value)
+        for docket, fields in evidence
+    }) != 1:
+        return None
+    docket, fields = evidence[0]
+    card = parse_entity(variants)
+    if (card.case_number.value != docket or card.case_number.warning
+            or any(getattr(card, attr).value for attr in ("legal_name", "debtor_name", "inn", "ogrn", "ogrnip", "address", "kpp"))):
+        return None
+    for attr, item in fields.items():
+        setattr(card, attr, item)
+    return card
 
 
 def _debtor_sections_with_offsets_and_truncation(
