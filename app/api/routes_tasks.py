@@ -1366,14 +1366,16 @@ def task_confirm_reject(
     task_id: DatabaseId,
     user: User = Depends(current_user),
     db: Session = Depends(get_session),
+    registry: str | None = None,
 ):
     task = _require_task(db, task_id)
+    review_url = _review_continuation_url(db, task, [], False, registry=registry)
     if task.status not in (TaskStatus.new, TaskStatus.needs_review, TaskStatus.approved):
-        return RedirectResponse(f"/tasks/{task_id}", status_code=303)
+        return RedirectResponse(review_url, status_code=303)
     return templates.TemplateResponse(
         request,
         "confirm_reject.html",
-        {"user": user, "task": task},
+        {"user": user, "task": task, "review_url": review_url, "registry": registry},
     )
 
 
@@ -1383,14 +1385,16 @@ def task_reject(
     task_id: DatabaseId,
     user: User = Depends(current_user),
     db: Session = Depends(get_session),
+    registry: str | None = None,
 ) -> RedirectResponse:
     task = _require_task(db, task_id)
+    review_url = _review_continuation_url(db, task, [], False, registry=registry)
     try:
         tasks.reject(db, task, user.id, request_id=_server_request_id(request))
     except tasks.InvalidTaskTransition as exc:
         if tasks.rejected_action_replay_matches(db, task, user.id):
             db.commit()
-            return RedirectResponse(f"/tasks/{task_id}", status_code=303)
+            return RedirectResponse(review_url, status_code=303)
         tasks.log_operator_action_not_applied(
             db,
             task,
@@ -1404,7 +1408,7 @@ def task_reject(
             detail="Задание уже обрабатывается или завершено",
         ) from exc
     db.commit()
-    return RedirectResponse(f"/tasks/{task_id}", status_code=303)
+    return RedirectResponse(review_url, status_code=303)
 
 
 @router.post("/tasks/{task_id}/run", name="task_run")

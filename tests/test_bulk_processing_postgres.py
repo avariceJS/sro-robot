@@ -823,6 +823,48 @@ class BulkProcessingPostgresTests(unittest.TestCase):
             self.assertEqual(db.scalar(select(func.count()).select_from(Event).where(Event.task_id == task_id, Event.kind == "approved")), 0)
             self.assertEqual(db.scalar(select(func.count()).select_from(DebtorCardDraftRevision).where(DebtorCardDraftRevision.debtor_card_id == card.id)), 1)
 
+    def test_rejecting_manual_pdf_releases_unreviewed_inn_for_another_document(self):
+        original_id = self.make_task()
+        self.assertTrue(self.recognize(original_id))
+        with session_scope() as db:
+            original = db.get(Task, original_id)
+            candidate = db.scalar(select(DebtorCardDraft).where(DebtorCardDraft.source_task_id == original_id))
+            self.assertEqual(candidate.inn, self.inn)
+            document_id = original.document_id
+            tasks.reject(db, original, self.users[1])
+
+        replacement_id = self.make_task()
+        self.assertTrue(self.recognize(replacement_id))
+        with SessionLocal() as db:
+            original = db.get(Task, original_id)
+            self.assertEqual(original.status, TaskStatus.rejected)
+            self.assertEqual(original.document_id, document_id)
+            rejection = db.scalar(select(Event).where(Event.task_id == original_id, Event.kind == "rejected"))
+            self.assertEqual(rejection.user_id, self.users[1])
+            candidate = db.scalar(select(DebtorCardDraft).where(DebtorCardDraft.source_task_id == original_id))
+            self.assertIsNone(candidate.inn)
+            self.assertEqual(candidate.values["inn"]["value"], self.inn)
+            self.assertEqual(candidate.updated_by_id, self.users[1])
+            values = {
+                name: (candidate.values.get(name) or {}).get("value") or ""
+                for name in assignments.DEBTOR_CARD_FIELDS
+            }
+            with self.assertRaisesRegex(assignments.DraftNotReady, "Исходный документ отклонён"):
+                assignments.update_debtor_card(db, candidate.id, self.users[0], candidate.version, values)
+            replacement = db.scalar(select(DebtorCardDraft).where(DebtorCardDraft.inn == self.inn))
+            self.assertEqual(replacement.source_task_id, replacement_id)
+            self.assertEqual(replacement.preparation_state, "prepared")
+            replacement_card_id = replacement.id
+
+        with session_scope() as db:
+            assignments.update_debtor_card(db, replacement_card_id, self.users[0], 1, values)
+            tasks.reject(db, db.get(Task, replacement_id), self.users[1])
+        with SessionLocal() as db:
+            reviewed_card = db.get(DebtorCardDraft, replacement_card_id)
+            self.assertEqual(reviewed_card.preparation_state, "reviewed")
+            self.assertEqual(reviewed_card.inn, self.inn)
+            self.assertEqual(reviewed_card.updated_by_id, self.users[0])
+
     def test_person_card_close_autosaves_as_draft_and_projects_in_person_worklist(self):
         task_id = self.make_task()
         self.assertTrue(self.recognize(task_id))

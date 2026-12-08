@@ -1,16 +1,17 @@
 {% extends "base.html" %}
 {% block title %}{{ card.display_name }} — СРО-робот{% endblock %}
 {% block content %}
+{% set rejected_preparation = card.preparation_state == 'prepared' and source_task and source_task.status.value == 'rejected' %}
 <p><a href="{{ url_for('debtor_cards_page') }}?registry={{ 'persons' if card.entity_kind == 'person' else 'organizations' }}">← {{ 'Физические лица' if card.entity_kind == 'person' else 'Юридические лица, ИП' }}</a></p>
 <div class="panel office-record">
   <div class="section-heading">
     <div><h1>{{ card.display_name }}</h1><p class="muted">{{ entity_kind_label }} · карточка №{{ card.id }}</p></div>
-    <span class="badge badge-{{ card.preparation_state }}">{{ {'draft': 'Черновик', 'prepared': 'Требует проверки', 'reviewed': 'Данные подтверждены'}.get(card.preparation_state, card.preparation_state) }}</span>
+    <span class="badge badge-{{ card.preparation_state }}">{{ 'Источник отклонён' if rejected_preparation else {'draft': 'Черновик', 'prepared': 'Требует проверки', 'reviewed': 'Данные подтверждены'}.get(card.preparation_state, card.preparation_state) }}</span>
   </div>
   {% if card.source_task_id %}<p><a href="{{ url_for('task_page', task_id=card.source_task_id) }}">Открыть источник карточки</a></p>{% endif %}
   {% if card.entity_kind == 'person' and card_progress.record_url %}<p><a href="{{ card_progress.record_url }}" target="_blank" rel="noopener">Открыть подтверждённую запись в СРОАрбитр</a></p>{% endif %}
-  {% if source_assignment and (source_assignment.values|default({})).get('_kad_source_rejected') %}
-  <p>Исходное задание КАД отклонено. Сведения карточки доступны для сверки с актом.</p>
+  {% if rejected_preparation %}
+  <p>Карточка сохранена для истории проверки.</p>
   {% elif source_assignment and (source_assignment.values|default({})).get('_kad_prepared') %}
   <p>Карточка и черновик назначения подготовлены из одного акта. <a href="{{ url_for('task_page', task_id=card.source_task_id) }}">Проверить поля в задании КАД</a></p>
   {% endif %}
@@ -27,6 +28,13 @@
   {% if error == "duplicate" %}<p class="field-warning" role="alert">Такая карточка уже существует или реквизиты совпали с другой карточкой.</p>{% endif %}
   {% if notice %}<p role="status">Исправления сохранены.</p>{% endif %}
   {% set labels = {"last_name":"Фамилия", "first_name":"Имя", "middle_name":"Отчество", "inn":"ИНН", "snils":"СНИЛС", "address":"Адрес", "address_kind":"Тип адреса", "case_number":"Номер дела", "court":"Суд", "doc_date":"Дата документа", "doc_type":"Тип документа", "legal_name":"Полное наименование", "short_name":"Сокращённое наименование", "legal_form":"Организационная форма", "debtor_name":"ФИО индивидуального предпринимателя", "ogrn":"ОГРН", "ogrnip":"ОГРНИП", "kpp":"КПП"} %}
+  {% if rejected_preparation %}
+  <dl class="form-grid office-fields">
+    {% for name in entity_fields %}
+    <div><dt>{{ labels[name] }}</dt><dd>{{ card.values.get(name, {}).get('value') or '—' }}</dd></div>
+    {% endfor %}
+  </dl>
+  {% else %}
   <form id="debtor-edit-form" method="post" action="{{ url_for('save_debtor_card', debtor_id=card.id) }}" class="form-grid office-fields" data-unsaved-guard data-unsaved-initially-dirty="{{ 'true' if form_initially_dirty else 'false' }}">
     <input type="hidden" name="version" value="{{ form_values.get('version', card.version) }}">
     {% if card.entity_kind == 'person' %}<input type="hidden" name="request_key" value="{{ assignment_request_key }}"><input type="hidden" name="source_review_token" value="{{ source_review_token }}">{% endif %}
@@ -60,6 +68,7 @@
       {% endif %}
     </div>
   </form>
+  {% endif %}
   {% if card.entity_kind == "sole_proprietor" and card.preparation_state == "reviewed" %}
   <section class="panel" aria-labelledby="related-person-heading">
     <h2 id="related-person-heading">Связь с физическим лицом</h2>

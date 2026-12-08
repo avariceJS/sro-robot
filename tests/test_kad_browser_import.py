@@ -696,10 +696,10 @@ class KadTaskProvenanceTests(unittest.TestCase):
         db = MagicMock()
         debtor = SimpleNamespace(id=12, inn="990000000041", values={"inn": {"value": "990000000041"}},
                                  version=1)
-        draft = SimpleNamespace(id=13, version=1, status="awaiting_information",
+        draft = SimpleNamespace(id=13, debtor_card_id=debtor.id, version=1, status="awaiting_information",
                                 values={assignments._KAD_PREPARED: True, "case_date": "10.02.2026"})
         db.scalar.side_effect = [debtor, draft]
-        assignments.retire_unreviewed_kad_pair(db, SimpleNamespace(id=9), 23)
+        assignments.retire_unreviewed_debtor_preparation(db, SimpleNamespace(id=9), 23)
         self.assertIsNone(debtor.inn)
         self.assertEqual(debtor.values["inn"]["value"], "990000000041")
         self.assertEqual(draft.status, "draft")

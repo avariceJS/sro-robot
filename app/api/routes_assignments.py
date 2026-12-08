@@ -443,6 +443,11 @@ def debtor_cards_page(
         statement = statement.where(saved_source)
     if source_task is not None:
         statement = statement.where(DebtorCardDraft.preparation_state == "reviewed")
+    elif registry == "persons" and state not in {"draft", "reviewed", "created"}:
+        statement = statement.where(~(
+            (DebtorCardDraft.preparation_state == "prepared")
+            & DebtorCardDraft.source_task.has(Task.status == TaskStatus.rejected)
+        ))
     if query:
         pattern = _literal_contains_pattern(query)
         statement = statement.where(or_(

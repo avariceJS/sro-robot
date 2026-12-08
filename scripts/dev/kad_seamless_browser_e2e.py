@@ -897,7 +897,7 @@ def main() -> int:
                     raise AssertionError("Opening manual upload discarded the KAD query")
                 fallback_pdf = {
                     "name": "synthetic-fallback-act.pdf", "mimeType": "application/pdf",
-                    "buffer": synthetic_pdf(fallback_case, ""),
+                    "buffer": synthetic_pdf(fallback_case, "990000000115"),
                 }
                 prod_page.locator("#document-files").set_input_files(fallback_pdf)
                 prod_page.locator("#document-upload-form button[type=submit]").click()
@@ -970,6 +970,37 @@ def main() -> int:
                 with SessionLocal() as db:
                     if db.scalar(select(func.count()).select_from(Task)) != task_count:
                         raise AssertionError("Opening the replacement picker created an intake")
+                    previous = db.get(Task, fallback_task_id)
+                    if previous.updated_at != original_updated_at or previous.status.value != "needs_review":
+                        raise AssertionError("Opening replacement changed the previous review")
+                    candidate = db.scalar(select(DebtorCardDraft).where(DebtorCardDraft.source_task_id == fallback_task_id))
+                    if not candidate or candidate.inn != "990000000115":
+                        raise AssertionError("The mismatching PDF did not establish the tentative identity")
+                    candidate_id = candidate.id
+
+                fallback_page.goto(original_review_url, wait_until="domcontentloaded")
+                fallback_page.get_by_role("link", name="Отклонить задание…").click()
+                fallback_page.get_by_role("button", name="Подтвердить отклонение").click()
+                fallback_page.wait_for_url(f"**/tasks/{fallback_task_id}?registry=assignments")
+                rejected_review_url = fallback_page.url
+                expect(replace_pdf).to_be_visible()
+                fallback_page.get_by_role("link", name="Данные отклонённого документа").click()
+                expect(fallback_page.get_by_text("Источник отклонён", exact=True)).to_be_visible()
+                expect(fallback_page.get_by_text("990000000115", exact=True)).to_be_visible()
+                expect(fallback_page.locator("#debtor-edit-form")).to_have_count(0)
+                assert_no_overflow(fallback_page, 390)
+                screenshot = evidence / "rejected-pdf-card-mobile.png"
+                fallback_page.locator(".office-record").screenshot(path=str(screenshot))
+                results["screenshots"].append(str(screenshot))
+                fallback_page.goto(base_url + "/debtors?registry=persons&status=prepared", wait_until="domcontentloaded")
+                expect(fallback_page.locator(f'a[href$="/debtors/{candidate_id}"]')).to_have_count(0)
+                fallback_page.goto(rejected_review_url, wait_until="domcontentloaded")
+                expect(fallback_page.get_by_role("link", name="Скачать исходный документ")).to_be_visible()
+                replace_pdf.click()
+                fallback_page.wait_for_url("**/debtors/intake?registry=assignments")
+                expect(fallback_page.locator("#kad-case-number")).to_have_value(fallback_case)
+                expect(fallback_page.locator("#kad-act-date")).to_have_value("2026-02-11")
+                expect(fallback_page.locator("#document-files")).to_be_focused()
                 corrected_pdf = {
                     "name": "synthetic-corrected-fallback-act.pdf", "mimeType": "application/pdf",
                     "buffer": synthetic_pdf(fallback_case, "990000000115", "11 февраля 2026 года"),
@@ -988,12 +1019,13 @@ def main() -> int:
                 fallback_page.wait_for_url("**/assignments/*")
                 with SessionLocal() as db:
                     previous = db.get(Task, fallback_task_id)
-                    if previous.updated_at != original_updated_at or previous.status.value != "needs_review":
-                        raise AssertionError("The document replacement modified the previous review")
+                    candidate = db.get(DebtorCardDraft, candidate_id)
+                    if previous.status.value != "rejected" or candidate.inn is not None:
+                        raise AssertionError("The rejected review retained an active identity reservation")
                     received = db.get(Task, corrected_task_id)
                     manual_received_at = received.intake_operation.created_at
                     fallback_draft = db.scalar(select(AssignmentDraft).where(AssignmentDraft.source_task_id == corrected_task_id))
-                    if not fallback_draft or fallback_draft.case_number != fallback_case:
+                    if not fallback_draft or fallback_draft.case_number != fallback_case or fallback_draft.debtor_card_id == candidate_id:
                         raise AssertionError("The manual source did not open a linked assignment for its own docket")
                     if fallback_draft.values.get("case_date") != "11.02.2026":
                         raise AssertionError("The assignment did not use the printed act date")
@@ -1041,16 +1073,16 @@ def main() -> int:
                     if (manual.intake_item.source != IntakeSource.upload or manual.document_id != original.document_id
                             or manual.intake_operation_id == original.intake_operation_id):
                         raise AssertionError("Identical bytes must keep separate intake receipts")
-                    for model in (DebtorCardDraft, AssignmentDraft):
-                        if db.scalar(select(func.count()).select_from(model)) != 2:
-                            raise AssertionError(f"Manual receipt duplicated {model.__name__}")
+                    for model, count in ((DebtorCardDraft, 3), (AssignmentDraft, 2)):
+                        if db.scalar(select(func.count()).select_from(model)) != count:
+                            raise AssertionError(f"Unexpected number of {model.__name__} rows after replay")
                 results["cross_intake_replay"] = "separate receipts for one PDF reopened the existing assignment"
                 fallback_context.close()
                 if gateway_loads != 3 or fixture_counts["pdf"] != 2:
                     raise AssertionError("Manual upload unexpectedly repeated a KAD request")
                 results["manual_fallback"] = "focused file control, exact upload receipt, staff-confirmed local draft"
                 results["manual_fallback_comparison"] = "mismatching date scoped to employee and receipt; exact replay showed a match"
-                results["manual_fallback_replacement"] = "restored query and file focus; separate matching receipt reached assignment"
+                results["manual_fallback_replacement"] = "retained rejected evidence and released tentative INN; matching replacement reached assignment"
                 gateway_unavailable = False
 
             # Test the real update-required UI with the production artifact's

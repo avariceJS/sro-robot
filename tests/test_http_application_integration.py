@@ -1368,7 +1368,7 @@ class HTTPApplicationIntegrationTests(unittest.TestCase):
         self.assertIn("Документ ожидает распознавания", response.text)
         self.assertIn("Поля появятся автоматически после распознавания.", response.text)
         self.assertIn('href="/tasks/906?registry=organizations">Обновить страницу', response.text)
-        self.assertIn('href="http://testserver/tasks/906/confirm-reject"', response.text)
+        self.assertIn('href="http://testserver/tasks/906/confirm-reject?registry=organizations"', response.text)
 
         self.assertEqual(recognizing_response.status_code, 200)
         self.assertNotIn('formaction="http://testserver/tasks/906/save"', recognizing_response.text)

@@ -1011,13 +1011,10 @@ def reject(
         task,
         (TaskStatus.new, TaskStatus.needs_review, TaskStatus.approved),
     )
-    from .assignments import PREPARATION_KEY
-    from .kad_import import SOURCE_KEY
+    from .assignments import PREPARATION_KEY, retire_unreviewed_debtor_preparation
     recognized = getattr(task, "recognized", None) or {}
-    if ((recognized.get(SOURCE_KEY) or {}).get("actDate")
-            and (recognized.get(PREPARATION_KEY) or {}).get("state") == "prepared"):
-        from .assignments import retire_unreviewed_kad_pair
-        retire_unreviewed_kad_pair(db, task, user_id)
+    if (recognized.get(PREPARATION_KEY) or {}).get("state") == "prepared":
+        retire_unreviewed_debtor_preparation(db, task, user_id)
     transition_task_status(task, TaskStatus.rejected)
     task.approved_by_id = None
     payload = {"request_id": request_id} if request_id else None
@@ -1025,7 +1022,7 @@ def reject(
         db,
         task,
         "rejected",
-        reason or "Оператор отклонил задание до активной обработки",
+        reason or "Сотрудник отклонил задание",
         user_id,
         payload=payload,
     )

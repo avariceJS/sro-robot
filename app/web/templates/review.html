@@ -227,13 +227,13 @@
   <div id="kad-upload-comparison" hidden data-operation="{{ task.intake_operation_id }}" data-employee="{{ user.id }}"{% if task.status in (TaskStatus.needs_review, TaskStatus.approved) %} data-fields-ready{% endif %}>
     <p class="muted" data-requested></p>
     <p role="status" data-comparison-result></p>
-    <p data-comparison-recovery hidden><a href="{{ replacement_url }}#document-upload">Загрузить другой PDF</a></p>
+    <p data-comparison-recovery {% if task.status != TaskStatus.rejected %}hidden{% endif %}><a href="{{ replacement_url }}#document-upload">Загрузить другой PDF</a></p>
   </div>
   {% endif %}
 
   {% if internal_card %}
   <p>
-    <a href="{{ url_for('debtor_card_page', debtor_id=internal_card.id) }}">Открыть и проверить внутреннюю карточку</a>
+    <a href="{{ url_for('debtor_card_page', debtor_id=internal_card.id) }}">{{ 'Данные отклонённого документа' if task.status == TaskStatus.rejected and internal_card.preparation_state == 'prepared' else 'Открыть и проверить внутреннюю карточку' }}</a>
     {% if internal_assignment %} · <a href="{{ url_for('assignment_page', assignment_id=internal_assignment.id) }}">Открыть назначение по этому документу</a>{% endif %}
   </p>
   {% endif %}
@@ -366,7 +366,8 @@
   {% endif %}
 
   {% if task.status in (TaskStatus.new, TaskStatus.needs_review, TaskStatus.approved) %}
-  <p><a href="{{ url_for('task_confirm_reject', task_id=task.id) }}">Отклонить задание…</a></p>
+  {% set reject_registry = request.query_params.get('registry') %}
+  <p><a href="{{ url_for('task_confirm_reject', task_id=task.id).include_query_params(**({'registry': reject_registry} if reject_registry in ('persons', 'organizations', 'assignments') else {})) }}">Отклонить задание…</a></p>
   {% endif %}
 
   {% if task.scenario == "person_card" and (not recognition_only or manual_sro_preview_enabled|default(false)) %}

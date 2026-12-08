@@ -474,8 +474,8 @@ def prepare_kad_assignment(db: Session, task: Task, debtor: DebtorCardDraft) -> 
     return assignment
 
 
-def retire_unreviewed_kad_pair(db: Session, task: Task, user_id: int) -> None:
-    """Keep the rejected draft and its evidence while releasing an unverified INN."""
+def retire_unreviewed_debtor_preparation(db: Session, task: Task, user_id: int) -> None:
+    """Release the source's tentative INN without deleting the OCR evidence."""
     debtor = db.scalar(select(DebtorCardDraft).where(
         DebtorCardDraft.source_task_id == task.id,
         DebtorCardDraft.preparation_state == "prepared",
@@ -484,17 +484,17 @@ def retire_unreviewed_kad_pair(db: Session, task: Task, user_id: int) -> None:
         return
     draft = db.scalar(select(AssignmentDraft).where(
         AssignmentDraft.source_task_id == task.id,
-        AssignmentDraft.debtor_card_id == debtor.id,
     ).with_for_update().execution_options(populate_existing=True))
-    if draft is None or not (draft.values or {}).get(_KAD_PREPARED):
+    if draft is not None and (draft.debtor_card_id != debtor.id or not (draft.values or {}).get(_KAD_PREPARED)):
         return
     debtor.inn = None
     debtor.updated_by_id = user_id
     debtor.version += 1
-    draft.status = "draft"
-    draft.values = {**draft.values, "_kad_source_rejected": True}
-    draft.updated_by_id = user_id
-    draft.version += 1
+    if draft is not None:
+        draft.status = "draft"
+        draft.values = {**draft.values, "_kad_source_rejected": True}
+        draft.updated_by_id = user_id
+        draft.version += 1
     db.flush()
 
 
@@ -1120,6 +1120,9 @@ def update_debtor_card(
         raise DraftNotReady("Внутренняя карточка должника не найдена")
 
     if getattr(debtor, "preparation_state", None) == "prepared" and getattr(debtor, "source_task_id", None) is not None:
+        source_status = db.scalar(select(Task.status).where(Task.id == debtor.source_task_id))
+        if source_status == TaskStatus.rejected:
+            raise DraftNotReady("Исходный документ отклонён. Карточка доступна для просмотра")
         source_assignment = db.scalar(select(AssignmentDraft).where(
             AssignmentDraft.source_task_id == debtor.source_task_id,
             AssignmentDraft.debtor_card_id == debtor.id,

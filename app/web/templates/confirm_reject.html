@@ -1,13 +1,13 @@
 {% extends "base.html" %}
 {% block title %}Отклонить задание {{ task.id }} — СРО-робот{% endblock %}
 {% block content %}
-<p><a href="{{ url_for('task_page', task_id=task.id) }}">← Вернуться к заданию</a></p>
+<p><a href="{{ review_url }}">← Вернуться к заданию</a></p>
 
 <div class="panel">
   <h1>Отклонить задание {{ task.id }}?</h1>
-  <p>Задание будет закрыто без удаления документа или истории. Это действие доступно только до активного распознавания или внешней операции.</p>
+  <p>Задание будет закрыто. Документ и история проверки останутся доступны.</p>
   <div class="actions">
-    <form method="post" action="{{ url_for('task_reject', task_id=task.id) }}">
+    <form method="post" action="{{ url_for('task_reject', task_id=task.id).include_query_params(**({'registry': registry} if registry in ('persons', 'organizations', 'assignments') else {})) }}">
       <button type="submit" class="btn-primary">Подтвердить отклонение</button>
     </form>
   </div>

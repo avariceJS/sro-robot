@@ -83,6 +83,11 @@ come from the uploaded PDF and the employee's normal confirmation.
 From that warning, **Загрузить другой PDF** restores the same request and
 focuses the file picker in the current tab. The employee selects and uploads
 the replacement, which receives its own review when its bytes differ.
+Use **Отклонить задание…** to close the review of a wrongly selected PDF.
+Rejection releases the INN reserved by an untouched OCR candidate. The original
+PDF, extracted fields and staff audit remain available. A separately saved or
+confirmed card keeps its identity. The replacement link still restores the
+request in the initiating employee's tab after rejection.
 
 Upload retry metadata stores file hashes and opaque request keys, not file contents or OCR text. Confirmed retry history is bounded to 100 old chunk entries; unresolved entries are retained so a retry cannot accidentally create another operation. If local storage is unavailable or full, the uploader falls back to tab storage and then page memory instead of blocking before sending files. If the page-memory fallback is active, keep the page open until the server confirms the result.
 
