@@ -24,7 +24,7 @@ import sys
 import tempfile
 import time
 from io import BytesIO
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urljoin, urlsplit
 from zipfile import ZipFile
 from zoneinfo import ZoneInfo
 
@@ -138,7 +138,7 @@ def create_staff_cookie() -> tuple[str, int]:
     return signed, user_id
 
 
-def synthetic_pdf(case_number: str = CASE, inn: str = "990000000041") -> bytes:
+def synthetic_pdf(case_number: str = CASE, inn: str = "990000000041", printed_date: str = "10 февраля 2026 года") -> bytes:
     # A searchable, one-page synthetic Russian act. This uses the repo's
     # pinned benchmark-only ReportLab dependency and an installed Cyrillic
     # TrueType font so the normal local OCR/parser can confirm the case/date.
@@ -169,8 +169,8 @@ def synthetic_pdf(case_number: str = CASE, inn: str = "990000000041") -> bytes:
             "Арбитражный суд Учебной области",
             "ОПРЕДЕЛЕНИЕ",
             f"Дело № {case_number}",
-            "10 февраля 2026 года",
-            f"Должник: Иванов Иван Иванович (ИНН {inn})",
+            printed_date,
+            "Должник: Иванов Иван Иванович" + (f" (ИНН {inn})" if inn else ""),
             "УСТАНОВИЛ:",
             "СИНТЕТИЧЕСКИЙ ДОКУМЕНТ. ДАННЫЕ ВЫМЫШЛЕНЫ.",
         ),
@@ -897,7 +897,7 @@ def main() -> int:
                     raise AssertionError("Opening manual upload discarded the KAD query")
                 fallback_pdf = {
                     "name": "synthetic-fallback-act.pdf", "mimeType": "application/pdf",
-                    "buffer": synthetic_pdf(fallback_case, "990000000115"),
+                    "buffer": synthetic_pdf(fallback_case, ""),
                 }
                 prod_page.locator("#document-files").set_input_files(fallback_pdf)
                 prod_page.locator("#document-upload-form button[type=submit]").click()
@@ -938,39 +938,79 @@ def main() -> int:
                 screenshot = evidence / "manual-fallback-comparison-mobile.png"
                 comparison.screenshot(path=str(screenshot))
                 results["screenshots"].append(str(screenshot))
+                original_review_url = fallback_page.url
+                replace_pdf = comparison.get_by_role("link", name="Загрузить другой PDF", exact=True)
+                replacement_url = urljoin(original_review_url, replace_pdf.get_attribute("href", timeout=5000) or "")
+                if fallback_case in unquote(replacement_url) or "2026-02-11" in replacement_url:
+                    raise AssertionError("Replacement link exposed the comparison values in its URL")
                 fallback_context.add_cookies([{"name": "session", "value": other_cookie, "url": base_url}])
                 fallback_page.reload(wait_until="domcontentloaded")
                 expect(comparison).to_be_hidden()
+                fallback_page.goto(replacement_url, wait_until="domcontentloaded")
+                expect(fallback_page.locator("#kad-case-number")).to_have_value("")
+                expect(fallback_page.locator("#kad-act-date")).to_have_value("")
                 fallback_context.add_cookies([{"name": "session", "value": staff_cookie, "url": base_url}])
-                fallback_page.reload(wait_until="domcontentloaded")
+                fallback_page.goto(original_review_url.replace("registry=assignments", "registry=mixed"), wait_until="domcontentloaded")
+                if "registry=mixed" in (replace_pdf.get_attribute("href", timeout=5000) or ""):
+                    raise AssertionError("Replacement routed to the mixed upload workflow")
+                fallback_page.goto(original_review_url, wait_until="domcontentloaded")
                 expect(comparison).to_contain_text("Сверьте дату акта по оригиналу")
                 with SessionLocal() as db:
                     fallback_task = db.get(Task, fallback_task_id)
                     if fallback_task.intake_item.source != IntakeSource.upload or SOURCE_KEY in fallback_task.recognized:
                         raise AssertionError("The manual PDF must retain its own upload provenance")
-                    manual_received_at = fallback_task.intake_operation.created_at
+                    original_updated_at = fallback_task.updated_at
+                    task_count = db.scalar(select(func.count()).select_from(Task))
+
+                replace_pdf.click()
+                fallback_page.wait_for_url("**/debtors/intake?registry=assignments")
+                expect(fallback_page.locator("#kad-case-number")).to_have_value(fallback_case)
+                expect(fallback_page.locator("#kad-act-date")).to_have_value("2026-02-11")
+                expect(fallback_page.locator("#document-files")).to_be_focused()
+                with SessionLocal() as db:
+                    if db.scalar(select(func.count()).select_from(Task)) != task_count:
+                        raise AssertionError("Opening the replacement picker created an intake")
+                corrected_pdf = {
+                    "name": "synthetic-corrected-fallback-act.pdf", "mimeType": "application/pdf",
+                    "buffer": synthetic_pdf(fallback_case, "990000000115", "11 февраля 2026 года"),
+                }
+                fallback_page.locator("#document-files").set_input_files(corrected_pdf)
+                fallback_page.locator("#document-upload-form button[type=submit]").click()
+                manual_open.click(timeout=30000)
+                fallback_page.wait_for_url(re.compile(r"/tasks/\d+\?intake=\d+&registry=assignments$"))
+                corrected_task_id = int(urlsplit(fallback_page.url).path.rsplit("/", 1)[1])
+                if corrected_task_id == fallback_task_id:
+                    raise AssertionError("Different PDF bytes replaced an existing review task")
+                expect(comparison).to_contain_text("Реквизиты в полях совпадают с запросом.", timeout=30000)
+                expect(replace_pdf).to_be_hidden()
+                expect(fallback_page.locator('#review-form [name="doc_date"]')).to_have_value("11.02.2026")
                 fallback_page.locator('#review-form button[name="prepare_assignment"]').click(timeout=30000)
                 fallback_page.wait_for_url("**/assignments/*")
                 with SessionLocal() as db:
-                    fallback_draft = db.scalar(select(AssignmentDraft).where(AssignmentDraft.source_task_id == fallback_task_id))
+                    previous = db.get(Task, fallback_task_id)
+                    if previous.updated_at != original_updated_at or previous.status.value != "needs_review":
+                        raise AssertionError("The document replacement modified the previous review")
+                    received = db.get(Task, corrected_task_id)
+                    manual_received_at = received.intake_operation.created_at
+                    fallback_draft = db.scalar(select(AssignmentDraft).where(AssignmentDraft.source_task_id == corrected_task_id))
                     if not fallback_draft or fallback_draft.case_number != fallback_case:
                         raise AssertionError("The manual source did not open a linked assignment for its own docket")
-                    if fallback_draft.values.get("case_date") != "10.02.2026":
+                    if fallback_draft.values.get("case_date") != "11.02.2026":
                         raise AssertionError("The assignment did not use the printed act date")
                 fallback_page.goto(base_url + "/intake-history", wait_until="domcontentloaded")
-                manual_row = fallback_page.get_by_role("row").filter(has_text="synthetic-fallback-act.pdf")
+                manual_row = fallback_page.get_by_role("row").filter(has_text="synthetic-corrected-fallback-act.pdf")
                 expect(manual_row.get_by_role("cell").first).to_have_text(
                     manual_received_at.astimezone(staff_timezone).strftime("%d.%m.%Y %H:%M"),
                 )
                 results["receipt_time"] = "both receipt histories used the browser timezone"
                 fallback_page.goto(base_url + "/debtors/intake?registry=assignments", wait_until="domcontentloaded")
                 fallback_page.locator("#kad-case-number").fill(fallback_case)
-                fallback_page.locator("#kad-act-date").fill(ACT_DATE)
+                fallback_page.locator("#kad-act-date").fill("2026-02-11")
                 fallback_page.get_by_role("link", name="Загрузить PDF с компьютера").click()
-                fallback_page.locator("#document-files").set_input_files(fallback_pdf)
+                fallback_page.locator("#document-files").set_input_files(corrected_pdf)
                 fallback_page.locator("#document-upload-form button[type=submit]").click()
                 manual_open.click(timeout=30000)
-                fallback_page.wait_for_url(re.compile(rf"/tasks/{fallback_task_id}\?intake=\d+&registry=assignments$"))
+                fallback_page.wait_for_url(re.compile(rf"/tasks/{corrected_task_id}\?intake=\d+&registry=assignments$"))
                 expect(comparison).to_contain_text("Реквизиты в полях совпадают с запросом.")
                 fallback_page.goto(base_url + "/debtors/intake", wait_until="domcontentloaded")
                 fallback_page.locator("#document-files").set_input_files({
@@ -1010,6 +1050,7 @@ def main() -> int:
                     raise AssertionError("Manual upload unexpectedly repeated a KAD request")
                 results["manual_fallback"] = "focused file control, exact upload receipt, staff-confirmed local draft"
                 results["manual_fallback_comparison"] = "mismatching date scoped to employee and receipt; exact replay showed a match"
+                results["manual_fallback_replacement"] = "restored query and file focus; separate matching receipt reached assignment"
                 gateway_unavailable = False
 
             # Test the real update-required UI with the production artifact's

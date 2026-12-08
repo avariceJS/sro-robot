@@ -12,13 +12,34 @@
     if (parts) return `${parts[3]}-${parts[2].padStart(2, "0")}-${parts[1].padStart(2, "0")}`;
     return /^\d{4}-\d{2}-\d{2}$/.test(text) ? text : "";
   };
+  function storedRequest(employee, operation) {
+    if (!employee || !operation) return null;
+    let request;
+    try { request = JSON.parse(sessionStorage.getItem(key) || "null"); }
+    catch { return null; }
+    if (request?.employee !== employee || request.operation !== operation
+        || typeof request.docket !== "string" || typeof request.date !== "string") return null;
+    const docket = caseNumber(request.docket);
+    const date = actDate(request.date);
+    return docket || date ? { docket, date, employee } : null;
+  }
 
   const fallback = document.getElementById("kad-manual-upload");
   if (fallback) {
     const search = document.getElementById("kad-browser-search");
     const upload = document.getElementById("document-upload-form");
     const input = upload.querySelector('input[type="file"]');
-    let request = null;
+    const url = new URL(location.href);
+    const retryOperation = url.searchParams.get("retry_kad_upload");
+    let request = storedRequest(fallback.dataset.employee, retryOperation);
+    if (retryOperation !== null) {
+      url.searchParams.delete("retry_kad_upload");
+      history.replaceState(history.state, "", url.pathname + url.search + url.hash);
+    }
+    if (request) {
+      search.elements.case_number.value = request.docket;
+      search.elements.act_date.value = request.date;
+    }
     fallback.addEventListener("click", (event) => {
       if (event.defaultPrevented) return;
       const docket = caseNumber(search.elements.case_number.value);
@@ -41,15 +62,9 @@
 
   const notice = document.getElementById("kad-upload-comparison");
   if (!notice) return;
-  let request;
-  try { request = JSON.parse(sessionStorage.getItem(key) || "null"); }
-  catch { return; }
-  if (!notice.dataset.employee || request?.employee !== notice.dataset.employee
-      || request.operation !== notice.dataset.operation
-      || typeof request.docket !== "string" || typeof request.date !== "string") return;
-  const docket = caseNumber(request.docket);
-  const date = actDate(request.date);
-  if (!docket && !date) return;
+  const request = storedRequest(notice.dataset.employee, notice.dataset.operation);
+  if (!request) return;
+  const { docket, date } = request;
   notice.querySelector("[data-requested]").textContent = ["Запрос КАД", docket, date.split("-").reverse().join(".")]
     .filter(Boolean).join(" · ");
   const form = document.getElementById("review-form");
@@ -65,6 +80,7 @@
       : "Реквизиты в полях совпадают с запросом.";
     result.classList.toggle("field-warning", check.length > 0);
     result.classList.toggle("muted", check.length === 0);
+    notice.querySelector("[data-comparison-recovery]").hidden = check.length === 0;
   }
   notice.hidden = false;
 })();

@@ -222,9 +222,12 @@
   {% if task.document and not kad_source %}<p class="muted">{{ task.document.filename }}</p>{% endif %}
   {% if task.document %}<p><a href="{{ url_for('task_document', task_id=task.id) }}">Скачать исходный документ</a></p>{% endif %}
   {% if not kad_source and document_preview_kind == '.pdf' and task.intake_operation_id and task.intake_item and task.intake_item.source.value == 'upload' %}
+  {% set replacement_registry = request.query_params.get('registry') %}
+  {% set replacement_url = url_for('tasks_page').include_query_params(retry_kad_upload=task.intake_operation_id, **({'registry': replacement_registry} if replacement_registry in ('persons', 'organizations', 'assignments') else {})) %}
   <div id="kad-upload-comparison" hidden data-operation="{{ task.intake_operation_id }}" data-employee="{{ user.id }}"{% if task.status in (TaskStatus.needs_review, TaskStatus.approved) %} data-fields-ready{% endif %}>
     <p class="muted" data-requested></p>
     <p role="status" data-comparison-result></p>
+    <p data-comparison-recovery hidden><a href="{{ replacement_url }}#document-upload">Загрузить другой PDF</a></p>
   </div>
   {% endif %}
 

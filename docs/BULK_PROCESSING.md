@@ -80,6 +80,9 @@ can show the entered case and date beside its review. The comparison stays in
 the initiating employee's tab and uses the exact upload receipt. After OCR it
 points to missing or differing fields. Review values and document provenance
 come from the uploaded PDF and the employee's normal confirmation.
+From that warning, **Загрузить другой PDF** restores the same request and
+focuses the file picker in the current tab. The employee selects and uploads
+the replacement, which receives its own review when its bytes differ.
 
 Upload retry metadata stores file hashes and opaque request keys, not file contents or OCR text. Confirmed retry history is bounded to 100 old chunk entries; unresolved entries are retained so a retry cannot accidentally create another operation. If local storage is unavailable or full, the uploader falls back to tab storage and then page memory instead of blocking before sending files. If the page-memory fallback is active, keep the page open until the server confirms the result.
 
