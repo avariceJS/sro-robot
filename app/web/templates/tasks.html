@@ -17,7 +17,7 @@
 {% else %}
 <section id="kad-search" class="panel kad-search" aria-labelledby="kad-search-title">
   <h1 id="kad-search-title">Поиск судебного акта в КАД</h1>
-  <form id="kad-browser-search" data-kad-verify-pdf-date="1" action="{{ url_for('tasks_page') }}" method="get">
+  <form id="kad-browser-search" data-kad-verify-pdf-date="1" data-kad-employee="{{ user.id }}" action="{{ url_for('tasks_page') }}" method="get">
     {% if kad_retry_case %}<p class="muted">Данные взяты из предыдущего поиска. Сверьте номер дела и дату с PDF перед новым поиском.</p>{% endif %}
     <div class="kad-search-fields">
       <label for="kad-case-number">Номер дела

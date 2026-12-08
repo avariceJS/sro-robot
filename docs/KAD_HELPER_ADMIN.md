@@ -101,8 +101,12 @@ receipt and staff verify the docket and date against the PDF. If transfer may
 already have started, reconcile the KAD receipt before uploading that file.
 
 The extension does not read KAD login cookies, passwords, or KAD page auth storage.
-The office service page uses its own `sessionStorage` for a pending request UUID
-and resume flags; it stores no PDF bytes. On reload, **Продолжить приём PDF**
+Before transfer, the office tab keeps the pending request UUID, resume flags,
+and the normalized docket and requested date for the signed-in employee in
+`sessionStorage`. A blank search form can restore those fields on reload.
+**Продолжить прежний поиск** resumes the existing lookup after staff act.
+Once transfer starts, the tab retains the receipt information and drops the
+saved search fields. On reload, **Продолжить приём PDF**
 can reopen a confirmed receipt from an empty search form. Receipt recovery
 uses the original request key. A pending cancellation has its own check,
 and a new search requires the normal docket input.

@@ -333,6 +333,15 @@ def main() -> int:
     gateway_loads = 0
     gateway_unavailable = False
     console_errors: list[str] = []
+    expected_missing_receipts: set[str] = set()
+
+    def record_console(message) -> None:
+        if message.type != "error":
+            return
+        if message.location["url"] in expected_missing_receipts and "404" in message.text:
+            return
+        console_errors.append(message.text)
+
     results: dict[str, object] = {
         "synthetic_only": True,
         "external_sro_accessed": False,
@@ -472,7 +481,7 @@ def main() -> int:
             install_network_guard(prod_context, pdf)
             prod_context.add_cookies([{"name": "session", "value": staff_cookie, "url": OFFICE_ORIGIN}])
             prod_page = prod_context.new_page()
-            prod_page.on("console", lambda message: console_errors.append(message.text) if message.type == "error" else None)
+            prod_page.on("console", record_console)
             prod_page.goto(OFFICE_ORIGIN + "/debtors/intake", wait_until="domcontentloaded")
             status = wait_for_status(prod_page, "Помощник подключён и совместим", timeout_ms=20000)
             prod_page.set_viewport_size({"width": 1440, "height": 1000})
@@ -876,14 +885,29 @@ def main() -> int:
                 wait_for_status(prod_page, "Помощник подключён и совместим")
                 case_input.fill(fallback_case)
                 date_input.fill(ACT_DATE)
-                submit.click()
+                with prod_context.expect_page():
+                    submit.click()
+                prod_page.goto(OFFICE_ORIGIN + "/debtors/intake?registry=assignments", wait_until="domcontentloaded")
+                resume_search = prod_page.get_by_role("button", name="Продолжить прежний поиск", exact=True)
+                resume_search.wait_for()
+                expect(case_input).to_have_value(fallback_case)
+                expect(date_input).to_have_value(ACT_DATE)
+                pending_run_id = prod_page.evaluate("""() =>
+                    JSON.parse(sessionStorage.getItem('sro-kad-pending-v1')).requestId
+                """)
+                receipt_url = f"{OFFICE_ORIGIN}/kad-helper/receipt/{pending_run_id.replace('-', '').lower()}{'0' * 16}"
+                expected_missing_receipts.add(receipt_url)
+                with prod_page.expect_response(lambda response: response.url == receipt_url) as pending_receipt:
+                    resume_search.click()
+                if pending_receipt.value.status != 404:
+                    raise AssertionError("Search recovery before PDF transfer found an unexpected intake")
                 wait_for_status(prod_page, "КАД временно недоступен. Повторная загрузка страницы не помогла", timeout_ms=30000)
                 prod_page.locator('#kad-browser-search button[type="submit"]:enabled').wait_for()
                 if gateway_loads != 3 or fixture_counts["pdf"] != 2:
                     raise AssertionError("Gateway failure did not stop after the bounded reloads")
                 if case_input.input_value() != fallback_case or date_input.input_value() != ACT_DATE:
                     raise AssertionError("Gateway failure did not restore the populated search form")
-                results["unavailable_kad"] = "two page reloads, no PDF, query retained"
+                results["unavailable_kad"] = "same pending search after office reload, two KAD reloads, query retained, no PDF"
                 prod_page.set_viewport_size({"width": 390, "height": 844})
                 prod_page.get_by_role("link", name="Загрузить PDF с компьютера").click()
                 prod_page.wait_for_function(

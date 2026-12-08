@@ -31,7 +31,8 @@ class SyntheticElement {
 }
 
 async function harness({initialPending = null, resumed = null, receiptQueue = [], importQueue = [],
-  bridgeStatus = null, capabilities = null, disconnect = false, probeReplies = {}} = {}) {
+  bridgeStatus = null, capabilities = null, disconnect = false, probeReplies = {},
+  employee = '', initialCaseNumber = CASE, initialActDate = ''} = {}) {
   const messages = [];
   const requests = [];
   const session = new Map();
@@ -43,10 +44,10 @@ async function harness({initialPending = null, resumed = null, receiptQueue = []
   const button = {disabled: false, textContent: 'Найти дело в КАД'};
   let liveCapabilities = capabilities || {protocol: 1, version: '0.3.0', capabilities: ['https-origin', 'explicit-document-choice', 'receipt-reconciliation'], pdfPermissionReady: true};
   const form = {
-    dataset: {},
+    dataset: {kadEmployee: employee},
     elements: {
-      case_number: {value: CASE, focus() { this.focused = true; }},
-      act_date: {value: ''},
+      case_number: {value: initialCaseNumber, focus() { this.focused = true; }},
+      act_date: {value: initialActDate},
       kad_reprocess: {checked: false, disabled: false},
     },
     querySelector(selector) { return selector === 'button[type=submit]' || selector === 'button[type="submit"]' ? button : null; },
@@ -118,6 +119,8 @@ async function harness({initialPending = null, resumed = null, receiptQueue = []
     clearTimeout,
   });
   const source = await readFile(new URL('service.js', ROOT), 'utf8');
+  const protocol = await readFile(new URL('protocol.js', ROOT), 'utf8');
+  vm.runInContext(protocol, context, {filename: 'protocol.js'});
   vm.runInContext(source, context, {filename: 'service.js'});
   async function submit() {
     const listener = listeners.get('submit');
@@ -331,6 +334,43 @@ test('bridge resume can reconstruct a pending run when page session storage is e
   assert.equal(h.messages.filter(message => message.type === 'bridge-start').length, 0);
   assert.equal(h.requests[0].url, `/kad-helper/receipt/${IDEMPOTENCY_KEY}`);
   assert.equal(JSON.parse(h.session.get(STORAGE_KEY)).requestId, RUN);
+});
+
+test('a same-employee pending search restores its query and remains manual', async () => {
+  const query = {employee: '17', caseNumber: CASE, actDate: '2024-02-29'};
+  const h = await harness({
+    employee: query.employee, initialCaseNumber: '',
+    initialPending: {requestId: RUN, query}, resumed: {requestId: RUN},
+    bridgeStatus: {phase: 'stopped', reason: 'Synthetic search timeout'},
+  });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(h.button.textContent, 'Продолжить прежний поиск');
+  assert.equal(h.form.elements.case_number.value, CASE);
+  assert.equal(h.form.elements.act_date.value, query.actDate);
+  assert.equal(h.messages.filter(message => message.type === 'bridge-start').length, 0);
+  await h.submit();
+  assert.equal(h.form.elements.case_number.value, CASE);
+  assert.equal(h.form.elements.act_date.value, query.actDate);
+  assert.equal(h.messages.filter(message => message.type === 'bridge-start').length, 0);
+  assert.equal(h.session.has(STORAGE_KEY), false);
+});
+
+test('search context leaves other employees, existing form values and receipt-only recovery alone', async t => {
+  const query = {employee: '17', caseNumber: CASE, actDate: '2024-02-29'};
+  for (const [name, options, retained] of [
+    ['other employee', {employee: '18', initialCaseNumber: ''}, false],
+    ['filled form', {employee: '17', initialCaseNumber: 'А40-1/2099', initialActDate: '2024-03-01'}, true],
+    ['receipt only', {employee: '17', initialCaseNumber: '', resumed: {requestId: RUN, importStarted: true}}, false],
+  ]) {
+    await t.test(name, async () => {
+      const h = await harness({initialPending: {requestId: RUN, query}, resumed: {requestId: RUN}, ...options});
+      await new Promise(resolve => setImmediate(resolve));
+      assert.equal(h.form.elements.case_number.value, options.initialCaseNumber);
+      assert.equal(h.form.elements.act_date.value, options.initialActDate || '');
+      assert.equal(!!JSON.parse(h.session.get(STORAGE_KEY)).query, retained);
+      assert.equal(h.messages.some(message => /bridge-(start|importing)/.test(message.type)), false);
+    });
+  }
 });
 
 test('a gateway reload notice replaces the generic searching status until the next poll', async () => {

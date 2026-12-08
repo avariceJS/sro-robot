@@ -9,6 +9,7 @@
     return major > 0 || minor > 3 || minor === 3 && patch >= 0;
   }
   const api = globalThis.browser || globalThis.chrome;
+  const protocol = globalThis.SroKadProtocol;
   const form = document.querySelector('#kad-browser-search');
   const status = document.querySelector('#kad-browser-status');
   const connectionStatus = document.querySelector('#kad-helper-connection-status');
@@ -50,6 +51,7 @@
   let candidateSelected = false;
   let candidateError = null;
   let dateCheckRetry = null;
+  const employee = form.dataset.kadEmployee;
   const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
   const save = () => pending ? sessionStorage.setItem(storageKey, JSON.stringify(pending)) : sessionStorage.removeItem(storageKey);
   const keyFor = id => id.replace(/-/g, '').toLowerCase() + '0000000000000000';
@@ -96,6 +98,28 @@
     location.assign(target.pathname + target.search);
   }
   const cancelUnconfirmed = 'Остановка прежнего поиска не подтверждена. Проверьте её перед новым поиском.';
+  function searchQuery(caseNumber, actDate) {
+    if (!employee) return null;
+    try {
+      return {employee, caseNumber: protocol.normalizeCase(caseNumber), actDate: protocol.actDate(actDate)};
+    } catch { return null; }
+  }
+  function restoreSearchQuery(existing) {
+    const saved = pending?.query;
+    if (!saved) return;
+    if (saved.employee !== employee || pending.importStarted || existing.importStarted) {
+      delete pending.query;
+      save();
+      return;
+    }
+    const docket = form.elements.case_number;
+    const date = form.elements.act_date;
+    if (docket.value || date?.value || (existing.requestId && existing.requestId !== pending.requestId)) return;
+    const query = searchQuery(saved.caseNumber, saved.actDate);
+    if (!query) return;
+    docket.value = query.caseNumber;
+    if (date) date.value = query.actDate || '';
+  }
   function updateSearchAction() {
     if (!submitButton) return;
     submitButton.formNoValidate = !!pending;
@@ -122,6 +146,7 @@
       }
       if (active.requestId && active.importStarted) {
         pending.importStarted = true;
+        delete pending.query;
         delete pending.cancelRequested;
         save();
         return;
@@ -250,6 +275,7 @@
       pending = {requestId: existing.requestId, importStarted: !!existing.importStarted, reprocess: false};
       save();
     }
+    restoreSearchQuery(existing);
     const reprocessControl = form.elements.kad_reprocess;
     if (reprocessControl && pending) {
       reprocessControl.checked = pending.reprocess === true;
@@ -313,10 +339,12 @@
         const known = await receipt(keyFor(pending.requestId));
         if (known) { await complete(known); return; }
       } else {
+        const query = searchQuery(caseNumber, actDate);
         pending = {
           requestId: crypto.randomUUID(),
           importStarted: false,
           reprocess: form.elements.kad_reprocess?.checked === true,
+          ...(query ? {query} : {}),
         };
         if (form.elements.kad_reprocess) form.elements.kad_reprocess.disabled = true;
         save();
@@ -377,7 +405,9 @@
       if (new Blob([sourceJSON]).size > 16384) throw new Error('Список документов слишком велик для автоматической передачи. Нужна ручная проверка.');
       body.append('source', sourceJSON);
       await send('bridge-importing', pending.requestId);
-      pending.importStarted = true; save();
+      pending.importStarted = true;
+      delete pending.query;
+      save();
       const response = await fetch('/kad-helper/import', {method: 'POST', body, credentials: 'same-origin', redirect: 'error', signal: AbortSignal.timeout(90000)});
       if (!response.ok) {
         const payload = await response.json().catch(() => null);
