@@ -204,22 +204,18 @@ def main() -> int:
             row.id for row in rows if row.document.filename == oversized_image_path.name
         )
         with page.expect_response(
-            lambda response: response.url.endswith(f"/tasks/{large_image_task_id}/document/preview")
+            lambda response: response.url.endswith(f"/tasks/{large_image_task_id}/document/preview?raster=1&page=1")
         ) as image_preview_info:
             page.goto(f"{base}/tasks/{large_image_task_id}", wait_until="domcontentloaded")
-            image_viewport = page.locator(".image-preview-viewport")
-            if image_viewport.count() != 1:
-                raise AssertionError("Oversized synthetic image did not reach the source-preview workflow")
-            image_viewport.scroll_into_view_if_needed()
         image_preview_response = image_preview_info.value
         if image_preview_response.status != 415:
             raise AssertionError(
                 f"Oversized source image preview returned HTTP {image_preview_response.status}, expected 415"
             )
-        preview_fallback = image_viewport.locator('[role="status"]')
-        preview_fallback.wait_for(state="visible")
-        if "Скачайте оригинал выше" not in preview_fallback.inner_text():
-            raise AssertionError("Oversized image failure did not explain how to get the original")
+        failed_viewer = page.locator("[data-tiff-preview]")
+        expect(failed_viewer.locator("[data-tiff-page-notice]")).to_contain_text("Оригинал можно скачать выше")
+        expect(failed_viewer.locator("[data-tiff-page-image]")).to_be_hidden()
+        expect(failed_viewer.get_by_role("button", name="Повторить просмотр")).to_be_hidden()
         source_download = page.get_by_role("link", name="Скачать исходный документ")
         download_url = urljoin(base + "/", source_download.get_attribute("href") or "")
         download_response = page.request.get(download_url)

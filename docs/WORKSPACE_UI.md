@@ -22,6 +22,8 @@ record reference.
 Debtor cards with a linked PDF use the same paged viewer as document review
 and appointment evidence. Pages load when staff scroll to the viewer. The
 original remains available for download.
+Retry a temporary preview failure in the viewer. The last decoded page of
+the same act and unsaved edits remain available during the retry.
 
 Employees correct the fields and explicitly confirm or cancel. Confirmation
 may create or update an internal reviewed card under the

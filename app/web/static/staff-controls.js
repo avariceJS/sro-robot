@@ -19,17 +19,20 @@
 
   for (const viewer of document.querySelectorAll("[data-tiff-preview]")) {
     const image = viewer.querySelector("#source-image");
+    const imagePane = viewer.querySelector("[data-tiff-page-image]");
     const label = viewer.querySelector("[data-tiff-page-label]");
     const notice = viewer.querySelector("[data-tiff-page-notice]");
+    const retryButton = viewer.querySelector("[data-tiff-page-retry]");
     const previousButton = viewer.querySelector('[data-tiff-page-step="-1"]');
     const nextButton = viewer.querySelector('[data-tiff-page-step="1"]');
-    if (!image || !label || !notice || !previousButton || !nextButton || !viewer.dataset.previewUrl) continue;
+    if (!image || !imagePane || !label || !notice || !retryButton || !previousButton || !nextButton || !viewer.dataset.previewUrl) continue;
 
     let currentPage = 1;
     let pageCount = 0;
     let loading = false;
     let requestId = 0;
     let objectUrl = null;
+    let failedPage = null;
 
     function announcePageChange(page) {
       image.dataset.loadedPage = String(page);
@@ -40,11 +43,13 @@
       if (loading || page < 1 || (pageCount > 0 && page > pageCount)) return;
       loading = true;
       const thisRequest = ++requestId;
-      const previousPage = Number(image.dataset.loadedPage || 0);
       const previewUrl = viewer.dataset.previewUrl;
-      announcePageChange(0);
+      let candidateUrl = null;
+      let canRetry = true;
+      failedPage = null;
       previousButton.disabled = true;
       nextButton.disabled = true;
+      retryButton.disabled = true;
       notice.hidden = true;
       label.textContent = `Загрузка страницы ${page}…`;
       try {
@@ -56,62 +61,59 @@
             credentials: "same-origin",
             cache: "no-store",
             headers: { Accept: "image/png" },
+            signal: AbortSignal.timeout(30000),
           });
           if (response.status !== 503 || attempt === 1) break;
-          const retryAfter = Number(response.headers.get("Retry-After"));
+          const retryAfter = Number(response.headers.get("Retry-After") ?? 1);
           const delayMs = Number.isFinite(retryAfter)
             ? Math.max(0, Math.min(2000, retryAfter * 1000))
             : 1000;
           await new Promise((resolve) => window.setTimeout(resolve, delayMs));
         }
-        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        if (!response.ok) {
+          canRetry = response.status >= 500 || response.status === 408 || response.status === 429;
+          throw new Error(`HTTP ${response.status}`);
+        }
         const count = Number(response.headers.get("X-Document-Page-Count"));
         const blob = await response.blob();
         if (thisRequest !== requestId) return;
-        if (!Number.isInteger(count) || count < 1 || !["image/png", "image/jpeg"].includes(blob.type)) {
+        if (!Number.isInteger(count) || count < page || !["image/png", "image/jpeg"].includes(blob.type)) {
           throw new Error("Invalid preview response");
         }
-        const nextObjectUrl = URL.createObjectURL(blob);
-        const onPageLoad = () => {
-          image.removeEventListener?.("error", onPageError);
-          if (thisRequest !== requestId) { URL.revokeObjectURL(nextObjectUrl); return; }
-          image.dataset.photoSpread = response.headers.get("X-Photo-Spread") || "0";
-          announcePageChange(page);
-          if (objectUrl) URL.revokeObjectURL(objectUrl);
-          objectUrl = nextObjectUrl;
-        };
-        const onPageError = () => {
-          image.removeEventListener?.("load", onPageLoad);
-          if (thisRequest !== requestId) return;
-          URL.revokeObjectURL(nextObjectUrl);
-          currentPage = previousPage || 1;
-          announcePageChange(previousPage);
-          label.textContent = pageCount > 0
-            ? `Страница ${currentPage} из ${pageCount}`
-            : "Предпросмотр недоступен";
-          notice.textContent = "Страница не загрузилась. Скачайте оригинал выше и повторите попытку позже.";
-          notice.hidden = false;
-          previousButton.disabled = currentPage <= 1;
-          nextButton.disabled = pageCount === 0 || currentPage >= pageCount;
-        };
-        image.addEventListener("load", onPageLoad, { once: true });
-        image.addEventListener("error", onPageError, { once: true });
-        image.src = nextObjectUrl;
+        // Decode before replacing the image that the employee is reviewing.
+        const candidate = new Image();
+        candidateUrl = URL.createObjectURL(blob);
+        candidate.src = candidateUrl;
+        await candidate.decode();
+        if (thisRequest !== requestId) return;
+        image.src = candidateUrl;
+        if (objectUrl) URL.revokeObjectURL(objectUrl);
+        objectUrl = candidateUrl;
+        candidateUrl = null;
+        imagePane.hidden = false;
         currentPage = page;
         pageCount = count;
         label.textContent = `Страница ${currentPage} из ${pageCount}`;
         image.alt = `Страница документа ${currentPage} из ${pageCount}`;
+        image.dataset.photoSpread = response.headers.get("X-Photo-Spread") || "0";
+        announcePageChange(page);
+        if (document.activeElement === retryButton) label.focus({ preventScroll: true });
+        retryButton.hidden = true;
       } catch {
         if (thisRequest !== requestId) return;
-        announcePageChange(previousPage);
         label.textContent = pageCount > 0
           ? `Страница ${currentPage} из ${pageCount}`
-          : "Предпросмотр недоступен";
-        notice.textContent = "Страница не загрузилась. Скачайте оригинал выше и повторите попытку позже.";
+          : "Страница недоступна";
+        imagePane.hidden = pageCount === 0 && !(image.complete && image.naturalWidth && image.hasAttribute("src"));
+        notice.textContent = `Страница ${page} не загрузилась. Оригинал можно скачать выше.`;
         notice.hidden = false;
+        failedPage = canRetry ? page : null;
+        retryButton.hidden = !canRetry;
       } finally {
+        if (candidateUrl) URL.revokeObjectURL(candidateUrl);
         if (thisRequest === requestId) {
           loading = false;
+          retryButton.disabled = false;
           previousButton.disabled = currentPage <= 1;
           nextButton.disabled = pageCount === 0 || currentPage >= pageCount;
         }
@@ -120,6 +122,9 @@
 
     previousButton.addEventListener("click", () => loadPage(currentPage - 1));
     nextButton.addEventListener("click", () => loadPage(currentPage + 1));
+    retryButton.addEventListener("click", () => {
+      if (failedPage !== null) loadPage(failedPage);
+    });
     viewer.addEventListener("source-documentchange", () => {
       currentPage = 1;
       pageCount = 0;
@@ -127,6 +132,7 @@
       image.removeAttribute("src");
       if (objectUrl) URL.revokeObjectURL(objectUrl);
       objectUrl = null;
+      retryButton.hidden = true;
       announcePageChange(0);
       loadPage(1);
     });
@@ -201,6 +207,7 @@
   document.addEventListener("error", (event) => {
     const image = event.target;
     if (!(image instanceof HTMLImageElement) || image.id !== "source-image") return;
+    if (image.closest("[data-tiff-preview]")) return;
     const viewport = image.closest(".image-preview-viewport");
     if (!viewport) return;
     const notice = document.createElement("p");

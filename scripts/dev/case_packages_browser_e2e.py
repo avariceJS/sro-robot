@@ -803,8 +803,21 @@ def main() -> int:
                 ) if "/document/preview?page=" in response.url else None,
             )
             next_tiff_page = tiff_viewer.locator('[data-tiff-page-step="1"]')
+            second_page_url = f"{base}/tasks/{tiff_task_id}/document/preview?page=2"
+            first_image_url = tiff_image.get_attribute("src")
+            page.route(second_page_url, lambda route: route.fulfill(
+                status=200,
+                headers={"Content-Type": "image/png", "X-Document-Page-Count": "3"},
+                body=b"invalid synthetic preview image",
+            ), times=1)
             next_tiff_page.click()
+            expect(tiff_viewer.locator("[data-tiff-page-notice]")).to_be_visible()
+            expect_tiff_page_loaded(tiff_image, tiff_page_label, 1)
+            expect(tiff_image).to_have_attribute("src", first_image_url)
+            retry_tiff = tiff_viewer.get_by_role("button", name="Повторить просмотр")
+            retry_tiff.click()
             expect_tiff_page_loaded(tiff_image, tiff_page_label, 2)
+            expect(retry_tiff).to_be_hidden()
             next_tiff_page.click()
             expect_tiff_page_loaded(tiff_image, tiff_page_label, 3)
             if (review_case_input.input_value() != unsaved_tiff_case
@@ -1810,17 +1823,23 @@ def main() -> int:
             assignment_form.locator('[name="case_number"]').fill("UNSAVED-CASE-CHECK")
             assignment_form.locator('[name="comments"]').fill("Несохранённая сверка сохраняется при переключении")
             selected_preview_url = f"/tasks/{later_task_id}/document/preview?raster=1"
+            selected_page_url = f"{base}{selected_preview_url}&page=1"
+            page.route(selected_page_url, lambda route: route.fulfill(status=504), times=1)
+            evidence_select.select_option(str(later_task_id))
+            preview = page.locator("#assignment-source-preview")
+            expect(preview.locator("[data-tiff-page-notice]")).to_be_visible()
+            expect(preview.locator("[data-tiff-page-image]")).to_be_hidden()
+            expect(preview.locator('img[data-loaded-page="0"]')).to_have_count(1)
             with page.expect_response(
-                lambda response: response.status == 200 and response.url == f"{base}{selected_preview_url}&page=1"
+                lambda response: response.status == 200 and response.url == selected_page_url
             ) as preview_response:
-                evidence_select.select_option(str(later_task_id))
+                preview.get_by_role("button", name="Повторить просмотр").click()
             if page.locator("#assignment-source-current").inner_text() != assignment_later_filename:
                 raise AssertionError("Assignment evidence label did not preserve the exact renamed intake filename")
             if assignment_form.locator('[name="case_number"]').input_value() != "UNSAVED-CASE-CHECK":
                 raise AssertionError("Switching evidence discarded an unsaved assignment field")
             if "Несохранённая сверка" not in assignment_form.locator('[name="comments"]').input_value():
                 raise AssertionError("Switching evidence discarded unsaved assignment comments")
-            preview = page.locator("#assignment-source-preview")
             preview_path = preview.get_attribute("data-preview-url")
             download_path = page.locator("#assignment-source-download").get_attribute("href")
             if preview_path != selected_preview_url or download_path != f"/tasks/{later_task_id}/document":
@@ -2879,6 +2898,7 @@ def main() -> int:
                 "review_conflict_restores_only_explicit_proposals": True,
                 "review_conflict_fresh_token_refuses_a_third_concurrent_edit": True,
                 "assignment_source_acts_switch_without_losing_unsaved_values": True,
+                "assignment_preview_timeout_retries_the_selected_act": True,
                 "assignment_source_occurrence_names_are_exact": True,
                 "removed_assignment_evidence_membership_hides_after_refresh": True,
                 "manual_assignment_does_not_borrow_debtor_card_source": True,
@@ -2896,6 +2916,7 @@ def main() -> int:
                 "ocr_retry_review_queue_and_sequential_review": True,
                 "multipage_tiff_upload_to_review": True,
                 "multipage_tiff_page_preview_navigation_no_review_mutation": True,
+                "corrupt_raster_keeps_last_page_and_can_be_retried": True,
                 "multipage_tiff_preview_on_stale_and_recovery_views": True,
                 "shared_intake_history_follows_exact_ocr_retry_chain": True,
                 "retried_original_pdf_reaches_review_after_local_ocr": True,

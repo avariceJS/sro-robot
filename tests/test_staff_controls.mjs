@@ -259,6 +259,7 @@ test("page navigation and document changes retain unsaved form input", async () 
   };
   const label = { textContent: "", hidden: false };
   const notice = { textContent: "", hidden: true };
+  const imagePane = { hidden: false };
   const previous = {
     disabled: true,
     addEventListener(name, listener) { listeners[`previous:${name}`] = listener; },
@@ -267,14 +268,20 @@ test("page navigation and document changes retain unsaved form input", async () 
     disabled: true,
     addEventListener(name, listener) { listeners[`next:${name}`] = listener; },
   };
+  const retry = {
+    hidden: true,
+    addEventListener(name, listener) { listeners[`retry:${name}`] = listener; },
+  };
   const viewer = {
     dataset: { previewUrl: "/tasks/41/document/preview" },
     addEventListener(name, listener) { listeners[name] = listener; },
     querySelector(selector) {
       return {
         "#source-image": image,
+        "[data-tiff-page-image]": imagePane,
         "[data-tiff-page-label]": label,
         "[data-tiff-page-notice]": notice,
+        "[data-tiff-page-retry]": retry,
         '[data-tiff-page-step="-1"]': previous,
         '[data-tiff-page-step="1"]': next,
       }[selector] || null;
@@ -296,9 +303,14 @@ test("page navigation and document changes retain unsaved form input", async () 
     window: { addEventListener() {}, setTimeout(callback) { callback(); return 0; } },
     Element: class Element {},
     Event,
+    AbortSignal,
+    Image: class Image {
+      async decode() {
+        if (this.src === "blob:page-4") await oldPage;
+      }
+    },
     fetch: async (url, options) => {
       pageRequests.push({ url, options });
-      if (url === "/tasks/41/document/preview?page=3") await oldPage;
       const isFirstPageTwoAttempt = url.endsWith("?page=2")
         && pageRequests.filter(({ url: requestedUrl }) => requestedUrl.endsWith("?page=2")).length === 1;
       if (isFirstPageTwoAttempt) {
@@ -340,6 +352,8 @@ test("page navigation and document changes retain unsaved form input", async () 
 
   listeners["next:click"]();
   assert.equal(pageRequests.at(-1).url, "/tasks/41/document/preview?page=3");
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(image.dataset.loadedPage, "2");
   viewer.dataset.previewUrl = "/tasks/42/document/preview?raster=1";
   listeners["source-documentchange"]();
   assert.equal(image.src, undefined);
@@ -354,6 +368,7 @@ test("page navigation and document changes retain unsaved form input", async () 
   await new Promise((resolve) => setTimeout(resolve, 0));
   assert.equal(image.src, selectedImage);
   assert.equal(image.dataset.loadedPage, "1");
+  assert.deepEqual(revoked, ["blob:page-1", "blob:page-3", "blob:page-4"]);
 });
 
 test("preview zoom percentage follows plus, minus, reset and limits while preserving rotation", async () => {

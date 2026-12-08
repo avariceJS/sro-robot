@@ -28,8 +28,13 @@ task or field.
 
 Zoom, rotation, scrolling, and resizing recalculate positions. Clipped words do
 not produce off-screen connectors. Editing a value clears its pointer; restoring
-the recognized value restores the pointer when its source still matches. A
-failed preview hides overlays. Page changes clear the pin. Names use separate
+the recognized value restores the pointer when its source still matches. If a
+page fails to load, the last decoded page and its highlights stay visible.
+**Повторить просмотр** retries the same page in the current document after
+a transient failure. For an unsupported preview, staff can download the
+original. An initial or newly selected document with no decoded page shows
+no highlights.
+Successful page changes clear the pin. Names use separate
 component spans only when the parser has an unambiguous component boundary.
 
 ## Maintainer contract
