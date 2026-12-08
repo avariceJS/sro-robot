@@ -1838,10 +1838,12 @@ def main() -> int:
                 )
                 db.commit()
             page.goto(base + f"/assignments/{assignment_id}", wait_until="networkidle")
-            refreshed_option_text = page.locator("#assignment-source-select option").all_text_contents()
-            if len(refreshed_option_text) != 1 or any("renamed-later-act-" in text for text in refreshed_option_text):
-                raise AssertionError("Removed case-package membership remained in assignment evidence after refresh")
-            if refreshed_option_text != [assignment_source_filename]:
+            if page.locator("#assignment-source-select").count() != 0:
+                raise AssertionError("Single remaining source should not show a selector")
+            if (
+                page.locator("#assignment-source-current").inner_text() != assignment_source_filename
+                or page.locator("#assignment-source-download").get_attribute("href") != f"/tasks/{task_id}/document"
+            ):
                 raise AssertionError("Assignment source act disappeared when another package member was removed")
             page.goto(base + f"/assignments/{manual_assignment_id}", wait_until="networkidle")
             if page.locator("#assignment-source-select").count() != 0:

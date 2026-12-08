@@ -3,18 +3,15 @@
 {% block content %}
 <p><a href="{{ url_for('assignments_page') }}">← Назначения</a></p>
 <div class="panel">
-  <div class="section-heading"><div><p class="eyebrow">{% if draft.source_role == 'applicant' %}Черновик заявителя · назначение №{{ draft.id }}{% else %}Назначение №{{ draft.id }}{% endif %}</p><h1>Рабочая карточка назначения</h1></div><span class="badge badge-{{ draft.status }}">{{ statuses.get(draft.status, draft.status) }}</span></div>
+  <div class="section-heading"><h1>{{ 'Черновик заявителя' if draft.source_role == 'applicant' else 'Назначение' }} №{{ draft.id }}</h1><span class="badge badge-{{ draft.status }}">{{ statuses.get(draft.status, draft.status) }}</span></div>
   <p>{% if draft.debtor_card %}Должник: <a href="{{ url_for('debtor_card_page', debtor_id=draft.debtor_card_id) }}">{{ draft.debtor_card.display_name }}</a>
     · {{ entity_kinds.get(draft.debtor_card.entity_kind, draft.debtor_card.entity_kind) }}{% elif draft.source_role == 'applicant' %}Должник: не выбран{% else %}Должник: не выбран{% endif %}
     {% if draft.source_role == 'applicant' %}· Заявитель: <strong>{{ draft.values.get('applicant') or "не указан" }}</strong>{% endif %}
-    {% if draft.source_task_id %}· <a href="{{ url_for('task_page', task_id=draft.source_task_id) }}">Задание-источник назначения {{ draft.source_task_id }}</a>
+    {% if draft.source_task_id %}· <a href="{{ url_for('task_page', task_id=draft.source_task_id) }}">{{ 'Проверить исходное задание КАД' if draft.values.get('_kad_prepared') else 'Задание-источник назначения ' ~ draft.source_task_id }}</a>
     {% elif draft.debtor_card and draft.debtor_card.source_task_id %}· Карточка подготовлена из задания {{ draft.debtor_card.source_task_id }} (источник назначения не связан)
     {% else %}· Создано из проверенной карточки{% endif %}</p>
   {% if source_batch_work_url %}<p><a href="{{ source_batch_work_url }}">Открыть папку назначений исходной партии</a></p>{% endif %}
   {% if draft.source_role == 'applicant' %}<div class="notice info" role="status"><strong>{% if draft.debtor_card %}Должник выбран сотрудником{% else %}Ожидает выбора должника{% endif %}</strong><span>Заявитель сохранён как источник назначения.{% if not draft.debtor_card %} Выберите проверенную карточку должника перед использованием черновика.{% endif %}{% if not draft.values.get('practitioner') and draft.values.get('workflow_mode') != 'refusal' %} Сведения об арбитражном управляющем пока не указаны.{% endif %}</span></div>{% endif %}
-  {% if draft.source_task_id %}<p>Черновик связан с заданием {{ draft.source_task_id }}. Сведения акта предлагаются только из допустимого источника и требуют сверки. Управляющего выбирает сотрудник по справочнику; судебное упоминание само по себе не выбирает кандидатуру.</p>{% endif %}
-  <div class="notice info"><strong>СРОАрбитр: не связано</strong><span>Это внутреннее назначение SRO Robot. Заполнение и сохранение внешней формы не выполняется в текущей версии; внешняя запись не создавалась.</span></div>
-  <p class="muted">Поля типов и классификаторов хранят внутренний черновик. Их варианты пока не синхронизированы со справочниками СРОАрбитр и требуют сверки сотрудником.</p>
   {% if error == "conflict" %}
   <div class="panel panel-preview" role="alert">
     <strong>Назначение успело измениться. Актуальные сохранённые значения и ваша отправленная версия приведены по каждому отличающемуся полю.</strong>
@@ -27,7 +24,7 @@
   {% if error == "invalid" %}<p class="field-warning" role="alert">{{ validation_message or "Проверьте введённые значения." }}</p>{% endif %}
   {% if notice %}<p role="status">Изменения сохранены.</p>{% endif %}
   {% if draft.values.get('_office_handoff') and request.query_params.get('created') %}
-  <p role="status">Карточка должника подтверждена. Заполните оставшиеся сведения и завершите назначение.</p>
+  <p role="status">Карточка должника подтверждена. Можно сохранить назначение как черновик.</p>
   {% endif %}
   {% set source_values = appointment_source_values|default({}) %}
   {% set mode = form_values.get('workflow_mode', draft.values.get('workflow_mode', 'normal')) or 'normal' %}
@@ -44,12 +41,12 @@
     <input type="hidden" name="version" value="{{ draft.version }}">
   </form>
   {% endif %}
-  <div class="assignment-evidence-workspace">
   {% if draft.values.get('_kad_source_rejected') %}
   <p>Исходное задание КАД отклонено. Черновик сохранён в истории.</p>
   {% elif draft.values.get('_kad_prepared') %}
-  <p>Проверьте должника и дату акта перед заполнением назначения. <a href="{{ url_for('task_page', task_id=draft.source_task_id) }}">Открыть исходное задание КАД</a></p>
+  <p class="field-warning" role="status">Перед сохранением назначения подтвердите должника и дату акта в исходном задании КАД.</p>
   {% endif %}
+  <div class="assignment-evidence-workspace">
   <form id="assignment-edit-form" method="post" action="{{ url_for('save_assignment_draft', assignment_id=draft.id) }}" class="form-grid" data-unsaved-guard data-unsaved-initially-dirty="{{ 'true' if form_initially_dirty else 'false' }}">
     <input type="hidden" name="version" value="{{ form_values.get('version', draft.version) }}">
     <p><label for="assignment-case-number">Номер дела</label><input id="assignment-case-number" type="text" name="case_number" maxlength="64" value="{{ form_values.get('case_number', draft.case_number) }}"></p>
@@ -134,15 +131,16 @@
     {% elif not source_documents %}
     <p class="muted">Исходный документ недоступен. Обновите карточку задания или проверьте поступление.</p>
     {% else %}
-    <label for="assignment-source-select">Акт из исходного задания и его активных папок</label>
+    {% if source_documents|length > 1 %}
+    <label for="assignment-source-select">Выбрать акт для сверки</label>
     <select id="assignment-source-select" aria-controls="assignment-source-preview">
       {% for item in source_documents %}<option value="{{ item.task_id }}" data-preview-url="{{ item.preview_url }}" data-download-url="{{ item.download_url }}" {% if item.task_id == draft.source_task_id %}selected{% endif %}>{{ item.label }}</option>{% endfor %}
     </select>
+    {% endif %}
     {% set initial_source = (source_documents | selectattr('task_id', 'equalto', draft.source_task_id) | first) %}
     <p id="assignment-source-current" class="muted" aria-live="polite">{{ initial_source.label }}</p>
     <p><a id="assignment-source-download" href="{{ initial_source.download_url }}" target="_blank" rel="noreferrer">Скачать выбранный оригинал</a></p>
     <iframe id="assignment-source-preview" class="document-preview" src="{{ initial_source.preview_url }}" title="Оригинал судебного акта" referrerpolicy="no-referrer"></iframe>
-    <p class="muted">Сверьте перенесённые реквизиты с оригиналом судебного акта.</p>
     {% endif %}
   </section>
   {% if membership_packages %}
@@ -177,19 +175,13 @@
   <p class="muted">Перечень рассчитан по сохранённому назначению. Сначала сохраните изменения и сверьте сведения с актом. Файлы документов здесь не формируются.</p>
   {% if printing_plan %}<ul id="assignment-printing-plan">{% for item in printing_plan %}<li data-print-form="{{ item.id }}">{{ item.label }}</li>{% endfor %}</ul>{% else %}<p>Сохраните назначение, чтобы проверить состав комплекта.</p>{% endif %}
 </section>
+{% if membership_packages %}
 <section class="panel" aria-labelledby="assignment-case-packages-heading">
-  <h2 id="assignment-case-packages-heading">Папки дела, куда назначение включено явно</h2>
-  {% if membership_packages %}<ul>{% for package in membership_packages %}<li><a href="{{ url_for('case_package_page', package_id=package.id) }}" target="_blank" rel="noopener">{{ package.title }}{% if package.case_number %} · {{ package.case_number }}{% endif %}</a></li>{% endfor %}</ul>
-  {% else %}<p>Это назначение не включено сотрудником ни в одну рабочую папку.</p>{% endif %}
-  <p class="muted">Включение в папку не связывает назначение с судебным заданием и не изменяет его поля. Откройте папку в новой вкладке, чтобы сохранить несохранённый ввод.</p>
+  <h2 id="assignment-case-packages-heading">Папки дела</h2>
+  <ul>{% for package in membership_packages %}<li><a href="{{ url_for('case_package_page', package_id=package.id) }}" target="_blank" rel="noopener">{{ package.title }}{% if package.case_number %} · {{ package.case_number }}{% endif %}</a></li>{% endfor %}</ul>
 </section>
-<div class="panel">
-  <div class="section-heading"><div><h2>Работа с СРОАрбитр</h2><p class="muted">Назначение пока существует только в SRO Robot.</p></div><span class="badge">Не связано</span></div>
-  <div class="external-modes">
-    <div><strong>Передать заполненную форму сотруднику</strong><p>Реальная передача управления обычному браузеру не реализована; серверный Playwright-контекст не передаётся в браузер сотрудника.</p><button type="button" disabled>Открыть заполненную форму</button></div>
-    <div><strong>Создать автоматически</strong><p>Операция отключена и не будет запускать запись в СРО.</p><button type="button" disabled>Автоматическое создание недоступно</button></div>
-  </div>
-</div>
+{% endif %}
+<p class="muted"><strong>СРОАрбитр: не связано</strong> · Сохранение действует только в СРО-Роботе.</p>
 <div class="panel">
   <h2>История изменений</h2>
   {% if revisions %}<p>Показано {{ revisions|length }} из {{ revision_total }} версий.</p><ol>{% for revision, status, created_at, full_name, login in revisions %}<li><a href="{{ url_for('assignment_revision_page', assignment_id=draft.id, revision=revision) }}" target="_blank" rel="noopener">Версия {{ revision }}</a> · {{ statuses.get(status, status) }} · {{ created_at.strftime("%d.%m.%Y %H:%M:%S") }} · {{ full_name or login }}</li>{% endfor %}</ol>
