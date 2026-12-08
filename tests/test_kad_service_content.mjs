@@ -41,6 +41,7 @@ async function harness({initialPending = null, resumed = null, receiptQueue = []
   const windowListeners = new Map();
   const status = {textContent: '', dataset: {state: 'checking'}};
   const choices = new SyntheticElement();
+  const newSearchTab = {hidden: true};
   const button = {disabled: false, textContent: 'Найти дело в КАД'};
   let liveCapabilities = capabilities || {protocol: 1, version: '0.3.0', capabilities: ['https-origin', 'explicit-document-choice', 'receipt-reconciliation'], pdfPermissionReady: true};
   const form = {
@@ -105,7 +106,8 @@ async function harness({initialPending = null, resumed = null, receiptQueue = []
     crypto: {randomUUID: () => RUN},
     browser: extensionApi,
     document: {createElement(tag) { return new SyntheticElement(tag); }, querySelector(selector) {
-      return selector === '#kad-browser-search' ? form : selector === '#kad-browser-status' ? status : selector === '#kad-candidate-choices' ? choices : null;
+      return selector === '#kad-browser-search' ? form : selector === '#kad-browser-status' ? status
+        : selector === '#kad-candidate-choices' ? choices : selector === '#kad-new-search-tab' ? newSearchTab : null;
     }},
     sessionStorage: {
       getItem(key) { return session.get(key) ?? null; },
@@ -134,7 +136,7 @@ async function harness({initialPending = null, resumed = null, receiptQueue = []
     assert.equal(prevented, true);
     assert.equal(stopped, true);
   }
-  return {messages, requests, session, status, choices, button, form, location, submit, context, windowListeners, setCapabilities(value) { liveCapabilities = value; }};
+  return {messages, requests, session, status, choices, newSearchTab, button, form, location, submit, context, windowListeners, setCapabilities(value) { liveCapabilities = value; }};
 }
 
 test('incompatible or unpermitted helpers fail closed before a KAD search', async t => {
@@ -326,6 +328,24 @@ test('a recovered pending run checks its local receipt first and finishes by nav
   assert.equal(h.session.has(STORAGE_KEY), false);
   assert.deepEqual(h.location.assigned, ['/tasks/456']);
   assert.equal(h.button.formNoValidate, false);
+});
+
+test('a session change during transfer retains the original intake key and blocks that office page', async () => {
+  const h = await harness({
+    employee: '17',
+    importQueue: [{status: 409, ok: false, async json() { return {detail: {code: 'kad_employee_changed'}}; }}],
+  });
+  h.form.dataset.kadImportEmployee = '1';
+  await h.submit();
+  const imported = h.requests.find(request => request.url === '/kad-helper/import');
+  assert.equal(imported.options.body.get('employee'), '17');
+  const pending = JSON.parse(h.session.get(STORAGE_KEY));
+  assert.equal(pending.requestId, RUN);
+  assert.equal(pending.importStarted, true);
+  assert.equal(h.form.dataset.kadBridge, 'employee-changed');
+  assert.equal(h.newSearchTab.hidden, false);
+  assert.equal(h.button.disabled, true);
+  assert.equal(h.messages.some(message => message.type === 'bridge-finish'), false);
 });
 
 test('bridge resume can reconstruct a pending run when page session storage is empty', async () => {

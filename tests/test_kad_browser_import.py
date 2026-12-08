@@ -411,13 +411,14 @@ class KadBrowserImportHttpTests(unittest.TestCase):
         }
 
     def post(self, *, source: dict | None = None, key: str = "1" * 48,
-             file: bytes = PDF_BYTES, reprocess: str = "false"):
+             file: bytes = PDF_BYTES, reprocess: str = "false", employee: str | None = None):
         return self.client.post(
             "/kad-helper/import",
             data={
                 "idempotency_key": key,
                 "source": json.dumps(source if source is not None else source_payload(), ensure_ascii=False),
                 "reprocess": reprocess,
+                **({"employee": employee} if employee is not None else {}),
             },
             files={"file": ("ignored.pdf", file, "application/pdf")},
             headers={"Origin": "http://testserver"},
@@ -447,6 +448,17 @@ class KadBrowserImportHttpTests(unittest.TestCase):
         self.assertTrue(self.db.commit.called)
         self.sro_preview_enqueue.assert_not_called()
         self.task_route_sro_preview_enqueue.assert_not_called()
+
+    def test_import_requires_the_original_employee_when_the_helper_supplies_its_owner(self) -> None:
+        rejected = self.post(employee=str(self.user.id + 1))
+        self.assertEqual(rejected.status_code, 409)
+        self.assertEqual(rejected.json()["detail"]["code"], "kad_employee_changed")
+        self.begin_import.assert_not_called()
+        self.store_document.assert_not_called()
+        self.dispatch.assert_not_called()
+        accepted = self.post(employee=str(self.user.id))
+        self.assertEqual(accepted.status_code, 200)
+        self.assertEqual(self.begin_import.call_args.kwargs["user_id"], self.user.id)
 
     def failed_date_check(self, candidates=None):
         self.document.content_hash = hashlib.sha256(PDF_BYTES).hexdigest()

@@ -381,13 +381,19 @@ def main() -> int:
                 headers["host"] = "sro-office.ru"
                 headers["x-forwarded-proto"] = "https"
                 headers["x-forwarded-host"] = "sro-office.ru"
+                body = request.post_data_buffer
+                if (parsed.path == "/kad-helper/import" and request.method == "POST"
+                        and f'name="employee"\r\n\r\n{staff_user_id}\r\n'.encode() not in (body or b"")):
+                    unexpected_requests.append("office:missing import employee")
+                    route.abort()
+                    return
                 connection = HTTPConnection("127.0.0.1", local_port, timeout=30)
                 try:
                     connection.request(
                         request.method,
                         parsed.path + (("?" + parsed.query) if parsed.query else ""),
                         headers=headers,
-                        body=request.post_data_buffer,
+                        body=body,
                     )
                     response = connection.getresponse()
                     app_statuses.append(response.status)
@@ -887,6 +893,21 @@ def main() -> int:
                 date_input.fill(ACT_DATE)
                 with prod_context.expect_page():
                     submit.click()
+                prod_context.add_cookies([{"name": "session", "value": other_cookie, "url": OFFICE_ORIGIN}])
+                prod_page.goto(OFFICE_ORIGIN + "/debtors/intake?registry=assignments", wait_until="domcontentloaded")
+                wait_for_status(prod_page, "Поиск начат под другой учётной записью")
+                expect(case_input).to_have_value("")
+                expect(date_input).to_have_value("")
+                expect(submit).to_be_disabled()
+                separate_search = prod_page.get_by_role("link", name="Открыть поиск в новой вкладке", exact=True)
+                expect(separate_search).to_have_attribute("target", "_blank")
+                expect(separate_search).to_have_attribute("rel", "noopener")
+                prod_page.set_viewport_size({"width": 390, "height": 844})
+                assert_no_overflow(prod_page, 390)
+                screenshot = evidence / "kad-account-change-mobile.png"
+                prod_page.locator("#kad-search").screenshot(path=str(screenshot))
+                results["screenshots"].append(str(screenshot))
+                prod_context.add_cookies([{"name": "session", "value": staff_cookie, "url": OFFICE_ORIGIN}])
                 prod_page.goto(OFFICE_ORIGIN + "/debtors/intake?registry=assignments", wait_until="domcontentloaded")
                 resume_search = prod_page.get_by_role("button", name="Продолжить прежний поиск", exact=True)
                 resume_search.wait_for()
@@ -908,6 +929,7 @@ def main() -> int:
                 if case_input.input_value() != fallback_case or date_input.input_value() != ACT_DATE:
                     raise AssertionError("Gateway failure did not restore the populated search form")
                 results["unavailable_kad"] = "same pending search after office reload, two KAD reloads, query retained, no PDF"
+                results["search_owner"] = "switching staff in the same office tab keeps the original query and run with its owner"
                 prod_page.set_viewport_size({"width": 390, "height": 844})
                 prod_page.get_by_role("link", name="Загрузить PDF с компьютера").click()
                 prod_page.wait_for_function(

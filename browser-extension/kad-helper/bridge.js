@@ -50,6 +50,8 @@
         pdfPermissionMode: required?.includes('debugger') ? 'browser-required' : 'user-enable',
       };
     }
+    if (binding && binding.origin !== origin) throw new Error('invalid_binding');
+    if (binding?.employee && binding.employee !== message.employee) throw new Error('service_employee_changed');
     if (message.type === 'bridge-resume') return binding ? {requestId: binding.requestId, importStarted: !!binding.importStarted} : {requestId: null};
     if (message.type === 'bridge-start') {
       if (binding) throw new Error('service_busy');
@@ -61,8 +63,10 @@
       const actDate = P.actDate(message.actDate);
       const verifyPrintedDate = message.verifyPrintedDate === true;
       if (verifyPrintedDate && !actDate) throw new Error('invalid_act_date');
+      const employee = message.employee;
+      if (employee !== undefined && (typeof employee !== 'string' || !/^[1-9]\d{0,18}$/.test(employee))) throw new Error('invalid_service');
       const tab = await api.tabs.create({url: 'about:blank', active: false});
-      binding = {requestId, tabId: tab.id, origin};
+      binding = {requestId, tabId: tab.id, origin, ...(employee ? {employee} : {})};
       const job = {requestId, caseNumber, actDate, phase: 'prepared', startedAt: Date.now(),
                    ...(verifyPrintedDate ? {verifyPrintedDate} : {}),
                    bridge: {serviceTab: sender.tab.id, origin}};

@@ -428,6 +428,18 @@ test('bridge-resume returns only the binding belonging to the requesting service
   assert.notEqual(first.tabId, second.tabId);
 });
 
+test('a change of employee in the same service tab preserves the original binding', async () => {
+  const h = await harness();
+  const sender = serviceSender();
+  await h.bridge.receive({type: 'bridge-start', requestId: RUN, caseNumber: CASE, employee: '17'}, sender);
+  const binding = h.stored.get('service:1');
+  for (const type of ['bridge-resume', 'bridge-status', 'bridge-finish']) {
+    await assert.rejects(h.bridge.receive({type, requestId: RUN, employee: '18'}, sender), /service_employee_changed/);
+  }
+  assert.equal(h.stored.get('service:1'), binding);
+  assert.equal((await h.bridge.receive({type: 'bridge-resume', employee: '17'}, sender)).requestId, RUN);
+});
+
 for (const finishMode of ['bridge-finish', 'service-tab removal']) {
   test(`in-flight native capture publishes no ready bytes after ${finishMode}`, async () => {
     let releaseCapture;

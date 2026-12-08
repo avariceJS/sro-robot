@@ -110,6 +110,10 @@ saved search fields. On reload, **Продолжить приём PDF**
 can reopen a confirmed receipt from an empty search form. Receipt recovery
 uses the original request key. A pending cancellation has its own check,
 and a new search requires the normal docket input.
+An active lookup stays with the employee who opened it. After an account
+change in the same office tab, the new employee can open a fresh search in
+another tab. The office endpoint compares the updated helper's employee
+marker with the signed-in user before accepting the PDF.
 If the helper is unavailable after transfer started, **Проверить приём PDF**
 in the same tab checks the original receipt for the signed-in employee. An
 accepted receipt opens that task. An unconfirmed receipt keeps the same key

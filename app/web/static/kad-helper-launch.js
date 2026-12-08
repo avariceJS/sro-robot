@@ -12,7 +12,8 @@
     const pendingReceiptKey = () => {
       try {
         const pending = JSON.parse(sessionStorage.getItem('sro-kad-pending-v1') || 'null');
-        if (pending?.importStarted === true && typeof pending.requestId === 'string' &&
+        if (pending?.importStarted === true && (!pending.employee || pending.employee === form.dataset.kadEmployee) &&
+            typeof pending.requestId === 'string' &&
             /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(pending.requestId)) {
           return pending.requestId.replace(/-/g, '').toLowerCase() + '0000000000000000';
         }
@@ -85,6 +86,7 @@
     if (event.target !== form || form.dataset.kadProtocol === '1' && form.dataset.kadBridge === 'ready') return;
     event.preventDefault();
     event.stopImmediatePropagation();
+    if (form.dataset.kadBridge === 'employee-changed') return;
     status.textContent = local ? localHelp : 'Помощник не подключён или его версия несовместима. Установите версию помощника из официального магазина и обновите страницу.';
   }, true);
   form.addEventListener('submit', event => {

@@ -14,6 +14,7 @@
   const status = document.querySelector('#kad-browser-status');
   const connectionStatus = document.querySelector('#kad-helper-connection-status');
   const choices = document.querySelector('#kad-candidate-choices');
+  const newSearchTab = document.querySelector('#kad-new-search-tab');
   if (!form) {
     if (!connectionStatus) return;
     const checkConnection = () => api.runtime.sendMessage({type: 'bridge-capabilities'}).then(result => {
@@ -58,7 +59,7 @@
   async function send(type, requestId, extra = {}) {
     let result;
     try {
-      result = await api.runtime.sendMessage({type, requestId, ...extra});
+      result = await api.runtime.sendMessage({type, requestId, ...(employee ? {employee} : {}), ...extra});
     } catch {
       throw new Error('Связь с помощником потеряна. Обновите страницу и сначала проверьте список заданий перед повтором.');
     }
@@ -98,6 +99,13 @@
     location.assign(target.pathname + target.search);
   }
   const cancelUnconfirmed = 'Остановка прежнего поиска не подтверждена. Проверьте её перед новым поиском.';
+  function showEmployeeChange() {
+    form.dataset.kadBridge = 'employee-changed';
+    status.dataset.state = 'employee-changed';
+    status.textContent = 'Поиск начат под другой учётной записью. Откройте новый поиск или войдите под прежней учётной записью.';
+    choices.replaceChildren();
+    if (newSearchTab) newSearchTab.hidden = false;
+  }
   function searchQuery(caseNumber, actDate) {
     if (!employee) return null;
     try {
@@ -272,7 +280,8 @@
     }
     const existing = await checkBridgeState('bridge-resume');
     if (!pending && existing.requestId) {
-      pending = {requestId: existing.requestId, importStarted: !!existing.importStarted, reprocess: false};
+      pending = {requestId: existing.requestId, importStarted: !!existing.importStarted, reprocess: false,
+        ...(employee ? {employee} : {})};
       save();
     }
     restoreSearchQuery(existing);
@@ -292,9 +301,12 @@
     updateSearchAction();
     if (submitButton) submitButton.disabled = false;
     })().catch(error => {
-    form.dataset.kadBridge = 'unavailable';
-    status.textContent = error?.message || 'Помощник не подключён. Перезагрузите страницу и проверьте установку.';
-    status.dataset.state = 'unavailable';
+    if (error.code === 'service_employee_changed') showEmployeeChange();
+    else {
+      form.dataset.kadBridge = 'unavailable';
+      status.textContent = error.message || 'Помощник не подключён. Перезагрузите страницу и проверьте установку.';
+      status.dataset.state = 'unavailable';
+    }
     if (submitButton) submitButton.disabled = true;
     }).finally(() => { checking = null; });
     initialized = checking;
@@ -302,7 +314,7 @@
   }
   initialized = checkConnection();
   window.addEventListener('focus', () => {
-    if (!busy && form.dataset.kadBridge !== 'ready') initialized = checkConnection();
+    if (!busy && !['ready', 'employee-changed'].includes(form.dataset.kadBridge)) initialized = checkConnection();
   });
   // Closing Firefox's toolbar popup may leave the page focused throughout.
   window.addEventListener('pointerdown', () => {
@@ -344,6 +356,7 @@
           requestId: crypto.randomUUID(),
           importStarted: false,
           reprocess: form.elements.kad_reprocess?.checked === true,
+          ...(employee ? {employee} : {}),
           ...(query ? {query} : {}),
         };
         if (form.elements.kad_reprocess) form.elements.kad_reprocess.disabled = true;
@@ -401,6 +414,9 @@
       body.append('file', new Blob([bytes], {type: 'application/pdf'}), 'kad-document.pdf');
       body.append('idempotency_key', keyFor(pending.requestId));
       body.append('reprocess', pending.reprocess === true ? 'true' : 'false');
+      if (form.dataset.kadImportEmployee === '1' && (pending.employee || employee)) {
+        body.append('employee', pending.employee || employee);
+      }
       const sourceJSON = JSON.stringify(result.source);
       if (new Blob([sourceJSON]).size > 16384) throw new Error('Список документов слишком велик для автоматической передачи. Нужна ручная проверка.');
       body.append('source', sourceJSON);
@@ -412,6 +428,10 @@
       if (!response.ok) {
         const payload = await response.json().catch(() => null);
         const detail = payload?.detail;
+        if (response.status === 409 && detail?.code === 'kad_employee_changed') {
+          showEmployeeChange();
+          return;
+        }
         if (response.status === 409 && detail?.code === 'kad_source_conflict') {
           await send('bridge-finish', pending.requestId, {keepTab: true}).catch(() => {});
           pending = null;

@@ -28,10 +28,13 @@ router = APIRouter(tags=["tasks"])
 
 @router.post("/kad-helper/import", name="kad_import")
 async def import_pdf(request: Request, user: User = Depends(current_user), db: Session = Depends(get_session)):
-    async with request.form(max_files=1, max_fields=3, max_part_size=16384) as form:
+    async with request.form(max_files=1, max_fields=4, max_part_size=16384) as form:
         required = {"file", "idempotency_key", "source"}
-        if not required.issubset(form.keys()) or set(form.keys()) - (required | {"reprocess"}) or any(len(form.getlist(k)) != 1 for k in form):
+        if not required.issubset(form.keys()) or set(form.keys()) - (required | {"reprocess", "employee"}) or any(len(form.getlist(k)) != 1 for k in form):
             raise HTTPException(422, "Некорректная передача документа")
+        # A browser tab may outlive the session under which this search began.
+        if "employee" in form and form["employee"] != str(user.id):
+            raise HTTPException(409, {"code": "kad_employee_changed"})
         key = form.get("idempotency_key")
         if not isinstance(key, str) or not re.fullmatch(r"[0-9a-f]{48}", key):
             raise HTTPException(422, "Некорректный ключ запуска")
