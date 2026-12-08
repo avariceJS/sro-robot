@@ -161,18 +161,24 @@
   .intake-worklist .section-heading { @apply flex-wrap gap-y-1; }
 }
 @media (max-width: 720px) {
-  .intake-worklist table, .intake-worklist tbody { @apply block min-w-0; }
-  .intake-worklist thead { @apply sr-only; }
-  .intake-worklist tbody tr {
+  :is(.intake-worklist, .assignment-worklist) table,
+  :is(.intake-worklist, .assignment-worklist) tbody { @apply block min-w-0; }
+  :is(.intake-worklist, .assignment-worklist) thead { @apply sr-only; }
+  :is(.intake-worklist, .assignment-worklist) tbody tr {
     @apply grid grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)] gap-x-3 gap-y-1 px-4 py-3;
   }
-  .intake-worklist tbody tr + tr { @apply border-t border-slate-200; }
-  .intake-worklist td { @apply border-0 p-0; overflow-wrap: anywhere; }
-  .intake-worklist td:nth-child(-n+2), .intake-worklist td:last-child { @apply col-span-full; }
+  :is(.intake-worklist, .assignment-worklist) tbody tr + tr { @apply border-t border-slate-200; }
+  :is(.intake-worklist, .assignment-worklist) td { @apply border-0 p-0; overflow-wrap: anywhere; }
+  :is(.intake-worklist, .assignment-worklist) td:first-child,
+  :is(.intake-worklist, .assignment-worklist) td:last-child,
+  .intake-worklist td:nth-child(2) { @apply col-span-full; }
   .intake-worklist.kad-receipts td:last-child { grid-column: auto; }
-  .intake-worklist td:first-child { @apply font-semibold text-slate-900; }
+  :is(.intake-worklist, .assignment-worklist) td:first-child { @apply font-semibold text-slate-900; }
   .intake-worklist td:first-child .muted { @apply font-normal; }
-  .intake-worklist td:last-child a { @apply inline-block py-0.5; }
+  :is(.intake-worklist, .assignment-worklist) td:last-child a { @apply inline-block py-0.5; }
+  .assignment-worklist tbody tr { @apply grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]; }
+  .assignment-worklist .badge { white-space: normal; }
+  .assignment-worklist .assignment-worklist-meta { @apply text-xs; }
 }
 
 /* Keep helper action labels readable above the legacy base anchor color. */

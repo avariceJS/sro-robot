@@ -8,7 +8,7 @@
     <a class="btn" href="{{ url_for('new_assignment_page') }}">Создать назначение</a>
   </div>
 </section>
-<div class="panel app-worklist">
+<div class="panel app-worklist assignment-worklist">
   <div class="section-heading"><span class="muted">Всего {{ total }}</span></div>
   <form method="get" action="{{ url_for('assignments_page') }}" class="filters app-filters">
     <label>Поиск назначения <input type="search" name="q" value="{{ query }}" maxlength="120" placeholder="По исходящему номеру, делу, должнику, управляющему, ИНН или ОГРН/ОГРНИП"></label>
@@ -16,8 +16,37 @@
     <button type="submit">Найти</button>
     {% if query or selected_status %}<a href="{{ url_for('assignments_page') }}">Сбросить</a>{% endif %}
   </form>
-{% if drafts %}<div class="table-wrap app-table-wrap"><table><thead><tr><th>Должник / заявитель</th><th>Дело</th><th>Статус</th><th>Арбитражный управляющий</th><th>Последнее действие</th><th></th></tr></thead><tbody>
-    {% for draft in drafts %}<tr><td>{% if draft.debtor_card %}<a class="primary-link" href="{{ url_for('debtor_card_page', debtor_id=draft.debtor_card_id) }}">{{ draft.debtor_card.display_name }}</a>{% elif draft.source_role == 'applicant' %}<strong>Должник не выбран</strong>{% else %}<strong>Должник не выбран</strong>{% endif %}{% if draft.source_role == 'applicant' %}<br><small>Заявитель: {{ draft.values.get('applicant') or "не указан" }}</small>{% endif %}</td><td>{{ draft.case_number or "—" }}{% if draft.values.get('outgoing_number') %}<br><small style="overflow-wrap: anywhere">Исх. {{ draft.values['outgoing_number'] }}</small>{% endif %}</td><td><span class="badge badge-{{ draft.status }}">{{ statuses.get(draft.status, draft.status) }}</span></td><td>{{ draft.values.get('practitioner') or "—" }}</td><td>{{ draft.updated_at.strftime("%d.%m.%Y %H:%M") }} · {{ draft.updated_by.full_name or draft.updated_by.login }}</td><td><a href="{{ url_for('assignment_page', assignment_id=draft.id) }}">Открыть</a>{% if source_batch_work_urls.get(draft.id) %}<br><a href="{{ source_batch_work_urls[draft.id] }}">Папка этой партии</a>{% endif %}</td></tr>{% endfor %}
+{% if drafts %}<div class="table-wrap app-table-wrap"><table role="table">
+  <thead role="rowgroup">
+    <tr role="row">
+      <th scope="col" role="columnheader">Должник / заявитель</th>
+      <th scope="col" role="columnheader">Дело</th>
+      <th scope="col" role="columnheader">Статус</th>
+      <th scope="col" role="columnheader">Арбитражный управляющий</th>
+      <th scope="col" role="columnheader">Последнее действие</th>
+      <th scope="col" role="columnheader"><span class="sr-only">Действия</span></th>
+    </tr>
+  </thead>
+  <tbody role="rowgroup">
+    {% for draft in drafts %}
+    <tr role="row">
+      <td role="cell">
+        {% if draft.debtor_card %}<a class="primary-link" href="{{ url_for('debtor_card_page', debtor_id=draft.debtor_card_id) }}">{{ draft.debtor_card.display_name }}</a>{% else %}<strong>Должник не выбран</strong>{% endif %}
+        {% if draft.source_role == 'applicant' %}<br><small>Заявитель: {{ draft.values.get('applicant') or "не указан" }}</small>{% endif %}
+      </td>
+      <td role="cell">
+        {{ draft.case_number or "—" }}
+        {% if draft.values.get('outgoing_number') %}<br><small style="overflow-wrap: anywhere">Исх. {{ draft.values['outgoing_number'] }}</small>{% endif %}
+      </td>
+      <td role="cell"><span class="badge badge-{{ draft.status }}">{{ statuses.get(draft.status, draft.status) }}</span></td>
+      <td role="cell" class="assignment-worklist-meta">{{ draft.values.get('practitioner') or "—" }}</td>
+      <td role="cell" class="assignment-worklist-meta">{{ draft.updated_at.strftime("%d.%m.%Y %H:%M") }} · {{ draft.updated_by.full_name or draft.updated_by.login }}</td>
+      <td role="cell">
+        <a href="{{ url_for('assignment_page', assignment_id=draft.id) }}">Открыть</a>
+        {% if source_batch_work_urls.get(draft.id) %}<br><a href="{{ source_batch_work_urls[draft.id] }}">Папка этой партии</a>{% endif %}
+      </td>
+    </tr>
+    {% endfor %}
   </tbody></table></div>{% else %}<p class="empty-state app-empty-state">Назначений по выбранным условиям нет.</p>{% endif %}
   {% if total %}<nav class="pagination" aria-label="Страницы назначений">
     {% if previous_url %}<a class="btn" rel="prev" href="{{ previous_url }}">← Предыдущие</a>{% endif %}
