@@ -764,6 +764,14 @@ def _is_postal_jurisdiction(text: str, span: tuple[int, int], words: re.Match[st
             and (not prefix.strip() or (left == start and _OPERATIVE_POSTAL_PREFIX.fullmatch(prefix))))
 
 
+def _includes_non_geographic_name(text: str, postal_span: tuple[int, int] | None) -> bool:
+    for match in _OVERLAPPING_NAME_TRIPLE.finditer(text):
+        name = NAME_TRIPLE.match(text, match.start())
+        if not postal_span or not _is_postal_jurisdiction(text, postal_span, name):
+            return True
+    return False
+
+
 def _inside_operative_quote(prefix: str) -> bool:
     if prefix.rfind("«") > prefix.rfind("»") or prefix.rfind("“") > prefix.rfind("”"):
         return True
@@ -973,10 +981,9 @@ def _opening_filer_review_candidate(text: str) -> _ApplicationCandidate | None:
     filing, (start, end) = evidence
     biography = text[start:end]
     postal = _candidate_postal_address(biography)
-    names = (NAME_TRIPLE.match(biography, match.start()) for match in _OVERLAPPING_NAME_TRIPLE.finditer(biography))
     if (_personal_section_end(text, start, end, after_name=True) != end
             or _FOREIGN_BIOGRAPHY_PERSON.search(biography)
-            or any(not postal or not _is_postal_jurisdiction(biography, postal[2], name) for name in names)):
+            or _includes_non_geographic_name(biography, postal[2] if postal else None)):
         return None
     attrs = detect_person_attributes(text, start, end)
     if (not attrs.inn_location or not attrs.snils_location

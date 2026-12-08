@@ -10,18 +10,26 @@ from __future__ import annotations
 import re
 from collections import Counter
 from dataclasses import dataclass, field
+from datetime import datetime
 
 from . import morph, validators
 from .extract import (
     NAME_TRIPLE,
+    MONTHS_RE,
     ROLE_BOUNDARY,
     _SIGNATORY_BOUNDARY,
     _DECISION_TITLE,
     _OTHER_ACT_TITLE,
+    _APPEAL_ARGUMENT_INTRO,
+    _DETERMINATION_DATE_REFERENCE,
+    _DETERMINATION_DATE_SUFFIX,
     _QUOTE_PAIRS,
     _QUOTE_MARK,
     _advance_quote,
     _case_candidates,
+    _candidate_postal_address,
+    _date_candidates,
+    _includes_non_geographic_name,
     _outside_quotes,
     _party_context_current,
     _inside_operative_quote,
@@ -121,7 +129,8 @@ _OPEN_BANKRUPTCY = r"возбудить\s+производство\s+по\s+де
 _OPENING_ORDER = re.compile(
     r"(?im)^[ \t]*о[ \t]*п[ \t]*р[ \t]*е[ \t]*д[ \t]*е[ \t]*л[ \t]*и[ \t]*л[ао]?[ \t]*:"
     r"[ \t\r\n]*(?:\d{1,2}[.)][ \t]*)?"
-    r"(?:принять\s+(?:к\s+производству\s+)?заявление\b(?P<accepted>[^;\f]{1,420}?)\s+и\s+)?"
+    r"(?:(?:принять\s+(?:к\s+производству\s+)?заявление\b(?P<accepted>[^;\f]{1,420}?)\s+и\s+)"
+    r"|заявление\b(?P<petition>[^;\f]{1,420}?)\s+принять(?:\s+к\s+производству)?\s+и\s+)?"
     r"(?P<opening>" + _OPEN_BANKRUPTCY + ")",
 )
 _OTHER_OPENING = re.compile(_OPEN_BANKRUPTCY, re.I)
@@ -130,10 +139,22 @@ _CORPORATE_ID_LABEL = re.compile(r"\b(?:ИНН|ОГРН|КПП)\b", re.I)
 _CORPORATE_ID_LIST = re.compile(
     r"\s*(?:(?:ИНН|ОГРН|КПП)\s*[:№-]?\s*\d{9,13}\s*(?:,\s*|(?=\Z))){2,3}", re.I,
 )
+_SOLE_APPLICANT_INN = re.compile(r"\s*ИНН\s*[:№-]?\s*\d{10,12}\s*", re.I)
+_APPLICANT_REGISTRY_ID = re.compile(r"\b(ИНН|ОГРН|КПП)\s*[:№-]?\s*(\d{9,13})", re.I)
+_CORPORATE_ADDRESS_TAIL = re.compile(rf",\s*(?:юридический\s+)?{ADDRESS.pattern}", re.I)
+_CAPTION_COMPANY_TARGET = re.compile(
+    r"\bо\s+признании\s+несостоятельн(?:ым|ой)\s*\(\s*банкротом\s*\)\s+", re.I,
+)
 _ACCEPTED_PETITION_TAIL = re.compile(
     r"(?:[ \t\r\n]+от[ \t\r\n]+\d{1,2}[./-]\d{1,2}[./-]\d{4})?"
     r"(?:[ \t\r\n]+№[ \t]*[А-ЯЁа-яёA-Za-z0-9][А-ЯЁа-яёA-Za-z0-9/–—-]{0,40})?"
     r"(?:[ \t\r\n]+к[ \t]+производству)?",
+    re.I,
+)
+_DATED_PETITION_TAIL = re.compile(
+    rf"\s+от\s+(?P<date>\d{{1,2}}[./-]\d{{2}}[./-]\d{{4}}|"
+    rf"\d{{1,2}}\s+(?:{MONTHS_RE})\s+\d{{4}})(?:\s+г(?:ода|\.))?"
+    r"(?:\s+№\s*[А-ЯЁа-яёA-Za-z0-9][А-ЯЁа-яёA-Za-z0-9/–—-]{0,40})?",
     re.I,
 )
 _REPRODUCED_ORDER = re.compile(
@@ -367,10 +388,14 @@ class EntityDebtorCard:
     raw_text: str = ""
 
 
-def _corporate_requisites(details: str) -> tuple[str, str, tuple[int, int] | None] | None:
-    """Validate owned identifiers and an optional complete, unlabeled postal address."""
+def _corporate_requisites(
+    details: str, *, allow_labeled_address: bool,
+) -> tuple[str, str, tuple[int, int] | None, int] | None:
+    """Validate owned identifiers and delimit any independently readable address."""
+    address_label = _CORPORATE_ADDRESS_TAIL.search(details) if allow_labeled_address else None
+    identity_end = address_label.start() if address_label else len(details)
     label = _CORPORATE_ID_LABEL.search(details)
-    if (not label or not _CORPORATE_ID_LIST.fullmatch(details[label.start():])
+    if (not label or not _CORPORATE_ID_LIST.fullmatch(details[label.start():identity_end])
             or ROLE_BOUNDARY.search(details) or LEGAL_ANYWHERE.search(details)):
         return None
     lead = details[:label.start()]
@@ -392,12 +417,111 @@ def _corporate_requisites(details: str) -> tuple[str, str, tuple[int, int] | Non
         parsed = _operative_postal_address("адрес регистрации: " + raw_postal)
         if parsed and not parsed[3] and parsed[0] == postal:
             postal_span = start, end
-    identifiers = details[label.start():]
+    identifiers = details[label.start():identity_end]
     inn, _ = _single_token(identifiers, "ИНН", 10)
     ogrn, _ = _single_token(identifiers, r"ОГРН(?!ИП)", 13)
     if not (inn and validators.valid_inn(inn) and ogrn and validators.valid_ogrn(ogrn)):
         return None
-    return inn, ogrn, postal_span
+    details_end = len(details)
+    if address_label:
+        if lead.strip():
+            return None
+        postal_text = "адрес регистрации: " + details[address_label.end():]
+        postal = _candidate_postal_address(postal_text)
+        if not postal or postal[3] or _includes_non_geographic_name(postal_text, postal[2]):
+            details_end = identity_end
+    return inn, ogrn, postal_span, details_end
+
+
+def _opening_company(tail, *, allow_labeled_address):
+    form = LEGAL_PREFIX.match(tail)
+    name_end = _quoted_name_end(tail) if form else None
+    if not form or not name_end:
+        return None
+    name = tail[form.end():name_end].lstrip()
+    if name[:1] not in _QUOTE_PAIRS or not re.search(r"[А-ЯЁа-яёA-Za-z0-9]", name[1:-1]):
+        return None
+    block = _CORPORATE_DETAILS.match(tail, name_end)
+    if not block or not (requisites := _corporate_requisites(
+        block["details"], allow_labeled_address=allow_labeled_address,
+    )):
+        return None
+    return " ".join(tail[:name_end].casefold().split()), block, requisites
+
+
+def _opening_applicant(text):
+    text = text.lstrip()
+    form = LEGAL_PREFIX.match(text)
+    if form:
+        end = _quoted_name_end(text)
+        if not end or text[form.end():end].lstrip()[:1] not in _QUOTE_PAIRS:
+            return None
+    elif name := NAME_TRIPLE.match(text):
+        end = name.end()
+    else:
+        return None
+    block = _CORPORATE_DETAILS.match(text, end)
+    ids = {}
+    if block:
+        details = block["details"]
+        if not (_SOLE_APPLICANT_INN.fullmatch(details) or (form and _CORPORATE_ID_LIST.fullmatch(details))):
+            return None
+        lengths = {"ИНН": 10 if form else 12, "ОГРН": 13, "КПП": 9}
+        for field in _APPLICANT_REGISTRY_ID.finditer(details):
+            label, value = field[1].upper(), field[2]
+            if (label in ids or len(value) != lengths[label]
+                    or (label == "ИНН" and not validators.valid_inn(value))
+                    or (label == "ОГРН" and not validators.valid_ogrn(value))):
+                return None
+            ids[label] = value
+    return " ".join(text[:end].casefold().split()), ids, text[block.end() if block else end:]
+
+
+def _caption_matches_opening_company(text, title, order, company, requisites):
+    from .appointment_extract import _CASE_LINE, _DATE, _appointment_caption_dates, _date_value
+
+    petition = _opening_applicant(order["petition"])
+    if not petition:
+        return False
+    applicant, applicant_ids, reference = petition
+    filed = None
+    if reference.strip():
+        dated = _DATED_PETITION_TAIL.fullmatch(reference)
+        if not dated or not (filed := _date_value(_DATE.fullmatch(dated["date"]))):
+            return False
+    findings = _FINDINGS.search(text, title.end(), order.start())
+    if not findings or len(_case_candidates(text)) != 1:
+        return False
+    header = text[title.end():findings.start()]
+    applicants = list(re.finditer(r"\b(?:ознакомившись\s+с\s+заявлением|рассмотрев\s+заявление)\s+", header, re.I))
+    targets = list(_CAPTION_COMPANY_TARGET.finditer(header))
+    if len(applicants) != 1 or len(targets) != 1:
+        return False
+    intro, target = applicants[0], targets[0]
+    if intro.end() > target.start() or not _outside_quotes(text, title.end() + intro.start()):
+        return False
+    caption = text[:title.end() + intro.start()]
+    dockets = list(_CASE_LINE.finditer(caption))
+    dates = list(_appointment_caption_dates(caption, title))
+    if len(dockets) != 1 or len(dates) != 1 or dates != _date_candidates(caption):
+        return False
+    docket, = dockets
+    (issued, date_start, date_end), = dates
+    left = caption.rfind("\n", 0, docket.start()) + 1
+    right = caption.find("\n", docket.end())
+    prefix = caption[left:docket.start()]
+    if left <= date_start < date_end <= docket.start():
+        prefix = caption[left:date_start] + caption[date_end:docket.start()]
+    suffix = caption[docket.end():right if right >= 0 else len(caption)]
+    if (not _DETERMINATION_DATE_SUFFIX.fullmatch(prefix) or not _DETERMINATION_DATE_SUFFIX.fullmatch(suffix)
+            or not _outside_quotes(caption, docket.start()) or not _outside_quotes(caption, date_start)
+            or (filed and datetime.strptime(filed, "%d.%m.%Y") > datetime.strptime(issued, "%d.%m.%Y"))):
+        return False
+    source = _opening_applicant(header[intro.end():target.start()])
+    named_company = _opening_company(header[target.end():], allow_labeled_address=True)
+    return bool(source and source[0] == applicant and not source[2].strip()
+                and all(source[1][label] == applicant_ids[label] for label in source[1].keys() & applicant_ids.keys())
+                and named_company and named_company[0] == company and named_company[2][:2] == requisites[:2])
 
 
 def _opening_debtor_section(text: str) -> tuple[str, int, tuple[int, int] | None] | None:
@@ -412,6 +536,8 @@ def _opening_debtor_section(text: str) -> tuple[str, int, tuple[int, int] | None
         return None
     heading = _operative(text)
     if (not heading or not title.end() <= heading.start() < page_end
+            or _DETERMINATION_DATE_REFERENCE.search(text, 0, heading.start())
+            or _APPEAL_ARGUMENT_INTRO.search(text, 0, heading.start())
             or _REPRODUCED_ORDER.search(text, title.end(), heading.start())):
         return None
     order = _OPENING_ORDER.match(text, heading.start(), page_end)
@@ -433,21 +559,18 @@ def _opening_debtor_section(text: str) -> tuple[str, int, tuple[int, int] | None
             return None
     start = order.end()
     tail = text[start:_page_window_end(text, start, start + 550)]
-    form = LEGAL_PREFIX.match(tail)
-    name_end = _quoted_name_end(tail) if form else None
-    if not form or not name_end:
+    company = _opening_company(tail, allow_labeled_address=bool(order["petition"]))
+    if not company:
         return None
-    quoted_name = tail[form.end():name_end].lstrip()
-    if quoted_name[:1] not in _QUOTE_PAIRS or not re.search(r"[А-ЯЁа-яёA-Za-z0-9]", quoted_name[1:-1]):
-        return None
-    block = _CORPORATE_DETAILS.match(tail, name_end)
-    if not block or not (requisites := _corporate_requisites(block["details"])):
+    name, block, requisites = company
+    if order["petition"] and not _caption_matches_opening_company(text, title, order, name, requisites):
         return None
     address_span = None
     if requisites[2]:
         begin, end = requisites[2]
         address_span = block.start("details") + begin, block.start("details") + end
-    return tail[:block.end()], start, address_span
+    details_end = block.start("details") + requisites[3]
+    return tail[:details_end], start, address_span
 
 
 def _debtor_sections_with_offsets_and_truncation(

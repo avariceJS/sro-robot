@@ -34,6 +34,56 @@ def make_inn(prefix: str, length: int) -> str:
 
 
 class EntityExtractionTests(unittest.TestCase):
+    def test_company_opening_order_binds_a_persons_petition_to_the_same_company(self):
+        inn = make_inn("9944", 10)
+        applicant_inn = make_inn("9966", 12)
+        applicant = "Образцова Марка Львовича"
+        name = "общества с ограниченной ответственностью «Учебный завод»"
+        address = "990001, г. Учебный, ул. Садовая, д. 7"
+        heading = (
+            "Арбитражный суд Учебной области\nОПРЕДЕЛЕНИЕ\n"
+            "Дело № А91-14/2099\n07 февраля 2099 года\n"
+            f"Судья, ознакомившись с заявлением {applicant} (ИНН {applicant_inn}) "
+            f"о признании несостоятельным (банкротом) {name} (ИНН {inn}, ОГРН 1999900000010),\n"
+            "Установил: заявление принято по правилам подсудности.\n"
+        )
+        order = (
+            "ОПРЕДЕЛИЛ:\n"
+            f"1. Заявление {applicant} от 5 февраля 2099 года № УЧ/2 принять и "
+            f"возбудить производство по делу о несостоятельности (банкротстве) {name} "
+            f"(ИНН {inn}, ОГРН 1999900000010, юридический адрес: {address}).\n"
+            "2. Назначить судебное заседание на 21.02.2099."
+        )
+        text = heading + order
+        card = parse_variants_for_review([text])
+        self.assertIsInstance(card, EntityDebtorCard)
+        self.assertEqual((card.legal_name.value, card.inn.value, card.ogrn.value, card.address.value),
+                         (name, inn, "1999900000010", address))
+        self.assertIsNone(card.address_kind.value)
+        self.assertEqual(text[card.address.source_start:card.address.source_end], address)
+        for unsafe_address in ("г. Учебный", address.replace("д. 7", "\nЧжоу Вэй Цзюнь, д. 7")):
+            partial = parse_variants_for_review([heading + order.replace(address, unsafe_address)])
+            self.assertIsInstance(partial, EntityDebtorCard)
+            self.assertEqual(partial.inn.value, inn)
+            self.assertIsNone(partial.address.value)
+        for ambiguous in (
+            heading + order.replace(applicant, "Примерова Ивана Сергеевича"),
+            heading + order.replace(applicant, f"{applicant} (ИНН {make_inn('9977', 12)})"),
+            heading + order.replace(applicant, f"{applicant} (ИНН {inn})"),
+            heading + order.replace("Учебный завод", "Другой завод"),
+            heading + order.replace("общества с ограниченной ответственностью", "акционерного общества"),
+            heading + order.replace(inn, make_inn("9933", 10)),
+            heading + order.replace("5 февраля", "31 февраля"),
+            heading + order.replace("5 февраля", "8 февраля"),
+            heading.replace("07 февраля 2099 года\n", "07 февраля 2099 года\nДата вынесения определения: 04.02.2099\n") + order,
+            heading.replace("Дело №", "В жалобе цитируется дело №") + order,
+            heading + "«\n" + order + "\n»",
+            "В апелляционной жалобе заявитель указал следующее:\n" + text,
+            text + "\nДело № А91-15/2099\n",
+        ):
+            with self.subTest(ambiguous=ambiguous):
+                self.assertIsInstance(parse_variants_for_review([ambiguous]), DebtorCard)
+
     def test_company_opening_order_uses_debtor_requisites_instead_of_applicant(self):
         inn = make_inn("9944", 10)
         name = "открытого акционерного общества «Учебный завод»"
@@ -75,6 +125,10 @@ class EntityExtractionTests(unittest.TestCase):
             order.replace("(ИНН", "(сведения предоставил директор Иванов Иван Иванович, ИНН"),
             order.replace("(ИНН", "(990001, г. Учебный, ИНН"),
             order.replace("(ИНН", f"({postal}, адрес на конверте, ИНН"),
+            "К апелляционной жалобе приложена копия определения:\n" + heading
+            + order.replace("ОГРН 1999900000010).", f"ОГРН 1999900000010, юридический адрес: {postal})."),
+            "В апелляционной жалобе заявитель указал следующее:\n" + heading
+            + order.replace("ОГРН 1999900000010).", f"ОГРН 1999900000010, юридический адрес: {postal})."),
         ):
             with self.subTest(foreign=foreign):
                 self.assertIsInstance(parse_variants_for_review([heading + foreign]), DebtorCard)
