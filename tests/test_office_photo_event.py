@@ -1,3 +1,5 @@
+import errno
+import os
 import subprocess
 import sys
 import tempfile
@@ -34,6 +36,59 @@ def spread(left):
 
 
 class OfficePhotoEventTests(unittest.TestCase):
+    def test_native_vision_command_requires_a_private_executable_for_the_current_build(self):
+        fallback = (str(SWIFT), str(photo_rescan._VISION_SWIFT))
+        with tempfile.TemporaryDirectory() as tmp, patch.object(photo_rescan.sys, "platform", "darwin"):
+            directory = Path(tmp) / "vision"
+            directory.mkdir(mode=0o700)
+            binary = directory / "current"
+            previous = binary.with_name("previous")
+            previous.touch(mode=0o700)
+            with (
+                patch.object(photo_rescan, "vision_binary_path", return_value=binary),
+                patch.dict(os.environ, {"SRO_APPOINTMENT_VISION_NATIVE": "1"}),
+            ):
+                self.assertEqual(photo_rescan._vision_command(), fallback)
+                binary.touch(mode=0o700)
+                self.assertEqual(photo_rescan._vision_command(), (str(binary),))
+                with patch.dict(os.environ, {"SRO_APPOINTMENT_VISION_NATIVE": "0"}):
+                    self.assertEqual(photo_rescan._vision_command(), fallback)
+                binary.chmod(0o755)
+                self.assertEqual(photo_rescan._vision_command(), fallback)
+                binary.chmod(0o700)
+                Path(tmp).chmod(0o775)
+                self.assertEqual(photo_rescan._vision_command(), fallback)
+
+    def test_native_vision_falls_back_only_when_the_executable_cannot_launch(self):
+        command = ("/synthetic/compiled-vision",)
+        path = Path("/synthetic/photo.png")
+        budget = ocr.OcrBudget()
+        for code in (errno.ENOENT, errno.ENOEXEC, getattr(errno, "EBADMACHO", 88)):
+            with patch.object(photo_rescan.subprocess, "run", side_effect=[
+                OSError(code, os.strerror(code)), SimpleNamespace(stdout="synthetic result"),
+            ]) as run:
+                self.assertEqual(photo_rescan._read_vision(command, "text", (path,), budget, "caption"), "synthetic result")
+            self.assertEqual(run.call_args.args[0], [str(SWIFT), str(photo_rescan._VISION_SWIFT), "text", str(path)])
+        for error in (subprocess.TimeoutExpired(command, 12), subprocess.CalledProcessError(1, command)):
+            with patch.object(photo_rescan.subprocess, "run", side_effect=error) as run:
+                with self.assertRaises(type(error)):
+                    photo_rescan._read_vision(command, "text", (path,), budget, "caption")
+            run.assert_called_once()
+
+    def test_selected_vision_helper_can_disappear_before_the_filing_header_read(self):
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            Image.new("RGB", (200, 300)) as page,
+            patch.object(photo_rescan.sys, "platform", "darwin"),
+            patch.object(photo_rescan, "_vision_command", return_value=(str(Path(tmp) / "missing"),)),
+            patch.object(photo_rescan.subprocess, "run", side_effect=[
+                FileNotFoundError(errno.ENOENT, "synthetic no executable"), SimpleNamespace(stdout="synthetic header\f"),
+            ]) as run,
+        ):
+            result = photo_rescan._filing_header(page, ocr.OcrBudget(), tmp)
+        self.assertEqual(result, ["synthetic header"])
+        self.assertEqual(run.call_count, 2)
+
     def test_spread_corroborates_worn_caption_without_qualifying_a_second_act(self):
         wrong_case = CASE.replace("4321", "4327")
         left = HEARING.replace("Дело о банкротстве.", "рассмотрев заявление о банкротстве,")

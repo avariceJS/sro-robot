@@ -227,6 +227,22 @@ branch liveness, the large-buffer fallback, metadata-copy failure avoidance and
 forced pixel-copy failure. The 8 MiB bound limits the extra raster copy, not total
 process memory; encoded buffers and RSS are qualified separately.
 
+### Optional compiled macOS Vision helper
+
+Run `python3 scripts/dev/build-appointment-vision.py` on the Mac to compile the
+existing Vision script. The executable stays in a private local directory and
+is selected only for its Swift source digest, architecture and macOS version.
+Set `SRO_APPOINTMENT_VISION_NATIVE=1` in the local OCR worker environment to
+select it. The default, `SRO_APPOINTMENT_VISION_NATIVE=0`, or an absent or
+unqualified executable uses the normal Swift command.
+The recognition options, photo transforms and evidence protocol are identical.
+The build is optional and is never performed during a document job.
+In an alternating four-photo comparison on the Mac, raw Vision responses
+matched in both modes. A follow-up across 45 stored photo originals compared
+complete parser results and captured text. All 45 pairs matched. The median
+parse time was 11.633 seconds with interpreted Swift and 10.773 seconds with
+the compiled helper. These timings exclude the one-time build.
+
 ## Measured evidence and limits
 
 CPU measurements used an interactive M4 Pro Mac (24 GiB, 12 logical CPUs), existing

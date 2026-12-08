@@ -2,11 +2,15 @@
 from __future__ import annotations
 
 from contextlib import closing
+import errno
+import hashlib
 import json
 import math
+import os
 from pathlib import Path
 import platform
 import re
+import stat
 import subprocess
 import sys
 import tempfile
@@ -15,6 +19,56 @@ from sro_robot.research.review_schema import (
     APPOINTMENT_REQUIRED, FILING_CAPTION_PROTOCOL, MARGIN_RESCAN_PROTOCOL,
     PAGE_RESCAN_PROTOCOL, PARTY_RESCAN_PROTOCOL, SPREAD_RESCAN_PROTOCOL,
 )
+
+_VISION_SWIFT = Path(__file__).with_name("appointment_vision.swift")
+_VISION_BUILD_DIR = _VISION_SWIFT.resolve().parents[2] / ".local-run" / "appointment-vision"
+_SWIFT = "/usr/bin/swift"
+_VISION_LAUNCH_ERRORS = {
+    errno.ENOENT, errno.EACCES, errno.ENOEXEC,
+    # macOS errno values, which Python may not export under these names.
+    getattr(errno, "EBADEXEC", 85), getattr(errno, "EBADARCH", 86), getattr(errno, "EBADMACHO", 88),
+}
+
+
+def vision_binary_path(source: bytes | None = None) -> Path:
+    digest = hashlib.sha256(_VISION_SWIFT.read_bytes() if source is None else source).hexdigest()
+    return _VISION_BUILD_DIR / f"{platform.machine()}-{platform.mac_ver()[0]}-{digest}"
+
+
+def vision_build_directory_owned(path: Path, forbidden_permissions: int) -> bool:
+    directory = path.lstat()
+    return (stat.S_ISDIR(directory.st_mode) and directory.st_uid == os.getuid()
+            and not directory.st_mode & forbidden_permissions)
+
+
+def _vision_command() -> tuple[str, ...]:
+    if sys.platform == "darwin" and os.environ.get("SRO_APPOINTMENT_VISION_NATIVE") == "1":
+        try:
+            path = vision_binary_path()
+            executable = path.lstat()
+            if (vision_build_directory_owned(path.parent.parent, 0o022)
+                    and vision_build_directory_owned(path.parent, 0o077)
+                    and stat.S_ISREG(executable.st_mode) and executable.st_uid == os.getuid()
+                    and not executable.st_mode & 0o077
+                    and executable.st_mode & stat.S_IXUSR):
+                return (str(path),)
+        except OSError:
+            pass
+    return _SWIFT, str(_VISION_SWIFT)
+
+
+def _read_vision(command, mode, inputs, budget, stage):
+    args = [mode, *map(str, inputs)]
+    try:
+        return subprocess.run([*command, *args], capture_output=True, check=True, text=True,
+                              timeout=budget.timeout(12, stage)).stdout
+    except OSError as exc:
+        # A local executable can disappear or be rejected by the OS before
+        # launch. Keep the existing interpreter path in those cases only.
+        if len(command) != 1 or exc.errno not in _VISION_LAUNCH_ERRORS:
+            raise
+        return subprocess.run([_SWIFT, str(_VISION_SWIFT), *args], capture_output=True,
+                              check=True, text=True, timeout=budget.timeout(12, stage)).stdout
 
 
 def spread_gutter(layout: str) -> float | None:
@@ -171,16 +225,13 @@ def capture_appointment_party(path: Path, variants: list[str], budget, *, max_pi
     from sro_robot.core.appointment_extract import appointment_caption_subject, extract_appointment_fields
     from .photo_layout import spread_cut
 
-    swift = Path('/usr/bin/swift')
-    if sys.platform != 'darwin' or not swift.is_file():
+    command = _vision_command()
+    if sys.platform != 'darwin' or (len(command) != 1 and not Path(command[0]).is_file()):
         return {}
     fields = extract_appointment_fields(variants)
 
     def run(mode, *inputs):
-        output = subprocess.run([str(swift), str(Path(__file__).with_name('appointment_vision.swift')),
-                                 mode, *map(str, inputs)], check=True, stdout=subprocess.PIPE,
-                                stderr=subprocess.DEVNULL, text=True,
-                                timeout=budget.timeout(12, 'appointment party rescan')).stdout
+        output = _read_vision(command, mode, inputs, budget, 'appointment party rescan')
         return [text.strip() for text in output.split('\f')[:-1]]
 
     try:
@@ -360,12 +411,9 @@ def _filing_header(page, budget, directory, *, include_tesseract=False):
                     path = Path(directory) / "filing-header.png"
                     view.save(path)
                     reads = []
-                    if sys.platform == "darwin" and Path("/usr/bin/swift").is_file():
-                        raw = subprocess.run(
-                            ["/usr/bin/swift", str(Path(__file__).with_name("appointment_vision.swift")),
-                             "text", str(path)], capture_output=True, check=True, text=True,
-                            timeout=budget.timeout(12, "filing header"),
-                        ).stdout.partition("\f")[0].strip()
+                    command = _vision_command()
+                    if sys.platform == "darwin" and (len(command) == 1 or Path(command[0]).is_file()):
+                        raw = _read_vision(command, "text", (path,), budget, "filing header").partition("\f")[0].strip()
                         if raw:
                             reads.append(raw)
                     if include_tesseract:
@@ -396,10 +444,7 @@ def read_event_detail(path, budget, max_pixels, cut, inset, *, hearing_needed, p
         with image.crop((inset, 0, cut or image.width, image.height)) as page, tempfile.TemporaryDirectory() as tmp:
             source = Path(tmp) / 'page.png'
             page.save(source)
-            rows = subprocess.run(
-                ['/usr/bin/swift', str(Path(__file__).with_name('appointment_vision.swift')), 'caption-date', str(source)],
-                capture_output=True, check=True, text=True, timeout=budget.timeout(12, 'caption date'),
-            ).stdout.strip().splitlines()
+            rows = _read_vision(_vision_command(), 'caption-date', (source,), budget, 'caption date').strip().splitlines()
             if len(rows) == 1:
                 coords = [float(x) for x in rows[0].split()]
                 if len(coords) == 4 and all(0 <= n <= 1 for n in coords):
