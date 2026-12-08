@@ -9,7 +9,7 @@ from sqlalchemy.engine import Connection
 from ..settings import settings
 
 
-EXPECTED_SCHEMA_REVISION = "20261105_refresh"
+EXPECTED_SCHEMA_REVISION = "20261208_rejected_manual_inn"
 AUDIT_EVENT_CONTRACT_FUNCTION_SHA256 = (
     "d1b9d8314932e999126dd8604afa1ddd81f83d059da0e1cab77d2f608edd3f52"
 )

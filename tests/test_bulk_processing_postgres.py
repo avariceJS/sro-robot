@@ -1,6 +1,7 @@
 """Synthetic end-to-end persistence and real two-employee race boundaries."""
 
 import hashlib
+from importlib import import_module
 import os
 import re
 import threading
@@ -10,6 +11,8 @@ from datetime import datetime, timedelta, timezone
 from html import unescape
 from concurrent.futures import ThreadPoolExecutor
 
+from alembic.migration import MigrationContext
+from alembic.operations import Operations
 from sqlalchemy import event, func, select, text
 from sqlalchemy.exc import DBAPIError
 from fastapi import FastAPI, Request
@@ -864,6 +867,76 @@ class BulkProcessingPostgresTests(unittest.TestCase):
             self.assertEqual(reviewed_card.preparation_state, "reviewed")
             self.assertEqual(reviewed_card.inn, self.inn)
             self.assertEqual(reviewed_card.updated_by_id, self.users[0])
+
+    def test_upgrade_releases_only_attributed_untouched_rejected_manual_candidates(self):
+        legacy = self.make_task()
+        self.assertTrue(self.recognize(legacy))
+        with session_scope() as db:
+            with patch.object(assignments, "retire_unreviewed_debtor_preparation"):
+                tasks.reject(db, db.get(Task, legacy), self.users[1])
+            original = db.scalar(select(DebtorCardDraft).where(DebtorCardDraft.source_task_id == legacy))
+            self.assertEqual(original.inn, self.inn)
+            original_values = original.values
+            original_id = original.id
+
+        protected = []
+        for offset, reason in enumerate(("reviewed", "assigned", "active", "no_actor", "different_card", "kad_source"), start=1):
+            task_id = self.make_task(status=TaskStatus.needs_review)
+            inn = f"98{(int(self.inn[2:]) + offset) % 10**10:010d}"
+            with session_scope() as db:
+                task = db.get(Task, task_id)
+                card = DebtorCardDraft(
+                    display_name="Synthetic migration control",
+                    inn=inn,
+                    preparation_state="reviewed" if reason == "reviewed" else "prepared",
+                    source_task_id=task_id,
+                    created_by_id=self.users[0],
+                    updated_by_id=self.users[0],
+                )
+                db.add(card)
+                db.flush()
+                preparation = {
+                    "state": "prepared",
+                    "card_id": original_id if reason == "different_card" else card.id,
+                }
+                task.recognized = {
+                    assignments.PREPARATION_KEY: preparation,
+                    **({kad_import.SOURCE_KEY: {"actDate": "2099-10-14"}} if reason == "kad_source" else {}),
+                }
+                if reason == "assigned":
+                    db.add(AssignmentDraft(debtor_card_id=card.id, created_by_id=self.users[0], updated_by_id=self.users[0]))
+                if reason != "active":
+                    tasks.transition_task_status(task, TaskStatus.rejected)
+                    if reason != "no_actor":
+                        tasks.log(db, task, "rejected", "Synthetic rejection", self.users[1])
+                protected.append((card.id, inn))
+
+        migration = import_module("migrations.versions.20261208_rejected_manual_inn")
+        with engine.begin() as connection, Operations.context(MigrationContext.configure(connection)):
+            migration.upgrade()
+            migration.downgrade()
+            migration.upgrade()
+
+        with SessionLocal() as db:
+            original = db.get(DebtorCardDraft, original_id)
+            self.assertIsNone(original.inn)
+            self.assertEqual(original.values, original_values)
+            self.assertEqual(original.updated_by_id, self.users[1])
+            versions = list(db.scalars(select(DebtorCardDraftRevision).where(
+                DebtorCardDraftRevision.debtor_card_id == original_id,
+            ).order_by(DebtorCardDraftRevision.revision)))
+            self.assertEqual([revision.snapshot["inn"] for revision in versions], [self.inn, None])
+            self.assertEqual(versions[-1].changed_by_id, self.users[1])
+            for card_id, inn in protected:
+                card = db.get(DebtorCardDraft, card_id)
+                self.assertEqual((card.inn, card.version), (inn, 1))
+
+        replacement_id = self.make_task()
+        self.assertTrue(self.recognize(replacement_id))
+        with SessionLocal() as db:
+            self.assertEqual(db.scalar(select(DebtorCardDraft.source_task_id).where(
+                DebtorCardDraft.inn == self.inn,
+            )), replacement_id)
 
     def test_person_card_close_autosaves_as_draft_and_projects_in_person_worklist(self):
         task_id = self.make_task()
