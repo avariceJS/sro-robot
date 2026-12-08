@@ -1025,7 +1025,7 @@ def task_page(
             "TaskStatus": TaskStatus,
             "status_ru": tasks.status_label(db, task),
             "internal_card": internal_card,
-            **review_assignment_context(db, task, review_fields),
+            **review_assignment_context(db, task, review_fields, matching_debtor),
             "approval_current": bool(
                 task.status == TaskStatus.approved and tasks.approval_matches(db, task)
             ),

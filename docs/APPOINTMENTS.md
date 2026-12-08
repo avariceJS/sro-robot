@@ -34,6 +34,10 @@ review shows that card and lets staff start the assignment from the current
 act. The server rechecks the approval snapshot and debtor identifiers during
 the link. The existing card stays intact and a repeated submission opens the
 same assignment. Conflicting identifiers require manual review.
+If the exact PDF arrives both through KAD and as an upload, the two receipts
+remain in history. After review, **Открыть назначение по этому PDF** opens the
+one existing assignment when the debtor, case and act date agree. Several
+existing assignments or conflicting particulars require staff reconciliation.
 Reprocessing the same KAD PDF also offers the earlier confirmed handoff when
 it is the sole assignment in that source lineage for the verified case.
 Finishing a KAD office assignment checks the case and act date against its

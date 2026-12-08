@@ -19,7 +19,7 @@ from app.api import routes_assignments
 from app.api import routes_tasks
 from app.api.deps import current_user
 from app.db.base import get_session
-from app.db.models import TaskStatus
+from app.db.models import IntakeSource, TaskStatus
 from app.services import assignments
 from sro_robot.core.models import DebtorCard, Field
 from sro_robot.core.entity_extract import EntityDebtorCard
@@ -430,6 +430,28 @@ class AssignmentDraftServiceTests(unittest.TestCase):
         self.assertEqual(first.debtor_card_id, second.debtor_card_id)
         self.assertEqual([first.source_task_id, second.source_task_id], [41, 42])
         self.assertEqual(self.db.add.call_count, 2)
+
+    def test_existing_assignment_from_same_pdf_requires_a_unique_current_act(self):
+        case = "А40-123/2026"
+        values = {"case_number": case, "doc_date": "10.02.2026"}
+        self.task.values = values
+        self.task.intake_item = SimpleNamespace(source=IntakeSource.kad)
+        self.task.document_id = 62
+        prior = SimpleNamespace(status=TaskStatus.approved, values=values)
+        draft = SimpleNamespace(case_number=case, values={"case_date": "10.02.2026"})
+        rows = self.db.execute.return_value.all
+        rows.return_value = [(draft, prior)]
+        with patch.object(assignments.task_service, "approval_matches", return_value=True):
+            self.assertIs(assignments.assignment_from_other_intake(self.db, self.task, 9), draft)
+            draft.values = {"case_date": "11.02.2026"}
+            with self.assertRaisesRegex(assignments.DraftConflict, "Сверьте прежнее назначение"):
+                assignments.assignment_from_other_intake(self.db, self.task, 9)
+            self.task.status = TaskStatus.needs_review
+            with self.assertRaisesRegex(assignments.DraftConflict, "Подтвердите реквизиты"):
+                assignments.assignment_from_other_intake(self.db, self.task, 9)
+            rows.return_value = [(draft, prior), (draft, prior)]
+            with self.assertRaisesRegex(assignments.DraftConflict, "несколько назначений"):
+                assignments.assignment_from_other_intake(self.db, self.task, 9)
 
     def test_assignment_requires_an_employee_reviewed_debtor_card(self):
         self.db.scalar.return_value = SimpleNamespace(id=9, preparation_state="prepared", values={})
@@ -1867,7 +1889,7 @@ class AssignmentDraftRouteTests(unittest.TestCase):
             recognized={"court": {"value": "Синтетический арбитражный суд", "confidence": 0.9}},
         )
         self.db.get.return_value = task
-        created = SimpleNamespace(id=21)
+        created = SimpleNamespace(id=21, source_task_id=41)
         with (patch.object(assignments.task_service, "approval_matches", return_value=True),
               patch.object(assignments, "create_assignment_draft", return_value=created) as create):
             response = self.client.post("/tasks/41/debtors/9/assignments", follow_redirects=False)

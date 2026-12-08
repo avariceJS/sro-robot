@@ -12,7 +12,12 @@ from sro_robot.core.appointment_extract import APPOINTMENT_EVIDENCE_KEY
 
 from ..db.models import AssignmentDraft, DebtorCardDraft, Task, TaskStatus, User
 from ..services import case_packages, fields, kad_import, kad_operations, ocr_retries, tasks
-from ..services.assignments import PREPARATION_KEY, appointment_source_fields
+from ..services.assignments import (
+    PREPARATION_KEY,
+    DraftConflict,
+    appointment_source_fields,
+    assignment_from_other_intake,
+)
 from ..web.templates import templates
 
 
@@ -114,7 +119,7 @@ def review_recovery_response(
     return response
 
 
-def review_assignment_context(db, task, current_fields):
+def review_assignment_context(db, task, current_fields, matching_debtor=None):
     """Keep assignment actions consistent across the normal and restored review."""
     assignment = db.query(AssignmentDraft).filter_by(source_task_id=task.id).one_or_none()
     kad_source = (task.recognized or {}).get(kad_import.SOURCE_KEY)
@@ -128,9 +133,18 @@ def review_assignment_context(db, task, current_fields):
         else None
     )
     appointment_source_available = task.status == TaskStatus.needs_review and bool(appointment_source_fields(task))
+    matching_assignment = None
+    matching_assignment_conflict = ""
+    if matching_debtor is not None and assignment is None and previous_assignment is None:
+        try:
+            matching_assignment = assignment_from_other_intake(db, task, matching_debtor.id)
+        except DraftConflict as exc:
+            matching_assignment_conflict = str(exc)
     return {
         "internal_assignment": assignment,
         "previous_kad_assignment": previous_assignment,
+        "matching_assignment": matching_assignment,
+        "matching_assignment_conflict": matching_assignment_conflict,
         "appointment_source_available": appointment_source_available,
         "hearing_before_act": (appointment_source_available and isinstance(appointment, dict)
                                and appointment.get("schedule_issue") == "hearing_before_act"),

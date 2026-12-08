@@ -1140,7 +1140,8 @@ async def link_assignment_to_debtor(
     except IntegrityError as exc:
         db.rollback()
         raise HTTPException(status_code=409, detail="Исходное задание уже связано с другим назначением") from exc
-    return RedirectResponse(f"/assignments/{draft.id}?created=1", status_code=303)
+    created_query = "?created=1" if draft.source_task_id == task_id else ""
+    return RedirectResponse(f"/assignments/{draft.id}{created_query}", status_code=303)
 
 
 @router.get("/assignments", name="assignments_page")

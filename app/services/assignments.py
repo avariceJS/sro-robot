@@ -34,6 +34,8 @@ from ..db.models import (
     AssignmentDraft,
     DebtorCardCreateRequest,
     DebtorCardDraft,
+    IntakeItem,
+    IntakeSource,
     Task,
     TaskStatus,
 )
@@ -681,6 +683,45 @@ def reviewed_debtor_match(db: Session, task: Task) -> DebtorCardDraft | None:
     return match
 
 
+def assignment_from_other_intake(db: Session, task: Task, debtor_id: int) -> AssignmentDraft | None:
+    """Find the existing assignment when staff received the same PDF through both channels."""
+    item = getattr(task, "intake_item", None)
+    uploads = (IntakeSource.upload, IntakeSource.batch)
+    if item is None or item.source not in (*uploads, IntakeSource.kad):
+        return None
+    other_sources = uploads if item.source == IntakeSource.kad else (IntakeSource.kad,)
+    matches = db.execute(
+        select(AssignmentDraft, Task)
+        .join(Task, Task.id == AssignmentDraft.source_task_id)
+        .join(IntakeItem, IntakeItem.id == Task.intake_item_id)
+        .where(
+            AssignmentDraft.debtor_card_id == debtor_id,
+            AssignmentDraft.source_role == "debtor",
+            Task.document_id == task.document_id,
+            IntakeItem.source.in_(other_sources),
+        ).limit(2)
+    ).all()
+    if not matches:
+        return None
+    if len(matches) != 1:
+        raise DraftConflict("Для этого PDF уже есть несколько назначений. Сверьте их в реестре.")
+    if task.status != TaskStatus.approved:
+        raise DraftConflict("Подтвердите реквизиты акта, чтобы открыть существующее назначение.")
+    draft, prior = matches[0]
+    current_values, prior_values = task.values or {}, prior.values or {}
+    docket = normalize_case_number(str(current_values.get("case_number") or ""))
+    act_date = str(current_values.get("doc_date") or "").strip()
+    if (
+        not docket or not act_date
+        or docket != normalize_case_number(str(prior_values.get("case_number") or ""))
+        or docket != normalize_case_number(draft.case_number)
+        or act_date != prior_values.get("doc_date") or act_date != draft.values.get("case_date")
+        or prior.status != TaskStatus.approved or not task_service.approval_matches(db, prior)
+    ):
+        raise DraftConflict("Для этого PDF уже есть назначение. Сверьте прежнее назначение и реквизиты акта.")
+    return draft
+
+
 def create_assignment_draft(
     db: Session,
     debtor_card_id: int,
@@ -727,9 +768,7 @@ def create_assignment_draft(
             if match is None or match.id != debtor.id:
                 raise DraftConflict("Реквизиты карточки изменились или не совпадают с проверенным актом")
     if source_task_id is not None:
-        # Serialize concurrent staff/worker retries by the exact source task.
-        # The same debtor and case can have independent assignments from other
-        # source tasks, so neither is used as a deduplication key.
+        # Serialize retries for the exact task. Distinct acts may share a debtor and case.
         existing = db.scalar(
             select(AssignmentDraft).where(AssignmentDraft.source_task_id == source_task_id)
         )
@@ -757,6 +796,11 @@ def create_assignment_draft(
             raise DraftConflict("Исходное задание изменилось; проверьте акт и повторите выбор должника")
         if not appointment_review and ((source_task.status != TaskStatus.approved and not saved_durable) or not task_service.approval_matches(db, source_task)):
             raise DraftNotReady("Сначала проверьте и подтвердите исходное задание")
+        if source_task.status == TaskStatus.approved or appointment_review:
+            # The debtor lock also serializes separate receipts of these exact bytes.
+            existing = assignment_from_other_intake(db, source_task, debtor.id)
+            if existing is not None:
+                return existing
     source_fields = debtor.values or {}
     case_field = source_fields.get("case_number") or {}
     court_field = source_fields.get("court") or {}

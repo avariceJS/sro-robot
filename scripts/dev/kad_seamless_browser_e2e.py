@@ -805,6 +805,38 @@ def main() -> int:
                         raise AssertionError("The manual source did not open a linked assignment for its own docket")
                     if fallback_draft.values.get("case_date") != "10.02.2026":
                         raise AssertionError("The assignment did not use the printed act date")
+                fallback_page.goto(base_url + "/debtors/intake", wait_until="domcontentloaded")
+                fallback_page.locator("#document-files").set_input_files({
+                    "name": "synthetic-act-received-again.pdf", "mimeType": "application/pdf", "buffer": pdf,
+                })
+                fallback_page.locator("#document-upload-form button[type=submit]").click()
+                fallback_page.get_by_role("link", name="Открыть документ", exact=True).click(timeout=30000)
+                fallback_page.wait_for_url(re.compile(r"/tasks/\d+\?intake=\d+$"))
+                repeated_task_id = int(urlsplit(fallback_page.url).path.rsplit("/", 1)[1])
+                fallback_page.get_by_role("button", name="Подтвердить только карточку", exact=True).click(timeout=30000)
+                repeated_assignment = fallback_page.get_by_role("link", name="Открыть назначение по этому PDF", exact=True)
+                repeated_assignment.wait_for()
+                token = fallback_page.locator('#review-form input[name="review_token"]').input_value()
+                replay = fallback_page.request.post(
+                    f"{base_url}/tasks/{repeated_task_id}{debtor_url}/assignments",
+                    headers={"Origin": base_url},
+                    multipart={"reuse_reviewed_debtor": "1", "source_review_token": token},
+                    max_redirects=0,
+                )
+                if replay.status != 303 or replay.headers.get("location") != f"/assignments/{draft_id}":
+                    raise AssertionError(f"The older selection action did not reopen the same assignment (HTTP {replay.status})")
+                repeated_assignment.click()
+                fallback_page.wait_for_url(f"**/assignments/{draft_id}")
+                with SessionLocal() as db:
+                    manual = db.get(Task, repeated_task_id)
+                    original = db.get(Task, task_id)
+                    if (manual.intake_item.source != IntakeSource.upload or manual.document_id != original.document_id
+                            or manual.intake_operation_id == original.intake_operation_id):
+                        raise AssertionError("Identical bytes must keep separate intake receipts")
+                    for model in (DebtorCardDraft, AssignmentDraft):
+                        if db.scalar(select(func.count()).select_from(model)) != 2:
+                            raise AssertionError(f"Manual receipt duplicated {model.__name__}")
+                results["cross_intake_replay"] = "separate receipts for one PDF reopened the existing assignment"
                 fallback_context.close()
                 if gateway_loads != 3 or fixture_counts["pdf"] != 2:
                     raise AssertionError("Manual upload unexpectedly repeated a KAD request")
