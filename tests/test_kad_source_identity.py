@@ -191,6 +191,28 @@ class KadSourceIdentityPostgreSQLTests(unittest.TestCase):
             assignment_for(second)
             self.assertIsNone(kad_operations.previous_assignment_for_run(db, third, case))
 
+    def test_existing_assignment_with_a_reused_reviewed_card_is_found_on_pdf_reprocess(self) -> None:
+        source = self.source()
+        case = source["caseNumber"]
+        first = self.create_run(self.users[0], "1" * 48, source)
+        second = self.create_run(self.users[0], "2" * 48, source, reprocess=True)
+        user = self.users[0]
+        with session_scope() as db:
+            card = DebtorCardDraft(display_name="Synthetic Reviewed Debtor", preparation_state="reviewed",
+                                   created_by_id=user, updated_by_id=user)
+            db.add(card)
+            db.flush()
+            draft = AssignmentDraft(debtor_card_id=card.id, source_task_id=first, case_number=case,
+                                    created_by_id=user, updated_by_id=user, values={})
+            db.add(draft)
+            db.flush()
+            self.assertIsNone(kad_operations.previous_assignment_for_run(db, second, case))
+
+            draft.values = {"_office_handoff": True}
+            draft.version += 1
+            db.flush()
+            self.assertEqual(kad_operations.previous_assignment_for_run(db, second, case), draft.id)
+
     def test_current_kad_helper_ocr_claims_shared_upload_origin_in_both_worker_modes(self) -> None:
         with session_scope() as db:
             db.get(Document, self.document_id).source = IntakeSource.upload

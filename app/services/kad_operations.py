@@ -7,7 +7,7 @@ import hashlib
 import re
 from typing import Literal
 
-from sqlalchemy import and_, select, text
+from sqlalchemy import and_, or_, select, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session, aliased
 
@@ -67,7 +67,10 @@ def previous_assignment_for_run(db: Session, task_id: int, case_number: str) -> 
             KadSourceRun.task_id == task_id,
             AssignmentDraft.source_role == "debtor",
             AssignmentDraft.case_number == case_number,
-            DebtorCardDraft.source_task_id == earlier.task_id,
+            or_(
+                DebtorCardDraft.source_task_id == earlier.task_id,
+                AssignmentDraft.values.contains({"_office_handoff": True}),
+            ),
             DebtorCardDraft.preparation_state == "reviewed",
         )
         .limit(2)
