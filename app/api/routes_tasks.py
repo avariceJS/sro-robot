@@ -1008,6 +1008,8 @@ def task_page(
         if task.preview_mode == "durable_closed" and not settings.sro_recognition_only
         else {"eligible": False, "reason": "preview_not_ready"}
     )
+    kad_date_retry_available = kad_operations.stored_date_retry_source(task) is not None
+    newer_kad_review = kad_operations.newer_review_for_run(db, task.id) if kad_date_retry_available else None
     return templates.TemplateResponse(
         request,
         "review.html",
@@ -1074,7 +1076,8 @@ def task_page(
                 task.error if task.status == TaskStatus.failed and task.error in kad_import.MISMATCH_MESSAGES.values()
                 else None
             ),
-            "kad_date_retry_available": bool(kad_operations.stored_date_retry_source(task)),
+            "kad_date_retry_available": kad_date_retry_available,
+            "newer_kad_review": newer_kad_review,
             "kad_date_retry_notice": request.query_params.get("kad_date_retry"),
             "ocr_retry_context": ocr_retries.context_for_task(db, task),
             "ocr_retry_notice": request.query_params.get("ocr_retry", ""),

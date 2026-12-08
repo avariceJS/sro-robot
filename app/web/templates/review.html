@@ -142,6 +142,9 @@
   {% if kad_source %}
   {% set kad_registry = request.query_params.get('registry') %}
   {% set kad_registry_query = {'registry': kad_registry} if kad_registry in ('persons', 'organizations', 'assignments') else {} %}
+  {% if newer_kad_review %}
+  <p>В этом задании дата акта не совпала с запросом КАД. По акту уже открыто более новое задание.</p>
+  {% else %}
   <p>{{ kad_failure_message or "Не удалось распознать судебный акт из КАД." }}</p>
   {% if kad_date_retry_notice == 'invalid_date' %}<p class="field-warning">Укажите исправленную дату акта с первой страницы PDF.</p>
   {% elif kad_date_retry_notice == 'other_document' %}<p class="field-warning">На эту дату в хронологии есть другой акт. Выберите его в КАД.</p>
@@ -158,7 +161,9 @@
   {% else %}
   <p>Сверьте номер дела и дату на первой странице PDF, затем запустите новый поиск.</p>
   {% endif %}
+  {% endif %}
   <div class="actions">
+    {% if newer_kad_review %}<a class="btn btn-primary" href="{{ url_for('task_page', task_id=newer_kad_review).include_query_params(**kad_registry_query) }}">Открыть последнее задание по акту</a>{% endif %}
     {% if task.document %}<a class="btn" href="#source-heading">Посмотреть исходный PDF</a>{% endif %}
     <a class="btn{% if not kad_date_retry_available %} btn-primary{% endif %}" href="{{ url_for('tasks_page').include_query_params(retry_kad_task=task.id, **kad_registry_query) }}#kad-search">Вернуться к поиску в КАД</a>
   </div>

@@ -73,7 +73,13 @@ For operations with failed tasks, **Ошибки и попытки OCR** opens a
 
 When a retry finishes in `needs_review`, the operation history also offers a separate **Проверить результаты повторов** queue. It lists only exact retry children in that state, paginates them, and opens the regular review form with an explicit OCR-operation navigation scope. Save/approve and next-result actions validate that scope again against the child, source operation, receipt and document. A stale-edit recovery keeps the same scope. When no eligible retry result remains, the reviewer returns to the receipt attempt history; parent failures and unrelated upload tasks are unchanged.
 
-The ordinary-browser KAD helper records the exact employee-selected PDF URL under its KAD card URL as the source identity. Another employee selecting that same source and submitting identical PDF bytes is linked to the existing task. A different selected PDF in the same case remains separate, even when its bytes match. Different bytes for one selected URL are held for review unless the employee explicitly chooses a separate reprocessing run; that run gets a new task and a link to its parent run. The service rejects a conflicting case-number or act-date claim for the same selected source. This is source-occurrence identity, not proof that the selected document is the legally correct act; the employee still chooses and reviews it.
+The KAD helper identifies an act by the employee-selected PDF URL and its KAD
+card URL. Another employee who selects the same source with identical bytes
+can reopen the existing task. A different selected PDF in the same case keeps
+its own history, even when its bytes match. A fresh selection that returns
+different bytes at the same URL creates a linked review. Explicit reprocessing
+can create a linked review of the same bytes. An exact request replay must
+match the original bytes and source metadata. Staff choose and review the act.
 
 When staff select a PDF for a date check, an explicit full-text date can
 confirm the request if it comes from the current first-page caption, agrees
@@ -86,6 +92,8 @@ original file without contacting KAD. The first-page and docket checks still
 apply. Repeating the same correction reopens its review. When the saved
 chronology assigns the entered date to a different PDF, choose the correct act
 in KAD.
+After a newer review is opened for the same selected act, the earlier failed
+review links to that latest task. The original PDF and failure remain available.
 
 After **Загрузить PDF с компьютера** on the KAD search form, one accepted PDF
 can show the entered case and date beside its review. The comparison stays in

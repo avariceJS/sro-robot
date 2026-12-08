@@ -6,11 +6,14 @@ import threading
 import unittest
 import uuid
 from concurrent.futures import ThreadPoolExecutor
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from alembic.runtime.migration import MigrationContext
+from fastapi.testclient import TestClient
 from sqlalchemy import func, select
 
+from app.api.deps import current_user
 from app.db.base import SessionLocal, engine, session_scope
 from app.db.schema import EXPECTED_SCHEMA_REVISION
 from app.db.models import (
@@ -26,6 +29,7 @@ from app.db.models import (
     TaskStatus,
     User,
 )
+from app.main import app
 from app.services import assignments, bulk, kad_import, kad_operations, leases, tasks
 from tests.postgres_safety import assert_disposable_postgres
 
@@ -457,3 +461,35 @@ class KadSourceIdentityPostgreSQLTests(unittest.TestCase):
             self.assertEqual(db.scalar(select(func.count()).select_from(KadSourceRun).where(
                 KadSourceRun.source_identity_sha256 == kad_operations.source_identity(source),
             )), 2)
+
+    def test_an_earlier_date_mismatch_links_to_the_latest_check_for_the_same_act(self) -> None:
+        source = self.source()
+        source["actDate"] = "2026-02-09"
+        source["selectionReason"] = kad_import.PDF_DATE_CHECK
+        earlier = self.create_run(self.users[0], "1" * 48, source)
+        middle = earlier
+        for key, date in (("2", "2026-02-10"), ("3", "2026-02-11")):
+            with session_scope() as db:
+                task = db.get(Task, middle)
+                self.assertTrue(tasks.claim_unleased_task(db, task))
+                self.assertTrue(tasks.fail(db, task, kad_import.ACT_DATE_MISMATCH))
+            correction = {**source, "actDate": date, "selectionReason": kad_import.STORED_PDF_DATE_CHECK}
+            middle = self.create_run(self.users[0], key * 48, correction, correction_of=middle)
+        latest = middle
+        with session_scope() as db:
+            task = db.get(Task, latest)
+            self.assertTrue(tasks.claim_unleased_task(db, task))
+            self.assertTrue(tasks.fail(db, task, kad_import.ACT_DATE_MISMATCH))
+        self.create_run(self.users[0], "4" * 48, self.source(str(uuid.uuid4())))
+
+        actor = SimpleNamespace(id=self.users[1], login="synthetic", full_name="Synthetic staff")
+        with patch.dict(app.dependency_overrides, {current_user: lambda: actor}), TestClient(app) as client:
+            old_page = client.get(f"/tasks/{earlier}?registry=assignments")
+            self.assertEqual(old_page.status_code, 200)
+            self.assertIn(f'href="http://testserver/tasks/{latest}?registry=assignments"', old_page.text)
+            self.assertIn("Открыть последнее задание по акту", old_page.text)
+            self.assertNotIn('id="stored-kad-act-date"', old_page.text)
+            self.assertIn('id="source-heading"', old_page.text)
+            latest_page = client.get(f"/tasks/{latest}")
+            self.assertEqual(latest_page.status_code, 200)
+            self.assertIn('id="stored-kad-act-date"', latest_page.text)

@@ -52,6 +52,21 @@ def source_identity(source: dict) -> str:
     return hashlib.sha256(material).hexdigest()
 
 
+def newer_review_for_run(db: Session, task_id: int) -> int | None:
+    newer = aliased(KadSourceRun)
+    return db.scalar(
+        select(newer.task_id)
+        .select_from(KadSourceRun)
+        .join(newer, and_(
+            newer.source_identity_sha256 == KadSourceRun.source_identity_sha256,
+            newer.generation > KadSourceRun.generation,
+        ))
+        .where(KadSourceRun.task_id == task_id)
+        .order_by(newer.generation.desc())
+        .limit(1)
+    )
+
+
 def previous_assignment_for_run(db: Session, task_id: int, case_number: str) -> int | None:
     """Find one reviewed debtor's assignment from an older version of this PDF."""
     earlier = aliased(KadSourceRun)
