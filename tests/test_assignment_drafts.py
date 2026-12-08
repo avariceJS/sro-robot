@@ -1096,6 +1096,36 @@ class AssignmentDraftRouteTests(unittest.TestCase):
         self.assertIn("Арбитражный управляющий", response.text)
         self.assertNotIn('class="field-warning"><strong>Не заполнено', response.text)
 
+    def test_office_draft_opens_missing_required_fields_directly(self):
+        employee = SimpleNamespace(full_name="Synthetic employee", login="synthetic")
+        values = {"_office_handoff": True, "case_date": "12.06.2099", "arbitration_court": "Учебный суд"}
+        self.db.get.return_value = SimpleNamespace(
+            id=1, debtor_card_id=2, case_number="А99-34/2099", status="awaiting_information", values=values,
+            source_task_id=None, debtor_card=SimpleNamespace(id=2, display_name="Synthetic Debtor", source_task_id=None),
+            created_by=employee, updated_by=employee,
+        )
+        self.db.scalars.return_value.all.return_value = []
+
+        for mode in ("normal", "refusal"):
+            with self.subTest(mode=mode):
+                values["workflow_mode"] = mode
+                response = self.client.get("/assignments/1")
+                self.assertEqual(response.status_code, 200)
+                self.assertIn("Не заполнено в сохранённом черновике", response.text)
+                self.assertRegex(response.text, r'/static/assignment-evidence\.js\?v=[0-9a-f]{16}"')
+                for target in ("outgoing-number", "protocol-number", "protocol-item", "protocol-date"):
+                    self.assertIn(f'href="#assignment-{target}"', response.text)
+                    self.assertIn(f'id="assignment-{target}"', response.text)
+                practitioner_visibility = ' hidden' if mode == "refusal" else ''
+                self.assertIn(f'id="assignment-missing-practitioner"{practitioner_visibility}><a href="#assignment-practitioner-query"', response.text)
+                self.assertNotIn('href="#assignment-next-hearing"', response.text)
+                self.assertNotIn('href="#assignment-case-date"', response.text)
+                self.assertNotIn("Показать незаполненные поля", response.text)
+        values["_kad_prepared"] = True
+        locked = self.client.get("/assignments/1")
+        self.assertIn("подтвердите должника и дату акта", locked.text)
+        self.assertNotIn("Не заполнено в сохранённом черновике", locked.text)
+
     def test_cancelled_manual_card_does_not_create_database_row(self):
         response = self.client.post("/debtors/new", data={"action": "cancel"}, follow_redirects=False)
         self.assertEqual(response.status_code, 303)

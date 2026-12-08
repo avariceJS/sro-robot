@@ -217,10 +217,12 @@
     .form-grid input, .form-grid textarea, .form-grid select, textarea { width: 100%; max-width: none; padding: .65rem .7rem; border: 1px solid var(--border); border-radius: 6px; font: inherit; background: #fff; }
     .form-actions { grid-column: 1 / -1; display: flex; justify-content: flex-end; gap: .65rem; border-top: 1px solid var(--border); padding-top: 1rem; }
     .notice { display: flex; flex-direction: column; gap: .25rem; border-radius: 7px; padding: .8rem 1rem; margin: .8rem 0; }
+    #assignment-missing-notice[hidden] { display: none; }
     .notice.info { background: var(--accent-soft); color: #183b70; }
     .missing-field-list { margin-top: .2rem; }
     .missing-field-list summary { cursor: pointer; }
     .missing-field-list ul { margin: .35rem 0 0; padding-left: 1.5rem; }
+    .assignment-missing-fields { display: flex; flex-wrap: wrap; column-gap: 1.25rem; row-gap: .25rem; margin: 0; padding: 0; list-style: none; }
     .drop-zone { display: flex; min-height: 9rem; cursor: pointer; flex-direction: column; align-items: center; justify-content: center; gap: .35rem; border: 2px dashed #b5c4d8; border-radius: 10px; background: #f8fbff; color: var(--text); }
     .drop-zone:hover, .drop-zone.dragover { background: var(--accent-soft); border-color: var(--accent); }
     .drop-zone span { color: var(--muted); }

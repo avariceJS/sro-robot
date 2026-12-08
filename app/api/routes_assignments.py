@@ -1396,6 +1396,12 @@ def _render_assignment_page(
             submitted = str(conflict_values.get(name, "") or "")
             if current != submitted:
                 conflict_rows.append((name, labels[name], current, submitted))
+    office_missing_fields = []
+    if (draft.values.get("_office_handoff") is True and not draft.values.get("_kad_prepared")
+            and draft.status != "ready_for_review"):
+        office_missing_fields = assignments.missing_office_completion_fields(
+            draft.case_number, draft.values, "normal",
+        )
     return templates.TemplateResponse(
         request,
         "assignment.html",
@@ -1428,6 +1434,7 @@ def _render_assignment_page(
             "workflow_regions": assignments.WORKFLOW_REGIONS,
             "printing_plan": assignments.assignment_printing_plan(draft.values or {}),
             "appointment_source_values": (draft.values or {}).get("_appointment_source_values", {}),
+            "office_missing_fields": office_missing_fields,
         },
     )
 

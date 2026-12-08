@@ -14,6 +14,6 @@ templates.env.globals["review_asset_versions"] = {
     name: sha256((_TEMPLATES_DIR.parent / "static" / name).read_bytes()).hexdigest()[:16]
     for name in (
         "staff-controls.js", "field-source.js", "kad-helper-launch.js",
-        "kad-helper-status.js", "kad-page-location.js", "app.css",
+        "kad-helper-status.js", "kad-page-location.js", "assignment-evidence.js", "app.css",
     )
 }

@@ -31,13 +31,25 @@
   {% set source_values = appointment_source_values|default({}) %}
   {% set mode = form_values.get('workflow_mode', draft.values.get('workflow_mode', 'normal')) or 'normal' %}
   {% set region = form_values.get('workflow_region', draft.values.get('workflow_region', 'standard')) or 'standard' %}
+  {% if office_missing_fields %}
+  {% set required_controls = {'case_number': 'assignment-case-number', 'case_date': 'assignment-case-date', 'arbitration_court': 'assignment-court', 'outgoing_number': 'assignment-outgoing-number', 'protocol_number': 'assignment-protocol-number', 'protocol_item_number': 'assignment-protocol-item', 'protocol_date': 'assignment-protocol-date', 'practitioner_reference': 'assignment-practitioner-query'} %}
+  <div id="assignment-missing-notice" class="notice info" aria-labelledby="assignment-missing-heading"{% if mode == 'refusal' and office_missing_fields|length == 1 and office_missing_fields[0][0] == 'practitioner_reference' %} hidden{% endif %}>
+    <strong id="assignment-missing-heading">Не заполнено в сохранённом черновике</strong>
+    <ul class="assignment-missing-fields" role="list">
+      {% for key, label in office_missing_fields %}
+      <li{% if key == 'practitioner_reference' %} id="assignment-missing-practitioner"{% if mode == 'refusal' %} hidden{% endif %}{% endif %}><a href="#{{ required_controls[key] }}">{{ label }}</a></li>
+      {% endfor %}
+    </ul>
+  </div>
+  {% elif not draft.values.get('_office_handoff') %}
   {% set missing = [] %}
   {% if not draft.case_number %}{% set _ = missing.append('Номер дела') %}{% endif %}
   {% if not draft.debtor_card_id %}{% set _ = missing.append('Карточка должника') %}{% endif %}
   {% for key, label in [('case_date', 'Дата акта'), ('arbitration_court', 'Арбитражный суд'), ('outgoing_number', 'Исходящий номер'), ('protocol_number', 'Номер протокола'), ('protocol_item_number', 'Порядковый номер в протоколе'), ('protocol_date', 'Дата протокола'), ('next_hearing', 'Дата следующего заседания'), ('practitioner_reference', 'Арбитражный управляющий')] %}
-    {% if not draft.values.get(key) and (mode != 'refusal' or key not in ['next_hearing', 'practitioner_reference']) and (not draft.values.get('_office_handoff') or key != 'next_hearing') %}{% set _ = missing.append(label) %}{% endif %}
+    {% if not draft.values.get(key) and (mode != 'refusal' or key not in ['next_hearing', 'practitioner_reference']) %}{% set _ = missing.append(label) %}{% endif %}
   {% endfor %}
   {% if missing %}<div class="notice info" role="status"><strong>Некоторые сведения пока не указаны ({{ missing|length }})</strong><span>Пустое значение не считается ошибкой при сохранении черновика.</span><details class="missing-field-list"><summary>Показать незаполненные поля</summary><ul>{% for label in missing %}<li>{{ label }}</li>{% endfor %}</ul></details></div>{% endif %}
+  {% endif %}
   {% if draft.source_role == 'applicant' and not draft.debtor_card_id %}
   <form id="applicant-debtor-bind" method="post" action="{{ bind_debtor_url }}">
     <input type="hidden" name="version" value="{{ draft.version }}">
@@ -195,5 +207,5 @@
     {% if revision_next_url %}<a href="{{ revision_next_url }}">Старее →</a>{% endif %}
   </nav>{% endif %}{% else %}<p>История пока отсутствует.</p>{% endif %}
 </div>
-<script src="{{ url_for('static', path='assignment-evidence.js') }}" defer></script>
+<script src="{{ url_for('static', path='assignment-evidence.js') }}?v={{ review_asset_versions['assignment-evidence.js'] }}" defer></script>
 {% endblock %}

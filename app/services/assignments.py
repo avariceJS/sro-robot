@@ -1279,6 +1279,15 @@ def create_manual_debtor_card_once(
     return card
 
 
+def missing_office_completion_fields(case_number: str, values: dict, mode: str | None) -> list[tuple[str, str]]:
+    required = _OFFICE_REQUIRED_FIELDS
+    if mode != "refusal":
+        required += (("practitioner_reference", "Арбитражный управляющий"),)
+    missing = [] if case_number else [("case_number", "Номер дела")]
+    missing.extend((key, label) for key, label in required if not values.get(key))
+    return missing
+
+
 def update_assignment_draft(
     db: Session,
     assignment_id: int,
@@ -1379,7 +1388,6 @@ def update_assignment_draft(
         normalized_values["outgoing_debtor_card_id"] = str(debtor_card_id)
 
     if office_handoff and status == "ready_for_review":
-        missing = [] if normalized_case else ["Номер дела"]
         debtor_state = db.scalar(
             select(DebtorCardDraft.preparation_state)
             .where(DebtorCardDraft.id == assignment.debtor_card_id)
@@ -1393,12 +1401,9 @@ def update_assignment_draft(
             if (debtor is None or debtor.display_name != reviewed_card.fio
                     or (debtor.inn or "") != digits(reviewed_card.inn.value or "")):
                 raise DraftNotReady("Данные должника в карточке и исходном задании КАД расходятся")
-        required = _OFFICE_REQUIRED_FIELDS
-        if mode != "refusal":
-            required += (("practitioner_reference", "Арбитражный управляющий"),)
-        missing.extend(label for name, label in required if not normalized_values[name])
+        missing = missing_office_completion_fields(normalized_case, normalized_values, mode)
         if missing:
-            raise DraftNotReady("Чтобы завершить назначение, заполните поля: " + ", ".join(missing))
+            raise DraftNotReady("Чтобы завершить назначение, заполните поля: " + ", ".join(label for _, label in missing))
         for name, label in (("case_date", "Дата акта"), ("next_hearing", "Дата следующего заседания")):
             if normalized_values[name]:
                 try:

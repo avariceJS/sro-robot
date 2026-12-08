@@ -80,10 +80,15 @@ test("refusal shows forced flags and comment but retains normal draft for mode c
   flags[0].id = "assignment-publication";
   const comments = new Control("Комментарий сотрудника");
   const notice = new Control();
+  const missingPractitioner = new Control();
+  const missingNotice = new Control();
+  missingNotice.querySelectorAll = () => [missingPractitioner];
   const form = new Control();
   form.querySelectorAll = (selector) => selector === "[data-normal-workflow]" ? [hearing, practitioner] : flags;
   start({ "assignment-workflow-mode": mode, "assignment-edit-form": form,
-    "assignment-refusal-notice": notice, "assignment-comments": comments }, () => assert.fail("No network is needed"));
+    "assignment-refusal-notice": notice, "assignment-comments": comments,
+    "assignment-missing-practitioner": missingPractitioner, "assignment-missing-notice": missingNotice,
+  }, () => assert.fail("No network is needed"));
   mode.value = "refusal";
   await mode.fire("change");
   assert.equal(comments.value, "Отказ");
@@ -92,9 +97,13 @@ test("refusal shows forced flags and comment but retains normal draft for mode c
   assert.equal(hearing.disabled, true);
   assert.equal(hearing.value, "30.11.2026");
   assert.equal(notice.hidden, false);
+  assert.equal(missingPractitioner.hidden, true);
+  assert.equal(missingNotice.hidden, true);
   mode.value = "normal";
   await mode.fire("change");
   assert.equal(comments.value, "Комментарий сотрудника");
   assert.deepEqual(flags.map((item) => item.value), ["1", "", ""]);
   assert.equal(hearing.disabled, false);
+  assert.equal(missingPractitioner.hidden, false);
+  assert.equal(missingNotice.hidden, false);
 });
