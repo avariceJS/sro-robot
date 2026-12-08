@@ -10,7 +10,9 @@ from PIL import Image, ImageDraw, ImageFont
 
 from sro_robot.core import ocr, photo_rescan
 from sro_robot.core.models import DebtorCard, Field
-from sro_robot.core.office_photo import _page_event_detail, _wide_left_event, recover_office_photo
+from sro_robot.core.office_photo import (
+    _page_event_detail, _recover_pre_docket_photo_date, _wide_left_event, recover_office_photo,
+)
 from sro_robot.research.review_schema import SPREAD_RESCAN_PROTOCOL
 
 
@@ -32,6 +34,49 @@ def spread(left):
 
 
 class OfficePhotoEventTests(unittest.TestCase):
+    def test_qualified_photo_caption_replaces_only_a_tentative_pre_case_date(self):
+        evidence = {
+            "source": "appointment-photo:v1",
+            "fields": {
+                "case_number": {"value": CASE},
+                "doc_date": {"value": "05.05.2099", "source": "appointment:photo-page", "source_page": 1,
+                             "source_excerpt": "5 мая 2099", "source_variant": 0, "source_start": 75, "source_end": 86},
+            },
+        }
+        tentative = Field("20.06.1980", .62, "ocr", "Проверьте дату")
+        for original, event, expected in (
+            (tentative, evidence, "05.05.2099"),
+            (Field("20.06.1980", .9, "ocr"), evidence, "20.06.1980"),
+            (Field("20.06.2099", .62, "ocr", "Проверьте дату"), evidence, "20.06.2099"),
+            (tentative, {**evidence, "source": "generic"}, "20.06.1980"),
+            (tentative, {**evidence, "fields": {**evidence["fields"],
+                                               "case_number": {"value": "А99-9876/2099"}}}, "20.06.1980"),
+            (tentative, {**evidence, "fields": {**evidence["fields"],
+                                               "doc_date": {**evidence["fields"]["doc_date"], "source_page": 2}}},
+             "20.06.1980"),
+            (tentative, {**evidence, "fields": {**evidence["fields"],
+                                               "hearing_date": {"value": "04.05.2099"}}},
+             "20.06.1980"),
+        ):
+            with self.subTest(original=original.value, event=event):
+                card = DebtorCard(case_number=Field(CASE, .9), doc_date=original)
+                _recover_pre_docket_photo_date(card, event)
+                self.assertEqual(card.doc_date.value, expected)
+                if expected == "05.05.2099":
+                    self.assertTrue(card.doc_date.warning)
+                    self.assertEqual(card.doc_date.source_excerpt, "5 мая 2099")
+                    self.assertIsNone(card.doc_date.source_start)
+                    self.assertIsNone(card.doc_date.source_variant)
+
+    def test_detail_does_not_combine_a_caption_date_after_the_hearing(self):
+        reading = HEARING.replace("5 мая 2099 г.\n", "")
+        layout = spread([reading, reading])
+        card = DebtorCard(case_number=Field(CASE, .9))
+        proof = {"doc_date": {"value": "05.07.2099", "source": "appointment:photo-date", "source_page": 1}}
+        with patch("sro_robot.core.office_photo.read_event_detail", return_value=proof):
+            self.assertIsNone(_page_event_detail(Path("synthetic.png"), card, [reading], {}, layout,
+                                                 ocr.OcrBudget(), 12_000_000))
+
     def test_detail_rejects_cancellation_or_different_hearing_in_full_frame(self):
         card = DebtorCard(case_number=Field(CASE, .9))
         layout = spread([HEARING, HEARING])

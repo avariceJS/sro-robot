@@ -1,6 +1,7 @@
 """Recover review evidence from separate readings of the same original photograph."""
 from contextlib import closing
 from dataclasses import dataclass, replace
+from datetime import datetime
 import hashlib
 import re
 import subprocess
@@ -376,6 +377,43 @@ def _recover_caption_metadata(card, primary, pair):
                                       len(primary), start, end, pair[0][start:end], 1))
 
 
+def _event_dates_agree(fields: dict) -> bool:
+    if "doc_date" not in fields or "hearing_date" not in fields:
+        return True
+    try:
+        act, hearing = (datetime.strptime(fields[key]["value"], "%d.%m.%Y")
+                        for key in ("doc_date", "hearing_date"))
+    except (KeyError, TypeError, ValueError):
+        return False
+    return act <= hearing
+
+
+def _recover_pre_docket_photo_date(card: DebtorCard, event: dict) -> None:
+    """Prefer a qualified caption over a tentative date predating the case."""
+    fields = event.get("fields") or {}
+    docket = fields.get("case_number", {}).get("value")
+    evidence = fields.get("doc_date") or {}
+    source = evidence.get("source")
+    if (event.get("source") != "appointment-photo:v1" or not docket
+            or card.case_number.value != docket or not card.doc_date.warning
+            or not source or evidence.get("source_page") != 1 or not _event_dates_agree(fields)):
+        return
+    try:
+        docket_year = int(docket.rsplit("/", 1)[1])
+        original_year = datetime.strptime(card.doc_date.value or "", "%d.%m.%Y").year
+        caption_year = datetime.strptime(evidence.get("value", ""), "%d.%m.%Y").year
+    except (ValueError, IndexError, TypeError):
+        return
+    if original_year < docket_year <= caption_year:
+        # Caption reread offsets may refer to a crop rather than the primary
+        # OCR text. Keep its literal evidence without binding those offsets.
+        card.doc_date = Field(
+            evidence["value"], .65, source,
+            "Сверьте дату судебного акта по первой странице",
+            source_excerpt=evidence.get("source_excerpt"), source_page=1,
+        )
+
+
 def _event_conflicts(fields, readings):
     for text in readings:
         if _HEARING_REVISION.search(text):
@@ -487,7 +525,8 @@ def _page_event_detail(path, card, variants, proof, layout, budget, max_pixels, 
             text = readings[index]
             fields[key] = {**field, "source": "appointment:photo-page", "source_variant": index, "source_page": 1,
                            "source_excerpt": text[field["source_start"]:field["source_end"]][:180]}
-    if _event_conflicts(fields, variants) or not {"case_number", "doc_date", "court", "hearing_date"} <= fields.keys():
+    if (_event_conflicts(fields, variants) or not {"case_number", "doc_date", "court", "hearing_date"} <= fields.keys()
+            or not _event_dates_agree(fields)):
         return None
     if completed_readings is not None:
         completed_readings.extend(t for t in (detail.get("reading"), detail.get("caption")) if t)
@@ -570,6 +609,7 @@ def recover_office_photo(path, card, variants, budget, max_pixels, captions):
         card.appointment_evidence["protocol"] = proof.get("protocol", CAPTION_RESCAN_PROTOCOL)
         if layout:
             card.appointment_evidence["first_page_crop"] = [0, layout[1]]
+        _recover_pre_docket_photo_date(card, card.appointment_evidence)
     if not isinstance(card, DebtorCard):
         return card
     pair = []
