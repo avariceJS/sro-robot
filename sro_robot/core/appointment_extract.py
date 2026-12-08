@@ -13,7 +13,7 @@ from .extract import (
     _operative_postal_address, _outside_quotes, _practitioner_identifiers, _role_identity_key, _source_page_at,
     extract_applicant_evidence, _party_context_current,
 )
-from .entity_extract import LEGAL_PREFIX, _quoted_name_end
+from .entity_extract import LEGAL_PREFIX, _REPRODUCED_ORDER, _quoted_name_end
 from .models import Field
 from .person_attributes import detect_person_attributes
 from .validators import digits, normalize_case_number
@@ -61,10 +61,18 @@ _FILING_DATE_SUFFIX = re.compile(
     r"(?:входящ[а-яё]+|поступивш[а-яё]+|зарегистрирован[а-яё]*)\b)", re.I,
 )
 _CLAUSE_START = r"(?:^[ \t]*(?P<clause_number>\d{1,2}[.)][ \t]*)?|(?<=[.;])[ \t]+)"
+_CLAIM_REVIEW = (
+    r"дело[ \t\r\n]+по[ \t\r\n]+(?:рассмотрению|проверке)[ \t\r\n]+обоснованности"
+    r"[ \t\r\n]+требований[ \t\r\n]+(?:заявителя|кредитора)"
+    r"(?:[ \t\r\n]+к[ \t\r\n]+должнику)?"
+)
 _HEARING = re.compile(
     rf"{_CLAUSE_START}(?:(?:принять\s+заявление\s+к\s+производству\s*,\s*)?"
     r"назначить\s+(?:(?:предварительное\s+)?судебное\s+заседание"
     r"|(?:рассмотрение|(?P<petition_check>проверку))\s+обоснованности\s+заявления)\b"
+    rf"|назначить[ \t\r\n]+(?P<claim_review>{_CLAIM_REVIEW}"
+    r"[ \t\r\n]+(?:в[ \t\r\n]+судебном[ \t\r\n]+заседании"
+    r"|к[ \t\r\n]+судебному[ \t\r\n]+разбирательству))\b"
     r"|рассмотрение\s+[«\"‘]?[ \t]*обоснованности\s+заявления"
     r"(?:[^:;\f()]|\([^:;\f()]{1,100}\)|"
     r"\([ \t]*(?:ИНН|СНИЛС)[ \t]*:[ \t]*\d[\d \t\r\n-]{4,28}\)){0,300}?\s+назначить\s+(?=на\b)"
@@ -78,7 +86,8 @@ _SCHEDULE_SUBJECT = (r"(?:дат[аыуе]|врем(?:я|ени)|мест[оае
 _HEARING_REVISION = re.compile(
     rf"{_CLAUSE_START}(?:(?:перенести|(?P<postpone>отложить)|отменить)\s+(?:ранее\s+)?(?:"
     r"(?:(?:назначенное|предварительное|судебное)\s+)*заседание"
-    r"|(?:рассмотрение|(?P<petition_check>проверку))\s+обоснованности\s+заявления)\b"
+    rf"|(?:рассмотрение|(?P<petition_check>проверку))\s+обоснованности\s+заявления|{_CLAIM_REVIEW})\b"
+    rf"|{_CLAIM_REVIEW}[ \t\r\n]+(?:отменить|отложить|перенести)\b"
     r"|отменить\s+назначение\s+(?:судебного\s+)?заседания\b"
     r"|(?:назначенное\s+)?(?:предварительное\s+)?судебное\s+заседание"
     rf"(?:[ \t]+на[ \t]+{_DATE.pattern}(?:[ \t]+(?:года|г\.))?)?"
@@ -100,7 +109,7 @@ _HEARING_STOP = re.compile(
 _HEARING_DATE = re.compile(_DATE.pattern.replace(
     r'\s+(?P<year>', r'(?:[ \t\r\n]+|[ \t]*\r?\n[ \t]*[•·][ \t]+)(?P<year>',
 ).replace(r'\s+(?P<month>', r'[ \t\r\n]+(?P<month>'), re.I)
-_POSTPONED_DATE_PREFIX = re.compile(r"[ \t\r\n]+на[ \t\r\n]+", re.I)
+_SCHEDULE_DATE_PREFIX = re.compile(r"[ \t\r\n]+на[ \t\r\n]+", re.I)
 _POSTPONED_ORGANIZATION_QUOTE = re.compile(
     r"(?P<label>\bсаморегулируем[а-яё]+[ \t\r\n]+организаци[а-яё]+"
     r"[ \t\r\n]+арбитражных[ \t\r\n]+управляющих[ \t\r\n]+)«"
@@ -823,6 +832,16 @@ def _operative_instructions(pattern, text, start):
         if ((pattern is _HEARING or match.groupdict().get('petition_check'))
                 and not _outside_quotes(text[start:match.start()], match.start() - start)):
             continue
+        if match.groupdict().get('claim_review'):
+            preceding = text[:match.start()].replace('\f', '\n')
+            cases = {case for case, _, _ in _case_candidate_locations(preceding)}
+            if ('\f' in text[start:match.start()] or len(cases) != 1
+                    or not _outside_quotes(preceding, len(preceding))
+                    or not any(_outside_quotes(preceding, case.start())
+                               for case in _CASE_LINE.finditer(preceding, 0, start))
+                    or not _party_context_current(text, match.start())
+                    or _REPRODUCED_ORDER.search(text, start, match.start())):
+                continue
         previous = match.start() - 1
         while previous >= start and text[previous].isspace():
             previous -= 1
@@ -870,7 +889,7 @@ def _explicit_postponement(text, heading, revision):
     if not _party_context_current(before_heading, len(before_heading)):
         return False
     limit = min(len(text), revision.end() + 120)
-    prefix = _POSTPONED_DATE_PREFIX.match(text, revision.end(), limit)
+    prefix = _SCHEDULE_DATE_PREFIX.match(text, revision.end(), limit)
     date = _HEARING_DATE.match(text, prefix.end(), limit) if prefix else None
     return date is not None and _date_value(date) is not None
 
@@ -927,6 +946,7 @@ def extract_appointment_fields(
     paired_readings = set()
     revised_hearing = False
     schedule_types = set()
+    claim_review_hearing = False
     current_hearing = False
     ambiguous_hearing = False
     hearing_values = defaultdict(set)
@@ -1125,6 +1145,13 @@ def extract_appointment_fields(
             limit = boundary.start() if boundary else limit
             dates = [(value, m) for m in _HEARING_DATE.finditer(text, start, limit) if (value := _date_value(m))]
             times = [(value, m) for m in _TIME.finditer(text, start, limit) if (value := _time_value(m))]
+            if hearings[0].groupdict().get('claim_review'):
+                claim_review_hearing = True
+                prefix = _SCHEDULE_DATE_PREFIX.match(text, start, limit)
+                if len(dates) != 1 or not prefix or dates[0][1].start() != prefix.end():
+                    ambiguous_hearing = True
+                    dates = []
+                    times = []
             hearing_values['hearing_date'].update(value for value, _ in dates)
             hearing_values['hearing_time'].update(value for value, _ in times)
             ambiguous_hearing = ambiguous_hearing or len(dates) > 1 or len(times) > 1
@@ -1196,7 +1223,7 @@ def extract_appointment_fields(
     if revised_hearing:
         result.pop('hearing_date', None)
         result.pop('hearing_time', None)
-    if 'postponement' in schedule_types and 'hearing_date' not in result:
+    if ('postponement' in schedule_types or claim_review_hearing) and 'hearing_date' not in result:
         result.pop('hearing_time', None)
     supplemental = _readings(hearing_readings)
     keys = ('hearing_date', 'hearing_time')

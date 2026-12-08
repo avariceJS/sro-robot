@@ -371,6 +371,45 @@ class AppointmentExtractionTests(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertNotIn('hearing_date', extract_appointment_fields([prefix + text]))
 
+    def test_orders_setting_the_creditors_claim_review_have_a_source_bound_date(self):
+        prefix = CAPTION + RECITAL + OPERATIVE
+        review = 'дело по рассмотрению обоснованности требований кредитора к должнику'
+        clause = f'2. Назначить {review}\nв судебном заседании на 21 июня 2099 года на 09 час. 20 мин.'
+        for order in (
+            clause,
+            clause.replace('к должнику\nв судебном заседании', 'к судебному разбирательству'),
+        ):
+            fields = extract_appointment_fields([prefix + order])
+            self.assertEqual(fields['hearing_date']['value'], '21.06.2099')
+            self.assertEqual(fields['hearing_time']['value'], '09:20')
+            self.assertEqual((prefix + order)[fields['hearing_date']['source_start']:
+                                             fields['hearing_date']['source_end']], '21 июня 2099')
+        for order in (
+            '«\n' + clause + '»',
+            'Предыдущее решение приведено ниже.\n' + clause,
+            clause.replace('Назначить', 'Не назначить'),
+            clause.replace('в судебном заседании', 'после окончания срока представления доказательств'),
+            clause.replace('на 21 июня', 'на дату из определения от 21 июня'),
+            clause.replace('21 июня', '31 июня 2099 года либо 22 июня'),
+            clause.replace('в судебном заседании', '\fв судебном заседании'),
+            clause + f'\n3. Отменить {review}.',
+            clause + f'\n3. {review} отменить.',
+            clause + f'\n3. {review} перенести на 23 июня 2099 года.',
+            clause + '\n3. Назначить предварительное судебное заседание на 23 июня 2099 года.',
+            '\fДело № А91-73/2099\n' + clause,
+        ):
+            with self.subTest(order=order):
+                fields = extract_appointment_fields([prefix + order])
+                self.assertNotIn('hearing_date', fields)
+                self.assertNotIn('hearing_time', fields)
+        for variants in (
+            [CAPTION + '«Цитата предыдущего акта\f' + OPERATIVE + clause + '»'],
+            [prefix + clause, prefix + clause.replace('21 июня', '22 июня')],
+        ):
+            fields = extract_appointment_fields(variants)
+            self.assertNotIn('hearing_date', fields)
+            self.assertNotIn('hearing_time', fields)
+
     def test_appointment_evidence_reaches_the_office_parser_with_date_only(self):
         text = (CAPTION + RECITAL + OPERATIVE
                 + 'Назначить судебное заседание на 21 июня 2099 года.\n')
