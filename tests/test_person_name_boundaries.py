@@ -14,6 +14,38 @@ def person_suggestions(card):
 
 
 class PersonNameBoundaryTests(unittest.TestCase):
+    def test_self_filer_keeps_the_literal_subject_name_in_review(self):
+        name = "Караева Алтину Петровна"
+        caption = (f"Дело № А91-13/2099\nРассмотрев заявление {name} (ИНН {INN}), "
+                   "суд изучил материалы дела.\nУСТАНОВИЛ:\n")
+        filing = f"{name} (далее – «должник», «заявитель») обратилась в суд с заявлением о своём банкротстве."
+        for body, literal in (
+            (filing, True),
+            (filing.replace("«должник»", '"должник"').replace("«заявитель»", '"заявитель"'), True),
+            (filing.replace("«должник»", "«кредитор»"), False),
+            (f"Суд сослался на прежнее решение: «{filing}»", False),
+            (filing.replace(name, "Караева Алтину Сергеевна"), False),
+            (filing.replace("обратилась", "пригласили"), False),
+            (filing.replace(f"{name} (", f"{name}\f("), False),
+            ("\fДело № А91-14/2099\n" + filing, False),
+            ("Финансовый управляющий\n" + filing, False),
+            ("Кредитор пояснил, что " + filing, False),
+            ("По мнению финансового управляющего, " + filing, False),
+            (filing + "\n" + filing.replace(name, "Караева Алтину Сергеевна"), False),
+            *((f"Дело {label} А91-14/2099\nУСТАНОВИЛ:\n" + filing, False)
+              for label in ("№", "No", "Nº", "Мº")),
+        ):
+            with self.subTest(literal=literal, body=body):
+                card = parse([caption + body])
+                self.assertIsNone(card.fio_raw.value)
+                self.assertIsNone(card.inn.value)
+                candidate = next(item for item in person_suggestions(card) if item["fields"]["fio"]["value"] == name)
+                shown = tuple(candidate["fields"][key]["value"] for key in ("last_name", "first_name", "middle_name"))
+                self.assertEqual(shown, tuple(name.split()) if literal else morph.normalize_fio(name))
+        inline = parse([caption.rstrip("\n") + " " + filing])
+        fields = person_suggestions(inline)[0]["fields"]
+        self.assertEqual(fields["first_name"]["value"], morph.normalize_fio(name)[1])
+
     def test_grouped_pair_inn_keeps_the_same_narrow_ownership_boundary(self):
         for prefix in ('Должник:', 'Гражданин'):
             for name in ('Иванов Иван Петрович', 'Макетов Иван Петрович'):

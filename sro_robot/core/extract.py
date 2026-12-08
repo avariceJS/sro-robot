@@ -138,6 +138,21 @@ REVERSE_PERSON_DEBTOR_NAME = re.compile(
 _REVERSE_PERSON_DEBTOR_SUFFIX = re.compile(
     r"\(\s*(?:далее\s*[-—]\s*)?должник\s*\)", re.I,
 )
+_SELF_FILING_DEBTOR_ALIAS = re.compile(
+    r"\([ \t\r\n]*далее[ \t\r\n]*[-–—:][ \t\r\n]*"
+    r"(?:«должник»|„должник“|“должник”|\"должник\"|должник)"
+    r"(?:[ \t\r\n]*,[ \t\r\n]*(?:«заявитель»|„заявитель“|“заявитель”|\"заявитель\"|заявитель))?"
+    r"[ \t\r\n]*\)[ \t\r\n]+обратил(?:ся|ась)[ \t\r\n]+в[ \t\r\n]+"
+    r"(?:арбитражный[ \t\r\n]+)?суд(?:[ \t\r\n]+[а-яё-]+){0,8}?"
+    r"[ \t\r\n]+с[ \t\r\n]+заявлением[ \t\r\n]+о[ \t\r\n]+"
+    r"(?:сво[её]м[ \t\r\n]+банкротстве|признании[ \t\r\n]+себя[ \t\r\n]+"
+    r"(?:несостоятельн(?:ым|ой)[ \t\r\n]*\([ \t\r\n]*)?банкротом)\b",
+    re.I,
+)
+_SELF_FILING_COURT_FINDING = re.compile(
+    r"(?im)^[ \t]*(?:(?:арбитражный[ \t]+)?суд[ \t]+)?"
+    r"установил[ао]?[ \t]*:[ \t]*\r?\n[ \t\r\n]*\Z",
+)
 
 
 def _reverse_person_debtor_matches(text: str) -> Iterator[re.Match[str]]:
@@ -2323,7 +2338,9 @@ def _person_review_suggestion(
     add("fio", source_candidate.name, source_index, source_candidate.name_location)
     literal_only = source_candidate.anchor_kind == "operative_literal"
     normalized_name = () if literal_only else (
-        source_candidate.normalized_name or morph.normalize_fio(source_candidate.name)
+        source_candidate.normalized_name
+        or _literal_self_filing_name(variants[source_index], source_candidate)
+        or morph.normalize_fio(source_candidate.name)
     )
     for attr, value in zip(
         ("last_name", "first_name", "middle_name"),
@@ -2367,6 +2384,40 @@ def _person_review_suggestion(
             "source_page": _source_page_at(variants[source_index], start),
         })
     return suggestion
+
+
+def _literal_self_filing_name(text: str, candidate: _ApplicationCandidate) -> tuple[str, ...] | None:
+    """Keep the spelling of an explicitly named grammatical subject in review."""
+    name_start, name_end = candidate.name_location
+    page_start = text.rfind("\f", 0, name_start) + 1
+    page_end = _page_window_end(text, name_start, min(len(text), page_start + 12_000))
+    if name_end > page_end:
+        return None
+    page = text[page_start:page_end]
+    matches = []
+    for alias in _SELF_FILING_DEBTOR_ALIAS.finditer(page):
+        begin = max(0, alias.start() - 180)
+        before = page[begin:alias.start()].rstrip()
+        occurrence = next((name for name in NAME_TRIPLE.finditer(before) if name.end() == len(before)), None)
+        if occurrence is None:
+            continue
+        parts = occurrence.groups()
+        if " ".join(parts).casefold() != candidate.name.casefold():
+            return None
+        start = begin + occurrence.start()
+        if _SELF_FILING_COURT_FINDING.search(page, 0, start):
+            matches.append((start, parts))
+        if len(matches) > 8:
+            return None
+    if matches and len({
+        validators.normalize_case_number(label[1])
+        for label in re.finditer(rf"\bдело\s*(?:№|N[оoº°]?|Мº)?\s*({CASE_NUMBER_TOKEN})\b", page, re.I)
+    }) > 1:
+        return None
+    for start, parts in matches:
+        if _outside_quotes(page, start) and _party_context_current(page, start):
+            return parts
+    return None
 
 
 def add_review_candidates(card, variants: list[str]) -> None:
