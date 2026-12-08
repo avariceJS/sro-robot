@@ -269,6 +269,47 @@ class KadImportProvenanceTests(unittest.TestCase):
                     text.replace("10 февраля", f"{competing}\n10 февраля"), selected_case,
                 ).case_number.value)
 
+    def test_decision_date_from_a_single_printed_caption_in_the_pdf_text_layer(self) -> None:
+        from pathlib import Path
+
+        from sro_robot.core import ocr
+
+        caption = (
+            "Арбитражный суд Учебной области\nРЕШЕНИЕ\n"
+            f"г. Учебный                             Дело № {CASE_NUMBER}\n"
+            "                                      10 февраля 2026 года\n"
+            "Арбитражный суд Учебной области в составе судьи.\n"
+            "рассмотрев заявление о признании несостоятельным (банкротом),\n"
+            "УСТАНОВИЛ:\n" + "Стороны извещены о судебном заседании. " * 9 + "\f"
+        )
+        source = source_payload(
+            actDate="2026-02-10", selectionReason=kad_import.PDF_DATE_CHECK,
+            candidates=[{"url": PDF_URL, "label": "Synthetic act", "actDate": "2026-02-12"}],
+        )
+        with (
+            patch.object(ocr, "_pdf_page_metadata", return_value=(1, [])),
+            patch.object(ocr, "pdf_text_layer", return_value=caption) as text_layer,
+            patch.object(ocr, "_load_pdf_pages") as raster,
+        ):
+            card = parse_file(Path("synthetic-decision.pdf"), expected_kad_case=CASE_NUMBER)
+            self.assertIsNone(kad_import.check_case(source, card))
+            self.assertEqual(card.doc_date.source, ACT_CAPTION_DATE_SOURCE)
+            self.assertEqual(caption[card.doc_date.source_start:card.doc_date.source_end], "10 февраля 2026")
+            for old, replacement in (
+                ("10 февраля 2026", "Дата получения: 10 февраля 2026"),
+                ("10 февраля 2026", "Решение вступило в силу 10 февраля 2026"),
+                ("рассмотрев", "Полный текст решения изготовлен 11.02.2026.\nрассмотрев"),
+                ("рассмотрев", "Резолютивная часть решения объявлена 11.02.2026.\nрассмотрев"),
+                ("10 февраля 2026 года", "10 февраля 2026 года\nДело № А99-4321/26"),
+                ("рассмотрев", "Дело № А99-4321/26\nрассмотрев"),
+            ):
+                with self.subTest(replacement=replacement):
+                    text_layer.return_value = caption.replace(old, replacement)
+                    other = parse_file(Path("synthetic-decision.pdf"), expected_kad_case=CASE_NUMBER)
+                    with self.assertRaises(kad_import.KadDocumentMismatch):
+                        kad_import.check_case(source, other)
+        raster.assert_not_called()
+
     def test_pdf_date_check_rejects_other_first_page_dates(self) -> None:
         from sro_robot.core.extract import parse
 

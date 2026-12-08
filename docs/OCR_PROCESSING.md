@@ -18,6 +18,11 @@ caption must confirm the abbreviated docket and the act date and have no
 competing case numbers. The case highlight keeps the literal abbreviated
 text. The act year may differ from the case year.
 
+For a decision with one printed date in its first-page text-layer caption,
+the labelled docket and current court heading can confirm that date. A date
+in the body, a receipt date or a second unmatched caption date requires
+ordinary review. The separate announcement and full-text date path still applies.
+
 There is one primary PSM 3 reading per nonblank image/scanned page. At most one
 ordinary alternate is requested for an observable defect:
 
