@@ -1382,6 +1382,49 @@ def missing_office_completion_fields(case_number: str, values: dict, mode: str |
     return [(key, label) for key, label in office_completion_fields(mode) if not str(fields.get(key) or "").strip()]
 
 
+def lock_assignment_completion_source(
+    db: Session, assignment_id: int, *, include_legacy: bool = False,
+) -> Task | None:
+    # Lock the source before the draft, as in the confirmation transaction.
+    statement = (select(Task).join(AssignmentDraft, AssignmentDraft.source_task_id == Task.id)
+                 .where(AssignmentDraft.id == assignment_id))
+    if not include_legacy:
+        statement = statement.where(or_(
+            AssignmentDraft.values[_KAD_SOURCE_REVIEW].as_boolean().is_(True),
+            AssignmentDraft.values[_OFFICE_HANDOFF].as_boolean().is_(True),
+        ))
+    return db.scalar(statement.with_for_update(of=Task).execution_options(populate_existing=True))
+
+
+def check_assignment_source(db: Session, source: Task | None, case_number: str, values: dict) -> None:
+    kad_source = (source.recognized or {}).get(kad_import.SOURCE_KEY) if source is not None else None
+    from_kad = isinstance(kad_source, dict) and kad_source.get("provider") == "kad.arbitr.ru"
+    if not from_kad and values.get(_KAD_SOURCE_REVIEW) is not True:
+        return
+    if source is None or source.status != TaskStatus.approved or not task_service.approval_matches(db, source):
+        raise DraftNotReady("Сначала подтвердите актуальные данные в исходном задании КАД")
+    reviewed = source.values or {}
+    if case_number != reviewed.get("case_number") or values.get("case_date") != reviewed.get("doc_date"):
+        raise DraftNotReady("Номер дела и дата акта должны совпадать с проверенным заданием КАД")
+
+
+def check_assignment_debtor(
+    db: Session, source: Task | None, debtor: DebtorCardDraft | None, staged_kad_review: bool,
+) -> None:
+    if debtor is None or debtor.preparation_state != "reviewed":
+        raise DraftNotReady("Подтвердите связанную карточку должника перед завершением назначения")
+    if source is not None and staged_kad_review:
+        reviewed_card = card_of(source)
+        if (debtor.display_name != reviewed_card.fio
+                or (debtor.inn or "") != digits(reviewed_card.inn.value or "")):
+            raise DraftNotReady("Данные должника в карточке и исходном задании КАД расходятся")
+    elif source is not None and debtor.source_task_id != source.id:
+        # A reviewed match can change if the employee edits the card or act.
+        match = reviewed_debtor_match(db, source)
+        if match is None or match.id != debtor.id:
+            raise DraftNotReady("Сверьте реквизиты должника в связанной карточке и исходном акте")
+
+
 def update_assignment_draft(
     db: Session,
     assignment_id: int,
@@ -1393,18 +1436,7 @@ def update_assignment_draft(
 ) -> AssignmentDraft:
     source = None
     if status == "ready_for_review":
-        # Lock the source before the draft, as in the confirmation transaction.
-        source = db.execute(
-            select(Task).join(AssignmentDraft, AssignmentDraft.source_task_id == Task.id)
-            .where(
-                AssignmentDraft.id == assignment_id,
-                or_(
-                    AssignmentDraft.values[_KAD_SOURCE_REVIEW].as_boolean().is_(True),
-                    AssignmentDraft.values[_OFFICE_HANDOFF].as_boolean().is_(True),
-                ),
-            )
-            .with_for_update(of=Task).execution_options(populate_existing=True)
-        ).scalar_one_or_none()
+        source = lock_assignment_completion_source(db, assignment_id)
     assignment = db.scalar(
         select(AssignmentDraft)
         .where(AssignmentDraft.id == assignment_id)
@@ -1433,16 +1465,8 @@ def update_assignment_draft(
     staged_kad_review = current_values.get(_KAD_SOURCE_REVIEW) is True
     if staged_kad_review:
         normalized_values[_KAD_SOURCE_REVIEW] = True
-    kad_source = (source.recognized or {}).get(kad_import.SOURCE_KEY) if source is not None else None
-    from_kad = isinstance(kad_source, dict) and kad_source.get("provider") == "kad.arbitr.ru"
-    if status == "ready_for_review" and (from_kad or staged_kad_review):
-        if (source is None or source.status != TaskStatus.approved
-                or not task_service.approval_matches(db, source)):
-            raise DraftNotReady("Сначала подтвердите актуальные данные в исходном задании КАД")
-        reviewed = source.values or {}
-        if (normalized_case != reviewed.get("case_number")
-                or normalized_values["case_date"] != reviewed.get("doc_date")):
-            raise DraftNotReady("Номер дела и дата акта должны совпадать с проверенным заданием КАД")
+    if status == "ready_for_review":
+        check_assignment_source(db, source, normalized_case, normalized_values)
     office_handoff = current_values.get(_OFFICE_HANDOFF) is True
     if office_handoff:
         normalized_values[_OFFICE_HANDOFF] = True
@@ -1496,19 +1520,7 @@ def update_assignment_draft(
             .with_for_update(read=True)
             .execution_options(populate_existing=True)
         )
-        if debtor is None or debtor.preparation_state != "reviewed":
-            raise DraftNotReady("Подтвердите связанную карточку должника перед завершением назначения")
-        if source is not None and staged_kad_review:
-            reviewed_card = card_of(source)
-            if (debtor.display_name != reviewed_card.fio
-                    or (debtor.inn or "") != digits(reviewed_card.inn.value or "")):
-                raise DraftNotReady("Данные должника в карточке и исходном задании КАД расходятся")
-        elif source is not None and debtor.source_task_id != source.id:
-            # Reuse was established from the approved identifiers. The card
-            # or source review may have changed since that selection.
-            match = reviewed_debtor_match(db, source)
-            if match is None or match.id != debtor.id:
-                raise DraftNotReady("Сверьте реквизиты должника в связанной карточке и исходном акте")
+        check_assignment_debtor(db, source, debtor, staged_kad_review)
         missing = missing_office_completion_fields(normalized_case, normalized_values, mode)
         if missing:
             raise DraftNotReady("Чтобы завершить назначение, заполните поля: " + ", ".join(label for _, label in missing))

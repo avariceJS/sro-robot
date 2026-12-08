@@ -85,11 +85,8 @@ keeps unsaved form entries. The exact original remains available to download.
    hearing and comment controls. Switching back before submitting restores
    the entries held in the form. The source hearing remains available for
    document preparation and comparison.
-6. Save the internal draft and check the document list. A normal assignment
-   uses an extract, the applicable cover letter (standard, Dagestan, Krasnodar,
-   or Arkhangelsk), and a practitioner eligibility statement. A refusal uses
-   the extract and the refusal cover letter. Check the official documents
-   against the source act before converting them to PDF.
+6. Save the internal draft and open **Комплект для суда**. Upload the official
+   forms and review their PDFs against the assignment and original act.
 
 An employee can also start at `/assignments/new` without an act. Only
 confirmed case and court values can carry over from the selected debtor
@@ -97,9 +94,42 @@ card in that workflow. Partial drafts can be saved. Source-task actions use
 the current review token. Updates keep actor-attributed revisions and reject
 stale edits.
 
-The document list is a checklist. Actual downloads and PDF conversion depend
-on the approved SRO output forms and the separately qualified external
-workflow. Publication, archive and refusal are internal values.
+Publication, archive and refusal are internal values.
+
+## Court package
+
+For an appointment, the package expects the protocol extract, the cover letter
+for the selected region (standard, Dagestan, Krasnodar or Arkhangelsk), the
+practitioner eligibility statement and the signed consent for this case. A
+refusal has its own extract and letter. Staff obtain the official forms in
+SROArbitr and supply the consent through their approved office channel.
+
+Upload each form as a PDF or DOCX up to 10 MiB. The office converts DOCX on the
+application host with LibreOffice Writer and retains both versions. Use
+`SRO_SOFFICE` to select an installed executable, or let the app find
+`soffice` on PATH or in the standard Mac application location. Poppler checks
+and renders up to 30 pages. If the converter or a required font is unavailable,
+export the form on the office workstation and upload the finished PDF. Review
+each rendered page, especially after converting Word. The browser shows the
+saved particulars beside the PDF. An identifiable foreign case in the PDF
+prevents replacement. A scan, a case-free form or several case numbers still
+requires explicit verification.
+
+Attach consent as its original PDF. Staff confirm that the signed document is
+for the saved case and selected practitioner, enter its signature date and
+record the last valid day when the document specifies one. The review records
+the employee and verification time. An expired or unchecked consent blocks
+the full download. Staff can remove their confirmation if consent is withdrawn.
+The source file remains available for inspection.
+
+Review applies to the saved case and practitioner for consent, and to the
+saved assignment particulars and debtor-card revision for the other forms.
+An edit outside that scope can preserve the review. When each required file
+has a current review, **Скачать комплект ZIP** downloads the separate PDFs
+with stable names. Uploaded originals and converted PDFs live in private
+office PostgreSQL storage, so its ordinary database backup includes them.
+Keep that storage and its backups private. The application does not send files
+to the court or create official forms from sample signatures or letterheads.
 
 ## Office catalogue
 
@@ -262,4 +292,5 @@ Save needs a verified new record ID and matching readback. Reconcile unknown
 outcomes before retrying.
 
 Implementation lives in `app/api/routes_assignments.py`,
-`app/services/assignments.py` and `sro_robot/core/appointment_extract.py`.
+`app/services/assignments.py`, `app/api/routes_assignment_documents.py`,
+`app/services/assignment_documents.py` and `sro_robot/core/appointment_extract.py`.

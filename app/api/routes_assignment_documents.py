@@ -1,0 +1,321 @@
+"""Authenticated court document preparation for one internal assignment."""
+
+from datetime import datetime, timezone
+from io import BytesIO
+from pathlib import Path
+from threading import BoundedSemaphore
+from urllib.parse import quote
+from zipfile import ZipFile
+
+from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request
+from fastapi.responses import RedirectResponse, Response
+from pdf2image.exceptions import PDFInfoNotInstalledError, PDFPageCountError
+from sqlalchemy import select
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import Session, joinedload, undefer
+from starlette.concurrency import run_in_threadpool
+from starlette.datastructures import UploadFile
+
+from ..db.base import get_session
+from ..db.models import AssignmentDocument, AssignmentDraft, DebtorCardDraft, User
+from ..services import assignment_documents as documents
+from ..services.assignments import lock_assignment_completion_source
+from ..services.pdf_preview import render_pdf_preview
+from ..web.templates import templates
+from .deps import current_user
+from .params import DatabaseId
+
+router = APIRouter(prefix="/assignments/{assignment_id}/documents", tags=["internal-work"])
+_preview_slots = BoundedSemaphore(2)
+
+
+def _require_assignment(db: Session, assignment_id: int, *, lock: bool = False) -> AssignmentDraft:
+    query = select(AssignmentDraft).where(AssignmentDraft.id == assignment_id)
+    if lock:
+        lock_assignment_completion_source(db, assignment_id, include_legacy=True)
+        query = query.with_for_update()
+    else:
+        query = query.options(joinedload(AssignmentDraft.debtor_card))
+    draft = db.scalar(query.execution_options(populate_existing=True))
+    if draft is None:
+        raise HTTPException(404, "Назначение не найдено")
+    if lock and draft.debtor_card_id:
+        db.scalar(select(DebtorCardDraft).where(DebtorCardDraft.id == draft.debtor_card_id)
+                  .with_for_update(read=True).execution_options(populate_existing=True))
+        db.refresh(draft, ["debtor_card"])
+    return draft
+
+
+def _document_label(draft: AssignmentDraft, kind: str) -> str:
+    label = documents.document_plan(draft).get(kind)
+    if label is None:
+        raise HTTPException(404, "Форма не входит в текущий комплект документов")
+    return label
+
+
+def _file(db: Session, assignment_id: int, kind: str) -> AssignmentDocument | None:
+    return db.get(AssignmentDocument, (assignment_id, kind), populate_existing=True)
+
+
+def _version(file: AssignmentDocument | None) -> str:
+    return str(file.version) if file else "0"
+
+
+def _require_current(db: Session, draft: AssignmentDraft, kind: str, scope: str, version: str, file) -> None:
+    _document_label(draft, kind)
+    if scope != documents.document_scope(draft, kind) or version != _version(file):
+        raise HTTPException(409, "Назначение или файл изменились. Обновите страницу.")
+    if missing := documents.package_missing(db, draft):
+        raise HTTPException(409, "Проверьте данные назначения. " + " · ".join(missing))
+
+
+def _commit(db: Session) -> None:
+    try:
+        db.commit()
+    except SQLAlchemyError:
+        db.rollback()
+        # A database diagnostic can contain private filenames and uploaded bytes.
+        raise HTTPException(503, "Файл или отметку не удалось сохранить. Обновите страницу и проверьте состояние.") from None
+
+
+def _attachment(content: bytes, mime: str, filename: str) -> Response:
+    return Response(content, media_type=mime, headers={
+        "Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename, safe='')}",
+        "Cache-Control": "private, no-store",
+    })
+
+
+def _detail_redirect(request: Request, assignment_id: int, kind: str) -> RedirectResponse:
+    return RedirectResponse(str(request.url_for(
+        "assignment_document_page", assignment_id=assignment_id, kind=kind,
+    )), status_code=303)
+
+
+@router.get("", name="assignment_documents_page")
+def assignment_documents_page(
+    request: Request,
+    assignment_id: DatabaseId,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_session),
+):
+    draft = _require_assignment(db, assignment_id)
+    plan = documents.document_plan(draft)
+    files = {file.kind: file for file in db.scalars(select(AssignmentDocument).where(
+        AssignmentDocument.assignment_id == assignment_id,
+        AssignmentDocument.kind.in_(plan),
+    ))}
+    today = documents.office_date()
+    rows = [(kind, label, documents.document_state(draft, kind, files.get(kind), today))
+            for kind, label in plan.items()]
+    missing = documents.package_missing(db, draft)
+    return templates.TemplateResponse(request, "assignment_documents.html", {
+        "user": user, "draft": draft, "rows": rows, "missing": missing,
+        "reviewed_count": sum(state == "reviewed" for _, _, state in rows),
+    })
+
+
+@router.get("/download", name="download_assignment_package")
+def download_assignment_package(
+    assignment_id: DatabaseId,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_session),
+):
+    draft = _require_assignment(db, assignment_id, lock=True)
+    plan = documents.document_plan(draft)
+    files = {file.kind: file for file in db.scalars(select(AssignmentDocument).where(
+        AssignmentDocument.assignment_id == assignment_id,
+        AssignmentDocument.kind.in_(plan),
+    ))}
+    today = documents.office_date()
+    if documents.package_missing(db, draft) or any(
+        documents.document_state(draft, kind, files.get(kind), today) != "reviewed" for kind in plan
+    ):
+        raise HTTPException(409, "Проверьте все документы по текущему назначению.")
+    pdfs = [(label, files[kind].pdf) for kind, label in plan.items()]
+    filename = f"Комплект назначения {draft.id}.zip"
+    db.rollback()  # Release read locks before constructing and sending the download.
+    with BytesIO() as data:
+        with ZipFile(data, "w") as archive:
+            for index, (label, pdf) in enumerate(pdfs, start=1):
+                archive.writestr(f"{index:02d} {label}.pdf", pdf)
+        return _attachment(data.getvalue(), "application/zip", filename)
+
+
+def _detail(
+    request: Request, user: User, db: Session, assignment_id: int, kind: str,
+    *, error: str = "", status_code: int = 200,
+):
+    draft = _require_assignment(db, assignment_id)
+    label = _document_label(draft, kind)
+    file = _file(db, assignment_id, kind)
+    return templates.TemplateResponse(request, "assignment_document.html", {
+        "user": user, "draft": draft, "kind": kind, "label": label, "file": file,
+        "has_original": bool(file and Path(file.filename).suffix.casefold() == ".docx"),
+        "version": _version(file), "scope": documents.document_scope(draft, kind),
+        "state": documents.document_state(draft, kind, file, documents.office_date()),
+        "missing": documents.package_missing(db, draft), "error": error,
+    }, status_code=status_code)
+
+
+@router.get("/{kind}", name="assignment_document_page")
+def assignment_document_page(
+    request: Request,
+    assignment_id: DatabaseId,
+    kind: str,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_session),
+):
+    return _detail(request, user, db, assignment_id, kind)
+
+
+@router.post("/{kind}/upload", name="upload_assignment_document")
+async def upload_assignment_document(
+    request: Request,
+    assignment_id: DatabaseId,
+    kind: str,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_session),
+):
+    async with request.form(max_files=1, max_fields=2, max_part_size=256) as form:
+        scope, version = form.get("scope"), form.get("version")
+        upload = form.get("file")
+        if not isinstance(upload, UploadFile) or not upload.filename:
+            return await run_in_threadpool(
+                _detail, request, user, db, assignment_id, kind,
+                error="Выберите файл для загрузки.", status_code=422,
+            )
+        case_number, user_id = await run_in_threadpool(
+            _start_upload, db, user, assignment_id, kind, scope, version,
+        )
+        try:
+            content = await upload.read(documents.MAX_FILE_BYTES + 1)
+            prepared = await run_in_threadpool(
+                documents.prepare_document, upload.filename, content, kind, case_number,
+            )
+        except documents.DocumentError as exc:
+            status = 503 if isinstance(exc, documents.DocumentUnavailable) else 422
+            return await run_in_threadpool(
+                _detail, request, user, db, assignment_id, kind, error=str(exc), status_code=status,
+            )
+    await run_in_threadpool(_save_upload, db, user_id, assignment_id, kind, scope, version, prepared)
+    return _detail_redirect(request, assignment_id, kind)
+
+
+def _start_upload(db, user, assignment_id, kind, scope, version) -> tuple[str, int]:
+    draft = _require_assignment(db, assignment_id)
+    _require_current(db, draft, kind, scope, version, _file(db, assignment_id, kind))
+    case_number, user_id = draft.case_number, user.id
+    db.rollback()
+    return case_number, user_id
+
+
+def _save_upload(db, user_id, assignment_id, kind, scope, version, prepared: documents.PreparedDocument) -> None:
+    draft = _require_assignment(db, assignment_id, lock=True)
+    file = _file(db, assignment_id, kind)
+    _require_current(db, draft, kind, scope, version, file)
+    if file is None:
+        file = AssignmentDocument(assignment_id=assignment_id, kind=kind, version=0)
+        db.add(file)
+    file.version += 1
+    file.scope_digest = scope
+    file.filename = prepared.filename
+    file.original_docx = prepared.original_docx
+    file.pdf = prepared.pdf
+    file.case_check = prepared.case_check
+    file.uploaded_by_id = user_id
+    file.uploaded_at = datetime.now(timezone.utc)
+    documents.clear_review(file)
+    _commit(db)
+
+
+@router.post("/{kind}/review", name="review_assignment_document")
+def review_assignment_document(
+    request: Request,
+    assignment_id: DatabaseId,
+    kind: str,
+    version: str = Form(),
+    scope: str = Form(),
+    action: str = Form(),
+    checked: str = Form(""),
+    signed_on: str = Form(""),
+    valid_through: str = Form(""),
+    user: User = Depends(current_user),
+    db: Session = Depends(get_session),
+):
+    draft = _require_assignment(db, assignment_id, lock=True)
+    file = _file(db, assignment_id, kind)
+    _require_current(db, draft, kind, scope, version, file)
+    today = documents.office_date()
+    state = documents.document_state(draft, kind, file, today)
+    if file is None or state in {"stale", "expired"}:
+        raise HTTPException(409, "Загрузите файл для текущего назначения.")
+    if action == "clear" and state == "reviewed":
+        documents.clear_review(file)
+    elif action == "confirm" and state == "pending" and checked == "1":
+        if kind == "consent":
+            try:
+                file.signed_on, file.valid_through = documents.consent_dates(signed_on, valid_through, today)
+            except documents.DocumentError as exc:
+                return _detail(request, user, db, assignment_id, kind, error=str(exc), status_code=422)
+        file.reviewed_by_id = user.id
+        file.reviewed_at = datetime.now(timezone.utc)
+    else:
+        raise HTTPException(422, "Подтвердите сверку документа.")
+    file.version += 1
+    _commit(db)
+    return _detail_redirect(request, assignment_id, kind)
+
+
+def _require_file(db: Session, assignment_id: int, kind: str, version: int) -> AssignmentDocument:
+    draft = _require_assignment(db, assignment_id)
+    _document_label(draft, kind)
+    file = db.scalar(select(AssignmentDocument).where(
+        AssignmentDocument.assignment_id == assignment_id,
+        AssignmentDocument.kind == kind,
+        AssignmentDocument.version == version,
+    ).options(undefer(AssignmentDocument.pdf), undefer(AssignmentDocument.original_docx)))
+    if file is None:
+        raise HTTPException(404, "Откройте актуальную версию файла.")
+    return file
+
+
+@router.get("/{kind}/file/{version}", name="download_assignment_document")
+def download_assignment_document(
+    assignment_id: DatabaseId,
+    kind: str,
+    version: DatabaseId,
+    original: bool = False,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_session),
+):
+    file = _require_file(db, assignment_id, kind, version)
+    if original and file.original_docx is not None:
+        return _attachment(file.original_docx, documents.DOCX_MIME, file.filename)
+    return _attachment(file.pdf, "application/pdf", Path(file.filename).with_suffix(".pdf").name)
+
+
+@router.get("/{kind}/preview/{version}", name="preview_assignment_document")
+def preview_assignment_document(
+    assignment_id: DatabaseId,
+    kind: str,
+    version: DatabaseId,
+    page: int = Query(1, ge=1, le=documents.MAX_PDF_PAGES),
+    user: User = Depends(current_user),
+    db: Session = Depends(get_session),
+):
+    file = _require_file(db, assignment_id, kind, version)
+    if not _preview_slots.acquire(blocking=False):
+        raise HTTPException(503, "Предпросмотр занят. Повторите попытку.")
+    try:
+        preview, count = render_pdf_preview(file.pdf, page_number=page, max_pages=documents.MAX_PDF_PAGES)
+    except IndexError:
+        raise HTTPException(416, "Страница не найдена.") from None
+    except TimeoutError:
+        raise HTTPException(504, "Предпросмотр занял слишком много времени. Повторите попытку.") from None
+    except (OSError, ValueError, PDFInfoNotInstalledError, PDFPageCountError):
+        raise HTTPException(422, "Не удалось показать PDF. Скачайте его для сверки.") from None
+    finally:
+        _preview_slots.release()
+    return Response(preview, media_type="image/png", headers={
+        "X-Document-Page": str(page), "X-Document-Page-Count": str(count),
+    })

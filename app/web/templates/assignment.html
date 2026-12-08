@@ -193,9 +193,12 @@
   </div>
 </div>
 <section class="panel" aria-labelledby="assignment-printing-heading">
-  <h2 id="assignment-printing-heading">Проверка комплекта перед печатью</h2>
-  <p class="muted">Перечень рассчитан по сохранённому назначению. Сначала сохраните изменения и сверьте сведения с актом. Файлы документов здесь не формируются.</p>
+  <div class="section-heading">
+    <h2 id="assignment-printing-heading">Комплект для суда</h2>
+    <a class="btn" href="{{ url_for('assignment_documents_page', assignment_id=draft.id) }}">Открыть комплект</a>
+  </div>
   {% if printing_plan %}<ul id="assignment-printing-plan">{% for item in printing_plan %}<li data-print-form="{{ item.id }}">{{ item.label }}</li>{% endfor %}</ul>{% else %}<p>Сохраните назначение, чтобы проверить состав комплекта.</p>{% endif %}
+  {% if draft.values.get('workflow_mode') != 'refusal' %}<p class="muted">К комплекту также нужно приложить действующее согласие выбранного управляющего по делу.</p>{% endif %}
 </section>
 <section{% if membership_packages %} class="panel"{% endif %} aria-labelledby="assignment-case-packages-heading">
   <h2 id="assignment-case-packages-heading"{% if not membership_packages %} class="sr-only"{% endif %}>Папки дела</h2>

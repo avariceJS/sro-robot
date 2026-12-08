@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% block title %}Комплект для суда — СРО-робот{% endblock %}
+{% block head %}
+<style>
+  .court-package-files { margin: 0 0 1rem; padding: 0; list-style: none; }
+  .court-package-files li {
+    display: flex; flex-wrap: wrap; justify-content: space-between;
+    gap: .25rem 1rem; padding: .7rem 0; border-top: 1px solid var(--border);
+  }
+</style>
+{% endblock %}
+{% block content %}
+<p><a href="{{ url_for('assignment_page', assignment_id=draft.id) }}">← К назначению №{{ draft.id }}</a></p>
+<div class="page-heading">
+  <div>
+    <h1>Комплект для суда</h1>
+    <p>{{ 'Отказ' if draft.values.get('workflow_mode') == 'refusal' else 'Представление кандидатуры' }}{% if draft.case_number %} · {{ draft.case_number }}{% endif %}</p>
+  </div>
+  {% if not missing and reviewed_count == rows|length %}
+  <a class="btn btn-primary" href="{{ url_for('download_assignment_package', assignment_id=draft.id) }}">Скачать комплект ZIP</a>
+  {% endif %}
+</div>
+{% if missing %}
+<div class="notice info" role="status">
+  <strong>Заполните и сохраните данные назначения</strong>
+  <ul>{% for field in missing %}<li>{{ field }}</li>{% endfor %}</ul>
+</div>
+{% endif %}
+<section class="panel" aria-labelledby="package-documents-heading">
+  <div class="section-heading">
+    <h2 id="package-documents-heading">Документы</h2>
+    <span class="badge">{{ reviewed_count }} из {{ rows|length }} проверено</span>
+  </div>
+  {% set states = {'missing': 'Ожидает загрузки', 'pending': 'На сверке', 'stale': 'Данные изменились', 'expired': 'Срок истёк', 'reviewed': 'Проверен'} %}
+  <ul class="court-package-files" role="list">
+    {% for kind, label, state in rows %}
+    <li>
+      <a href="{{ url_for('assignment_document_page', assignment_id=draft.id, kind=kind) }}">{{ label }}</a>
+      <span class="muted">{{ states[state] }}</span>
+    </li>
+    {% endfor %}
+  </ul>
+  <p class="muted">Загрузите формы из СРОАрбитр{% if draft.values.get('workflow_mode') != 'refusal' %} и подписанное согласие управляющего{% endif %}. После сверки всех файлов появится скачивание комплекта PDF.</p>
+</section>
+{% endblock %}

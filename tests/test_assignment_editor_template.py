@@ -73,7 +73,8 @@ class AssignmentEditorTemplateTests(unittest.TestCase):
         self.assertIn("30.11.2026", rendered)
         self.assertIn('data-print-form="extract"', rendered)
         self.assertIn('data-print-form="refusal_cover"', rendered)
-        self.assertIn("Файлы документов здесь не формируются", rendered)
+        self.assertIn('href="/assignment_documents_page">Открыть комплект', rendered)
+        self.assertNotIn("приложить действующее согласие", rendered)
         self.assertIn('data-normal-workflow', rendered)
         self.assertIn('data-unsaved-guard', rendered)
         flags = rendered.split('<summary>Публикация, архив и отказ</summary>', 1)[1].split('</details>', 1)[0]

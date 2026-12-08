@@ -1,0 +1,103 @@
+{% extends "base.html" %}
+{% block title %}{{ label }} — СРО-робот{% endblock %}
+{% block head %}
+<style>
+  .court-file-context {
+    display: grid; grid-template-columns: minmax(0, .85fr) minmax(0, 1.15fr);
+    gap: .35rem .75rem; overflow-wrap: anywhere;
+  }
+  .court-file-context dt { color: var(--muted); }
+  .court-file-context dd { margin: 0; }
+</style>
+{% endblock %}
+{% block content %}
+<p><a href="{{ url_for('assignment_documents_page', assignment_id=draft.id) }}">← Комплект для суда</a></p>
+<div class="page-heading">
+  <div><h1>{{ label }}</h1>{% if draft.case_number %}<p>{{ draft.case_number }}</p>{% endif %}</div>
+</div>
+{% if error %}<p class="notice danger" role="alert">{{ error }}</p>{% endif %}
+{% if missing %}
+<p class="notice info" role="status">Перед загрузкой заполните и сохраните обязательные поля в <a href="{{ url_for('assignment_page', assignment_id=draft.id) }}">назначении</a>.</p>
+{% endif %}
+<div{% if file %} class="assignment-evidence-workspace"{% endif %}>
+  {% if file %}
+  <section class="panel assignment-source" aria-labelledby="court-file-preview-heading">
+    <h2 id="court-file-preview-heading">Предпросмотр PDF</h2>
+    <p class="muted" style="overflow-wrap: anywhere">{{ file.filename }}</p>
+    {% set pdf_url = url_for('download_assignment_document', assignment_id=draft.id, kind=kind, version=file.version) %}
+    <p><a href="{{ pdf_url }}">Скачать PDF</a>{% if has_original %} · <a href="{{ pdf_url }}?original=true">Скачать исходный DOCX</a>{% endif %}</p>
+    {% set tiff_preview_id = 'court-file-preview' %}
+    {% set tiff_preview_url = url_for('preview_assignment_document', assignment_id=draft.id, kind=kind, version=file.version) %}
+    {% include 'document_tiff_preview.html' %}
+  </section>
+  {% endif %}
+  <div>
+    <section class="panel" aria-labelledby="court-file-context-heading">
+      <h2 id="court-file-context-heading">Данные для сверки</h2>
+      <dl class="court-file-context">
+        <dt>Номер дела</dt><dd>{{ draft.case_number or '—' }}</dd>
+        {% if kind == 'consent' %}
+        <dt>Выбранный управляющий</dt><dd>{{ draft.values.get('practitioner') or '—' }}</dd>
+        {% else %}
+        <dt>Должник</dt><dd>{{ draft.debtor_card.display_name if draft.debtor_card else '—' }}</dd>
+        {% for key, name in [('case_date', 'Дата судебного акта'), ('arbitration_court', 'Суд'), ('next_hearing', 'Следующее заседание'), ('applicant', 'Заявитель'), ('practitioner', 'Управляющий'), ('outgoing_number', 'Исходящий номер'), ('protocol_number', 'Номер протокола'), ('protocol_item_number', 'Пункт протокола'), ('protocol_date', 'Дата протокола')] %}
+        {% if draft.values.get(key) %}<dt>{{ name }}</dt><dd>{{ draft.values[key] }}</dd>{% endif %}
+        {% endfor %}
+        {% endif %}
+      </dl>
+      {% if draft.source_task_id and kind != 'consent' %}<a href="{{ url_for('task_page', task_id=draft.source_task_id) }}" target="_blank" rel="noopener">Открыть исходный акт</a>{% endif %}
+    </section>
+    {% if file %}
+    <section class="panel" aria-labelledby="court-file-review-heading">
+      <h2 id="court-file-review-heading">Сверка документа</h2>
+      {% if state == 'stale' %}
+      <p class="notice info" role="status">Данные назначения изменились. Приложите документ для текущих данных.</p>
+      {% elif state == 'expired' %}
+      <p class="field-warning">Срок действия согласия истёк {{ file.valid_through.strftime('%d.%m.%Y') }}. Загрузите действующее согласие.</p>
+      {% elif state == 'reviewed' %}
+      <p role="status">Документ проверен {{ file.reviewed_at.strftime('%d.%m.%Y') }}.</p>
+      {% if kind == 'consent' %}
+      <p>Подписано {{ file.signed_on.strftime('%d.%m.%Y') }}.{% if file.valid_through %} Действует по {{ file.valid_through.strftime('%d.%m.%Y') }} включительно.{% endif %}</p>
+      {% endif %}
+      {% elif file.case_check == 'matched' %}
+      <p class="muted">Текст PDF содержит номер текущего дела. Сверьте остальные реквизиты.</p>
+      {% elif kind == 'consent' %}
+      <p class="muted">Проверьте номер дела и управляющего по самому документу.</p>
+      {% endif %}
+      {% if not missing and state == 'pending' %}
+      <form method="post" action="{{ url_for('review_assignment_document', assignment_id=draft.id, kind=kind) }}">
+        <input type="hidden" name="version" value="{{ version }}">
+        <input type="hidden" name="scope" value="{{ scope }}">
+        {% if kind == 'consent' %}
+        <p><label for="consent-signed">Дата подписания</label><br><input type="date" id="consent-signed" name="signed_on" required></p>
+        <p><label for="consent-expires">Действует по, если срок указан</label><br><input type="date" id="consent-expires" name="valid_through"></p>
+        <p><label><input type="checkbox" name="checked" value="1" required> Подтверждаю, что это действующее подписанное согласие выбранного управляющего по этому делу.</label></p>
+        {% else %}
+        <p><label><input type="checkbox" name="checked" value="1" required> Сверены форма, реквизиты и читаемость PDF.</label></p>
+        {% endif %}
+        <button type="submit" class="btn-primary" name="action" value="confirm">Подтвердить сверку</button>
+      </form>
+      {% elif not missing and state == 'reviewed' %}
+      <form method="post" action="{{ url_for('review_assignment_document', assignment_id=draft.id, kind=kind) }}">
+        <input type="hidden" name="version" value="{{ version }}">
+        <input type="hidden" name="scope" value="{{ scope }}">
+        <button type="submit" name="action" value="clear">{{ 'Снять подтверждение согласия' if kind == 'consent' else 'Отменить сверку' }}</button>
+      </form>
+      {% endif %}
+    </section>
+    {% endif %}
+    {% if not missing %}
+    <section class="panel" aria-labelledby="court-file-upload-heading">
+      <h2 id="court-file-upload-heading">{{ 'Заменить файл' if file else 'Загрузить файл' }}</h2>
+      <p class="muted" id="court-file-upload-format">{{ 'Подписанный оригинал в PDF' if kind == 'consent' else 'Форма из СРОАрбитр в PDF или DOCX. При загрузке Word будет преобразован в PDF' }}. До 10 МБ.</p>
+      <form method="post" enctype="multipart/form-data" action="{{ url_for('upload_assignment_document', assignment_id=draft.id, kind=kind) }}">
+        <input type="hidden" name="version" value="{{ version }}">
+        <input type="hidden" name="scope" value="{{ scope }}">
+        <p><input type="file" name="file" aria-label="Файл документа" aria-describedby="court-file-upload-format" accept="{{ '.pdf' if kind == 'consent' else '.pdf,.docx' }}" required></p>
+        <button type="submit"{{ ' class=btn-primary' if not file }}>Загрузить и открыть PDF</button>
+      </form>
+    </section>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

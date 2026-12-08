@@ -8,11 +8,12 @@ SRO credentials and browser passwords must never be stored here.
 from __future__ import annotations
 
 import enum
-from datetime import datetime
+from datetime import date, datetime
 
 from sqlalchemy import (
     Boolean,
     CheckConstraint,
+    Date,
     DateTime,
     Enum,
     ForeignKey,
@@ -618,6 +619,27 @@ class AssignmentDraft(Base):
         Index("ix_assignment_draft_status_updated", "status", "updated_at"),
         Index("ix_assignment_draft_debtor_card_id_id", "debtor_card_id", "id"),
     )
+
+
+class AssignmentDocument(Base):
+    """Current official file and staff review for one slot in a court package."""
+
+    __tablename__ = "assignment_document"
+
+    assignment_id: Mapped[int] = mapped_column(ForeignKey("assignment_draft.id"), primary_key=True)
+    kind: Mapped[str] = mapped_column(String(32), primary_key=True)
+    version: Mapped[int] = mapped_column(Integer)
+    scope_digest: Mapped[str] = mapped_column(String(64))
+    filename: Mapped[str] = mapped_column(String(255))
+    original_docx: Mapped[bytes | None] = mapped_column(LargeBinary, deferred=True)
+    pdf: Mapped[bytes] = mapped_column(LargeBinary, deferred=True)
+    case_check: Mapped[str] = mapped_column(String(16))
+    uploaded_by_id: Mapped[int] = mapped_column(ForeignKey("user.id"))
+    uploaded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    reviewed_by_id: Mapped[int | None] = mapped_column(ForeignKey("user.id"))
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    signed_on: Mapped[date | None] = mapped_column(Date)
+    valid_through: Mapped[date | None] = mapped_column(Date)
 
 
 class AssignmentCreateRequest(Base):

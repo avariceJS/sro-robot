@@ -1,0 +1,249 @@
+"""Private preparation of court packages from employee-supplied official files."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import date, datetime, timezone
+from hashlib import sha256
+from io import BytesIO
+import json
+import os
+from pathlib import Path
+import re
+from shutil import which
+import subprocess
+from tempfile import TemporaryDirectory
+from xml.etree import ElementTree as ET
+from zipfile import BadZipFile, ZipFile
+from zoneinfo import ZoneInfo
+
+from pdf2image import pdfinfo_from_path
+from pdf2image.exceptions import PDFInfoNotInstalledError, PDFPageCountError, PDFPopplerTimeoutError
+from sqlalchemy.orm import Session
+
+from sro_robot.core.extract import CASE_NUMBER_TOKEN
+from sro_robot.core.ocr import OcrProcessingTimeout, pdf_text_layer
+from sro_robot.core.validators import normalize_case_number
+
+from ..db.models import AssignmentDocument, AssignmentDraft, Task
+from . import assignments
+from .assignment_catalog import canonical_act_date
+
+MAX_FILE_BYTES = 10 * 1024 * 1024
+MAX_PDF_PAGES = 30
+MAX_DOCX_EXPANDED_BYTES = 64 * 1024 * 1024
+DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+_DOCX_MAIN = DOCX_MIME + ".main+xml"
+_CASE = re.compile(rf"\b{CASE_NUMBER_TOKEN}\b", re.I)
+_MOSCOW = ZoneInfo("Europe/Moscow")
+_DOCUMENT_FIELDS = (
+    "case_date", "arbitration_court", "next_hearing", "applicant", "practitioner",
+    "practitioner_reference", "outgoing_number", "protocol_number", "protocol_item_number",
+    "protocol_date", "workflow_mode", "workflow_region", "comments",
+)
+
+
+class DocumentError(ValueError):
+    """An issue the employee can resolve without losing a saved document."""
+
+
+class DocumentUnavailable(DocumentError):
+    pass
+
+
+@dataclass(frozen=True)
+class PreparedDocument:
+    filename: str
+    original_docx: bytes | None
+    pdf: bytes
+    case_check: str
+
+
+def office_date() -> date:
+    return datetime.now(_MOSCOW).date()
+
+
+def document_plan(draft: AssignmentDraft) -> dict[str, str]:
+    plan = {item["id"]: item["label"] for item in assignments.assignment_printing_plan(draft.values)}
+    if draft.values.get("workflow_mode") == "refusal":
+        plan = {"refusal_extract": "Выписка из протокола об отказе", "refusal_cover": plan["refusal_cover"]}
+    else:
+        plan["consent"] = "Согласие управляющего по делу"
+    return plan
+
+
+def package_missing(db: Session, draft: AssignmentDraft) -> list[str]:
+    values = draft.values
+    missing = [label for _, label in assignments.missing_office_completion_fields(
+        draft.case_number, values, values.get("workflow_mode"),
+    )]
+    if values.get("_kad_prepared"):
+        missing.append("Подтверждение исходного задания КАД")
+    if values.get("case_date") and not canonical_act_date(values["case_date"]):
+        missing.append("Корректная дата судебного акта")
+    staged_kad_review = values.get("_kad_source_review") is True
+    source = db.get(Task, draft.source_task_id, populate_existing=True) if draft.source_task_id else None
+    try:
+        assignments.check_assignment_source(db, source, draft.case_number, values)
+        debtor_source = source if values.get("_office_handoff") or staged_kad_review else None
+        assignments.check_assignment_debtor(db, debtor_source, draft.debtor_card, staged_kad_review)
+    except assignments.DraftNotReady as exc:
+        missing.append(str(exc))
+    return missing
+
+
+def document_scope(draft: AssignmentDraft, kind: str) -> str:
+    values = draft.values
+    scope = [kind, normalize_case_number(draft.case_number)]
+    if kind == "consent":
+        scope.extend((values.get("practitioner_reference") or "", values.get("practitioner") or ""))
+    else:
+        card = draft.debtor_card
+        scope.extend((draft.source_task_id, draft.debtor_card_id, card.version if card else None))
+        scope.extend(values.get(key) or "" for key in _DOCUMENT_FIELDS)
+    return sha256(json.dumps(scope, ensure_ascii=False).encode()).hexdigest()
+
+
+def document_state(
+    draft: AssignmentDraft, kind: str, file: AssignmentDocument | None, today: date,
+) -> str:
+    if file is None:
+        return "missing"
+    if file.scope_digest != document_scope(draft, kind):
+        return "stale"
+    if file.valid_through and file.valid_through < today:
+        return "expired"
+    return "reviewed" if file.reviewed_at else "pending"
+
+
+def consent_dates(signed: str, expires: str, today: date) -> tuple[date, date | None]:
+    try:
+        if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", signed):
+            raise ValueError
+        if expires and not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", expires):
+            raise ValueError
+        signed_on = date.fromisoformat(signed)
+        valid_through = date.fromisoformat(expires) if expires else None
+    except ValueError:
+        raise DocumentError("Укажите дату подписания и, если указан в согласии, срок действия.") from None
+    if signed_on > today or (valid_through and valid_through < today):
+        raise DocumentError("Для комплекта требуется согласие, действующее на сегодня.")
+    return signed_on, valid_through
+
+
+def clear_review(file: AssignmentDocument) -> None:
+    file.reviewed_at = None
+    file.reviewed_by_id = None
+    file.signed_on = None
+    file.valid_through = None
+
+
+def _check_docx(content: bytes) -> None:
+    try:
+        with ZipFile(BytesIO(content)) as archive:
+            members = archive.infolist()
+            if len(members) > 1024 or sum(part.file_size for part in members) > MAX_DOCX_EXPANDED_BYTES:
+                raise DocumentError("Слишком большой документ Word.")
+            types = ET.fromstring(archive.read("[Content_Types].xml"))
+            if not any(node.get("PartName") == "/word/document.xml"
+                       and node.get("ContentType") == _DOCX_MAIN
+                       for node in types):
+                raise DocumentError("Загрузите обычный документ DOCX или PDF.")
+            for part in members:
+                name = part.filename
+                if name.startswith(("word/embeddings/", "word/activeX/", "word/vba")):
+                    raise DocumentError("Сохраните Word-файл с вложенными объектами в PDF и загрузите PDF.")
+                if name.endswith(".rels"):
+                    relationships = ET.fromstring(archive.read(part))
+                    if any(node.get("TargetMode") == "External"
+                           and not node.get("Type", "").endswith("/hyperlink") for node in relationships):
+                        raise DocumentError("Word-файл использует внешние данные. Загрузите готовый PDF.")
+                if name.startswith("word/") and name.endswith(".xml"):
+                    root = ET.fromstring(archive.read(part))
+                    fields = [
+                        node.text or "" for node in root.iter()
+                        if node.tag.rsplit("}", 1)[-1] == "instrText"
+                    ]
+                    fields.extend(value for node in root.iter() for key, value in node.attrib.items()
+                                  if key.rsplit("}", 1)[-1] == "instr")
+                    if re.search(r"\b(?:DDE(?:AUTO)?|INCLUDETEXT|INCLUDEPICTURE|LINK|DATABASE)\b",
+                                 " ".join(fields), re.I):
+                        raise DocumentError("Word-файл использует внешние данные. Загрузите готовый PDF.")
+            archive.getinfo("word/document.xml")
+    except (BadZipFile, ET.ParseError, KeyError, OSError, RuntimeError, NotImplementedError):
+        raise DocumentError("Файл DOCX повреждён или защищён паролем.") from None
+
+
+def _soffice() -> str | None:
+    configured = os.environ.get("SRO_SOFFICE")
+    if configured:
+        return which(configured)
+    mac = "/Applications/LibreOffice.app/Contents/MacOS/soffice"
+    return which("soffice") or which(mac)
+
+
+def _convert_docx(work: Path, content: bytes) -> Path:
+    executable = _soffice()
+    if executable is None:
+        raise DocumentUnavailable("Конвертер LibreOffice недоступен. Загрузите готовый PDF.")
+    _check_docx(content)
+    source = work / "document.docx"
+    source.write_bytes(content)
+    try:
+        subprocess.run(
+            [executable, f"-env:UserInstallation={(work / 'profile').as_uri()}", "--headless",
+             "--convert-to", "pdf:writer_pdf_Export", "--outdir", str(work), str(source)],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30, check=True,
+        )
+    except (OSError, subprocess.SubprocessError):
+        raise DocumentError("Не удалось преобразовать DOCX. Загрузите готовый PDF.") from None
+    output = work / "document.pdf"
+    if not output.is_file():
+        raise DocumentError("Не удалось преобразовать DOCX. Загрузите готовый PDF.")
+    return output
+
+
+def prepare_document(filename: str, content: bytes, kind: str, case_number: str) -> PreparedDocument:
+    filename = re.split(r"[/\\]", filename)[-1].strip()
+    suffix = Path(filename).suffix.casefold()
+    if not filename or len(filename) > 255 or any(ord(char) < 32 for char in filename):
+        raise DocumentError("Проверьте имя файла.")
+    if suffix not in ((".pdf",) if kind == "consent" else (".pdf", ".docx")):
+        raise DocumentError("Для согласия нужен оригинал PDF." if kind == "consent"
+                            else "Загрузите официальный файл DOCX или PDF.")
+    if not 0 < len(content) <= MAX_FILE_BYTES:
+        raise DocumentError("Размер файла должен быть от 1 байта до 10 МБ.")
+    original = content if suffix == ".docx" else None
+    with TemporaryDirectory(prefix="sro-court-document-") as directory:
+        work = Path(directory)
+        if original is None:
+            path = work / "document.pdf"
+            path.write_bytes(content)
+        else:
+            path = _convert_docx(work, original)
+        if path.stat().st_size > MAX_FILE_BYTES:
+            raise DocumentError("После преобразования PDF превышает 10 МБ.")
+        pdf = content if original is None else path.read_bytes()
+        if not pdf.startswith(b"%PDF-"):
+            raise DocumentError("Файл не является PDF.")
+        try:
+            info = pdfinfo_from_path(path, timeout=10)
+        except (PDFInfoNotInstalledError, PDFPopplerTimeoutError):
+            raise DocumentUnavailable("Проверка PDF временно недоступна. Повторите загрузку.") from None
+        except PDFPageCountError:
+            raise DocumentError("PDF повреждён или защищён паролем.") from None
+        if not 1 <= info["Pages"] <= MAX_PDF_PAGES or str(info.get("Encrypted", "")).startswith("yes"):
+            raise DocumentError("Загрузите PDF без пароля, не более 30 страниц.")
+        try:
+            pages = pdf_text_layer(path)
+        except (OcrProcessingTimeout, UnicodeError):
+            pages = ""
+    found = {normalize_case_number(match[0]) for match in _CASE.finditer(pages)}
+    expected = normalize_case_number(case_number)
+    if found == {expected}:
+        case_check = "matched"
+    elif found and expected not in found:
+        raise DocumentError("В тексте указан другой номер дела. Выберите документ для текущего дела.")
+    else:
+        case_check = "manual"
+    return PreparedDocument(filename, original, pdf, case_check)

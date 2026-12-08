@@ -38,6 +38,10 @@ The assignment waits for office data and can be resumed from the assignment
 list. See [Internal appointment preparation](APPOINTMENTS.md) for the required
 fields and completion action.
 
+Open **Комплект для суда** on the saved assignment to attach the official
+forms, review them as PDFs and download the checked package. Normal
+appointments include the selected practitioner's signed consent for the case.
+
 Employees can start a separate internal appointment from a reviewed debtor
 card at `/assignments/new`. The page lists reviewed cards for explicit employee
 selection; it does not match by name or case automatically. The new appointment
