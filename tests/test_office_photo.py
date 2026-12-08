@@ -37,6 +37,41 @@ class PhotoPersonReviewTests(unittest.TestCase):
         self.assertEqual(form["inn"], self.identities[0])
         self.assertFalse(form["snils"])
 
+    def test_explicit_debtor_filing_can_close_an_inline_biography(self):
+        identifier = self.identities[0]
+        reading = ("Арбитражный суд Учебной области\nОПРЕДЕЛЕНИЕ\n"
+                   f"Дело № {self.case}\n03 декабря 2025 года\n"
+                   "Ознакомившись с заявлением должника Иванова Ивана Ивановича, 12.01.1980 г. р., "
+                   f"место рождения: г. Учебный, ИНН {identifier}, СНИЛС 123-456-789-64, "
+                   f"адрес регистрации: {self.address}, о несостоятельности (банкротстве) гражданина,\n"
+                   "Установил:\nЗаявление принято.")
+        expected = self.form([reading, reading + "."])
+        self.assertEqual(expected["last_name"], "Иванов")
+        self.assertEqual(expected["inn"], identifier)
+        self.assertEqual(expected["snils"], "123-456-789 64")
+        self.assertEqual(expected["address"], self.address)
+        for unsafe in (
+            reading.replace("с заявлением должника", "с заявлением кредитора"),
+            reading.replace("Ознакомившись", "Ранее по другому делу приводится решение:\nОзнакомившись"),
+            reading.replace("Ознакомившись", "Установил:\nВ приложении изложены обстоятельства.\nОзнакомившись"),
+            reading.replace("Ознакомившись", "Определил:\nПриложить к акту материалы.\nОзнакомившись"),
+            reading.replace("Ознакомившись", "У С Т А Н О В И Л:\nСуд рассмотрел иное заявление.\nОзнакомившись"),
+            reading.replace("Ознакомившись", "О П Р Е Д Е Л И Л:\nСуд приобщил материалы.\nОзнакомившись"),
+            reading.replace("\nОзнакомившись", "\f\nОзнакомившись"),
+            reading.replace("банкротстве) гражданина,", "банкротстве) гражданина Петрова Петра Петровича,"),
+            reading.replace("банкротстве) гражданина,", "банкротстве) гражданки,"),
+            reading.replace(", ИНН", ", реквизиты его отца, ИНН"),
+            reading.replace("г. Учебный, ИНН", "г. Учебный сведения об отце, ИНН"),
+            reading.replace(", адрес регистрации", ", сведения об отце, адрес регистрации"),
+            reading + "\nДело № А99-2222/2025",
+        ):
+            self.assertFalse(self.form([unsafe, unsafe + "."])["last_name"])
+        disputed = reading.replace(f"ИНН {identifier}", f"ИНН {identifier}, ИНН {self.identities[1]}")
+        self.assertFalse(self.form([reading, reading + ".", disputed])["last_name"])
+        card = DebtorCard(case_number=Field(self.case, .9))
+        _review_person(card, ["А99-2222/2025\nБез текста."], [reading, reading + "."])
+        self.assertFalse(card.review_suggestions)
+
     def test_untyped_address_does_not_imply_residence_or_registration(self):
         reading = self.reading(self.identities[0]).replace("адрес регистрации:", "адрес:")
         form = self.form([reading, reading + "."])

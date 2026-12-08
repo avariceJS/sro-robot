@@ -7,9 +7,9 @@ import re
 import subprocess
 
 from . import extract, morph, ocr
-from .appointment_extract import (APPOINTMENT_SOURCE_FIELDS, _HEARING, _HEARING_REVISION,
-                                 appointment_task_proposal, extract_appointment_fields, operative_hearing_dates,
-                                 same_appointment_name)
+from .appointment_extract import (APPOINTMENT_SOURCE_FIELDS, _direct_act_context, _findings_caption_cases,
+                                 _HEARING, _HEARING_REVISION, _TITLE, appointment_task_proposal,
+                                 extract_appointment_fields, operative_hearing_dates, same_appointment_name)
 from .models import DebtorCard, Field
 from .person_attributes import REGISTRATION_LABEL, detect_person_attributes
 from .photo_layout import spread_cut
@@ -22,7 +22,31 @@ _NAME = (rf"(?P<name>{extract.WORD}(?:[ \t]*\([А-ЯЁа-яё-]{{2,40}}(?:, [А-
          rf"[ \t\r\n]+{extract.WORD}[ \t\r\n]+{extract.WORD})")
 _BIO = re.compile(_NAME + r"[ \t\r\n]*\((?P<bio>(?:[^()\f«»\"“”]|\((?:ИНН|СНИЛС)\)){5,550})\)")
 _INLINE_BIO = re.compile(_NAME + r"[,.;][ \t\r\n]*(?P<bio>\d{2}\.\d{2}\.\d{4}"
-                         r"[^()\f«»\"“”]{1,540}?)(?=[,\s]+(?i:о\s+признании)\b)")
+                         r"[^()\f«»\"“”]{1,540}?)(?=[, \t\r\n]+(?i:о[ \t\r\n]+(?:признании"
+                         r"|(?P<own_filing>несостоятельности[ \t\r\n]*\([ \t\r\n]*банкротстве[ \t\r\n]*\)"
+                         r"[ \t\r\n]+граждан(?P<feminine>ки|ина))))\b)")
+_DEBTOR_PETITION_LEAD = re.compile(
+    r"(?im)^[ \t]*(?:ознакомившись[ \t\r\n]+с[ \t\r\n]+заявлением|"
+    r"рассмотрев[ \t\r\n]+заявление)[ \t\r\n]+должника[ \t\r\n]*\Z",
+)
+_DEBTOR_PETITION_FINDINGS = re.compile(
+    r"[, \t\r\n]*(?:и[ \t\r\n]+приложенными[ \t\r\n]+к[ \t\r\n]+заявлению"
+    r"[ \t\r\n]+(?:документами|материалами)[, \t\r\n]*)?"
+    r"\r?\n[ \t]*(?:суд[ \t]+)?установил[ао]?[ \t]*[.:]", re.I,
+)
+_PHOTO_SECTION_WORDS = ("установил", "определил", "решил", "постановил")
+_PHOTO_SECTION_HEADING = re.compile(
+    r"^[ \t]*(?:(?:арбитражный[ \t]+)?суд[ \t]+)?(?:"
+    + "|".join(r"[ \t]*".join(word) for word in _PHOTO_SECTION_WORDS)
+    + r")[ \t]*[ао]?[ \t]*[.:]", re.I | re.M,
+)
+_INLINE_DEBTOR_PARTICULARS = re.compile(
+    r"\d{2}\.\d{2}\.\d{4}[ \t]*(?:года[ \t]+рождения|г\.[ \t]*р\.)\s*[,;]\s*"
+    r"(?:место\s+рождения\s*:\s*(?:г\.|с\.|пгт\.?|пос\.|дер\.)\s*"
+    r"(?-i:[А-ЯЁ][а-яё-]*(?:[ \t]+[А-ЯЁ][а-яё-]*){0,3})[ \t]*[,;]\s*)?"
+    r"(?:ИНН\s*[:№]?\s*(?:\d[ \t]*){12}\s*[,;]\s*"
+    r"|СНИЛС\s*[:№]?\s*\d{3}[ \t-]*\d{3}[ \t-]*\d{3}[ \t-]*\d{2}\s*[,;]\s*){2}", re.I,
+)
 _FILING = re.compile(r"\b(?:заявлени[яею]|заявлением|должник[ау]?|граждан(?:ина|ки))"
                      r"(?:\s+(?:должника|гражданина|гражданки))*\s*$", re.I)
 _BIRTH = re.compile(r"\s*(?:дата\s+рождения\s*[:–—-]?\s*)?\d{2}\.\d{2}\.\d{4}\b", re.I)
@@ -93,6 +117,20 @@ def biographies(text, *, petition_identity=None):
                 or any(extract._PATRONYMIC_SHAPE.fullmatch(m[3]) for m in extract.NAME_TRIPLE.finditer(bio))):
             continue
         prefix = text[max(0, match.start() - 150):match.start()]
+        inline_debtor_filing = match.re is _INLINE_BIO and bool(match["own_filing"])
+        if inline_debtor_filing:
+            intro = max(0, match.start() - 150)
+            lead = _DEBTOR_PETITION_LEAD.search(prefix)
+            cases = _findings_caption_cases(text[:match.start()])
+            title = _TITLE.search(text, 0, intro + lead.start()) if lead else None
+            findings = _DEBTOR_PETITION_FINDINGS.match(text, match.end("own_filing"))
+            if (not lead or requested or "\f" in text[:match.start()]
+                    or not title or _PHOTO_SECTION_HEADING.search(text, title.end(), intro + lead.start())
+                    or not findings
+                    or (match["feminine"] == "ки") != normalized.parts[2].casefold().endswith("а")
+                    or len(cases) != 1 or extract._case_candidates(text) != cases
+                    or not _direct_act_context(text, match.end("own_filing"))):
+                continue
         self_filer = re.match(r"\s*обратил(?:ся|ась)\s+в\s+арбитражный\s+суд", text[match.end():], re.I)
         if not _FILING.search(prefix) and not (_BIRTH.match(bio) and (extract._BIRTHPLACE_SPAN.search(bio) or self_filer)):
             continue
@@ -101,12 +139,23 @@ def biographies(text, *, petition_identity=None):
         facts = detect_person_attributes(text, start, end)
         candidate = _PhotoBiography(
             name=" ".join(name.groups()), name_location=match.span("name"), normalized_name=normalized.parts,
-            anchor_kind="petition_biography", requested=requested,
+            anchor_kind="inline_debtor_filing" if inline_debtor_filing else "petition_biography", requested=requested,
         )
         if facts.ambiguous_fields:
-            if requested and {"inn", "snils"}.intersection(facts.ambiguous_fields):
+            if (requested or inline_debtor_filing) and {"inn", "snils"}.intersection(facts.ambiguous_fields):
                 yield replace(candidate, conflicting_ids=True)
             continue
+        if inline_debtor_filing:
+            birth_and_ids = _INLINE_DEBTOR_PARTICULARS.match(bio)
+            if not birth_and_ids or not (facts.inn and facts.snils):
+                continue
+            remainder = bio[birth_and_ids.end():]
+            if remainder.strip(" ,;\t\r\n"):
+                label = _RESIDENCE.match(remainder)
+                if (not label or not facts.address_location
+                        or facts.address_location != (start + birth_and_ids.end() + label.end(),
+                                                     start + len(bio.rstrip(" ,;\t\r\n")))):
+                    continue
         attrs = {}
         for attr, label in (("inn", extract._PETITION_INN_LABEL), ("snils", extract._PETITION_SNILS_LABEL)):
             loc = getattr(facts, attr + "_location")
@@ -185,6 +234,9 @@ def _review_person(card, variants, readings):
             occurrences.extend((index, option) for option in biographies(text, petition_identity=petition_identity))
 
     if any(option.conflicting_ids for _, option in occurrences):
+        return
+    if (any(option.anchor_kind == "inline_debtor_filing" for _, option in occurrences)
+            and any(extract._case_candidates(text) - {case} for text in variants)):
         return
     names = {option.normalized_name for _, option in occurrences}
     if len(names) != 1 or len({index for index, _ in occurrences}) < 2:
