@@ -57,8 +57,22 @@
     } catch {
       throw new Error('Связь с помощником потеряна. Обновите страницу и сначала проверьте список заданий перед повтором.');
     }
-    if (!result || result.error) throw new Error(result?.error || 'Расширение потеряло связь с запуском. Проверьте список заданий перед повтором.');
+    if (!result || result.error) {
+      const error = new Error(result?.error || 'Расширение потеряло связь с запуском. Проверьте список заданий перед повтором.');
+      error.code = result?.code;
+      throw error;
+    }
     return result;
+  }
+  async function checkBridgeState(type) {
+    try {
+      return await send(type);
+    } catch (error) {
+      if (error.code !== 'helper_state') throw error;
+      // Only the startup reads can be repeated before a run is admitted.
+      await pause(250);
+      return send(type);
+    }
   }
   function taskURL(result) {
     if (!/^\/tasks\/\d+$/.test(result.task_url)) throw new Error('Некорректный ответ сервиса. Проверьте список заданий.');
@@ -134,7 +148,7 @@
   async function checkConnection() {
     if (checking) return checking;
     checking = (async () => {
-    const capabilities = await send('bridge-capabilities');
+    const capabilities = await checkBridgeState('bridge-capabilities');
     const requiredCapabilities = ['https-origin', 'explicit-document-choice', 'receipt-reconciliation'];
     if (capabilities.protocol !== 1 || !supportedVersion(capabilities.version) ||
         !requiredCapabilities.every(item => capabilities.capabilities?.includes(item))) {
@@ -149,10 +163,7 @@
       if (submitButton) submitButton.disabled = true;
       return;
     }
-    form.dataset.kadBridge = 'ready';
-    form.dataset.kadActDate = 'ready';
-    form.dataset.kadProtocol = '1';
-    const existing = await send('bridge-resume');
+    const existing = await checkBridgeState('bridge-resume');
     if (!pending && existing.requestId) {
       pending = {requestId: existing.requestId, importStarted: !!existing.importStarted, reprocess: false};
       save();
@@ -163,8 +174,11 @@
       reprocessControl.disabled = true;
     }
     status.textContent = pending
-      ? 'Есть незавершённый запуск. Нажмите «Найти и распознать»: сначала проверю его результат, новый поиск не начнётся.'
+      ? 'Есть незавершённый запуск. Кнопка «Найти дело в КАД» сначала проверит его результат.'
       : 'Помощник подключён и совместим. После явного выбора PDF он будет передан на локальное распознавание.';
+    form.dataset.kadBridge = 'ready';
+    form.dataset.kadActDate = 'ready';
+    form.dataset.kadProtocol = '1';
     status.dataset.state = 'ready';
     if (submitButton) submitButton.disabled = false;
     })().catch(error => {

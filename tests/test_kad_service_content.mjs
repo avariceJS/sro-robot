@@ -30,7 +30,8 @@ class SyntheticElement {
   querySelectorAll(selector) { return selector === 'button' ? this.children.flatMap(node => node.tagName === 'button' ? [node] : node.children.filter(child => child.tagName === 'button')) : []; }
 }
 
-async function harness({initialPending = null, resumed = null, receiptQueue = [], importQueue = [], bridgeStatus = null, capabilities = null, disconnect = false} = {}) {
+async function harness({initialPending = null, resumed = null, receiptQueue = [], importQueue = [],
+  bridgeStatus = null, capabilities = null, disconnect = false, probeReplies = {}} = {}) {
   const messages = [];
   const requests = [];
   const session = new Map();
@@ -56,6 +57,8 @@ async function harness({initialPending = null, resumed = null, receiptQueue = []
   const extensionApi = {runtime: {async sendMessage(message) {
     messages.push({...message});
     if (disconnect && message.type === 'bridge-capabilities') throw new Error('Extension context invalidated');
+    const probe = probeReplies[message.type];
+    if (probe?.length) return probe.shift();
     switch (message.type) {
       case 'bridge-resume': return resumed || {requestId: null};
       case 'bridge-capabilities': return liveCapabilities;
@@ -150,6 +153,37 @@ test('extension context loss shows a plain recovery message and does not start a
   await h.submit();
   assert.match(h.status.textContent, /Связь с помощником потеряна/);
   assert.equal(h.messages.some(message => message.type === 'bridge-start'), false);
+});
+
+test('one temporary startup error retries only the read-only connection check', async t => {
+  const temporary = {code: 'helper_state', error: 'Потеряна связь с состоянием запуска помощника.'};
+  for (const phase of ['bridge-capabilities', 'bridge-resume']) {
+    await t.test(phase, async () => {
+      const resumed = phase === 'bridge-resume' ? {requestId: RUN, importStarted: true} : null;
+      const h = await harness({resumed, probeReplies: {[phase]: [temporary]}});
+      await new Promise(resolve => setTimeout(resolve, 350));
+      assert.equal(h.messages.filter(message => message.type === phase).length, 2);
+      assert.equal(h.button.disabled, false);
+      assert.equal(h.form.dataset.kadBridge, 'ready');
+      assert.equal(h.messages.some(message => message.type === 'bridge-start'), false);
+      assert.deepEqual(h.requests, []);
+      if (resumed) {
+        assert.deepEqual(JSON.parse(h.session.get(STORAGE_KEY)),
+          {requestId: RUN, importStarted: true, reprocess: false});
+      }
+    });
+  }
+});
+
+test('the startup check stops after two unavailable replies', async () => {
+  const temporary = {code: 'helper_state', error: 'Потеряна связь с состоянием запуска помощника.'};
+  const h = await harness({probeReplies: {'bridge-resume': [temporary, temporary]}});
+  await new Promise(resolve => setTimeout(resolve, 350));
+  assert.equal(h.messages.filter(message => message.type === 'bridge-resume').length, 2);
+  assert.equal(h.button.disabled, true);
+  assert.equal(h.form.dataset.kadBridge, 'unavailable');
+  assert.match(h.status.textContent, /Потеряна связь/);
+  assert.deepEqual(h.requests, []);
 });
 
 test('compatible store patch version remains accepted by the capability protocol', async () => {
