@@ -1881,6 +1881,11 @@ _DETERMINATION_DATE_PREFIX = re.compile(
 _DETERMINATION_DATE_SUFFIX = re.compile(
     rf"[ \t]*(?i:год(?:а)?|г\.?)?[ \t]*[.,]?[ \t]*(?:{_DETERMINATION_CITY})?[ \t\r]*",
 )
+_DETERMINATION_DOCKET_SUFFIX = re.compile(r"[ \t]*-\d{1,3}-Б/\d{1,4}[ \t\r]*", re.I)
+_DETERMINATION_ANNOUNCEMENT = re.compile(
+    r"^[ \t]*резолютивная[ \t]+часть(?:[ \t]+определения)?[ \t]+(?:оглашена|объявлена)[ \t]+"
+    rf"(?P<announced>{_CAPTION_DATE}){_CAPTION_DATE_END}", re.I | re.M,
+)
 _DETERMINATION_OPENING_SUBTITLE = re.compile(
     r"[ \t]*\r?\n\s*(?i:о\s+принятии\s+(?:к\s+производству\s+)?заявления\s+(?:должника|кредитора)"
     r"(?:\s+о\s+признании\s+(?:(?:его|е[её]|себя|должника)\s+)?несостоятельн(?:ым|ой)"
@@ -1917,17 +1922,36 @@ def _determination_caption_date(text: str, expected_case: str) -> str | None:
             or not _outside_quotes(header, cases[0].start())):
         return None
     dates = list(_appointment_caption_dates(header, title))
-    if len(dates) != 1 or dates != _date_candidates(header):
+    observed_dates = _date_candidates(header)
+    if len(dates) != 1 or dates[0] not in observed_dates:
         return None
     value, start, end = dates[0]
+    line_end = header.find("\n", end)
+    if line_end < 0:
+        line_end = len(header)
+    additional_dates = [row for row in observed_dates if row != dates[0]]
+    if additional_dates:
+        announced = list(_DETERMINATION_ANNOUNCEMENT.finditer(header, end))
+        if len(announced) != 1 or len(additional_dates) != 1:
+            return None
+        earlier, left, right = additional_dates[0]
+        if (announced[0].span("announced") != (left, right)
+                or header[line_end:announced[0].start()].strip()
+                or not _outside_quotes(header, left)
+                or not _party_context_current(header, left)):
+            return None
+        try:
+            announced_day, issued_day = (date(*reversed(tuple(map(int, stamp.split(".")))))
+                                         for stamp in (earlier, value))
+        except ValueError:
+            return None
+        if announced_day.year < int(expected_case[-4:]) or announced_day > issued_day:
+            return None
     date_line_start = header.rfind("\n", 0, start) + 1
     if (start - title.end() > 250 or int(value[-4:]) < int(expected_case[-4:])
             or not _DETERMINATION_DATE_PREFIX.fullmatch(header[date_line_start:start])
             or not _outside_quotes(header, start) or not _party_context_current(header, start)):
         return None
-    line_end = header.find("\n", end)
-    if line_end < 0:
-        line_end = len(header)
     case = cases[0]
     case_line_start = header.rfind("\n", 0, case.start()) + 1
     case_line_end = header.find("\n", case.end())
@@ -1941,12 +1965,14 @@ def _determination_caption_date(text: str, expected_case: str) -> str | None:
         not joint_row or not _DETERMINATION_OPENING_SUBTITLE.fullmatch(header[title.end():date_line_start])
     ):
         return None
+    case_suffix = header[case.end():case_line_end]
+    has_sub_docket = additional_dates and _DETERMINATION_DOCKET_SUFFIX.fullmatch(case_suffix)
     if (not _DETERMINATION_DATE_SUFFIX.fullmatch(header[case_line_start:case.start()])
-            or not _DETERMINATION_DATE_SUFFIX.fullmatch(header[case.end():case_line_end])):
+            or not (_DETERMINATION_DATE_SUFFIX.fullmatch(case_suffix) or has_sub_docket)):
         return None
     suffix = header[end:line_end]
     if end <= case.start() < case.end() <= line_end:
-        suffix = header[end:case.start()] + header[case.end():line_end]
+        suffix = header[end:case.start()] + ("" if has_sub_docket else header[case.end():line_end])
     if not _DETERMINATION_DATE_SUFFIX.fullmatch(suffix):
         return None
     return value

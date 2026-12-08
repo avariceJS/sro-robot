@@ -301,6 +301,31 @@ class ExtractionTests(unittest.TestCase):
             with self.subTest(source=source):
                 self.assertIsNotNone(parse([source]).doc_date.warning)
 
+    def test_determination_keeps_printed_date_when_earlier_operative_part_was_announced(self) -> None:
+        title = 'Арбитражный суд Учебной области\nОПРЕДЕЛЕНИЕ\n'
+        case = 'г. Учебный Дело № А99-123/2099-18-Б/4\n'
+        issue = '7 ноября 2099'
+        announcement = 'Резолютивная часть оглашена 05.11.2099'
+        body = 'Арбитражный суд Учебной области в составе судьи.\nРассмотрев заявление.\n'
+        source = title + case + issue + ' года\n' + announcement + '\n' + body
+        field = parse([source]).doc_date
+        self.assertEqual(field.value, '07.11.2099')
+        self.assertEqual(source[field.source_start:field.source_end], issue)
+        self.assertIsNone(field.warning)
+        joint = title + issue + ' года ' + case.replace('г. Учебный ', '') + announcement + '\n' + body
+        self.assertIsNone(parse([joint]).doc_date.warning)
+        for altered in (
+            source.replace(announcement, 'Ранее вынесено определение от 05.11.2099'),
+            source.replace(announcement, 'Резолютивная часть определения оглашена 08.11.2099'),
+            source.replace('05.11.2099', '05.11.1999'),
+            source.replace(announcement, '«\n' + announcement + '\n»'),
+            source.replace(announcement, 'Суд приводит содержание приложенного судебного акта:\n' + announcement),
+            source.replace(announcement, announcement + '\nДата вступления: 05.11.2099'),
+            source.replace('-18-Б/4', ' согласно предыдущему определению'),
+        ):
+            with self.subTest(altered=altered):
+                self.assertIsNotNone(parse([altered]).doc_date.warning)
+
     def test_opening_subtitle_roles_do_not_make_a_joint_docket_and_act_date_ambiguous(self) -> None:
         title = 'Арбитражный суд Учебной области\nОПРЕДЕЛЕНИЕ\n'
         subject = ('о принятии заявления должника о признании себя несостоятельным (банкротом),\n'
