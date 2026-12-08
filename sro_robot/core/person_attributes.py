@@ -68,8 +68,12 @@ _ADMIN_NAME = r"[А-ЯЁ][А-ЯЁа-яё]+(?:[-–—][А-ЯЁа-яё]+)*"
 _ADMINISTRATIVE = re.compile(
     rf"(?:{_ADMIN_NAME}\s+(?:(?i:автономная|автономный|федеральный)\s+)?"
     rf"(?i:область|обл\.?|край|район|р-н|округ)|"
+    rf"{_ADMIN_NAME}(?:\s+{_ADMIN_NAME}){{0,2}}\s+(?i:республика)|"
     rf"(?i:республика|респ\.?)\s+{_ADMIN_NAME}(?:\s+{_ADMIN_NAME}){{0,2}})",
 )
+_WRAPPED_POSTAL_WORD = re.compile(r"(?<![\w-])([а-яё]+)-[ \t]*\r?\n[ \t]*([а-яё]+)(?![\w-])", re.I)
+_ADMINISTRATIVE_TERMS = {"республика", "область", "край", "район", "округ"}
+_ADMINISTRATIVE_PREFIX = _ADMINISTRATIVE_TERMS | {"респ", "респ."}
 _ADDRESS_STOP = re.compile(
     r"\b(?:ИНН|СНИЛС|дата\s+рождения|место\s+рождения|должник\w*|заявител\w*)\b|[;)]|"
     r"\b(?:телефон|тел\.)[ \t]*[:—-][ \t]*(?:\+[ \t]*)?\d", re.I,
@@ -91,6 +95,25 @@ def _choose(candidates: list[tuple[str, Span]]) -> tuple[str | None, Span | None
     return value, span, False
 
 
+def join_wrapped_administrative_words(text: str) -> str:
+    """Unwrap typed administrative terms while leaving the source offsets alone."""
+    parts = text.split(",")
+    for index, part in enumerate(parts):
+        if not (match := _WRAPPED_POSTAL_WORD.search(part)):
+            continue
+        word = match[1] + match[2]
+        before, after = part[:match.start()], part[match.end():]
+        lead = re.sub(r"^\d{6}\b\s*", "", before.strip())
+        words = lead.casefold().split()
+        is_suffix = not after.strip() and words and words[0] not in _ADMINISTRATIVE_PREFIX
+        is_prefix = not lead and word.casefold() == "республика"
+        component = before + word + after
+        if (word.casefold() in _ADMINISTRATIVE_TERMS and (is_suffix or is_prefix)
+                and _ADMINISTRATIVE.fullmatch(re.sub(r"^\d{6}\b\s*", "", " ".join(component.split())))):
+            parts[index] = component
+    return ",".join(parts)
+
+
 def _administrative_start(raw: str, city_start: int) -> int:
     """Keep only contiguous typed administrative parts of a labeled address.
 
@@ -99,7 +122,7 @@ def _administrative_start(raw: str, city_start: int) -> int:
     """
     start = city_start
     for part in reversed(list(re.finditer(r"[^,]+", raw[:city_start]))):
-        value = " ".join(part.group().split())
+        value = " ".join(join_wrapped_administrative_words(part[0]).split())
         if not value:
             continue
         without_postcode = re.sub(r"^\d{6}\b\s*", "", value)
@@ -213,7 +236,10 @@ def _address_candidates(section: str, offset: int) -> list[tuple[str, str | None
         if span in seen_spans:
             continue
         seen_spans.add(span)
-        value = re.sub(r"\s+", " ", section[beginning:ending]).strip(" ,.;:")
+        address = section[beginning:ending]
+        if kind is not None:
+            address = join_wrapped_administrative_words(address)
+        value = re.sub(r"\s+", " ", address).strip(" ,.;:")
         if value:
             candidates.append((value, kind, partial, span))
     return candidates

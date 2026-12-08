@@ -8,7 +8,7 @@ import unicodedata
 from hypothesis import given, settings, strategies as st
 
 from sro_robot.core.address import split_address
-from sro_robot.core.extract import find_court, find_doc_date, parse
+from sro_robot.core.extract import _petition_biographies, find_court, find_doc_date, parse
 from sro_robot.core.models import Field, card_to_fields, confidence_at_least
 from sro_robot.scenarios.person_card import PersonCardScenario
 from sro_robot.core.validators import (
@@ -582,6 +582,54 @@ class ExtractionTests(unittest.TestCase):
         self.assertEqual(fields["inn"]["value"], "772881234508")
         self.assertEqual(fields["snils"]["value"], "112-233-445 95")
         self.assertEqual(fields["address"]["value"], "123456, вымышленный город, улица Учебная, дом 7")
+
+    def test_dative_registration_requires_a_closed_owned_review_biography(self) -> None:
+        case = "А99-1512/2099"
+        literal = "Учебная Северная Республи-\nка, г. Учебный, ул. Садовая, д. 7, кв. 21"
+        biography = (" (12.01.1980 года рождения, место рождения: г. Тверь, по адресу регистрации: "
+                     f"{literal}, СНИЛС: 123-456-789 64, ИНН: 772881234508)")
+        expected = literal.replace("-\n", "")
+        prefix = (f"Арбитражный суд Учебной области\nОПРЕДЕЛЕНИЕ\nДело № {case}\n"
+                  "Установил:\nПоступило заявление гражданина Иванова Ивана Ивановича")
+        suffix = " о признании его несостоятельным (банкротом)."
+        act = prefix + biography + suffix
+        (without_case,) = _petition_biographies(act)
+        self.assertIsNone(without_case.address)
+        (with_case,) = _petition_biographies(act, confirmed_case=case)
+        self.assertEqual((with_case.address, with_case.address_kind), (expected, "registration"))
+        self.assertEqual(act[slice(*with_case.address_location)], literal)
+        self.assertEqual(with_case.address_case_number, case)
+        wrapped_caption = act.replace("Установил:\nПоступило ",
+                                      "О признании его не-\nсостоятельным (банкротом),\nУстановил:\n"
+                                      "14 января 2099 года в Арбитражный суд Учебной области по-\nступило ", 1)
+        (wrapped_candidate,) = _petition_biographies(wrapped_caption, confirmed_case=case)
+        self.assertEqual(wrapped_candidate.address, expected)
+        uncommon_name = wrapped_caption.replace("Иванова Ивана Ивановича", "Макетенко Ивана Ивановича")
+        (uncommon_candidate,) = _petition_biographies(uncommon_name, confirmed_case=case)
+        self.assertEqual(uncommon_candidate.normalized_name, ("Макетенко", "Иван", "Иванович"))
+        self.assertEqual(uncommon_candidate.address, expected)
+        for unsafe in (
+            act.replace("по адресу", "не зарегистрирован по адресу"),
+            act.replace("по адресу", "копия: «по адресу").replace("кв. 21", "кв. 21»"),
+            act.replace("ИНН: 772881234508", "ИНН: 123456789012"),
+            act.replace("признании его", "признании другого гражданина"),
+            act.replace("его несостоятельным", "её несостоятельной"),
+            act.replace("Поступило ", "Не поступило "),
+            act.replace("Дело №", "В другом деле №"),
+            act.replace("Поступило ", "В апелляционной жалобе заявитель указал следующее.\nПоступило "),
+            act.replace("Поступило ", "Суд приводит содержание ранее поданного заявления.\nПоступило "),
+            act.replace("ОПРЕДЕЛЕНИЕ\n", "ОПРЕДЕЛЕНИЕ\nОПРЕДЕЛЕНИЕ\n"),
+            act.replace("Учебная Северная", "Петров Петр"),
+            act.replace("г. Тверь,", "г. Тверь Петров Петр,"),
+            act.replace("772881234508)", "772881234508, по адресу регистрации: г. Тверь)"),
+            act.replace("772881234508)", "772881234508, адрес регистрации: г. Тверь)"),
+        ):
+            self.assertFalse(any(person.address for person in _petition_biographies(unsafe, confirmed_case=case)))
+        for prefix in ("как указано в материалах: «суд направлял корреспонденцию ", "не зарегистрирована "):
+            card = parse([f"Должник: Иванова Анна Сергеевна, ИНН 772881234508, {prefix}"
+                          f"по адресу регистрации: {literal}"])
+            self.assertFalse(card.address.value)
+            self.assertFalse(card.address_kind.value)
 
     def test_review_candidate_keeps_birth_date_and_partial_registration_address_as_review_only(self) -> None:
         text = (

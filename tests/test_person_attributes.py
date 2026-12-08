@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import unittest
 
-from sro_robot.core.person_attributes import detect_person_attributes
+from sro_robot.core.person_attributes import detect_person_attributes, join_wrapped_administrative_words
 from sro_robot.core.validators import valid_inn, valid_snils
 
 
@@ -104,6 +104,18 @@ class PersonAttributeTests(unittest.TestCase):
         unlabeled = detect_person_attributes("г. Москва", 0, len("г. Москва"))
         self.assertIsNone(unlabeled.address)
         self.assertIsNone(unlabeled.address_kind)
+
+    def test_wrapped_region_type_keeps_the_literal_full_registration_address(self):
+        source = "Учебная Северная Республи-\nка, г. Учебный, ул. Макетная, д. 7, кв. 21"
+        text = f"место рождения: г. Тверь, адрес регистрации: {source}, СНИЛС {_snils()}"
+        found = detect_person_attributes(text, 0, len(text))
+        self.assertEqual(found.address, source.replace("-\n", ""))
+        self.assertEqual(found.address_kind, "registration")
+        self.assertEqual(text[slice(*found.address_location)], source)
+        self.assertEqual(found.birth_place, "г. Тверь")
+        self.assertEqual(found.snils, _snils())
+        for component in ("Респ. Рай-\nон", "Республика Рай-\nон", "ул. Рай-\nон"):
+            self.assertEqual(join_wrapped_administrative_words(component), component)
 
     def test_invalid_context_span_is_rejected(self):
         with self.assertRaises(ValueError):

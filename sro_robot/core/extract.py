@@ -18,7 +18,9 @@ from typing import Callable, Iterator, Optional
 
 from . import morph, person_attributes, validators
 from .address import STREET_RE, UNIT_NUMBER_PATTERN
-from .person_attributes import REGISTRATION_LABEL, detect_person_attributes
+from .person_attributes import (
+    REGISTRATION_LABEL, detect_person_attributes, join_wrapped_administrative_words,
+)
 from .models import DebtorCard, Field
 
 MONTHS = {
@@ -578,6 +580,25 @@ _OPERATIVE_ADDRESS_LABEL = re.compile(
     rf"(?P<residence>{_OPERATIVE_RESIDENCE_LABEL})|адрес)"
     r"\s*:\s*", re.I,
 )
+_DATIVE_REGISTRATION_FIELD = re.compile(
+    _OPERATIVE_FIELD_SEPARATOR + r"(?P<registration>(?:по[ \t]+)?адресу\s+регистрации)\s*:\s*", re.I,
+)
+_DATIVE_BIOGRAPHY_PREFIX = re.compile(
+    r"\s*\d{2}[./-]\d{2}[./-]\d{4}\s*(?:года\s+рождения|г\.\s*р\.)\s*,\s*"
+    r"место\s+рождения\s*:\s*(?P<place>[^,;()\f]{2,100})", re.I,
+)
+_FINDINGS_PETITION_INTRO = re.compile(
+    rf"\s*(?:(?:\d{{1,2}}\s+(?:{MONTHS_RE})\s+\d{{4}}\s+(?:года|г\.)"
+    r"|\d{2}\.\d{2}\.\d{4})\s+в\s+арбитражный\s+суд"
+    r"(?:\s+[А-ЯЁа-яё-]+){0,7}\s+)?по(?:-[ \t]*\r?\n[ \t]*)?ступило\s+",
+    re.I,
+)
+_PETITION_SELF_REQUEST = re.compile(
+    r"\s+о\s+признании\s+(?:(?:его|себя)\s+(?P<male>несостоятельным)|"
+    r"(?:е[её]|себя)\s+(?P<female>несостоятельной))\s*\(банкротом\)",
+    re.I,
+)
+_WRAPPED_INSOLVENCY = re.compile(r"\b(не)-[ \t]*\r?\n[ \t]*(?=состоятельн[а-яё]*\b)", re.I)
 _PARENTHESIZED_PERSONAL_LABEL = re.compile(r"\(([ \t]*(?:ИНН|СНИЛС)[ \t]*)\)", re.I)
 _OPERATIVE_ADDRESS_END = re.compile(
     r"\s*(?:[.;]?\s*\Z|[,;]\s*"
@@ -631,9 +652,13 @@ _OPERATIVE_LITERA = re.compile(r"\s*,?\s*лит(?:ера|\.)\s*[А-ЯЁа-яёA-
 _TEMPORARY_REGISTRATION = re.compile(r"адрес\s+регистрации\s+по\s+месту\s+пребывания\s*:", re.I)
 
 
-def _operative_postal_address(biography: str) -> tuple[str, str, tuple[int, int], bool] | None:
+def _operative_postal_address(
+    biography: str, *, review_label: re.Match[str] | None = None,
+) -> tuple[str, str, tuple[int, int], bool] | None:
     """Read a single explicitly typed address in the debtor's operative biography."""
     labels = list(_OPERATIVE_ADDRESS_LABEL.finditer(biography))
+    if review_label:
+        labels.append(review_label)
     if len(labels) != 1:
         return None
     label = labels[0]
@@ -655,7 +680,7 @@ def _operative_postal_address(biography: str) -> tuple[str, str, tuple[int, int]
     house = _OPERATIVE_BUILDING.search(raw)
     prefix = raw[:house.start()].rstrip().removesuffix(",") if house else raw
     prefix = _OPERATIVE_POSTAL_PREFIX.sub("", prefix, count=1)
-    parts = [component.strip() for component in re.split(r",(?:[ \t]*,)*", prefix)]
+    parts = [component.strip() for component in re.split(r",(?:[ \t]*,)*", join_wrapped_administrative_words(prefix))]
     street = bool(parts and _POSTAL_STREET.fullmatch(parts[-1]))
     if not parts or any(ROLE_BOUNDARY.search(part) or _REVIEW_ADDRESS_STOP.search(part) for part in parts):
         return None
@@ -695,7 +720,7 @@ def _operative_postal_address(biography: str) -> tuple[str, str, tuple[int, int]
     )):
         return None
     kind = "registration" if label["registration"] else "actual"
-    address = _REPEATED_POSTAL_COMMAS.sub(",", " ".join(raw.split()))
+    address = _REPEATED_POSTAL_COMMAS.sub(",", " ".join(join_wrapped_administrative_words(raw).split()))
     if not house:
         if street:
             return None
@@ -726,33 +751,42 @@ _ADDRESS_CAPTION_END = re.compile(
 )
 
 
+def _address_caption_title(text: str, offset: int, case_number: str) -> re.Match[str] | None:
+    limit = min(650, offset)
+    title = _DECISION_TITLE.search(text, 0, limit) or _OTHER_ACT_TITLE.search(text, 0, limit)
+    docket = _DECISION_CASE_LINE.search(text, 0, limit)
+    if (title and docket and re.search(r"\bарбитражный[ \t]+суд\b", text[:title.start()], re.I)
+            and _outside_quotes(text, docket.start())
+            and validators.normalize_case_number(docket["number"]) == case_number):
+        return title
+    return None
+
+
 def _address_caption_case(text: str, offset: int, case_number: str | None) -> str | None:
     if not case_number or offset > 2200 or "\f" in text[:offset]:
         return None
-    title = _DECISION_TITLE.search(text, 0, min(650, offset)) or _OTHER_ACT_TITLE.search(text, 0, min(650, offset))
-    if (not title or not re.search(r"\bарбитражный[ \t]+суд\b", text[:title.start()], re.I)
-            or not _outside_quotes(text, offset) or not _party_context_current(text, offset)
-            or _CAPTION_REPORT.search(text, 0, offset) or _ADDRESS_CAPTION_END.search(text, title.end(), offset)):
-        return None
-    docket = _DECISION_CASE_LINE.search(text, 0, min(650, offset))
-    if docket and _outside_quotes(text, docket.start()) and (
-        validators.normalize_case_number(docket["number"]) == case_number
-    ):
+    if ((title := _address_caption_title(text, offset, case_number))
+            and _outside_quotes(text, offset) and _party_context_current(text, offset)
+            and not _CAPTION_REPORT.search(text, 0, offset)
+            and not _ADDRESS_CAPTION_END.search(text, title.end(), offset)):
         return case_number
     return None
 
 
 def _candidate_postal_address(
-    section: str, *, confirmed_case: str | None = None,
+    section: str, *, confirmed_case: str | None = None, review_label: re.Match[str] | None = None,
 ) -> tuple[str, str, tuple[int, int], bool, str | None] | None:
     # Reuse the postal grammar within the candidate's existing person boundary.
     offset = len(section) - len(section.lstrip(" \t\r\n"))
     opening = offset
     if section[offset:offset + 1] == "(":
         offset += 1
-    postal = _operative_postal_address(section[offset:].rstrip(" \t\r\n)"))
+    postal = (_operative_postal_address(section, review_label=review_label) if review_label
+              else _operative_postal_address(section[offset:].rstrip(" \t\r\n)")))
     address_case_number = None
-    if not postal and (biography := _PARENTHESIZED_POSTAL_BIOGRAPHY.match(section, opening)):
+    if review_label:
+        offset = 0
+    elif not postal and (biography := _PARENTHESIZED_POSTAL_BIOGRAPHY.match(section, opening)):
         # A closed biography may be followed by the petition text. Recover
         # an incomplete locality or explicitly typed address with valid
         # identifiers inside the biography and no competing outside labels.
@@ -787,13 +821,18 @@ def _candidate_postal_address(
     if any(_PATRONYMIC_SHAPE.fullmatch(name[i])
            for name in _OVERLAPPING_NAME_TRIPLE.finditer(section, start, end) for i in (2, 3)):
         return None
-    address_text = section[start:end]
-    names = list(re.finditer(WORD, address_text))
-    for left, right in zip(names, names[1:]):
-        if (address_text[left.end():right.start()].isspace()
-                and (morph.person_pair((left[0], right[0])) or morph.person_pair((right[0], left[0])))):
-            return None
+    if _has_person_pair(section[start:end]):
+        return None
     return value, kind, (start, end), partial, address_case_number
+
+
+def _has_person_pair(text: str) -> bool:
+    names = list(re.finditer(WORD, text))
+    for left, right in zip(names, names[1:]):
+        if (text[left.end():right.start()].isspace()
+                and (morph.person_pair((left[0], right[0])) or morph.person_pair((right[0], left[0])))):
+            return True
+    return False
 
 
 def _prefer_candidate_postal_address(postal: tuple[str, str, tuple[int, int], bool, str | None],
@@ -811,15 +850,19 @@ def _prefer_candidate_postal_address(postal: tuple[str, str, tuple[int, int], bo
 
 def _is_postal_jurisdiction(text: str, span: tuple[int, int], words: re.Match[str]) -> bool:
     start, end = span
-    if not start <= words.start() < words.end() <= end or not _OPERATIVE_ADMIN_COMPONENT.fullmatch(words[0]):
+    if not start <= words.start() < words.end() <= end:
         return False
     left = max(start, text.rfind(",", start, words.start()) + 1)
     comma = text.find(",", words.end(), end)
     right = end if comma < 0 else comma
     prefix = text[left:words.start()]
+    literal = text[left:right].strip()
+    unwrapped = join_wrapped_administrative_words(literal)
+    if unwrapped != literal and _OPERATIVE_ADMIN_COMPONENT.fullmatch(_OPERATIVE_POSTAL_PREFIX.sub("", unwrapped)):
+        return True
     # Require the whole administrative component, so a person's name
     # adjacent to a district or street cannot be exempted as geography.
-    return (not text[words.end():right].strip()
+    return (_OPERATIVE_ADMIN_COMPONENT.fullmatch(words[0]) is not None and not text[words.end():right].strip()
             and (not prefix.strip() or (left == start and _OPERATIVE_POSTAL_PREFIX.fullmatch(prefix))))
 
 
@@ -999,7 +1042,46 @@ def _operative_person_candidate(text: str) -> _ApplicationCandidate | None:
     )
 
 
-def _petition_biographies(text: str) -> Iterator[_ApplicationCandidate]:
+def _petition_registration(text: str, petition: re.Match[str], biography: str, case: str):
+    offset = petition.start()
+    title = _address_caption_title(text, offset, case)
+    if (not title or not _outside_quotes(text, title.start()) or "\f" in text[:offset]
+            or sum(1 for pattern in (_DECISION_TITLE, _OTHER_ACT_TITLE)
+                   for _ in pattern.finditer(text, 0, offset)) != 1
+            or _CAPTION_REPORT.search(text, 0, offset) or _APPEAL_ARGUMENT_INTRO.search(text, 0, offset)):
+        return None
+    finding = _ADDRESS_CAPTION_END.search(text, title.end(), offset)
+    if (not finding or not finding[0].lstrip().casefold().startswith("у")
+            or not _FINDINGS_PETITION_INTRO.fullmatch(text, finding.end(), offset)):
+        return None
+    # A wrapped “несостоятельным” in the caption is not a negated filing.
+    prefix = _WRAPPED_INSOLVENCY.sub(r"\1", text[:offset])
+    if not _party_context_current(prefix, len(prefix)):
+        return None
+    labels = list(_DATIVE_REGISTRATION_FIELD.finditer(biography))
+    if len(labels) != 1 or _OPERATIVE_ADDRESS_LABEL.search(biography):
+        return None
+    (label,) = labels
+    if (not (birth := _DATIVE_BIOGRAPHY_PREFIX.fullmatch(biography, 0, label.start()))
+            or _has_person_pair(birth["place"])
+            or re.search(r"\b(?:не\s+зарегистрирован\w*|прежн\w*|ранее|опроверг\w*)\b", biography, re.I)):
+        return None
+    request = _PETITION_SELF_REQUEST.match(text, petition.end())
+    if not request:
+        return None
+    name = morph.review_person_triplet(tuple(petition["name"].split()))
+    if not name or name.uncertain:
+        return None
+    feminine = name.parts[2].casefold().endswith("а")
+    if (feminine and request["male"]) or (not feminine and request["female"]):
+        return None
+    postal = _candidate_postal_address(biography, review_label=label)
+    if not postal or postal[3]:
+        return None
+    return name.parts, postal
+
+
+def _petition_biographies(text: str, *, confirmed_case: str | None = None) -> Iterator[_ApplicationCandidate]:
     # Underlined form text can introduce underscores beside name components.
     # Match on a same-length copy so every source span still addresses the OCR.
     for match in _PETITION_BIOGRAPHY.finditer(text[:40_000].replace("_", " ")):
@@ -1009,7 +1091,7 @@ def _petition_biographies(text: str) -> Iterator[_ApplicationCandidate]:
         normalized = morph.person_triplet(parts)
         start, end = match.span("bio")
         biography = text[start:end]
-        if (not normalized or not _BIRTHPLACE_SPAN.search(biography)
+        if (not _BIRTHPLACE_SPAN.search(biography)
                 or _personal_section_end(text, start, end, after_name=True) != end
                 or _FOREIGN_BIOGRAPHY_PERSON.search(biography)
                 or any(_PATRONYMIC_SHAPE.fullmatch(name[3]) for name in NAME_TRIPLE.finditer(biography))):
@@ -1022,12 +1104,22 @@ def _petition_biographies(text: str) -> Iterator[_ApplicationCandidate]:
         address, kind, warning = _scoped_address(biography)
         address_agrees = bool(address and kind and not warning and not attrs.address_partial
                               and kind == attrs.address_kind and address == attrs.address)
+        location = attrs.address_location if address_agrees else None
+        bound_case = None
+        if (not address_agrees and confirmed_case
+                and {"inn", "snils", "address"}.isdisjoint(attrs.ambiguous_fields)
+                and (registration := _petition_registration(text, match, biography, confirmed_case))):
+            normalized, (address, kind, span, _, _) = registration
+            location = (start + span[0], start + span[1])
+            bound_case = confirmed_case
+        if not normalized:
+            continue
         yield _ApplicationCandidate(
             name=" ".join(parts), name_location=match.span("name"), anchor_kind="petition_biography",
             normalized_name=normalized, inn=attrs.inn, snils=attrs.snils,
             inn_location=attrs.inn_location, snils_location=attrs.snils_location,
-            address=address if address_agrees else None, address_kind=kind if address_agrees else None,
-            address_location=attrs.address_location if address_agrees else None,
+            address=address if location else None, address_kind=kind if location else None,
+            address_location=location, address_case_number=bound_case,
         )
 
 
@@ -2866,7 +2958,7 @@ def _collect_application_candidate(
                 for name in ("inn", "snils")
             ):
                 variant_candidates.insert(0, continued)
-            for candidate in _petition_biographies(text):
+            for candidate in _petition_biographies(text, confirmed_case=confirmed_case):
                 already_covered = any(
                     existing.name_location == candidate.name_location
                     and existing.inn == candidate.inn and existing.snils == candidate.snils
