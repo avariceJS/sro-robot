@@ -161,6 +161,12 @@ class ReviewCandidateTemplateTests(unittest.TestCase):
             dict(attr="inn", title="ИНН", value="", required=False,
                  warning="PRIVATE_OCR_WARNING 500100001146 <script>"),
             dict(attr="court", title="Суд", value="", required=False, warning="поле не найдено"),
+            dict(attr="case_number", title="Дело", value="А99-1234/2099", required=True,
+                 warning="Номер дела расходится между страницами или вариантами OCR"),
+            dict(attr="address", title="Адрес", value="", required=False,
+                 warning="Не установлена явная роль должника-физлица"),
+            dict(attr="address_kind", title="Тип адреса", value="", required=False,
+                 warning="Не установлена явная роль должника-физлица"),
         ]
         rendered = template.render(
             task=SimpleNamespace(id=1, status=TaskStatus.approved, scenario="person_card", document=None),
@@ -172,6 +178,9 @@ class ReviewCandidateTemplateTests(unittest.TestCase):
         self.assertIn('aria-describedby="review-warning-doc_date"', rendered)
         self.assertIn('id="review-warning-doc_date" class="field-warning" role="note"', rendered)
         self.assertIn("Распознавание даты расходится при другом масштабе. Проверьте заголовок.", rendered)
+        self.assertIn("Сверьте номер дела в заголовке первой страницы.", rendered)
+        self.assertIn("Сверьте полный адрес в строках с данными должника.", rendered)
+        self.assertIn("Ищите отметку о регистрации или проживании.", rendered)
         self.assertIn('aria-describedby="review-warning-inn"', rendered)
         self.assertIn("Проверьте реквизит в оригинале.", rendered)
         self.assertNotIn("PRIVATE_OCR_WARNING", rendered)
