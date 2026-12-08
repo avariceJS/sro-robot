@@ -81,9 +81,11 @@ removed. Both layouts must agree on case, name, identifiers, address and the
 explicit address type. The original readings and role gate remain in force.
 The recovered values are review suggestions with a page and source excerpt.
 
-In the office photo workflow, the worker checks text orientation at two
-distinct resolutions scaled to the input before applying a right-angle
-correction. Both orientation votes must agree. The preview uses the same orientation. A visual gutter between independent text bands enables page
+In the office photo workflow, a right-angle correction requires two confident
+orientation votes from different resolutions. If the standard views yield one
+confident sideways vote and no confident disagreement, a sufficiently large
+input can get one bounded, higher-resolution check. The preview uses the same
+orientation. A visual gutter between independent text bands enables page
 navigation in JPEG, PNG, HEIC, BMP and WebP previews. Single-frame BMP
 and WebP render as JPEG. The original remains downloadable.
 Whole-frame word rectangles are suppressed on split previews.

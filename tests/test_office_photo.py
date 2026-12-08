@@ -241,6 +241,30 @@ class OfficePhotoOrientationTests(unittest.TestCase):
                 self.assertEqual(len(set(sizes)), 2)
                 self.assertTrue(all(max(size) <= 1200 for size in sizes))
 
+    def test_larger_view_confirms_one_sideways_vote_without_overriding_disagreement(self):
+        from unittest.mock import patch
+        from sro_robot.core import ocr
+
+        with Image.new("RGB", (1950, 3000)) as image:
+            for readings, expected, sizes in (
+                (((90, .8), (270, 11), (270, 10)), 270, [1900, 2400, 2800]),
+                (((270, 12), (90, .8), (90, 12)), 0, [1900, 2400, 2800]),
+                (((90, 12), (270, 11)), 0, [1900, 2400]),
+                (((270, 12), (0, 12)), 0, [1900, 2400]),
+                (((90, 1), (270, 2)), 0, [1900, 2400]),
+                (((0, 2),), 0, [1900]),
+            ):
+                with self.subTest(readings=readings):
+                    observed = []
+                    def orientation(view, **kwargs):
+                        turn, confidence = readings[len(observed)]
+                        observed.append(max(view.size))
+                        return f"Rotate: {turn}\nOrientation confidence: {confidence}"
+
+                    with patch.object(ocr.pytesseract, "image_to_osd", side_effect=orientation):
+                        self.assertEqual(ocr._office_photo_turn(image, ocr.OcrBudget()), expected)
+                    self.assertEqual(observed, sizes)
+
     def test_static_bmp_and_webp_share_oriented_preview_and_input_checks(self):
         from pathlib import Path
         from tempfile import TemporaryDirectory

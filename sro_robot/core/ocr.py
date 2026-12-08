@@ -1260,20 +1260,34 @@ def _office_photo_turn(image: Image.Image, budget: OcrBudget) -> int:
     """Confirm a sideways text direction on two independently scaled views."""
     if min(image.size) < 300:
         return 0
-    votes = []
     large = min(2400, max(image.size))
-    for side in (round(large * 19 / 24), large):
+    wider = min(2800, max(image.size))
+    sizes = [round(large * 19 / 24), large]
+    if wider >= large * 1.12:
+        sizes.append(wider)
+    confirmed_turn = 0
+    for index, side in enumerate(sizes):
+        if index == 2 and not confirmed_turn:
+            break
         with closing(ImageOps.contain(image, (side, side))) as view:
             try:
                 result = pytesseract.image_to_osd(view, timeout=budget.timeout(6, "photo orientation"))
             except (OSError, RuntimeError, pytesseract.TesseractError):
                 return 0
-        angle = re.search(r"(?m)^Rotate:\s*(90|180|270)\s*$", result)
-        confidence = re.search(r"(?m)^Orientation confidence:\s*([\d.]+)\s*$", result)
-        if not angle or not confidence or float(confidence[1]) < 6:
+        angle = re.search(r"(?m)^Rotate:\s*(0|90|180|270)\s*$", result)
+        confidence = re.search(r"(?m)^Orientation confidence:\s*(\d+(?:\.\d+)?)\s*$", result)
+        if not angle or not confidence:
             return 0
-        votes.append(int(angle[1]))
-    return votes[0] if votes[0] == votes[1] else 0
+        turn = int(angle[1])
+        strength = float(confidence[1])
+        if not turn and (index == 0 or strength >= 6):
+            return 0
+        if strength < 6:
+            continue
+        if confirmed_turn:
+            return turn if turn == confirmed_turn else 0
+        confirmed_turn = turn
+    return 0
 
 
 def oriented_photo_page(path, budget, max_image_pixels):
