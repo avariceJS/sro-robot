@@ -57,6 +57,13 @@ def _file(db: Session, assignment_id: int, kind: str) -> AssignmentDocument | No
     return db.get(AssignmentDocument, (assignment_id, kind), populate_existing=True)
 
 
+def _package_files(db: Session, assignment_id: int, plan: dict[str, str]) -> dict[str, AssignmentDocument]:
+    return {file.kind: file for file in db.scalars(select(AssignmentDocument).where(
+        AssignmentDocument.assignment_id == assignment_id,
+        AssignmentDocument.kind.in_(plan),
+    ))}
+
+
 def _version(file: AssignmentDocument | None) -> str:
     return str(file.version) if file else "0"
 
@@ -100,10 +107,7 @@ def assignment_documents_page(
 ):
     draft = _require_assignment(db, assignment_id)
     plan = documents.document_plan(draft)
-    files = {file.kind: file for file in db.scalars(select(AssignmentDocument).where(
-        AssignmentDocument.assignment_id == assignment_id,
-        AssignmentDocument.kind.in_(plan),
-    ))}
+    files = _package_files(db, assignment_id, plan)
     today = documents.office_date()
     rows = [(kind, label, documents.document_state(draft, kind, files.get(kind), today))
             for kind, label in plan.items()]
@@ -133,10 +137,7 @@ def download_assignment_package(
 ):
     draft = _require_assignment(db, assignment_id, lock=True)
     plan = documents.document_plan(draft)
-    files = {file.kind: file for file in db.scalars(select(AssignmentDocument).where(
-        AssignmentDocument.assignment_id == assignment_id,
-        AssignmentDocument.kind.in_(plan),
-    ))}
+    files = _package_files(db, assignment_id, plan)
     today = documents.office_date()
     if documents.package_missing(db, draft) or any(
         documents.document_state(draft, kind, files.get(kind), today) != "reviewed" for kind in plan
@@ -157,14 +158,29 @@ def _detail(
     *, error: str = "", status_code: int = 200,
 ):
     draft = _require_assignment(db, assignment_id)
-    label = _document_label(draft, kind)
-    file = _file(db, assignment_id, kind)
+    plan = documents.document_plan(draft)
+    if kind not in plan:
+        raise HTTPException(404, "Форма не входит в текущий комплект документов")
+    files = _package_files(db, assignment_id, plan)
+    file = files.get(kind)
+    today = documents.office_date()
+    state = documents.document_state(draft, kind, file, today)
+    missing = documents.package_missing(db, draft)
+    next_kind = None
+    ready = False
+    if state == "reviewed" and not missing:
+        states = {item: documents.document_state(draft, item, files.get(item), today) for item in plan}
+        order = list(plan)
+        position = order.index(kind)
+        next_kind = next((item for item in order[position + 1:] + order[:position]
+                          if states[item] == "pending"), None)
+        ready = all(value == "reviewed" for value in states.values())
     return templates.TemplateResponse(request, "assignment_document.html", {
-        "user": user, "draft": draft, "kind": kind, "label": label, "file": file,
+        "user": user, "draft": draft, "kind": kind, "label": plan[kind], "file": file,
         "has_original": bool(file and Path(file.filename).suffix.casefold() == ".docx"),
         "version": _version(file), "scope": documents.document_scope(draft, kind),
-        "state": documents.document_state(draft, kind, file, documents.office_date()),
-        "missing": documents.package_missing(db, draft), "error": error,
+        "state": state, "missing": missing, "error": error,
+        "next_kind": next_kind, "package_ready": ready,
     }, status_code=status_code)
 
 

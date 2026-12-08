@@ -124,6 +124,9 @@ each rendered page, especially after converting Word. The browser shows the
 saved particulars beside the PDF. An identifiable foreign case in the PDF
 prevents replacement. A scan, a case-free form or several case numbers still
 requires explicit verification.
+After confirmation, open the next file awaiting review directly from the
+checked PDF. The final checked document links to the complete ZIP when the
+saved package is ready.
 
 Attach consent as its original PDF. Staff confirm that the signed document is
 for the saved case and selected practitioner, enter its signature date and

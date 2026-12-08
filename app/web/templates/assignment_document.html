@@ -59,6 +59,11 @@
       {% if kind == 'consent' %}
       <p>Подписано {{ file.signed_on.strftime('%d.%m.%Y') }}.{% if file.valid_through %} Действует по {{ file.valid_through.strftime('%d.%m.%Y') }} включительно.{% endif %}</p>
       {% endif %}
+      {% if next_kind %}
+      <p><a class="btn btn-primary" href="{{ url_for('assignment_document_page', assignment_id=draft.id, kind=next_kind) }}">Сверить следующий PDF</a></p>
+      {% elif package_ready %}
+      <p><a class="btn btn-primary" href="{{ url_for('download_assignment_package', assignment_id=draft.id) }}">Скачать комплект ZIP</a></p>
+      {% endif %}
       {% elif file.case_check == 'matched' %}
       <p class="muted">Текст PDF содержит номер текущего дела. Сверьте остальные реквизиты.</p>
       {% elif kind == 'consent' %}
@@ -90,14 +95,19 @@
     <section class="panel" aria-labelledby="court-file-upload-heading">
       <h2 id="court-file-upload-heading">{{ 'Заменить файл' if file else 'Загрузить файл' }}</h2>
       <p class="muted" id="court-file-upload-format">{{ 'Подписанный оригинал в PDF' if kind == 'consent' else 'Форма из СРОАрбитр в PDF или DOCX. При загрузке Word будет преобразован в PDF' }}. До 10 МБ.</p>
-      <form method="post" enctype="multipart/form-data" action="{{ url_for('upload_assignment_document', assignment_id=draft.id, kind=kind) }}">
+      <form method="post" enctype="multipart/form-data" data-court-file-upload
+        action="{{ url_for('upload_assignment_document', assignment_id=draft.id, kind=kind) }}">
         <input type="hidden" name="version" value="{{ version }}">
         <input type="hidden" name="scope" value="{{ scope }}">
         <p><input type="file" name="file" aria-label="Файл документа" aria-describedby="court-file-upload-format" accept="{{ '.pdf' if kind == 'consent' else '.pdf,.docx' }}" required></p>
         <button type="submit"{{ ' class=btn-primary' if not file }}>Загрузить и открыть PDF</button>
+        <p class="muted" data-upload-status role="status"></p>
       </form>
     </section>
     {% endif %}
   </div>
 </div>
+{% if not missing %}
+<script src="{{ url_for('static', path='assignment-documents.js') }}?v={{ review_asset_versions['assignment-documents.js'] }}" defer></script>
+{% endif %}
 {% endblock %}

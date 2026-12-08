@@ -1,5 +1,19 @@
 "use strict";
 
+const singleUpload = document.querySelector("[data-court-file-upload]");
+if (singleUpload) {
+  const submit = singleUpload.querySelector('button[type="submit"]');
+  const status = singleUpload.querySelector("[data-upload-status]");
+  singleUpload.addEventListener("submit", () => {
+    submit.disabled = true;
+    status.textContent = "Загружаем файл и готовим PDF…";
+  });
+  window.addEventListener("pageshow", () => {
+    submit.disabled = false;
+    status.textContent = "";
+  });
+}
+
 const packageUpload = document.getElementById("court-package-upload");
 
 if (packageUpload) {
