@@ -60,6 +60,7 @@ def main() -> int:
                 page.goto(base + "/debtors/intake", wait_until="networkidle")
                 page.locator('input[name="files"]').set_input_files(str(pdf_path))
                 page.get_by_role("button", name="Загрузить").click()
+                page.get_by_role("link", name="Открыть задания для 1 файлов", exact=True).click()
                 page.wait_for_url(re.compile(r"/debtors/intake\?intake=[1-9][0-9]*$"), timeout=30_000)
 
                 dashboard = page.locator("#task-dashboard")
@@ -67,11 +68,8 @@ def main() -> int:
                     "Самое старое задание ожидает обработки", exact=False
                 )
                 age_message.wait_for(state="visible", timeout=10_000)
-                queued_count = dashboard.locator("dl.bulk-counts div").filter(
-                    has_text="В очереди"
-                ).locator("dd").inner_text()
-                if queued_count != "1":
-                    raise AssertionError("Expected one queued task in the intake dashboard")
+                queued_filter = dashboard.get_by_role("link", name="В очереди (1)", exact=True)
+                queued_filter.wait_for(state="visible", timeout=10_000)
                 # Let the page's existing two-second poll refresh the fragment.
                 with page.expect_response(lambda response: "/tasks/status-list" in response.url) as response_info:
                     page.wait_for_timeout(2_500)
@@ -80,6 +78,7 @@ def main() -> int:
                     poll_response.status != 200
                     or "Самое старое задание ожидает обработки" not in poll_response.text()
                     or not age_message.is_visible()
+                    or not queued_filter.is_visible()
                 ):
                     raise AssertionError("The polled dashboard fragment omitted the queued-age indicator")
                 age_text = age_message.inner_text()
@@ -111,7 +110,7 @@ def main() -> int:
     rendered = {
         "synthetic_only": True,
         "operation_id": operation_id,
-        "queued_task_count": int(queued_count),
+        "queued_task_count": queued_jobs,
         "task_status": TaskStatus.new.value,
         "redis_ocr_queue_count": queued_jobs,
         "oldest_queued_age_indicator_visible": True,

@@ -230,26 +230,20 @@ def main() -> int:
         if page.locator("tbody tr").count() != automatic_card_count or automatic_card_count < 2:
             raise AssertionError("Prepared-card filter row count differs from created synthetic cards")
         page.goto(f"{base}/debtors/intake?intake={intake_value}&status=prepared", wait_until="networkidle")
-        metric_rects = page.locator(".bulk-counts > div").evaluate_all(
-            "items => items.map(item => { const rect = item.getBoundingClientRect(); "
-            "return {x: rect.x, y: rect.y}; })"
+        status_filter = page.get_by_role("navigation", name="Фильтр статуса заданий")
+        if status_filter.locator('[aria-current="page"]').inner_text() != f"Карточка есть ({automatic_card_count})":
+            raise AssertionError("Prepared-card count and selected filter must be shown together")
+        status_filter.get_by_role("link", name=f"Все ({expected_task_count})", exact=True).wait_for()
+        filter_rows = status_filter.get_by_role("link").evaluate_all(
+            "links => new Set(links.map(link => Math.round(link.getBoundingClientRect().top))).size"
         )
-        metric_rows = {}
-        for rect in metric_rects:
-            metric_rows.setdefault(round(rect["y"]), 0)
-            metric_rows[round(rect["y"])] += 1
-        metric_columns = max(metric_rows.values(), default=0)
-        if len(metric_rects) != 9 or metric_columns < 3 or len(metric_rows) > 4:
-            raise AssertionError(
-                "Bulk worklist counters did not form a compact grid: "
-                f"tiles={len(metric_rects)}, rows={len(metric_rows)}, "
-                f"widest_row={metric_columns}"
-            )
+        if filter_rows > 2:
+            raise AssertionError(f"Status filters occupy {filter_rows} desktop rows")
         args.screenshot_dir.joinpath("dashboard.png").parent.mkdir(parents=True, exist_ok=True)
         page.screenshot(path=str(args.screenshot_dir / "dashboard.png"), full_page=True)
 
         target_row = page.locator("tbody tr").first
-        source_filename = target_row.locator("td").first.inner_text().strip()
+        source_filename = target_row.locator("td").first.inner_text().splitlines()[0].strip()
         source_item = next(item for item in selected if item["filename"] == source_filename)
         target_row.locator("a").filter(has_text="Проверить").first.click()
         page.wait_for_url("**/tasks/*")
@@ -815,11 +809,7 @@ def main() -> int:
         "failed_task_offers_explicit_failure_bound_ocr_attempt": True,
         "intentional_same_bytes_reprocessing": repeat_result,
         "dashboard_prepared_filter_rows": automatic_card_count,
-        "dashboard_metric_grid": {
-            "tiles": len(metric_rects),
-            "rows": len(metric_rows),
-            "widest_row": metric_columns,
-        },
+        "dashboard_status_filter_rows": filter_rows,
         "dashboard_page_size": dashboard_page_size,
         "dashboard_first_page_rows": dashboard_first_page_rows,
         "dashboard_second_page_rows": dashboard_second_page_rows,

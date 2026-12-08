@@ -109,7 +109,7 @@ task, combine documents, or launch external form preparation automatically.
 
 ## Operational limits
 
-The dashboard displays tasks associated with the selected intake operations, across staff accounts. Counters summarize the complete selection, not only the visible page. Status filters affect the task list while counters continue to summarize the full selection. Queued and processing tasks are counted separately; prepared, review, failed, and other categories are exclusive. When any task is queued, the dashboard also shows the age of the oldest queued task measured from task creation. This is a durable staff-facing wait indicator, not exact Redis queue age, a configured alert threshold, or an SLA.
+The dashboard displays tasks associated with the selected intake operations, across staff accounts. The filter links show counts for the complete selection and highlight the current filter. Queued and processing tasks are counted separately; prepared, review, failed, and other categories are exclusive. The assignment draft count is shown separately when any exist. When any task is queued, the dashboard also shows the age of the oldest queued task measured from task creation. This is a durable staff-facing wait indicator, not exact Redis queue age, a configured alert threshold, or an SLA.
 
 Task-list next/previous links use the immutable task creation time and ID as a keyset cursor. This keeps a page boundary stable when new intakes arrive; the page number remains an approximate position when tasks change status while staff browse. Intake and status filters are preserved by navigation and background polling.
 

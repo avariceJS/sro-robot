@@ -1041,6 +1041,7 @@ class HTTPApplicationIntegrationTests(unittest.TestCase):
                 "counts": {
                     "total": 1, "queued": 0, "processing": 1 if active else 0,
                     "prepared": 0, "needs_review": 0 if active else 1, "failed": 0, "other": 0,
+                    "assignment_drafts": 0,
                 },
                 "should_poll": active, "page": 1, "pages": 2 if active else 1,
                 "oldest_queued_age_seconds": 75 if active else None,
@@ -1073,7 +1074,9 @@ class HTTPApplicationIntegrationTests(unittest.TestCase):
         self.assertIn("Загрузка файла", page.text)
         self.assertIn("<th>Участник</th>", page.text)
         self.assertIn("Synthetic Person", page.text)
-        self.assertIn("Всего", page.text)
+        self.assertIn('href="http://testserver/debtors/intake?registry=persons&amp;intake=51">Все (1)', page.text)
+        self.assertIn('status=processing" aria-current="page">Обрабатывается (1)', page.text)
+        self.assertNotIn("Другие статусы", page.text)
         self.assertIn("Самое старое задание ожидает обработки", page.text)
         self.assertIn("1 мин.", page.text)
         self.assertNotIn("1 мин..", page.text)
@@ -1081,6 +1084,7 @@ class HTTPApplicationIntegrationTests(unittest.TestCase):
         self.assertNotIn("/tasks/901/status", page.text)
         self.assertEqual(stopped.status_code, 286)
         self.assertNotIn("hx-get=", stopped.text)
+        self.assertIn('status=processing" aria-current="page">Обрабатывается (0)', stopped.text)
         self.assertIn("/tasks/901", stopped.text)
 
     def test_review_page_contains_review_token_and_internal_card_action(self) -> None:

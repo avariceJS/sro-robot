@@ -8,17 +8,17 @@
   <p role="status">Пакет загрузки · операций: {{ operation_ids|length }}</p>
   {% endif %}
 
-  <dl class="bulk-counts" aria-label="Состояние заданий">
-    <div><dt>Всего</dt><dd>{{ counts.total }}</dd></div>
-    <div><dt>В очереди</dt><dd>{{ counts.queued }}</dd></div>
-    <div><dt>Обрабатывается</dt><dd>{{ counts.processing }}</dd></div>
-    <div><dt>Распознано</dt><dd>{{ counts.prepared + counts.needs_review }}</dd></div>
-    <div><dt>Внутренние карточки</dt><dd>{{ counts.prepared }}</dd></div>
-    <div><dt>Черновики назначений</dt><dd>{{ counts.assignment_drafts }}</dd></div>
-    <div><dt>Нужна проверка</dt><dd>{{ counts.needs_review }}</dd></div>
-    <div><dt>Ошибка</dt><dd>{{ counts.failed }}</dd></div>
-    <div><dt>Другие</dt><dd>{{ counts.other }}</dd></div>
-  </dl>
+  {% set filter_url = url_for('tasks_page').include_query_params(registry=request.query_params.get('registry', 'persons')) %}
+  {% if intake_query %}{% set filter_url = filter_url.include_query_params(intake=intake_query) %}{% endif %}
+  <nav class="task-status-filters" aria-label="Фильтр статуса заданий">
+    {% for status, label in [('', 'Все'), ('needs_review', 'Нужна проверка'), ('queued', 'В очереди'), ('processing', 'Обрабатывается'), ('prepared', 'Карточка есть'), ('failed', 'Ошибка'), ('other', 'Другие статусы')] %}
+    {% set count = counts[status or 'total'] %}
+    {% if status != 'other' or count or status_filter == status %}
+    <a href="{{ filter_url.include_query_params(status=status) if status else filter_url }}"{% if status_filter == status %} aria-current="page"{% endif %}>{{ label }} ({{ count }})</a>
+    {% endif %}
+    {% endfor %}
+  </nav>
+  {% if counts.assignment_drafts %}<p class="muted">Черновики назначений · {{ counts.assignment_drafts }}</p>{% endif %}
   {% if oldest_queued_age_seconds is not none %}
   <p class="muted" role="status">Самое старое задание ожидает обработки
     {% if oldest_queued_age_seconds >= 86400 %}{{ oldest_queued_age_seconds // 86400 }} дн.
@@ -28,15 +28,6 @@
     Возраст считается с момента создания задания.
   </p>
   {% endif %}
-
-  <nav aria-label="Фильтр статуса заданий">
-    <a href="{{ url_for('tasks_page') }}?registry={{ request.query_params.get('registry', 'persons') }}{% if intake_query %}&intake={{ intake_query }}{% endif %}">Все ({{ counts.total }})</a> ·
-    <a href="{{ url_for('tasks_page') }}?registry={{ request.query_params.get('registry', 'persons') }}&{% if intake_query %}intake={{ intake_query }}&{% endif %}status=queued">В очереди ({{ counts.queued }})</a> ·
-    <a href="{{ url_for('tasks_page') }}?registry={{ request.query_params.get('registry', 'persons') }}&{% if intake_query %}intake={{ intake_query }}&{% endif %}status=processing">Обрабатывается ({{ counts.processing }})</a> ·
-    <a href="{{ url_for('tasks_page') }}?registry={{ request.query_params.get('registry', 'persons') }}&{% if intake_query %}intake={{ intake_query }}&{% endif %}status=prepared">Карточка есть ({{ counts.prepared }})</a> ·
-    <a href="{{ url_for('tasks_page') }}?registry={{ request.query_params.get('registry', 'persons') }}&{% if intake_query %}intake={{ intake_query }}&{% endif %}status=needs_review">Нужна проверка ({{ counts.needs_review }})</a> ·
-    <a href="{{ url_for('tasks_page') }}?registry={{ request.query_params.get('registry', 'persons') }}&{% if intake_query %}intake={{ intake_query }}&{% endif %}status=failed">Ошибка ({{ counts.failed }})</a>
-  </nav>
 
   {% if task_rows %}
   <table>
