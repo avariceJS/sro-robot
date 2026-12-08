@@ -1975,7 +1975,8 @@ _CAPTION_DATE = rf"(?:\d{{2}}[./-]\d{{2}}[./-]\d{{4}}|(?:«\d{{1,2}}»|\d{{1,2}}
 _CAPTION_DATE_END = r"(?:[ \t]*(?:г\.?|года))?[ \t]*\.?[ \t]*\r?\n"
 _DECISION_DATE_PAIR = re.compile(
     r"(?:[ \t]*\r?\n)*"
-    rf"[ \t]*резолютивная[ \t]+часть[ \t]+решения[ \t]+(?:оглашена|объявлена)[ \t]+"
+    rf"(?:[ \t]*(?P<printed>{_CAPTION_DATE}){_CAPTION_DATE_END}(?:[ \t]*\r?\n)*)?"
+    rf"[ \t]*резолютивная[ \t]+часть(?:[ \t]+(?P<decision>решения))?[ \t]+(?:оглашена|объявлена)[ \t]+"
     rf"(?P<announced>{_CAPTION_DATE}){_CAPTION_DATE_END}"
     r"(?:[ \t]*\r?\n)*"
     r"[ \t]*(?:полный[ \t]+текст[ \t]+решения[ \t]+изготовлен|"
@@ -1985,6 +1986,7 @@ _DECISION_DATE_PAIR = re.compile(
 _DECISION_CASE_LINE = re.compile(
     rf"(?im)^[ \t]*(?:(?P<column_quote>«)?(?P<column_day>\d{{1,2}})(?(column_quote)»)"
     rf"[ \t]+(?P<column_month>{MONTHS_RE})[ \t]+(?P<column_year>\d{{4}})[ \t]+(?:года|г\.?)[ \t]+)?"
+    r"(?:г\.[ \t]*[а-яё-]+(?:[ \t]+[а-яё-]+){0,3}[ \t]+)?"
     rf"дело[ \t]+[№N][ \t]*(?P<number>{CASE_NUMBER_TOKEN})[ \t]*\r?\n",
 )
 _CAPTION_ACT_NAME = r"(?:решени[ея]|определени[ея]|постановлени[ея]|судебн[а-яё]*[ \t]+акт[а-яё]*)"
@@ -2074,12 +2076,20 @@ def _decision_full_text_date(text: str, expected_case: str | None = None) -> tup
         return None
     caption_end = case.end() + hearing.start()
     pair = _DECISION_DATE_PAIR.match(text, case.end(), caption_end)
-    if not pair or len(_case_candidates(text[title.end():caption_end])) != 1:
+    if (not pair or (not pair['decision'] and not pair['printed'])
+            or len(_case_candidates(text[title.end():caption_end])) != 1):
         return None
     dates = _date_candidates(text)
     selected = [next((item for item in dates if item[1:] == pair.span(name)), None)
                 for name in ('announced', 'full')]
     allowed_spans = {pair.span('announced'), pair.span('full')}
+    if pair['printed']:
+        printed = next((item for item in dates if item[1:] == pair.span('printed')), None)
+        if (not printed or not selected[1] or printed[0] != selected[1][0]
+                or not re.search(r"\bарбитражный[ \t]+суд\b", text[:title.start()], re.I)
+                or not _party_context_current(text, title.start())):
+            return None
+        allowed_spans.add(pair.span('printed'))
     if case['column_day']:
         # A dated case row may repeat the full-text date in a separate span.
         # Its value is checked against the declared full-text date below.
@@ -3491,10 +3501,13 @@ def parse_variants_for_review(variants: list[str]):
     """
     from .entity_extract import (
         has_explicit_entity_marker, has_entity_participant, parse_entity, review_company_acceptance,
+        review_entrepreneur_decision,
     )
     person = parse(variants)
     established_person = bool(person.fio_raw.value and person.fio_raw.source in {ROLE_SOURCE, "role_partial"})
     strict_entity = any(has_explicit_entity_marker(text, allow_opening=False) for text in variants)
+    if not strict_entity and not established_person and (entrepreneur := review_entrepreneur_decision(variants)):
+        return entrepreneur
     if not strict_entity and not established_person:
         strict_entity = all(has_explicit_entity_marker(text) for text in variants)
         if not strict_entity and not person.review_suggestions and (company := review_company_acceptance(variants)):

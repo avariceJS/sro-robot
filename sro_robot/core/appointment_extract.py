@@ -11,8 +11,8 @@ from .extract import (
     ROLE_BOUNDARY, _FOREIGN_BIOGRAPHY_PERSON, _PATRONYMIC_SHAPE, _QUOTE_PAIRS,
     _APPEAL_ARGUMENT_INTRO, _CAPTION_ACT_NAME, _CAPTION_REPORT, _DECISION_CASE_LINE, _DECISION_TITLE,
     _DETERMINATION_DATE_REFERENCE, _OTHER_ACT_TITLE, _PETITION_SELF_REQUEST, _REFERENCED_DECISION_TITLE,
-    _case_candidate_locations, _case_candidates, _court_candidates,
-    _operative_postal_address, _outside_quotes, _practitioner_identifiers, _role_identity_key, _source_page_at,
+    _case_candidate_locations, _case_candidates, _court_candidates, _decision_full_text_date,
+    _operative_postal_address, _outside_quotes, _practitioner_identifiers, _role_evidence, _role_identity_key, _source_page_at,
     extract_applicant_evidence, _party_context_current,
 )
 from .entity_extract import LEGAL_PREFIX, _REPRODUCED_ORDER, _quoted_name_end
@@ -77,6 +77,10 @@ _CLAIM_REVIEW = (
     r"[ \t\r\n]+требований[ \t\r\n]+(?:заявителя|кредитора)"
     r"(?:[ \t\r\n]+к[ \t\r\n]+должнику)?"
 )
+_RESULTS_REVIEW = (
+    r"рассмотрение[ \t\r\n]+результатов[ \t\r\n]+(?:проведения[ \t\r\n]+)?процедуры[ \t\r\n]+"
+    r"реализации[ \t\r\n]+имущества[ \t\r\n]+(?:гражданина|гражданки|должника)"
+)
 _HEARING = re.compile(
     rf"{_CLAUSE_START}(?:(?:принять\s+заявление\s+к\s+производству\s*,\s*)?"
     r"назначить\s+(?:(?:предварительное\s+)?судебное\s+заседание"
@@ -86,6 +90,8 @@ _HEARING = re.compile(
     r"|к[ \t\r\n]+судебному[ \t\r\n]+разбирательству))\b"
     r"|назначить\s+(?P<case_hearing>дело\s+к\s+слушанию\s+для\s+проверки\s+"
     r"обоснованности\s+заявления\s+о\s+признании\s+должника\s+банкротом)\b"
+    rf"|назначить[ \t\r\n]+(?P<results_hearing>{_RESULTS_REVIEW}[ \t\r\n]+в[ \t\r\n]+судебное[ \t\r\n]+"
+    r"заседание(?:[ \t\r\n]+арбитражного[ \t\r\n]+суда)?)\b"
     r"|рассмотрение\s+[«\"‘]?[ \t]*обоснованности\s+заявления"
     r"(?:[^:;\f()]|\([^:;\f()]{1,100}\)|"
     r"\([ \t]*(?:ИНН|СНИЛС)[ \t]*:[ \t]*\d[\d \t\r\n-]{4,28}\)){0,300}?\s+назначить\s+(?=на\b)"
@@ -99,8 +105,8 @@ _SCHEDULE_SUBJECT = (r"(?:дат[аыуе]|врем(?:я|ени)|мест[оае
 _HEARING_REVISION = re.compile(
     rf"{_CLAUSE_START}(?:(?:перенести|(?P<postpone>отложить)|отменить)\s+(?:ранее\s+)?(?:"
     r"(?:(?:назначенное|предварительное|судебное)\s+)*заседание"
-    rf"|(?:рассмотрение|(?P<petition_check>проверку))\s+обоснованности\s+заявления|{_CLAIM_REVIEW})\b"
-    rf"|{_CLAIM_REVIEW}[ \t\r\n]+(?:отменить|отложить|перенести)\b"
+    rf"|(?:рассмотрение|(?P<petition_check>проверку))\s+обоснованности\s+заявления|{_CLAIM_REVIEW}|{_RESULTS_REVIEW})\b"
+    rf"|(?:{_CLAIM_REVIEW}|{_RESULTS_REVIEW})[ \t\r\n]+(?:отменить|отложить|перенести)\b"
     r"|отменить\s+назначение\s+(?:судебного\s+)?заседания\b"
     r"|(?:назначенное\s+)?(?:предварительное\s+)?судебное\s+заседание"
     rf"(?:[ \t]+на[ \t]+{_DATE.pattern}(?:[ \t]+(?:года|г\.))?)?"
@@ -134,6 +140,16 @@ _POSTPONED_ORGANIZATION_QUOTE = re.compile(
     r"[ \t\r\n]+арбитражных[ \t\r\n]+управляющих[ \t\r\n]+"
     r"«[^«»\f.;:]{1,180}»)(?![ \t\r\n]*»)",
     re.I,
+)
+_DECISION_SRO_QUOTE = re.compile(
+    r"\bсоюза[ \t\r\n]+арбитражных[ \t\r\n]+управляющих[ \t\r\n]*"
+    r"(?P<opening>«)(?P<name>саморегулируемая[ \t\r\n]+организация[ \t\r\n]+"
+    r"«[^«»\f.;:]{1,120}»)(?![ \t\r\n]*»)", re.I,
+)
+_CURRENT_MANAGER_MEMBERSHIP = re.compile(
+    r"(?im)^[ \t]*(?:\d{1,2}[.)][ \t]*)?утвердить[ \t\r\n]+финансовым[ \t\r\n]+"
+    r"управляющим[ \t\r\n]+должника[ \t\r\n]+[^;\f]{15,420}?"
+    r"являющ[а-яё]+[ \t\r\n]+членом[ \t\r\n]+\Z",
 )
 _SCHEDULE_CONNECTOR = re.compile(r"\s*(?:(?:г\.?|года|мск)\s*)?,?\s*(?:(?:на|в)\s+)?", re.I)
 _TIME = re.compile(
@@ -1082,6 +1098,24 @@ def _outside_operative_quotes(text, start, position):
     return _outside_quotes(text[start:position], position - start, across_pages=True)
 
 
+def _decision_quote_scope(text, start):
+    """Keep offsets while repairing a repeated SRO name in one printed decision."""
+    matches = list(_DECISION_SRO_QUOTE.finditer(text))
+    if len(matches) != 2 or not _decision_full_text_date(text):
+        return text
+    before, after = matches
+    if (not before.end() < start < after.start()
+            or " ".join(before['name'].casefold().split()) != " ".join(after['name'].casefold().split())
+            or not _outside_quotes(text, before.start(), across_pages=True)
+            or not _CURRENT_MANAGER_MEMBERSHIP.search(text, start, after.start())):
+        return text
+    chars = list(text)
+    for match in matches:
+        chars[match.start('opening')] = ' '
+    repaired = ''.join(chars)
+    return repaired if _direct_act_context(repaired, after.end()) else text
+
+
 def _preceding_instruction_character(text, start, position, *, check_running_header):
     previous = position - 1
     while previous >= start and text[previous].isspace():
@@ -1106,8 +1140,8 @@ def _preceding_instruction_character(text, start, position, *, check_running_hea
     return before_page if before_page >= start and text[before_page] in '.;' else previous
 
 
-def _operative_instructions(pattern, text, start):
-    quote_check = text
+def _operative_instructions(pattern, text, start, *, decision_quotes=None):
+    quote_check = decision_quotes if decision_quotes is not None else text
     checked_acceptance = False
     for match in pattern.finditer(text, start):
         # The added petition-check wording is also common in quoted requests.
@@ -1135,12 +1169,23 @@ def _operative_instructions(pattern, text, start):
                     or not _party_context_current(text, match.start())
                     or _REPRODUCED_ORDER.search(text, start, match.start())):
                 continue
-        if match.groupdict().get('case_hearing'):
+        if match.groupdict().get('case_hearing') or match.groupdict().get('results_hearing'):
             caption_cases = _findings_caption_cases(text[:start])
             if (len(caption_cases) != 1 or _case_candidates(text) != caption_cases
-                    or '\f' in match[0] or not _direct_act_context(text, match.start())
-                    or not _party_context_current(text, match.start())):
+                    or '\f' in match[0] or not _direct_act_context(quote_check, match.start())
+                    or not _party_context_current(quote_check, match.start())
+                    or (match.groupdict().get('results_hearing')
+                        and not _decision_full_text_date(text, next(iter(caption_cases))))):
                 continue
+        if match.groupdict().get('results_hearing'):
+            from .entity_extract import IP_PREFIX, _DECISION_IP_ORDER, _DECISION_PERSON_PREFIX, _decision_entrepreneur_evidence
+
+            if any((role := _DECISION_PERSON_PREFIX.match(text, lead.end())) and IP_PREFIX.match(role[0])
+                   for lead in _DECISION_IP_ORDER.finditer(text, start)):
+                entrepreneur = _decision_entrepreneur_evidence(text, 0)
+                person = _role_evidence(text).fio
+                if not entrepreneur or (person and not same_appointment_name(person, entrepreneur[1]['debtor_name'].value)):
+                    continue
         previous = _preceding_instruction_character(
             text, start, match.start(), check_running_header=pattern in (_HEARING, _HEARING_REVISION),
         )
@@ -1229,9 +1274,14 @@ def appointment_task_proposal(variants: list[str], read_caption=None) -> dict | 
     """Provide source-bound OCR evidence for an explicit internal draft action."""
     readings = _readings(variants)
     patterns = (_HEARING, _HEARING_REVISION, _PRACTITIONER, _REFUSED_PRACTITIONER)
-    if not any(_BANKRUPTCY.search(text) and (heading := _operative(text))
-               and any(next(_operative_instructions(pattern, text, heading.end()), None) for pattern in patterns)
-               for text in readings):
+    for text in readings:
+        if not _BANKRUPTCY.search(text) or not (heading := _operative(text)):
+            continue
+        quote_scope = _decision_quote_scope(text, heading.end())
+        if any(next(_operative_instructions(pattern, text, heading.end(), decision_quotes=quote_scope), None)
+               for pattern in patterns):
+            break
+    else:
         return None
     proposed = extract_appointment_fields(readings, include_withheld=True)
     cases = {case for text in readings for case, *_ in _case_candidate_locations(text)}
@@ -1304,7 +1354,8 @@ def extract_appointment_fields(
                 })
 
         cases = [(normalize_case_number(m['value']), *m.span('value')) for m in _CASE_LINE.finditer(header)]
-        act_dates = list(_appointment_caption_dates(header, title)) if title else []
+        decision_date = _decision_full_text_date(text) if not title else None
+        act_dates = list(_appointment_caption_dates(header, title)) if title else [decision_date] if decision_date else []
         short_case = False
         abbreviated = list(_SHORT_CAPTION_CASE.finditer(header))
         rows = [m for m in _CAPTION_CASE_ROW.finditer(header)
@@ -1454,13 +1505,16 @@ def extract_appointment_fields(
                 add(key, value, *offsets)
         if not heading or index >= len(variants):
             continue
-        hearings = list(_operative_instructions(_HEARING, text, heading.end()))
-        guarded_case_hearing = guarded_case_hearing or any(match.groupdict().get('case_hearing') for match in hearings)
+        decision_quotes = _decision_quote_scope(text, heading.end()) if decision_date else text
+        hearings = list(_operative_instructions(_HEARING, text, heading.end(), decision_quotes=decision_quotes))
+        guarded_case_hearing = guarded_case_hearing or any(
+            match.groupdict().get('case_hearing') or match.groupdict().get('results_hearing') for match in hearings
+        )
         repaired_quote = any(
             not _outside_operative_quotes(text, heading.end(), match.start()) for match in hearings
         )
         recovered_company_hearing = recovered_company_hearing or repaired_quote
-        revisions = list(_operative_instructions(_HEARING_REVISION, text, heading.end()))
+        revisions = list(_operative_instructions(_HEARING_REVISION, text, heading.end(), decision_quotes=decision_quotes))
         # A standalone postponement can directly state the new date. An older
         # scheduling clause or a second revision makes that interpretation unsafe.
         postponed = (not hearings and len(revisions) == 1
@@ -1480,7 +1534,7 @@ def extract_appointment_fields(
             dates = [(value, m) for m in _HEARING_DATE.finditer(text, start, limit) if (value := _date_value(m))]
             times = [(value, m) for m in _TIME.finditer(text, start, limit) if (value := _time_value(m))]
             claim_review = hearings[0].groupdict().get('claim_review')
-            case_hearing = hearings[0].groupdict().get('case_hearing')
+            case_hearing = hearings[0].groupdict().get('case_hearing') or hearings[0].groupdict().get('results_hearing')
             if claim_review or case_hearing or repaired_quote:
                 # Count every structural order before requiring a date. A
                 # second order that states only a time still creates ambiguity.

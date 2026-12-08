@@ -35,6 +35,67 @@ def make_inn(prefix: str, length: int) -> str:
 
 
 class EntityExtractionTests(unittest.TestCase):
+    def test_decision_binds_ip_identity_and_results_hearing_to_the_current_act(self):
+        inn = make_inn("9944", 12)
+        ogrnip = "319500100000001"
+        subject = ("индивидуального предпринимателя Ивановой Анны Петровны, г. Учебный "
+                   f"(дата рождения: 12.01.1980, место рождения: с. Учебное, ИНН {inn}, "
+                   f"ОГРНИП {ogrnip}, СНИЛС 123-456-789 64) несостоятельной (банкротом)")
+        sro = "Союза арбитражных управляющих «Саморегулируемая организация «Пример»"
+        caption = (
+            "Арбитражный суд Учебной области\nРЕШЕНИЕ\n"
+            "г. Учебный Дело № А91 – 14/2099\n28 апреля 2099 года\n"
+            "Резолютивная часть объявлена 14 апреля 2099 года\n"
+            "Решение изготовлено в полном объеме 28 апреля 2099 года\n"
+            f"Арбитражный суд, рассмотрев материалы по заявлению уполномоченного органа о признании {subject},\n"
+            "УСТАНОВИЛ:\nМатериалы поступили в суд.\n"
+            f"Получено письмо {sro}.\n\f\n"
+        )
+        order = (
+            f"РЕШИЛ:\nПризнать {subject}.\n"
+            "Утвердить финансовым управляющим должника арбитражного управляющего Петрова Петра Петровича, "
+            f"являющегося членом {sro}.\n"
+            "Назначить рассмотрение результатов проведения процедуры реализации имущества должника "
+            "в судебное заседание арбитражного суда на 12 октября 2099 года в 11 часов 00 минут."
+        )
+        card = parse_variants_for_review([caption + order])
+        self.assertIsInstance(card, EntityDebtorCard)
+        self.assertEqual(card.entity_kind.value, "sole_proprietor")
+        self.assertEqual(card.debtor_name.value, "Иванова Анна Петровна")
+        self.assertEqual(card.debtor_name.source, "debtor_entity_candidate:v1")
+        self.assertEqual(card.inn.value, inn)
+        self.assertEqual(card.ogrnip.value, ogrnip)
+        self.assertIsNone(card.address.value)
+        schedule = extract_appointment_fields([caption + order])
+        self.assertEqual(schedule["doc_date"]["value"], "28.04.2099")
+        self.assertEqual(schedule["hearing_date"]["value"], "12.10.2099")
+        self.assertEqual(schedule["hearing_time"]["value"], "11:00")
+        for unsafe in (
+            caption + order.replace("Ивановой Анны", "Петровой Анны"),
+            caption + order.replace(inn, make_inn("9955", 12)),
+            caption + order.replace(ogrnip, "319500100000002"),
+            caption.replace(" 28 апреля", " 27 апреля", 1) + order,
+            caption + order.replace(sro, sro.replace("Пример", "Другое")),
+            caption + order.replace(f", ИНН {inn}", f", реквизиты её сестры, ИНН {inn}"),
+            caption + order.replace("Признать индивидуального", "Заявитель просит:\nПризнать индивидуального"),
+            caption + order.replace("РЕШИЛ:\n", "РЕШИЛ:\nПризнать гражданина Петрова Петра Петровича банкротом.\n"),
+            caption + order.replace("Утвердить финансовым", "Ввести в отношении ИП Петрова Петра Петровича процедуру.\nУтвердить финансовым"),
+            caption.replace("УСТАНОВИЛ:", "Должник: Петров Пётр Петрович\nУСТАНОВИЛ:") + order,
+            caption + order + "\nДело № А91-73/2099",
+        ):
+            self.assertNotIsInstance(parse_variants_for_review([unsafe]), EntityDebtorCard)
+        for unsafe in (
+            caption.replace(" 28 апреля", " 27 апреля", 1) + order,
+            caption + order.replace(sro, sro.replace("Пример", "Другое")),
+            caption + order + "\nДело № А91-73/2099",
+            caption + order + "\nНазначенное судебное заседание отменить.",
+            caption + order + "\nОтменить рассмотрение результатов проведения процедуры реализации имущества должника.",
+            caption + order + "\nРассмотрение результатов проведения процедуры реализации имущества должника отменить.",
+            caption + order.replace("РЕШИЛ:\n", "РЕШИЛ:\nПризнать гражданина Петрова Петра Петровича банкротом.\n"),
+            caption + order.replace("Назначить рассмотрение", "Заявитель предлагает:\nНазначить рассмотрение"),
+        ):
+            self.assertNotIn("hearing_date", extract_appointment_fields([unsafe]))
+
     def test_company_opening_order_repairs_repeated_missing_quote_for_review(self):
         inn = make_inn("9944", 10)
         creditor_inn = make_inn("9955", 10)

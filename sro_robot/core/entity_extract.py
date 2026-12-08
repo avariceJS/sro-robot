@@ -29,6 +29,8 @@ from .extract import (
     _case_candidates,
     _candidate_postal_address,
     _date_candidates,
+    _decision_full_text_date,
+    _FOREIGN_BIOGRAPHY_PERSON,
     _includes_non_geographic_name,
     _outside_quotes,
     _party_context_current,
@@ -41,6 +43,7 @@ from .extract import (
     _locate_doc_type,
     _operative_postal_address,
     _page_window_end,
+    _personal_section_end,
     _role_evidence,
     _scoped_address,
     _vote,
@@ -69,6 +72,36 @@ LEGAL_PREFIX = re.compile(
 )
 PERSON_PREFIX = re.compile(r"^\s*(?:гражданин\w*|гражданк\w*|физическ\w*\s+лиц\w*)\b", re.I)
 FIO = re.compile(r"[А-ЯЁ][а-яё-]+\s+[А-ЯЁ][а-яё-]+(?:\s+[А-ЯЁ][а-яё-]+)?")
+_DECISION_IP_SUBJECT = re.compile(
+    rf"(?P<form>(?i:индивидуальн[а-яё]+[ \t\r\n]+предпринимател[а-яё]+|ИП))[ \t\r\n]+"
+    rf"(?P<name>{NAME_TRIPLE.pattern})"
+    r"(?:[ \t]*,[ \t\r\n]*(?i:г\.|с\.|пос\.|дер\.)[ \t]*"
+    r"[А-ЯЁ][а-яё-]*(?:[ \t\r\n]+[А-ЯЁ][а-яё-]*){0,3}"
+    r"(?:[ \t\r\n]+(?i:края|области|республики|округа))?)?"
+    r"[ \t\r\n]*\((?P<details>[^()\f«»\"]{5,400})\)[ \t\r\n]+"
+    r"(?i:несостоятельн(?P<gender>ым|ой)[ \t\r\n]*\([ \t\r\n]*банкротом[ \t\r\n]*\))",
+)
+_CAPTION_IP_TARGET = re.compile(r"\bо[ \t\r\n]+признании[ \t\r\n]+", re.I)
+_DECISION_IP_ORDER = re.compile(r"^[ \t]*(?:\d{1,2}[.)][ \t]*)?признать[ \t\r\n]+", re.I | re.M)
+_DECISION_PERSON_PREFIX = re.compile(
+    r"(?:индивидуальн[а-яё]+[ \t\r\n]+предпринимател[а-яё]+|ИП|граждан(?:ина|ки))\b[ \t\r\n]+", re.I,
+)
+_DECISION_PROCEDURE_ORDER = re.compile(
+    r"^[ \t]*(?:\d{1,2}[.)][ \t]*)?ввести[ \t\r\n]+в[ \t\r\n]+отношении[ \t\r\n]+", re.I | re.M,
+)
+_IP_BIRTH_LOCALITY = (
+    r"(?:г\.|с\.|пос\.|дер\.)\s*(?-i:[А-ЯЁ][а-яё-]*(?:[ \t\r\n]+[А-ЯЁ][а-яё-]*){0,3})"
+    r"(?:\s+(?:края|области|республики|округа))?"
+)
+_IP_REGISTRY_FIELD = (
+    r"(?:ИНН\s*[:№]?\s*(?:\d[ \t]*){12}|ОГРНИП\s*[:№]?\s*(?:\d[ \t]*){15}"
+    r"|СНИЛС\s*[:№]?\s*\d{3}[ \t\r\n-]*\d{3}[ \t\r\n-]*\d{3}[ \t\r\n-]*\d{2})"
+)
+_IP_DECISION_REQUISITES = re.compile(
+    rf"\s*(?:дата\s+рождения\s*:\s*\d{{2}}[./-]\d{{2}}[./-]\d{{4}}\s*,\s*)?"
+    rf"(?:место\s+рождения\s*:\s*{_IP_BIRTH_LOCALITY}\s*,\s*)?"
+    rf"{_IP_REGISTRY_FIELD}(?:\s*,\s*{_IP_REGISTRY_FIELD}){{1,2}}\s*", re.I,
+)
 STOP = re.compile(
     r"\b(?:ИНН|ОГРН(?:ИП)?|КПП)\s*[:№-]?|"
     r"адрес(?:\s+(?:регистрации|почтовый|фактический))?\s*[:№-]|место нахождения\s*[:№-]",
@@ -778,6 +811,101 @@ def review_company_acceptance(variants):
     card = parse_entity(variants)
     if (card.case_number.value != docket or card.case_number.warning
             or any(getattr(card, attr).value for attr in ("legal_name", "debtor_name", "inn", "ogrn", "ogrnip", "address", "kpp"))):
+        return None
+    for attr, item in fields.items():
+        setattr(card, attr, item)
+    return card
+
+
+def _decision_entrepreneur_evidence(text, variant):
+    from .appointment_extract import _direct_act_context, _decision_quote_scope, _operative
+
+    cases = _case_candidates(text)
+    if len(cases) != 1 or not _decision_full_text_date(text, next(iter(cases))):
+        return None
+    heading = _operative(text)
+    if not heading or not re.match(r"[ \t]*р[ \t]*е[ \t]*ш", heading[0], re.I):
+        return None
+    quote_scope = _decision_quote_scope(text, heading.end())
+    if not _direct_act_context(quote_scope, heading.end()) or not _party_context_current(quote_scope, heading.start()):
+        return None
+    first_page = _page_window_end(text, 0, len(text))
+    findings = _FINDINGS.search(text, 0, first_page)
+    if not findings or findings.start() >= heading.start():
+        return None
+    def current_leads(pattern, left, right):
+        return (lead for lead in pattern.finditer(text, left, right)
+                if _outside_quotes(quote_scope, lead.start(), across_pages=True)
+                and _party_context_current(quote_scope, lead.start()))
+
+    orders = [lead for lead in current_leads(_DECISION_IP_ORDER, heading.end(), len(text))
+              if _DECISION_PERSON_PREFIX.match(text, lead.end())]
+    if len(orders) != 1:
+        return None
+    subjects = []
+    for leads, right in ((current_leads(_CAPTION_IP_TARGET, 0, findings.start()), findings.start()), (orders, len(text))):
+        matches = [subject for lead in leads
+                   if (subject := _DECISION_IP_SUBJECT.match(text, lead.end(), right))]
+        if len(matches) != 1:
+            return None
+        subjects.append(matches[0])
+
+    identities = []
+    uncertain_name = False
+    for subject in subjects:
+        name = NAME_TRIPLE.fullmatch(subject['name'])
+        reviewed = morph.review_person_triplet(name.groups()) if name else None
+        details = subject['details']
+        left, right = subject.span('details')
+        inn, _ = _single_token(details, 'ИНН', 12)
+        ogrnip, _ = _single_token(details, 'ОГРНИП', 15)
+        if (not reviewed or not inn or not validators.valid_inn(inn)
+                or not ogrnip or not validators.valid_ogrnip(ogrnip)
+                or not _IP_DECISION_REQUISITES.fullmatch(details)
+                or (subject['gender'].casefold() == 'ой') != reviewed.parts[2].casefold().endswith('а')
+                or _personal_section_end(text, left, right, after_name=True) != right
+                or _FOREIGN_BIOGRAPHY_PERSON.search(details)):
+            return None
+        uncertain_name |= reviewed.uncertain
+        identities.append((reviewed.parts, inn, ogrnip, " ".join(subject['name'].casefold().split())))
+    if identities[0][:3] != identities[1][:3] or (uncertain_name and identities[0][3] != identities[1][3]):
+        return None
+    name, inn, ogrnip, _ = identities[1]
+    for lead in current_leads(_DECISION_PROCEDURE_ORDER, heading.end(), len(text)):
+        if prefix := _DECISION_PERSON_PREFIX.match(text, lead.end()):
+            related = NAME_TRIPLE.match(text, prefix.end())
+            compared = morph.review_person_triplet(related.groups()) if related else None
+            if not compared or compared.parts != name:
+                return None
+    chosen = subjects[1]
+    position = chosen.start()
+    details, details_start = chosen['details'], chosen.start('details')
+    warning = "Сверьте реквизиты ИП по резолютивной части решения"
+    fields = {
+        "entity_kind": _field("sole_proprietor", warning, ENTITY_CANDIDATE_SOURCE,
+                              _literal_span(chosen[0], position, chosen['form'], variant, text)),
+        "debtor_name": _field(" ".join(name), "Сверьте ФИО ИП в именительном падеже" if uncertain_name else warning,
+                              ENTITY_CANDIDATE_SOURCE,
+                              _literal_span(chosen[0], position, chosen['name'], variant, text)),
+        "inn": _field(inn, warning, ENTITY_CANDIDATE_SOURCE,
+                      _identifier_span(details, details_start, 'ИНН', inn, 12, variant, text)),
+        "ogrnip": _field(ogrnip, warning, ENTITY_CANDIDATE_SOURCE,
+                         _identifier_span(details, details_start, 'ОГРНИП', ogrnip, 15, variant, text)),
+    }
+    return next(iter(cases)), fields
+
+
+def review_entrepreneur_decision(variants):
+    evidence = [_decision_entrepreneur_evidence(_clean(text), index) for index, text in enumerate(variants)]
+    if not all(evidence) or len({
+        (docket, fields["debtor_name"].value, fields["inn"].value, fields["ogrnip"].value)
+        for docket, fields in evidence
+    }) != 1:
+        return None
+    docket, fields = evidence[0]
+    card = parse_entity(variants)
+    if (card.case_number.value != docket or card.case_number.warning
+            or any(getattr(card, attr).value for attr in ("entity_kind", "legal_name", "debtor_name", "inn", "ogrn", "ogrnip", "address"))):
         return None
     for attr, item in fields.items():
         setattr(card, attr, item)
