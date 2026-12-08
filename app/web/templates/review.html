@@ -225,7 +225,11 @@
   <div class="panel">
     <strong>Источник по данным браузерного помощника: КАД</strong>
     {% if kad_source.get('run_generation', 1) > 1 %}
-    <p role="status">Отдельный повторный OCR-запуск №{{ kad_source.run_generation }}.
+    <p role="status">
+      {% if kad_source.run_reason == 'changed_pdf' %}КАД вернул другую версию файла. Создан повторный OCR-запуск №{{ kad_source.run_generation }}.
+      {% elif kad_source.run_reason == 'requested_reprocess' %}Сотрудник запросил повторный OCR-запуск №{{ kad_source.run_generation }}.
+      {% elif kad_source.run_reason == 'corrected_pdf_date' %}Создан OCR-запуск №{{ kad_source.run_generation }} для повторной сверки даты.
+      {% else %}Повторный OCR-запуск №{{ kad_source.run_generation }}.{% endif %}
       {% if kad_source.get('reprocessed_from_task_id') %}
       Основан на задании <a href="{{ url_for('task_page', task_id=kad_source.reprocessed_from_task_id) }}">№{{ kad_source.reprocessed_from_task_id }}</a>.
       {% endif %}

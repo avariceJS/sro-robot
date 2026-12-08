@@ -67,6 +67,9 @@ class ReviewCandidateTemplateTests(unittest.TestCase):
             "cardUrl": "https://example.test/card",
             "selectedUrl": "https://example.test/second.pdf",
             "selectionReason": "employee_selected_visible_document",
+            "run_generation": 2,
+            "reprocessed_from_task_id": 990,
+            "run_reason": "changed_pdf",
             "candidates": [
                 {"url": "https://example.test/first.pdf", "label": "Первый акт", "actDate": "2099-07-07"},
                 {"url": "https://example.test/second.pdf", "label": "Второй акт", "actDate": "2099-07-07"},
@@ -83,6 +86,8 @@ class ReviewCandidateTemplateTests(unittest.TestCase):
         )
         self.assertIn("Выбран PDF с датой акта 07.07.2099.", rendered)
         self.assertIn("Документ выбрал сотрудник в списке найденных PDF.", rendered)
+        self.assertIn("КАД вернул другую версию файла. Создан повторный OCR-запуск №2.", rendered)
+        self.assertIn("Основан на задании", rendered)
         self.assertRegex(rendered, r'<strong>Выбран для обработки:</strong>\s*<a href="https://example\.test/second\.pdf"')
         self.assertNotIn("единственный PDF", rendered)
 

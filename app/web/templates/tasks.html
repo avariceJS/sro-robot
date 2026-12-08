@@ -34,7 +34,7 @@
         </div>
         <label class="flex items-start gap-3 rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm text-slate-700">
           <input type="checkbox" name="kad_reprocess" class="mt-0.5 h-4 w-4 rounded border-slate-300 text-blue-700 focus:ring-blue-600">
-          <span><strong class="block font-semibold text-slate-800">Создать отдельное задание OCR</strong><span class="mt-1 block text-xs leading-5 text-slate-500">Обычный повтор того же PDF откроет существующее задание. Отдельная обработка сохраняет связь с предыдущей.</span></span>
+          <span><strong class="block font-semibold text-slate-800">Создать отдельное задание OCR</strong><span class="mt-1 block text-xs leading-5 text-slate-500">Если файл не менялся, обычный повтор откроет последнее задание. Если КАД вернёт другую версию PDF, появится связанное задание. Флажок запускает повторное OCR даже для прежнего файла.</span></span>
         </label>
         <button type="submit" class="inline-flex items-center justify-center rounded-lg bg-blue-700 px-5 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-blue-800 focus:outline-none focus:ring-4 focus:ring-blue-200 disabled:cursor-not-allowed disabled:bg-slate-400">Найти дело в КАД</button>
       </form>

@@ -132,6 +132,7 @@ class KadSourceIdentityPostgreSQLTests(unittest.TestCase):
                 **source,
                 "sha256": digest,
                 "run_generation": decision.generation,
+                **({"run_reason": decision.run_reason} if decision.run_reason else {}),
                 **({"reprocessed_from_task_id": decision.parent_task_id} if decision.parent_task_id else {}),
             }}
             kad_operations.complete_import(db, decision, task, user_id)
@@ -191,6 +192,7 @@ class KadSourceIdentityPostgreSQLTests(unittest.TestCase):
             source = child_task.recognized[kad_import.SOURCE_KEY]
             self.assertEqual(source["run_generation"], 2)
             self.assertEqual(source["reprocessed_from_task_id"], original)
+            self.assertEqual(source["run_reason"], "requested_reprocess")
 
     def test_changed_bytes_for_same_selected_source_create_linked_version(self) -> None:
         original = self.create_run(self.users[0], "7" * 48, self.source())
@@ -207,6 +209,7 @@ class KadSourceIdentityPostgreSQLTests(unittest.TestCase):
             self.assertEqual(decision.generation, 2)
             self.assertEqual(decision.parent_task_id, original)
             self.assertFalse(decision.request_receipt.reprocess)
+            self.assertEqual(decision.run_reason, "changed_pdf")
             parent = db.get(Task, original)
             self.assertEqual(parent.document.content_hash, hashlib.sha256(self.pdf_bytes).hexdigest())
             db.rollback()
@@ -298,3 +301,4 @@ class KadSourceIdentityPostgreSQLTests(unittest.TestCase):
             self.assertEqual(source["run_generation"], 2)
             self.assertEqual(source["reprocessed_from_task_id"], first)
             self.assertEqual(source["selectionReason"], kad_import.PDF_DATE_CHECK)
+            self.assertEqual(source["run_reason"], "corrected_pdf_date")

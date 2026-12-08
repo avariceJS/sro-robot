@@ -291,6 +291,7 @@ class KadBrowserImportHttpTests(unittest.TestCase):
             parent_run_id=None,
             parent_task_id=None,
             request_receipt=SimpleNamespace(operation_id=None),
+            run_reason=None,
         )
         app.dependency_overrides[current_user] = lambda: self.user
         app.dependency_overrides[get_session] = lambda: self.db
@@ -381,6 +382,19 @@ class KadBrowserImportHttpTests(unittest.TestCase):
         self.assertTrue(self.db.commit.called)
         self.sro_preview_enqueue.assert_not_called()
         self.task_route_sro_preview_enqueue.assert_not_called()
+
+    def test_import_persists_the_server_run_reason_with_its_source_parent(self) -> None:
+        self.decision.generation = 2
+        self.decision.parent_task_id = 990
+        self.decision.run_reason = "changed_pdf"
+
+        response = self.post(source=source_payload(run_reason="requested_reprocess"))
+
+        self.assertEqual(response.status_code, 200)
+        retained = self.task.recognized[kad_import.SOURCE_KEY]
+        self.assertEqual(retained["run_reason"], "changed_pdf")
+        self.assertEqual(retained["run_generation"], 2)
+        self.assertEqual(retained["reprocessed_from_task_id"], 990)
 
     def test_employee_selected_pdf_import_keeps_the_full_case_candidate_inventory(self) -> None:
         other_url = PDF_URL.replace("act.pdf", "other.pdf")

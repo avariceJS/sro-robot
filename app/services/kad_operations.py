@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 import hashlib
 import re
+from typing import Literal
 
 from sqlalchemy import select, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -34,6 +35,7 @@ class KadImportDecision:
     parent_run_id: int | None
     parent_task_id: int | None
     request_receipt: KadImportRequestReceipt
+    run_reason: Literal["changed_pdf", "requested_reprocess", "corrected_pdf_date"] | None = None
 
 
 def source_identity(source: dict) -> str:
@@ -305,6 +307,13 @@ def begin_import(
             None, receipt,
         )
 
+    run_reason = None
+    if corrected_date_check:
+        run_reason = "corrected_pdf_date"
+    elif reprocess:
+        run_reason = "requested_reprocess"
+    elif latest is not None:
+        run_reason = "changed_pdf"
     return KadImportDecision(
         operation,
         None,
@@ -314,6 +323,7 @@ def begin_import(
         latest.id if latest is not None else None,
         latest.task_id if latest is not None else None,
         db.get(KadImportRequestReceipt, request_hash),
+        run_reason,
     )
 
 

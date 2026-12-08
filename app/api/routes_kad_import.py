@@ -82,6 +82,8 @@ async def import_pdf(request: Request, user: User = Depends(current_user), db: S
         }
         if decision.parent_task_id is not None:
             task_source["reprocessed_from_task_id"] = decision.parent_task_id
+        if decision.run_reason:
+            task_source["run_reason"] = decision.run_reason
         task.recognized = {SOURCE_KEY: task_source}
         task.case_number = source["caseNumber"]
         kad_operations.complete_import(db, decision, task, user.id)
