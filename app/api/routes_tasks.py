@@ -35,7 +35,7 @@ from ..db.models import (
     User,
 )
 from ..settings import settings
-from ..services import bulk, case_packages, fields, kad_import, mixed_intake, ocr_retries, outbox, tasks
+from ..services import bulk, case_packages, fields, kad_import, kad_operations, mixed_intake, ocr_retries, outbox, tasks
 from ..services.artifacts import (
     image_within_inline_preview_limit,
     read_document,
@@ -977,8 +977,18 @@ def task_page(
     )
     internal_card = db.query(DebtorCardDraft).filter_by(source_task_id=task.id).one_or_none()
     internal_assignment = db.query(AssignmentDraft).filter_by(source_task_id=task.id).one_or_none()
-    preparation = (task.recognized or {}).get(PREPARATION_KEY) or {}
+    recognized = task.recognized or {}
+    kad_source = recognized.get(kad_import.SOURCE_KEY) or {}
     review_fields, selected_occurrence = fields.review_fields_with_occurrence(task)
+    shown_case = next((row.value for row in review_fields if row.attr == "case_number"), "")
+    previous_kad_assignment = (
+        kad_operations.previous_assignment_for_run(db, task.id, task.case_number)
+        if internal_assignment is None and task.status == TaskStatus.needs_review
+        and isinstance(kad_source, dict) and kad_source.get("reprocessed_from_task_id") and task.case_number
+        and fields.matches_source_case(task, shown_case, task.case_number)
+        else None
+    )
+    preparation = (task.recognized or {}).get(PREPARATION_KEY) or {}
     alternate_inn = fields.alternate_person_inn(task, review_fields)
     refresh_eligibility = (
         tasks.mixed_refresh_eligibility(db, task, user.id)
@@ -1008,6 +1018,7 @@ def task_page(
             "status_ru": tasks.status_label(db, task),
             "internal_card": internal_card,
             "internal_assignment": internal_assignment,
+            "previous_kad_assignment": previous_kad_assignment,
             "appointment_source_available": task.status == TaskStatus.needs_review and bool(appointment_source_fields(task)),
             "approval_current": bool(
                 task.status == TaskStatus.approved and tasks.approval_matches(db, task)

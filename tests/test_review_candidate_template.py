@@ -83,11 +83,13 @@ class ReviewCandidateTemplateTests(unittest.TestCase):
             fields=[], TaskStatus=TaskStatus, request=SimpleNamespace(query_params={}),
             url_for=lambda *_args, **_kwargs: URL("/synthetic"),
             ocr_retry_context=SimpleNamespace(incoming_run=None, outgoing_run=None),
+            previous_kad_assignment=988,
         )
         self.assertIn("Выбран PDF с датой акта 07.07.2099.", rendered)
         self.assertIn("Документ выбрал сотрудник в списке найденных PDF.", rendered)
         self.assertIn("КАД вернул другую версию файла. Создан повторный OCR-запуск №2.", rendered)
         self.assertIn("Основан на задании", rendered)
+        self.assertIn("Открыть назначение по предыдущей версии PDF", rendered)
         self.assertRegex(rendered, r'<strong>Выбран для обработки:</strong>\s*<a href="https://example\.test/second\.pdf"')
         self.assertNotIn("единственный PDF", rendered)
 

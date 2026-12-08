@@ -234,6 +234,9 @@
       Основан на задании <a href="{{ url_for('task_page', task_id=kad_source.reprocessed_from_task_id) }}">№{{ kad_source.reprocessed_from_task_id }}</a>.
       {% endif %}
     </p>
+    {% if previous_kad_assignment %}
+    <p><a href="{{ url_for('assignment_page', assignment_id=previous_kad_assignment) }}">Открыть назначение по предыдущей версии PDF</a></p>
+    {% endif %}
     {% endif %}
     <p>Дело {{ kad_source.caseNumber }}.
       {% if kad_pdf_date_check %}

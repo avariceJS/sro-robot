@@ -7,11 +7,13 @@ import hashlib
 import re
 from typing import Literal
 
-from sqlalchemy import select, text
+from sqlalchemy import and_, select, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, aliased
 
 from ..db.models import (
+    AssignmentDraft,
+    DebtorCardDraft,
     IntakeOperation,
     KadImportRequestReceipt,
     KadSourceRun,
@@ -47,6 +49,30 @@ def source_identity(source: dict) -> str:
         + source["selectedUrl"]
     ).encode("utf-8")
     return hashlib.sha256(material).hexdigest()
+
+
+def previous_assignment_for_run(db: Session, task_id: int, case_number: str) -> int | None:
+    """Find one reviewed debtor's assignment from an older version of this PDF."""
+    earlier = aliased(KadSourceRun)
+    matches = list(db.scalars(
+        select(AssignmentDraft.id)
+        .select_from(KadSourceRun)
+        .join(earlier, and_(
+            earlier.source_identity_sha256 == KadSourceRun.source_identity_sha256,
+            earlier.generation < KadSourceRun.generation,
+        ))
+        .join(AssignmentDraft, AssignmentDraft.source_task_id == earlier.task_id)
+        .join(DebtorCardDraft, DebtorCardDraft.id == AssignmentDraft.debtor_card_id)
+        .where(
+            KadSourceRun.task_id == task_id,
+            AssignmentDraft.source_role == "debtor",
+            AssignmentDraft.case_number == case_number,
+            DebtorCardDraft.source_task_id == earlier.task_id,
+            DebtorCardDraft.preparation_state == "reviewed",
+        )
+        .limit(2)
+    ))
+    return matches[0] if len(matches) == 1 else None
 
 
 def _request_hash(request_key: str) -> str:

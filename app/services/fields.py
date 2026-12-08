@@ -141,7 +141,7 @@ def review_fields_with_occurrence(task: Task) -> tuple[list[ReviewField], tuple[
                 key: rows_by_attr[key].value for key in ("inn", "snils")
                 if key in rows_by_attr and (rows_by_attr[key].value or key in operator_values)
             }
-            if (not _matches_source_case(task, case_row.value if case_row else "", address_case)
+            if (not matches_source_case(task, case_row.value if case_row else "", address_case)
                     or not _matches_address_identifiers(item["fields"], displayed_ids)):
                 attrs.difference_update(("address", "address_kind"))
         return attrs
@@ -352,7 +352,7 @@ def review_fields(task: Task) -> list[ReviewField]:
     return review_fields_with_occurrence(task)[0]
 
 
-def _matches_source_case(task: Task, shown_number: str, expected: str | None = None) -> bool:
+def matches_source_case(task: Task, shown_number: str, expected: str | None = None) -> bool:
     recorded_case = (task.recognized or {}).get("case_number")
     if recorded_case is None:
         recorded_case = {}
@@ -402,7 +402,7 @@ def assert_bound_address_matches(task: Task, values: dict[str, str]) -> None:
         if not isinstance(original, str) or _address_comparison_key(original) != address:
             continue
         matches_bound_address = True
-        if (_matches_source_case(task, values.get("case_number", ""), evidence["source_case_number"])
+        if (matches_source_case(task, values.get("case_number", ""), evidence["source_case_number"])
                 and _matches_address_identifiers(fields, supplied)):
             return
     if matches_bound_address:
@@ -418,7 +418,7 @@ def partial_address_hint(task: Task, rows: list[ReviewField], occurrence: tuple[
     shown = {row.attr: row.value for row in rows}
     if shown.get("address"):
         return ""
-    if not _matches_source_case(task, shown.get("case_number") or ""):
+    if not matches_source_case(task, shown.get("case_number") or ""):
         return ""
     attributes = occurrence[1].get("fields")
     address = attributes.get("address") if isinstance(attributes, dict) else None

@@ -13,6 +13,8 @@ from sqlalchemy import func, select
 from app.db.base import SessionLocal, engine, session_scope
 from app.db.schema import EXPECTED_SCHEMA_REVISION
 from app.db.models import (
+    AssignmentDraft,
+    DebtorCardDraft,
     Document,
     IntakeItem,
     IntakeOperation,
@@ -160,6 +162,34 @@ class KadSourceIdentityPostgreSQLTests(unittest.TestCase):
             self.assertEqual(db.scalar(select(func.count()).select_from(KadSourceRun).where(
                 KadSourceRun.source_identity_sha256 == identity
             )), 1)
+
+    def test_existing_assignment_is_found_only_through_one_earlier_version_of_the_same_pdf(self) -> None:
+        source = self.source()
+        case = source["caseNumber"]
+        first = self.create_run(self.users[0], "1" * 48, source)
+        second = self.create_run(self.users[0], "2" * 48, source, reprocess=True)
+        third = self.create_run(self.users[0], "3" * 48, source, reprocess=True)
+        other_act = self.create_run(self.users[0], "4" * 48, self.source(str(uuid.uuid4())))
+        user = self.users[0]
+        with session_scope() as db:
+            def assignment_for(task_id):
+                card = DebtorCardDraft(display_name="Synthetic Reviewed Debtor", source_task_id=task_id,
+                                       preparation_state="reviewed", created_by_id=user, updated_by_id=user)
+                db.add(card)
+                db.flush()
+                draft = AssignmentDraft(debtor_card_id=card.id, source_task_id=task_id,
+                                        case_number=case, created_by_id=user, updated_by_id=user)
+                db.add(draft)
+                db.flush()
+                return draft.id
+
+            expected = assignment_for(first)
+            assignment_for(other_act)
+            self.assertEqual(kad_operations.previous_assignment_for_run(db, third, case), expected)
+            self.assertIsNone(kad_operations.previous_assignment_for_run(db, other_act, case))
+            self.assertIsNone(kad_operations.previous_assignment_for_run(db, third, "А99-999/2026"))
+            assignment_for(second)
+            self.assertIsNone(kad_operations.previous_assignment_for_run(db, third, case))
 
     def test_current_kad_helper_ocr_claims_shared_upload_origin_in_both_worker_modes(self) -> None:
         with session_scope() as db:
