@@ -1976,7 +1976,9 @@ _CAPTION_DATE_END = r"(?:[ \t]*(?:г\.?|года))?[ \t]*\.?[ \t]*\r?\n"
 _DECISION_DATE_PAIR = re.compile(
     r"(?:[ \t]*\r?\n)*"
     rf"(?:[ \t]*(?P<printed>{_CAPTION_DATE}){_CAPTION_DATE_END}(?:[ \t]*\r?\n)*)?"
-    rf"[ \t]*резолютивная[ \t]+часть(?:[ \t]+(?P<decision>решения))?[ \t]+(?:оглашена|объявлена|(?P<adopted>принята))[ \t]+"
+    r"[ \t]*резолютивная[ \t]+часть(?:[ \t]+(?P<decision>решения))?[ \t]+"
+    r"(?:(?:оглашена|объявлена)[ \t]+(?:в[ \t]+(?:открытом[ \t]+)?судебном[ \t]+заседании[ \t]+)?"
+    r"|(?P<adopted>принята)[ \t]+)"
     rf"(?P<announced>{_CAPTION_DATE}){_CAPTION_DATE_END}"
     r"(?:[ \t]*\r?\n)*"
     r"[ \t]*(?:полный[ \t]+текст[ \t]+решения[ \t]+изготовлен|"
@@ -2215,8 +2217,14 @@ def _printed_issue_caption(text: str, expected_case: str) -> tuple[str, int, int
     if (len(cases) != 1 or _case_candidates(header) != {expected_case}
             or not _outside_quotes(header, cases[0].start())):
         return None
-    dates = list(_appointment_caption_dates(header, title))
     observed_dates = _date_candidates(header)
+    if decision and (full_text := _decision_full_text_date(text, expected_case)):
+        # A dated announcement and a verified full text can establish the
+        # source date even when the caption has no separate printed date row.
+        if (full_text in observed_dates and all(stamp[-4:] >= expected_case[-4:]
+                                                for stamp, start, _ in observed_dates if start >= title.end())):
+            return full_text
+    dates = list(_appointment_caption_dates(header, title))
     if len(dates) != 1 or dates[0] not in observed_dates:
         return None
     value, start, end = dates[0]
@@ -2327,14 +2335,14 @@ def _metadata_warnings(card: DebtorCard, variants: list[str], *, date_variants: 
         return
     printed_dates = []
     for text, candidates in zip(date_variants, dates):
-        full_text = _decision_full_text_date(text)
-        if full_text and full_text[0] == chosen:
-            continue
         if card.case_number.value:
             printed = _printed_issue_caption(text, card.case_number.value)
             if printed and printed[0] == chosen:
                 printed_dates.append(printed)
                 continue
+        full_text = _decision_full_text_date(text)
+        if full_text and full_text[0] == chosen:
+            continue
         heading = re.search(r"\b(?:ОПРЕДЕЛЕНИЕ|РЕШЕНИЕ|ПОСТАНОВЛЕНИЕ)\b", text[:600], re.I)
         date_offset = candidates[0][1] if len(candidates) == 1 else -1
         preceding = text[max(0, date_offset - 80) : date_offset] if date_offset >= 0 else ""

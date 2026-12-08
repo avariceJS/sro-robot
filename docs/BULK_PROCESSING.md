@@ -75,6 +75,11 @@ When a retry finishes in `needs_review`, the operation history also offers a sep
 
 The ordinary-browser KAD helper records the exact employee-selected PDF URL under its KAD card URL as the source identity. Another employee selecting that same source and submitting identical PDF bytes is linked to the existing task. A different selected PDF in the same case remains separate, even when its bytes match. Different bytes for one selected URL are held for review unless the employee explicitly chooses a separate reprocessing run; that run gets a new task and a link to its parent run. The service rejects a conflicting case-number or act-date claim for the same selected source. This is source-occurrence identity, not proof that the selected document is the legally correct act; the employee still chooses and reviews it.
 
+When staff select a PDF for a date check, an explicit full-text date can
+confirm the request if it comes from the current first-page caption, agrees
+across readings and belongs to the same docket. A different announcement date
+cannot pass as the full-text date. The act still needs staff review.
+
 After **Загрузить PDF с компьютера** on the KAD search form, one accepted PDF
 can show the entered case and date beside its review. The comparison stays in
 the initiating employee's tab and uses the exact upload receipt. After OCR it

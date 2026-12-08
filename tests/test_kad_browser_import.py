@@ -285,6 +285,44 @@ class KadImportProvenanceTests(unittest.TestCase):
             with self.subTest(altered=altered), self.assertRaises(kad_import.KadDocumentMismatch):
                 kad_import.check_case(source, parse([altered]))
 
+    def test_pdf_date_check_verifies_the_explicit_full_text_date(self) -> None:
+        from sro_robot.core.extract import parse
+
+        source = source_payload(
+            actDate="2026-02-10", selectionReason=kad_import.PDF_DATE_CHECK,
+            candidates=[{"url": PDF_URL, "label": "Synthetic act", "actDate": "2026-02-09"}],
+        )
+        heading = "Арбитражный суд Учебной области\nРЕШЕНИЕ\n"
+        docket = f"Дело № {CASE_NUMBER}\n"
+        announcement = "Резолютивная часть решения объявлена 09.02.2026.\n"
+        full_date = "Полный текст решения изготовлен 10.02.2026.\n"
+        body = "Арбитражный суд Учебной области в составе судьи.\nРассмотрев заявление.\n\f"
+        good = heading + docket + announcement + full_date + body
+        for wording in ("объявлена", "объявлена в судебном заседании", "оглашена в открытом судебном заседании"):
+            with self.subTest(wording=wording):
+                reading = good.replace("объявлена", wording)
+                card = parse([reading, reading])
+                self.assertEqual(card.doc_date.value, "10.02.2026")
+                self.assertEqual(card.doc_date.source, ACT_CAPTION_DATE_SOURCE)
+                self.assertEqual(card.doc_date.source_page, 1)
+                self.assertEqual(reading[card.doc_date.source_start:card.doc_date.source_end], "10.02.2026")
+                self.assertIsNone(kad_import.check_case(source, card))
+
+        for readings in (
+            [good.replace(announcement, "")],
+            [good.replace(heading, "РЕШЕНИЕ\n")],
+            [good.replace("09.02.2026", "09.02.2025")],
+            [good.replace(heading, "Суд цитирует:\n" + heading)],
+            [good.replace(docket, "«\n" + docket).replace(body, "»\n" + body)],
+            [good.replace(full_date, "\f" + full_date)],
+            [good + "РЕШЕНИЕ\n" + docket + "13.02.2026\n"],
+            [good, good.replace("10.02.2026", "11.02.2026")],
+            [good.replace(docket, "Дело № А42-4321/2026\n")],
+            [good.replace(announcement, "Резолютивная часть решения объявлена в другом судебном заседании 09.02.2026.\n")],
+        ):
+            with self.subTest(readings=readings), self.assertRaises(kad_import.KadDocumentMismatch):
+                kad_import.check_case(source, parse(readings))
+
     def test_source_digest_is_stable_and_binds_selection_metadata(self) -> None:
         source = kad_import.validate_source(source_payload())
         reordered = dict(reversed(list(source.items())))
