@@ -583,6 +583,10 @@ _OPERATIVE_ADDRESS_LABEL = re.compile(
 _DATIVE_REGISTRATION_FIELD = re.compile(
     _OPERATIVE_FIELD_SEPARATOR + r"(?P<registration>(?:по[ \t]+)?адресу\s+регистрации)\s*:\s*", re.I,
 )
+_REVIEW_PARTICIPLE_REGISTRATION = re.compile(
+    _OPERATIVE_FIELD_SEPARATOR
+    + r"(?P<registration>зарегистрированн(?:ого|(?P<feminine>ой))\s+по\s+адресу)\s*:\s*", re.I,
+)
 _DATIVE_BIOGRAPHY_PREFIX = re.compile(
     r"\s*\d{2}[./-]\d{2}[./-]\d{4}\s*(?:года\s+рождения|г\.\s*р\.)\s*,\s*"
     r"место\s+рождения\s*:\s*(?P<place>[^,;()\f]{2,100})", re.I,
@@ -869,6 +873,19 @@ def _is_postal_jurisdiction(text: str, span: tuple[int, int], words: re.Match[st
 _BIRTHPLACE_DISTRICT = re.compile(
     r"[А-ЯЁ][а-яё-]*(?:ского|цкого|ного|него|ового)\s+(?:района|округа)\b",
 )
+_BIRTHPLACE_REGION = re.compile(
+    r"[А-ЯЁ][а-яё-]*(?:ская|цкая|ная|ской|цкой|ной|ней|ского|цкого|ного)"
+    r"\s+(?i:республик[аи]|област[ьи]|кра[йя])\b",
+)
+_REVIEW_NATIVE_OF = re.compile(
+    r"\bурожен(?:ца|ки)\s+(?P<place>(?:г\.|город[а]?|с\.|пос\.|дер\.)\s*"
+    r"[А-ЯЁа-яё \t\r\n-]{2,100})\s*(?=,)", re.I,
+)
+_REVIEW_BIRTH_DATE_BEFORE_ADDRESS = re.compile(
+    r"\s*(?:(?:дата\s+рождения\s*:\s*)?\d{2}[./-]\d{2}[./-]\d{4}"
+    r"\s*(?:года\s+рождения|г\.\s*р\.)?\s*(?:,\s*|$))?", re.I,
+)
+_REVIEW_COMPETING_REGISTRATION = re.compile(r"\bадрес\s+по\s+месту\s+регистрации\b", re.I)
 
 
 def _includes_non_geographic_name(
@@ -877,7 +894,8 @@ def _includes_non_geographic_name(
     for match in _OVERLAPPING_NAME_TRIPLE.finditer(text):
         name = NAME_TRIPLE.match(text, match.start())
         if (birthplace_span and birthplace_span[0] <= name.start() < name.end() <= birthplace_span[1]
-                and _BIRTHPLACE_DISTRICT.match(text, name.start(3), birthplace_span[1])
+                and (_BIRTHPLACE_DISTRICT.match(text, name.start(3), birthplace_span[1])
+                     or _BIRTHPLACE_REGION.fullmatch(text, name.start(2), name.end(3)))
                 and not morph.person_triplet(name.groups())):
             continue
         if not postal_span or not _is_postal_jurisdiction(text, postal_span, name):
@@ -1135,26 +1153,40 @@ def _petition_biographies(text: str, *, confirmed_case: str | None = None) -> It
 
 
 def _opening_filer_review_candidate(text: str, confirmed_case: str | None) -> _ApplicationCandidate | None:
-    from .appointment_extract import appointment_explicit_debtor_biography, appointment_filing_biography
+    from .appointment_extract import appointment_filing_biography, appointment_review_debtor_biography
 
     evidence = appointment_filing_biography(text)
     address_case_number = None
     if evidence:
         filing, (start, end) = evidence
         name = tuple(filing['name'].split())
-    elif confirmed_case and (labelled := appointment_explicit_debtor_biography(text, confirmed_case)):
+    elif confirmed_case and (labelled := appointment_review_debtor_biography(text, confirmed_case)):
         filing, name = labelled
         start, end = filing.span('details')
         address_case_number = confirmed_case
     else:
         return None
     biography = text[start:end]
-    postal = _candidate_postal_address(biography)
+    labels = list(_REVIEW_PARTICIPLE_REGISTRATION.finditer(biography)) if address_case_number else []
+    postal = None
+    if not labels:
+        postal = _candidate_postal_address(biography)
+    elif len(labels) == 1 and bool(labels[0]["feminine"]) == name[2].casefold().endswith("а"):
+        before_registration = biography[:labels[0].start()]
+        metadata_end = _REVIEW_BIRTH_DATE_BEFORE_ADDRESS.match(before_registration).end()
+        native_of = _REVIEW_NATIVE_OF.match(biography, metadata_end)
+        if native_of and native_of.end() == len(before_registration):
+            metadata_end = native_of.end()
+        if metadata_end == len(before_registration) and not _REVIEW_COMPETING_REGISTRATION.search(biography):
+            postal = _candidate_postal_address(biography, review_label=labels[0])
     attrs = detect_person_attributes(text, start, end)
     birthplace_span = None
-    if address_case_number and attrs.birth_place_location:
-        birthplace_span = tuple(position - start for position in attrs.birth_place_location)
-        if _has_person_pair(biography[slice(*birthplace_span)]):
+    if address_case_number:
+        if attrs.birth_place_location:
+            birthplace_span = tuple(position - start for position in attrs.birth_place_location)
+        elif native_of := _REVIEW_NATIVE_OF.search(biography):
+            birthplace_span = native_of.span("place")
+        if birthplace_span and _has_person_pair(biography[slice(*birthplace_span)]):
             return None
     if (_personal_section_end(text, start, end, after_name=True) != end
             or _FOREIGN_BIOGRAPHY_PERSON.search(biography)

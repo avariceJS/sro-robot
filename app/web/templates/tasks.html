@@ -17,7 +17,6 @@
 <section class="mb-6 overflow-hidden rounded-2xl border border-blue-200 bg-white shadow-card" id="kad-search" aria-labelledby="kad-search-title">
   <div class="border-b border-blue-100 bg-gradient-to-r from-blue-50 to-white px-5 py-5 sm:px-7">
     <h2 id="kad-search-title" class="text-xl font-bold tracking-tight text-slate-900">Поиск судебного акта в КАД</h2>
-    <p class="mt-2 text-sm text-slate-600">Введите номер дела и выберите нужный PDF в результатах поиска.</p>
   </div>
   <div class="p-5 sm:p-7">
     <form id="kad-browser-search" data-kad-verify-pdf-date="1" action="{{ url_for('tasks_page') }}" method="get" class="space-y-5">
@@ -34,7 +33,7 @@
       </div>
       <div class="flex flex-wrap items-center gap-3">
         <button type="submit" class="inline-flex items-center justify-center rounded-lg bg-blue-700 px-5 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-blue-800 focus:outline-none focus:ring-4 focus:ring-blue-200 disabled:cursor-not-allowed disabled:bg-slate-400">Найти дело в КАД</button>
-        <a href="{{ url_for('kad_helper_page') }}" class="text-sm font-semibold text-blue-700 underline decoration-blue-300 underline-offset-4 hover:text-blue-900">Настроить помощник</a>
+        <p id="kad-browser-status" data-state="checking" role="status" aria-live="polite" class="kad-search-status text-sm leading-6 text-slate-600">Проверяем установленную версию помощника…</p>
       </div>
       <details id="kad-search-options" class="text-sm text-slate-700">
         <summary class="cursor-pointer">Дополнительные параметры поиска<span class="kad-reprocess-active"> · Повторное OCR включено</span></summary>
@@ -44,8 +43,8 @@
         </label>
       </details>
     </form>
-    <p id="kad-browser-status" data-state="checking" role="status" aria-live="polite" class="mt-4 text-sm leading-6 text-slate-600">Проверяем установленную версию помощника…</p>
     <div id="kad-candidate-choices" aria-live="polite" class="space-y-3"></div>
+    <p class="mt-4 text-sm"><a href="{{ url_for('kad_helper_page') }}" class="font-semibold text-blue-700 underline decoration-blue-300 underline-offset-4 hover:text-blue-900">Настроить помощник</a></p>
   </div>
   <script src="{{ url_for('static', path='kad-helper-launch.js') }}?v={{ review_asset_versions['kad-helper-launch.js'] }}" defer></script>
   <script src="{{ url_for('static', path='kad-helper-status.js') }}?v={{ review_asset_versions['kad-helper-status.js'] }}" defer></script>

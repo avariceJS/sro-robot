@@ -1204,6 +1204,20 @@
   }
   font-family: inherit;
 }
+.kad-search-status {
+  margin: 0;
+  flex: 1 1 17rem;
+}
+#kad-browser-search[data-kad-bridge="ready"]:has(button[type="submit"]:disabled) .kad-search-status {
+  border-radius: var(--radius-lg);
+  background-color: var(--color-blue-50);
+  padding-inline: calc(var(--spacing) * 3);
+  padding-block: calc(var(--spacing) * 2);
+  color: var(--color-blue-900);
+}
+#kad-candidate-choices:not(:empty) {
+  margin-top: calc(var(--spacing) * 4);
+}
 .kad-reprocess-active, .upload-reprocess-active {
   display: none;
   --tw-font-weight: var(--font-weight-semibold);

@@ -677,6 +677,51 @@ class ExtractionTests(unittest.TestCase):
                 for item in parse([unsafe]).review_suggestions
             ))
 
+    def test_direct_own_filing_finding_binds_an_implicit_caption_subject_for_review(self) -> None:
+        address = "123456, Учебная Республика, г. Учебный, ул. Садовая, д. 27, кв. 6"
+        act = (
+            "Арбитражный суд Учебной Республики\nОПРЕДЕЛЕНИЕ\n"
+            "г. Учебный Дело № А99-1512/2099\n25 ноября 2099 года\n"
+            "Ознакомившись с заявлением Иванова Ивана Ивановича (12.01.1980 года рождения, "
+            "уроженца г.Учебный\nУчебная Республика, зарегистрированного по адресу: "
+            f"{address}, ИНН 772881234508, СНИЛС 123-456-789-\n64) "
+            "о признании несостоятельным (банкротом),\n"
+            "установил: заявление подано с соблюдением требований статей 6, 33, 213.3, 213.4 "
+            "Федерального закона «О несостоятельности (банкротстве)».\n"
+            "ОПРЕДЕЛИЛ:\nЗаявление принять к рассмотрению.\n"
+        )
+        card = parse([act])
+        self.assertFalse(card.last_name.value)
+        self.assertFalse(card.address.value)
+        (suggestion,) = card.review_suggestions
+        fields = suggestion["fields"]
+        self.assertEqual(fields["last_name"]["value"], "Иванов")
+        self.assertEqual(fields["address"]["value"], address)
+        self.assertEqual(fields["address_kind"]["value"], "registration")
+        self.assertEqual(fields["address"]["source_case_number"], "А99-1512/2099")
+        self.assertIn("snils", suggestion["copyable_fields"])
+        for unsafe in (
+            act.replace("213.4", "213.5"),
+            act.replace("213.4", "213.4, 213.5"),
+            act.replace("заявление подано с соблюдением", "кредитор указал, что заявление подано с соблюдением"),
+            act.replace("Учебный\nУчебная Республика, зарегистрированного", "Чжоу Вэй Цзюнь, зарегистрированного"),
+            act.replace("о признании несостоятельным", "о признании несостоятельной"),
+            act.replace("зарегистрированного", "зарегистрированной"),
+            act.replace("зарегистрированного", "реквизиты его отца, зарегистрированного"),
+            act.replace("зарегистрированного", "адрес по месту регистрации: г. Другой, зарегистрированного"),
+            act.replace("64) ", "64, адрес по месту регистрации: г. Другой) "),
+            act.replace("64) ", "64, зарегистрированного по адресу: г. Другой) "),
+            act.replace("(банкротстве)».", "(банкротстве)», если подано самим должником."),
+            act.replace("(банкротстве)».", "(банкротстве)», как полагает заявитель."),
+            act.replace("ОПРЕДЕЛИЛ:", "Установил: рассматривается иное заявление.\nОПРЕДЕЛИЛ:"),
+        ):
+            self.assertFalse(any(
+                item["fields"].get("address", {}).get("source_case_number")
+                for item in parse([unsafe]).review_suggestions
+            ))
+        with_procedure = act.replace("(банкротстве)».", "(банкротстве)», статей 125, 126 АПК РФ.")
+        self.assertTrue(any("address" in item["copyable_fields"] for item in parse([with_procedure]).review_suggestions))
+
     def test_review_candidate_keeps_birth_date_and_partial_registration_address_as_review_only(self) -> None:
         text = (
             "Рассмотрев заявление гражданки Макетовой (Синтетической) Анны Петровны "

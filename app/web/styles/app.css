@@ -95,6 +95,11 @@
   .source-visibility-toggle[aria-checked="true"] .source-toggle-track { background: #2457a7; }
   .source-visibility-toggle[aria-checked="true"] .source-toggle-track::after { transform: translateX(.875rem); }
   #kad-browser-search .kad-search-input { @apply block w-full min-w-0 max-w-none rounded-lg border border-slate-300 bg-white p-2.5 text-base text-slate-900 shadow-sm placeholder:text-slate-400 focus:border-blue-600 focus:ring-2 focus:ring-blue-200; font-family: inherit; }
+  .kad-search-status { margin: 0; flex: 1 1 17rem; }
+  #kad-browser-search[data-kad-bridge="ready"]:has(button[type="submit"]:disabled) .kad-search-status {
+    @apply rounded-lg bg-blue-50 px-3 py-2 text-blue-900;
+  }
+  #kad-candidate-choices:not(:empty) { @apply mt-4; }
   .kad-reprocess-active, .upload-reprocess-active { @apply hidden font-semibold text-blue-800; }
   #kad-search-options:has(input:checked) .kad-reprocess-active,
   #upload-options:has(input:checked) .upload-reprocess-active { display: inline; }

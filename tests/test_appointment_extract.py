@@ -41,6 +41,34 @@ class AppointmentExtractionTests(unittest.TestCase):
         ):
             self.assertNotIn('hearing_date', extract_appointment_fields([unsafe]))
 
+    def test_hearing_for_review_of_bankruptcy_petition_requires_a_direct_dated_order(self):
+        prefix = CAPTION + RECITAL + OPERATIVE + 'Заявление принять к рассмотрению.\n'
+        clause = ('Назначить дело к слушанию для проверки обоснованности заявления о признании '
+                  'должника банкротом на 21 июня 2099 года на 10 час. 50 мин.')
+        fields = extract_appointment_fields([prefix + clause])
+        self.assertEqual(fields['hearing_date']['value'], '21.06.2099')
+        self.assertEqual(fields['hearing_time']['value'], '10:50')
+        for unsafe in (
+            prefix + clause.replace('на 21 июня', 'после 21 июня'),
+            prefix + 'Ранее по этому же делу вынесено определение: текст оглашён.\n' + clause,
+            prefix + 'Из дела № А99-4327/2099 приложена выписка.\n' + clause,
+            prefix + '«\n' + clause + '»',
+            prefix + 'Заявитель просит удовлетворить ходатайство, в котором предлагает\n1. ' + clause,
+            prefix + 'Дословно воспроизводится проект судебного акта.\n' + clause,
+            prefix + clause.replace('дело к слушанию', 'дело\f к слушанию'),
+            prefix + clause + '\nНазначенное судебное заседание отменить.',
+            prefix + clause + '\nДело № А99-4327/2099\n',
+        ):
+            self.assertNotIn('hearing_date', extract_appointment_fields([unsafe]))
+        for competing in (
+            prefix + clause + '\n' + clause.replace('21 июня', '22 июня'),
+            prefix + clause.split('21 июня')[0] + '11 час. 20 мин.',
+            prefix + clause + '\nДело № А99-4327/2099\n',
+        ):
+            disputed = extract_appointment_fields([prefix + clause, competing])
+            self.assertNotIn('hearing_date', disputed)
+            self.assertNotIn('hearing_time', disputed)
+
     def test_hearing_takes_the_date_after_an_owned_identifier_in_the_order(self):
         order = ('2. Рассмотрение ‘ обоснованности заявления Примеровой Елены Максовны '
                  '(ИНН: 990014232035) о признании её несостоятельной (банкротом) '

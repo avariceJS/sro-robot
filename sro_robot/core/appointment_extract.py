@@ -84,6 +84,8 @@ _HEARING = re.compile(
     rf"|назначить[ \t\r\n]+(?P<claim_review>{_CLAIM_REVIEW}"
     r"[ \t\r\n]+(?:в[ \t\r\n]+судебном[ \t\r\n]+заседании"
     r"|к[ \t\r\n]+судебному[ \t\r\n]+разбирательству))\b"
+    r"|назначить\s+(?P<case_hearing>дело\s+к\s+слушанию\s+для\s+проверки\s+"
+    r"обоснованности\s+заявления\s+о\s+признании\s+должника\s+банкротом)\b"
     r"|рассмотрение\s+[«\"‘]?[ \t]*обоснованности\s+заявления"
     r"(?:[^:;\f()]|\([^:;\f()]{1,100}\)|"
     r"\([ \t]*(?:ИНН|СНИЛС)[ \t]*:[ \t]*\d[\d \t\r\n-]{4,28}\)){0,300}?\s+назначить\s+(?=на\b)"
@@ -162,14 +164,27 @@ _SELF_CAPTION_PERSON = re.compile(
     rf"(?i:(?:\s*\((?P<details>[^()\f]{{1,450}})\))?\s*,?\s*(?:"
     rf"(?P<self>{_SELF_END})|о\s+признании\s+(?:е[её]|его)\s+{_BANKRUPT_STATE}))",
 )
-_CAPTION_EXPLICIT_DEBTOR = re.compile(
+_CAPTION_REVIEW_DEBTOR = re.compile(
     rf"(?i:(?:ознакомившись\s+с\s+заявлением|рассмотрев\s+заявление)\s+"
     rf"(?:граждан(?:ина|ки)\s+)?)(?P<name>{_NAME})"
-    r"(?i:\s*\((?P<details>[^()\f«»\"“”]{1,450})\)\s*"
-    r"\(\s*далее\s*[-–—:]\s*(?:должник|«должник»)\s*\))",
+    r"(?i:\s*\((?P<details>[^()\f«»\"“”]{1,450})\)"
+    r"(?P<label>\s*\(\s*далее\s*[-–—:]\s*(?:должник|«должник»)\s*\))?)",
+)
+_CAPTION_UNNAMED_REQUEST = re.compile(
+    r"\s+о\s+признании\s+(?:(?P<male>несостоятельным)|(?P<female>несостоятельной))\s*\(банкротом\)",
+    re.I,
+)
+_DIRECT_CITIZEN_COMPLIANCE = re.compile(
+    r"\s*заявление\s+подано\s+с\s+соблюдением\s+требований\s+стат(?:ьи|ей)\s+"
+    r"(?P<articles>\d+(?:[ \t]*\.[ \t]*\d+)*(?:\s*[,и]\s*\d+(?:[ \t]*\.[ \t]*\d+)*)*)"
+    r"\s+федерального\s+закона\s+[«\"]о\s+несостоятельности\s*\(банкротстве\)[»\"]"
+    r"(?:\s*,\s*стат(?:ьи|ей)\s+\d+(?:\s*,\s*\d+)*\s+"
+    r"(?:арбитражного\s+процессуального\s+кодекса\s+российской\s+федерации|апк\s+рф))?\s*\.",
+    re.I,
 )
 _ACCEPT_REFERRED_PETITION = re.compile(
-    r"\s*(?:\d{1,2}[.)]\s*)?(?:заявление\s+принять|принять\s+заявление)\s+к\s+производству\s*\.", re.I,
+    r"\s*(?:\d{1,2}[.)]\s*)?(?:заявление\s+принять|принять\s+заявление)"
+    r"\s+к\s+(?:производству|рассмотрению)\s*\.", re.I,
 )
 _REJECT_REFERRED_PETITION = re.compile(
     rf"{_CLAUSE_START}заявление\s+оставить\s+без\s+(?:движения|рассмотрения)\b", re.I | re.M,
@@ -179,6 +194,10 @@ _REPORTS_PREVIOUS_ACT = re.compile(
     rf"[^\r\n\f.]{{0,90}}\b{_CAPTION_ACT_NAME}\b"
     rf"|\b(?:ранее|прежн[а-яё]+|предыдущ[а-яё]+|обжалуем[а-яё]+)\b"
     rf"[^\r\n\f.:]{{0,100}}\b{_CAPTION_ACT_NAME}\b[^\r\n\f.:]{{0,55}}:", re.I,
+)
+_REPORTED_DRAFT_ACT = re.compile(
+    r"\b(?:приводится|воспроизводится|цитируется)[ \t\r\n]+проект[ \t\r\n]+"
+    r"(?:судебного[ \t\r\n]+акта|определения|решения|постановления)\b", re.I,
 )
 _APPLICATION = re.compile(
     rf"(?im:(?:(?P<intro>\bознакомившись\s+с\s+заявлением)|"
@@ -881,25 +900,28 @@ def _direct_act_context(text, end):
             and sum(1 for pattern in (_DECISION_TITLE, _OTHER_ACT_TITLE)
                     for _ in pattern.finditer(text, 0, end)) == 1
             and not any(pattern.search(text, 0, end) for pattern in (
-                _CAPTION_REPORT, _APPEAL_ARGUMENT_INTRO, _REPRODUCED_ORDER, _REPORTS_PREVIOUS_ACT,
+                _CAPTION_REPORT, _APPEAL_ARGUMENT_INTRO, _REPRODUCED_ORDER,
+                _REPORTS_PREVIOUS_ACT, _REPORTED_DRAFT_ACT,
             )))
 
 
-def appointment_explicit_debtor_biography(text: str, case: str):
-    """Find a caption's own labelled debtor for review of a generic opening order."""
+def appointment_review_debtor_biography(text: str, case: str):
+    """Find an opening order's debtor caption with an explicit role or direct filing finding."""
     first = text.split('\f', 1)[0]
     title = _TITLE.search(first, 0, 1600)
     if not title or not _party_evidence_current(first, title.start(), title.end()):
         return None
     body = _BODY.search(first, title.end(), min(len(first), title.end() + 1000))
-    caption = _CAPTION_EXPLICIT_DEBTOR.match(first, body.start()) if body else None
-    if (not caption or not (request := _PETITION_SELF_REQUEST.match(first, caption.end()))
-            or first[first.rfind('\n', title.end(), caption.start()) + 1:caption.start()].strip()
+    caption = _CAPTION_REVIEW_DEBTOR.match(first, body.start()) if body else None
+    if (not caption or first[first.rfind('\n', title.end(), caption.start()) + 1:caption.start()].strip()
             or _findings_caption_cases(first[:body.start()]) != {case}
             or _case_candidates(text) != {case}
             or len(list(_appointment_caption_dates(first[:body.start()], title))) != 1
-            or _CAPTION_CITIZEN_CONFLICT.search(caption[0])
-            or not _party_evidence_current(first, caption.start(), request.end())):
+            or _CAPTION_CITIZEN_CONFLICT.search(caption[0])):
+        return None
+    request_pattern = _PETITION_SELF_REQUEST if caption['label'] else _CAPTION_UNNAMED_REQUEST
+    request = request_pattern.match(first, caption.end())
+    if not request or not _party_evidence_current(first, caption.start(), request.end()):
         return None
     name = NAME_TRIPLE.fullmatch(caption['name'])
     reviewed = morph.review_person_triplet(name.groups()) if name else None
@@ -912,6 +934,7 @@ def appointment_explicit_debtor_biography(text: str, case: str):
     heading = _operative(text)
     if (not findings or not re.fullmatch(r'[ \t\r\n,.)]*', first[request.end():findings.start()])
             or not heading or heading.start() < findings.end()
+            or _COURT_FINDINGS.search(text, findings.end(), heading.start())
             or not (order := _ACCEPT_REFERRED_PETITION.match(text, heading.end()))
             or '\f' in text[heading.end():order.end()] or _FILING_REJECTED.search(text, order.end())
             or _REJECT_REFERRED_PETITION.search(text, order.end())
@@ -919,6 +942,12 @@ def appointment_explicit_debtor_biography(text: str, case: str):
             or appointment_repeated_role_conflict(text[:heading.start()])
             or _CAPTION_CITIZEN_CONFLICT.search(text, findings.end(), heading.start())):
         return None
+    if not caption['label']:
+        filing = _DIRECT_CITIZEN_COMPLIANCE.match(first, findings.end())
+        if (not filing or filing.end() > heading.start()
+                or not _SELF_FILING_ARTICLE.search(filing['articles'])
+                or _CREDITOR_FILING_ARTICLE.search(filing['articles'])):
+            return None
     expected = ' '.join(reviewed.parts)
     if (appointment_caption_subject_conflicts(text[request.end():], expected, case)
             or any(not same_appointment_name(_party_label_identity(label['value'])[0], expected)
@@ -1106,6 +1135,12 @@ def _operative_instructions(pattern, text, start):
                     or not _party_context_current(text, match.start())
                     or _REPRODUCED_ORDER.search(text, start, match.start())):
                 continue
+        if match.groupdict().get('case_hearing'):
+            caption_cases = _findings_caption_cases(text[:start])
+            if (len(caption_cases) != 1 or _case_candidates(text) != caption_cases
+                    or '\f' in match[0] or not _direct_act_context(text, match.start())
+                    or not _party_context_current(text, match.start())):
+                continue
         previous = _preceding_instruction_character(
             text, start, match.start(), check_running_header=pattern in (_HEARING, _HEARING_REVISION),
         )
@@ -1236,6 +1271,7 @@ def extract_appointment_fields(
     current_hearing = False
     ambiguous_hearing = False
     recovered_company_hearing = False
+    guarded_case_hearing = False
     hearing_values = defaultdict(set)
     primary_cases = set()
     self_filers = set()
@@ -1414,6 +1450,7 @@ def extract_appointment_fields(
         if not heading or index >= len(variants):
             continue
         hearings = list(_operative_instructions(_HEARING, text, heading.end()))
+        guarded_case_hearing = guarded_case_hearing or any(match.groupdict().get('case_hearing') for match in hearings)
         repaired_quote = any(
             not _outside_operative_quotes(text, heading.end(), match.start()) for match in hearings
         )
@@ -1438,11 +1475,12 @@ def extract_appointment_fields(
             dates = [(value, m) for m in _HEARING_DATE.finditer(text, start, limit) if (value := _date_value(m))]
             times = [(value, m) for m in _TIME.finditer(text, start, limit) if (value := _time_value(m))]
             claim_review = hearings[0].groupdict().get('claim_review')
-            if claim_review or repaired_quote:
+            case_hearing = hearings[0].groupdict().get('case_hearing')
+            if claim_review or case_hearing or repaired_quote:
                 # Count every structural order before requiring a date. A
                 # second order that states only a time still creates ambiguity.
                 claim_review_hearing = claim_review_hearing or bool(claim_review)
-                date_prefix = _SCHEDULE_DATE_PREFIX if claim_review else _COMPANY_SCHEDULE_DATE_PREFIX
+                date_prefix = _SCHEDULE_DATE_PREFIX if claim_review or case_hearing else _COMPANY_SCHEDULE_DATE_PREFIX
                 prefix = date_prefix.match(text, start, limit)
                 if len(dates) != 1 or not prefix or dates[0][1].start() != prefix.end():
                     ambiguous_hearing = True
@@ -1516,9 +1554,11 @@ def extract_appointment_fields(
         if pair not in paired_readings:
             del result['hearing_time']
     revised_hearing = revised_hearing or len(schedule_types) > 1
-    if recovered_company_hearing:
+    if recovered_company_hearing or guarded_case_hearing:
         ambiguous_hearing = ambiguous_hearing or any(len(values) > 1 for values in hearing_values.values())
-    if revised_hearing or (recovered_company_hearing and ambiguous_hearing):
+    if guarded_case_hearing and len({case for text in variants for case in _case_candidates(text)}) != 1:
+        ambiguous_hearing = True
+    if revised_hearing or ((recovered_company_hearing or guarded_case_hearing) and ambiguous_hearing):
         result.pop('hearing_date', None)
         result.pop('hearing_time', None)
     if ('postponement' in schedule_types or claim_review_hearing) and 'hearing_date' not in result:
