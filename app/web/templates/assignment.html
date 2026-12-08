@@ -3,12 +3,14 @@
 {% block content %}
 <p><a href="{{ url_for('assignments_page') }}">← Назначения</a></p>
 <div class="panel">
+  {% set card_source_id = draft.debtor_card.source_task_id if draft.debtor_card else none %}
   <div class="section-heading"><h1>{{ 'Черновик заявителя' if draft.source_role == 'applicant' else 'Назначение' }} №{{ draft.id }}</h1><span class="badge badge-{{ draft.status }}">{{ statuses.get(draft.status, draft.status) }}</span></div>
   <p>{% if draft.debtor_card %}Должник: <a href="{{ url_for('debtor_card_page', debtor_id=draft.debtor_card_id) }}">{{ draft.debtor_card.display_name }}</a>
-    · {{ entity_kinds.get(draft.debtor_card.entity_kind, draft.debtor_card.entity_kind) }}{% elif draft.source_role == 'applicant' %}Должник: не выбран{% else %}Должник: не выбран{% endif %}
+    · {{ entity_kinds.get(draft.debtor_card.entity_kind, draft.debtor_card.entity_kind) }}{% else %}Должник: не выбран{% endif %}
     {% if draft.source_role == 'applicant' %}· Заявитель: <strong>{{ draft.values.get('applicant') or "не указан" }}</strong>{% endif %}
     {% if draft.source_task_id %}· <a href="{{ url_for('task_page', task_id=draft.source_task_id) }}">{{ 'Проверить исходное задание КАД' if draft.values.get('_kad_prepared') else 'Задание-источник назначения ' ~ draft.source_task_id }}</a>
-    {% elif draft.debtor_card and draft.debtor_card.source_task_id %}· Карточка подготовлена из задания {{ draft.debtor_card.source_task_id }} (источник назначения не связан)
+    {% if card_source_id and card_source_id != draft.source_task_id %}· <a href="{{ url_for('task_page', task_id=card_source_id) }}">Задание-источник карточки {{ card_source_id }}</a>{% endif %}
+    {% elif card_source_id %}· Карточка подготовлена из задания {{ card_source_id }} (источник назначения не связан)
     {% else %}· Создано из проверенной карточки{% endif %}</p>
   {% if source_batch_work_url %}<p><a href="{{ source_batch_work_url }}">Открыть папку назначений исходной партии</a></p>{% endif %}
   {% if draft.source_role == 'applicant' %}<div class="notice info" role="status"><strong>{% if draft.debtor_card %}Должник выбран сотрудником{% else %}Ожидает выбора должника{% endif %}</strong><span>Заявитель сохранён как источник назначения.{% if not draft.debtor_card %} Выберите проверенную карточку должника перед использованием черновика.{% endif %}{% if not draft.values.get('practitioner') and draft.values.get('workflow_mode') != 'refusal' %} Сведения об арбитражном управляющем пока не указаны.{% endif %}</span></div>{% endif %}
@@ -58,11 +60,10 @@
       <p id="assignment-court-status" class="muted" role="status" aria-live="polite">Поиск использует номер дела и дату акта. Найденное название проверьте по оригиналу.</p>
     </div>
     <p><label for="assignment-next-hearing">Дата следующего заседания</label><input id="assignment-next-hearing" type="text" name="next_hearing" maxlength="32" placeholder="ДД.ММ.ГГГГ" value="{{ form_values.get('next_hearing', draft.values.get('next_hearing', '')) }}" data-normal-workflow></p>
+    {% if not draft.debtor_card %}
     <section aria-labelledby="assignment-debtor-heading">
       <h2 id="assignment-debtor-heading">Должник</h2>
-      {% if draft.debtor_card %}<p><a href="{{ url_for('debtor_card_page', debtor_id=draft.debtor_card_id) }}">{{ draft.debtor_card.display_name }}</a></p>
-      <p class="muted">Связана проверенная внутренняя карточка №{{ draft.debtor_card_id }}.{% if draft.debtor_card.source_task_id %} Источник карточки: задание {{ draft.debtor_card.source_task_id }}.{% endif %}</p>
-      {% elif draft.source_role == 'applicant' %}
+      {% if draft.source_role == 'applicant' %}
       <div id="applicant-debtor-picker" data-options-url="{{ debtor_options_url }}" aria-labelledby="applicant-debtor-picker-title">
         <h3 id="applicant-debtor-picker-title">Выбрать проверенную карточку должника</h3>
         <p class="muted">Связь выполняется только после вашего выбора и сохраняет заявителя как источник назначения.</p>
@@ -74,8 +75,8 @@
         <button type="submit" form="applicant-debtor-bind" id="applicant-debtor-bind-button" disabled>Связать выбранную карточку</button>
       </div>
       {% else %}<p>Проверенная карточка должника не связана.</p>{% endif %}
-      {% if draft.source_task_id %}<p class="muted">Основание назначения: задание {{ draft.source_task_id }}. Источник карточки должника проверяется отдельно.</p>{% endif %}
     </section>
+    {% endif %}
     <p><label for="assignment-applicant">Заявитель (если заявление подал другой участник)</label><textarea id="assignment-applicant" name="applicant" rows="2" maxlength="2000">{{ form_values.get('applicant', draft.values.get('applicant', '')) }}</textarea></p>
     <section id="assignment-practitioner-picker" {% if practitioner_options_url %}data-options-url="{{ practitioner_options_url }}"{% endif %} aria-labelledby="assignment-practitioner-heading">
       <h2 id="assignment-practitioner-heading">Арбитражный управляющий</h2>
@@ -93,7 +94,7 @@
       {% if draft.values.get('practitioner') and not draft.values.get('practitioner_reference') %}<p class="muted">Ранее указанное имя: {{ draft.values.get('practitioner') }}. Связь со справочником пока не выбрана.</p>{% endif %}
       <p id="assignment-practitioner-status" class="muted" role="status" aria-live="polite">Выберите конкретную карточку управляющего из результатов поиска.</p>
     </section>
-    <p><label for="assignment-outgoing-number">Исходящий номер</label><input id="assignment-outgoing-number" type="text" name="outgoing_number" maxlength="2000" value="{{ form_values.get('outgoing_number', draft.values.get('outgoing_number', '')) }}"><small>{% if draft.debtor_card %}Сотрудник указывает номер для должника «{{ draft.debtor_card.display_name }}» (карточка №{{ draft.debtor_card_id }}).{% else %}Сначала выберите проверенную карточку должника.{% endif %}</small></p>
+    <p><label for="assignment-outgoing-number">Исходящий номер</label><input id="assignment-outgoing-number" type="text" name="outgoing_number" maxlength="2000" value="{{ form_values.get('outgoing_number', draft.values.get('outgoing_number', '')) }}">{% if not draft.debtor_card %}<small>Сначала выберите проверенную карточку должника.</small>{% endif %}</p>
     <p><label for="assignment-protocol-number">Номер протокола</label><input id="assignment-protocol-number" type="text" name="protocol_number" maxlength="2000" value="{{ form_values.get('protocol_number', draft.values.get('protocol_number', '')) }}"></p>
     <p><label for="assignment-protocol-item">Порядковый номер в протоколе</label><input id="assignment-protocol-item" type="text" name="protocol_item_number" maxlength="2000" value="{{ form_values.get('protocol_item_number', draft.values.get('protocol_item_number', '')) }}"></p>
     <p><label for="assignment-protocol-date">Дата протокола</label><input id="assignment-protocol-date" type="text" name="protocol_date" maxlength="32" placeholder="ДД.ММ.ГГГГ" value="{{ form_values.get('protocol_date', draft.values.get('protocol_date', '')) }}"></p>

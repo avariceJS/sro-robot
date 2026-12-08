@@ -1321,6 +1321,8 @@ class AssignmentDraftRouteTests(unittest.TestCase):
             response = self.client.get("/assignments/5")
         self.assertEqual(response.status_code, 200)
         self.assertIn("Задание-источник назначения 41", response.text)
+        self.assertEqual(response.text.count('href="http://testserver/debtors/9"'), 1)
+        self.assertNotIn("Задание-источник карточки 41", response.text)
         self.assertIn("Исходный документ недоступен", response.text)
         self.assertIn("СРОАрбитр: не связано", response.text)
         self.assertIn("Сохранение действует только в СРО-Роботе.", response.text)
@@ -1328,6 +1330,11 @@ class AssignmentDraftRouteTests(unittest.TestCase):
         self.assertIn("Пустое значение не считается ошибкой", response.text)
         self.assertIn('id="assignment-edit-form"', response.text)
         self.assertIn("data-unsaved-guard", response.text)
+        self.db.get.return_value.debtor_card.source_task_id = 42
+        with patch.object(routes_assignments, "_assignment_source_documents", return_value=[]):
+            separate_source = self.client.get("/assignments/5")
+        self.assertEqual(separate_source.status_code, 200)
+        self.assertIn('href="http://testserver/tasks/42">Задание-источник карточки 42', separate_source.text)
 
     def test_manual_assignment_does_not_use_debtor_card_source_as_evidence(self):
         self.db.get.return_value = SimpleNamespace(
