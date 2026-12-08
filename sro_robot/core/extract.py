@@ -2166,6 +2166,17 @@ _CAPTION_ANNOUNCEMENT = re.compile(
     r"^[ \t]*резолютивная[ \t]+часть(?:[ \t]+(?P<act>определения|решения))?[ \t]+(?:оглашена|объявлена)[ \t]+"
     rf"(?P<announced>{_CAPTION_DATE}){_CAPTION_DATE_END}", re.I | re.M,
 )
+_DETERMINATION_FULL_TEXT = re.compile(
+    rf"[ \t\r\n]*полный[ \t]+текст[ \t]+определения[ \t]+изготовлен[ \t]+"
+    rf"(?P<issued>{_CAPTION_DATE}){_CAPTION_DATE_END}[ \t\r\n]*\Z", re.I,
+)
+_DETERMINATION_SUPERVISION_SUBTITLE = re.compile(
+    r"[ \t\r\n]*о[ \t]+признании[ \t]+требований[ \t\r\n]+(?:заявителя|уполномоченного[ \t]+органа)"
+    r"[ \t\r\n]+обоснованными[ \t\r\n]+и[ \t\r\n]+введении[ \t\r\n]+наблюдения"
+    r"(?:[ \t\r\n]+в[ \t]+отношении[ \t]+юридического[ \t]+лица)?"
+    r"(?:[ \t]*,[ \t\r\n]*об[ \t]+утверждении[ \t]+временного[ \t]+управляющего)?"
+    rf"[ \t]*\r?\n[ \t\r\n]*(?:(?i:город|г\.)[ \t]+{_CAPTION_PLACE_NAME}[ \t]*\r?\n[ \t\r\n]*)?", re.I,
+)
 _DETERMINATION_OPENING_SUBTITLE = re.compile(
     r"[ \t]*\r?\n\s*(?i:о\s+принятии\s+(?:к\s+производству\s+)?заявления\s+(?:должника|кредитора)"
     r"(?:\s+о\s+признании\s+(?:(?:его|е[её]|себя|должника)\s+)?несостоятельн(?:ым|ой)"
@@ -2198,8 +2209,7 @@ def _printed_issue_caption(text: str, expected_case: str) -> tuple[str, int, int
     if not body:
         return None
     header = text[:body.start()]
-    if (_DETERMINATION_DATE_REFERENCE.search(header) or _APPEAL_ARGUMENT_INTRO.search(header)
-            or _CAPTION_REPORT.search(header)):
+    if _APPEAL_ARGUMENT_INTRO.search(header) or _CAPTION_REPORT.search(header):
         return None
     cases = list(_CASE_LINE.finditer(header))
     if (len(cases) != 1 or _case_candidates(header) != {expected_case}
@@ -2214,11 +2224,13 @@ def _printed_issue_caption(text: str, expected_case: str) -> tuple[str, int, int
     if line_end < 0:
         line_end = len(header)
     additional_dates = [row for row in observed_dates if row != dates[0]]
+    supervision_caption = False
+    full = None
     if decision and not additional_dates:
         return None
     if additional_dates:
         announced = list(_CAPTION_ANNOUNCEMENT.finditer(header, end))
-        if len(announced) != 1 or len(additional_dates) != 1:
+        if len(announced) != 1 or len(additional_dates) not in (1, 2):
             return None
         earlier, left, right = additional_dates[0]
         act = announced[0]["act"]
@@ -2235,6 +2247,18 @@ def _printed_issue_caption(text: str, expected_case: str) -> tuple[str, int, int
             return None
         if announced_day.year < int(expected_case[-4:]) or announced_day > issued_day:
             return None
+        if len(additional_dates) == 2:
+            full = _DETERMINATION_FULL_TEXT.match(header, announced[0].end())
+            supervision_caption = bool(
+                not decision and act and act.casefold() == "определения" and full
+                and additional_dates[1] == (value, *full.span("issued"))
+                and not _COPIED_ACT_INTRO.search(header)
+            )
+            if not supervision_caption:
+                return None
+    if any(not full or not full.start() <= reference.start() <= reference.end() <= full.end()
+           for reference in _DETERMINATION_DATE_REFERENCE.finditer(header)):
+        return None
     date_line_start = header.rfind("\n", 0, start) + 1
     if (start - title.end() > 250 or int(value[-4:]) < int(expected_case[-4:])
             or not _DETERMINATION_DATE_PREFIX.fullmatch(header[date_line_start:start])
@@ -2257,8 +2281,11 @@ def _printed_issue_caption(text: str, expected_case: str) -> tuple[str, int, int
             preface = header[title.end():case_line_start] + header[case_line_end:date_line_start]
         if not re.fullmatch(rf"\s*(?:{_DETERMINATION_CITY}\s*)?", preface):
             return None
-    if ROLE_BOUNDARY.search(header, title.end(), start) and (
-        not joint_row or not _DETERMINATION_OPENING_SUBTITLE.fullmatch(header[title.end():date_line_start])
+    preface = header[title.end():date_line_start]
+    if supervision_caption and (not joint_row or not _DETERMINATION_SUPERVISION_SUBTITLE.fullmatch(preface)):
+        return None
+    if ROLE_BOUNDARY.search(header, title.end(), start) and not (
+        joint_row and (supervision_caption or _DETERMINATION_OPENING_SUBTITLE.fullmatch(preface))
     ):
         return None
     case_suffix = header[case.end():case_line_end]

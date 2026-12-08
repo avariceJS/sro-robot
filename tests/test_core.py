@@ -370,6 +370,32 @@ class ExtractionTests(unittest.TestCase):
                     self.assertIsNone(card.doc_date.warning)
                     self.assertEqual(text[card.doc_date.source_start:card.doc_date.source_end], '25.11.2099')
 
+    def test_supervision_order_requires_its_announced_and_repeated_issue_dates(self) -> None:
+        text = (
+            'Арбитражный суд Учебной области\nОПРЕДЕЛЕНИЕ\n'
+            'о признании требований заявителя обоснованными и введении наблюдения\n'
+            'в отношении юридического лица, об утверждении временного управляющего\n'
+            'город Учебный\n25 ноября 2099 года Дело № А99-123/2099\n'
+            'Резолютивная часть определения объявлена 24.11.2099.\n'
+            'Полный текст определения изготовлен 25.11.2099.\n'
+            'Арбитражный суд Учебной области в составе судьи.\n'
+            'Рассмотрев заявление, УСТАНОВИЛ:\n\f'
+        )
+        card = parse([text])
+        self.assertEqual(card.doc_date.value, '25.11.2099')
+        self.assertEqual(card.doc_date.source, 'act_caption_date')
+        self.assertIsNone(card.doc_date.warning)
+        self.assertEqual(text[card.doc_date.source_start:card.doc_date.source_end], '25 ноября 2099')
+        for unsafe in (
+            text.replace('изготовлен 25.11.', 'изготовлен 26.11.'),
+            text.replace('объявлена 24.11.', 'объявлена 26.11.'),
+            text.replace('Полный текст определения', 'Выдержка из другого определения'),
+            text.replace('город Учебный', 'Дополнительная дата 21.11.2099'),
+            'Приобщена копия судебного акта.\n' + text,
+        ):
+            with self.subTest(unsafe=unsafe):
+                self.assertIsNotNone(parse([unsafe]).doc_date.warning)
+
     def test_unqualified_decision_date_pair_does_not_displace_uncertain_first_date(self) -> None:
         raw = ('РЕШЕНИЕ\nДело № А99-123/2099\n'
                'Резолютивная часть решения оглашена 24.11.2099.\n'

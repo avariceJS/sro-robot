@@ -35,6 +35,54 @@ def make_inn(prefix: str, length: int) -> str:
 
 
 class EntityExtractionTests(unittest.TestCase):
+    def test_supervision_order_recovers_company_ids_from_the_corresponding_caption(self):
+        inn = make_inn("9988", 10)
+        ogrn = "1999900000010"
+        company = 'общества с ограниченной ответственностью «Учебный причал»'
+        ids = f'(ИНН {inn}, ОГРН {ogrn})'
+        caption = (
+            'Арбитражный суд Учебной области\nОПРЕДЕЛЕНИЕ\n'
+            'о признании требований заявителя обоснованными и введении наблюдения\n'
+            'в отношении юридического лица, об утверждении временного управляющего\n'
+            'город Учебный\n25 ноября 2099 года Дело № А91-68/2099\n'
+            'Резолютивная часть определения объявлена 24.11.2099.\n'
+            'Полный текст определения изготовлен 25.11.2099.\n'
+            'Арбитражный суд Учебной области в составе судьи.\n'
+            f'Рассмотрев заявление о признании {company} {ids} несостоятельным (банкротом),\n'
+            'Установил:\n'
+            f'В суд поступило заявление о признании {company} (далее — должник, ООО «Учебный причал») банкротом.\n'
+            'Заявитель просит рассмотреть кандидатуру члена ассоциации «СРО «Пример».\n\f\n'
+        )
+        order = f'ОПРЕДЕЛИЛ:\n2. Ввести в отношении {company} {ids} процедуру наблюдения сроком до 25.02.2100.\n'
+        raw = caption + order
+        card = parse_variants_for_review([raw, raw.replace('ограниченной ответственностью', 'ограниченной\nответственностью')])
+        self.assertIsInstance(card, EntityDebtorCard)
+        self.assertEqual(card.legal_name.value, company)
+        self.assertEqual(card.doc_date.source, 'act_caption_date')
+        for key, value in (('inn', inn), ('ogrn', ogrn)):
+            field = getattr(card, key)
+            self.assertEqual((field.value, field.source_page, field.source), (value, 1, 'debtor_entity_candidate:v1'))
+            self.assertEqual(raw[field.source_start:field.source_end], value)
+
+        for unsafe in (
+            caption.replace(inn, make_inn('9977', 10), 1) + order,
+            caption + order.replace('Учебный причал', 'Другая организация'),
+            caption + order.replace('процедуру наблюдения', 'процедуру финансового оздоровления'),
+            caption.replace('должник, ООО «Учебный причал»', 'должник, ООО «Другая организация»') + order,
+            caption + 'Приложена копия судебного акта.\n' + order,
+            caption + 'Приложена копия судебного акта.\n' + 'Описание приложения.\n' * 24 + order,
+            caption.replace('Заявитель просит рассмотреть кандидатуру члена ассоциации «СРО «Пример».\n',
+                            '«Текст приложения\n') + order + '»',
+            raw + 'Признать ООО «Другая организация» несостоятельным (банкротом).\n',
+            raw + f'Отказать во введении наблюдения в отношении {company}.\n',
+            raw + 'Ввести в отношении ООО «Другая организация» процедуру наблюдения.\n',
+            raw + 'Дело № А91-69/2099\n',
+        ):
+            with self.subTest(unsafe=unsafe):
+                result = parse_entity([unsafe])
+                self.assertIsNone(result.inn.value)
+                self.assertIsNone(result.ogrn.value)
+
     def test_company_decision_binds_missing_registry_ids_to_the_same_debtor(self):
         inn = make_inn("9966", 10)
         ogrn = "1999900000010"
