@@ -983,7 +983,7 @@ def task_page(
     shown_case = next((row.value for row in review_fields if row.attr == "case_number"), "")
     previous_kad_assignment = (
         kad_operations.previous_assignment_for_run(db, task.id, task.case_number)
-        if internal_assignment is None and task.status == TaskStatus.needs_review
+        if internal_assignment is None and task.status in (TaskStatus.needs_review, TaskStatus.approved)
         and isinstance(kad_source, dict) and kad_source.get("reprocessed_from_task_id") and task.case_number
         and fields.matches_source_case(task, shown_case, task.case_number)
         else None

@@ -75,23 +75,37 @@ class ReviewCandidateTemplateTests(unittest.TestCase):
                 {"url": "https://example.test/second.pdf", "label": "Второй акт", "actDate": "2099-07-07"},
             ],
         }
-        rendered = template.render(
+        context = dict(
             task=SimpleNamespace(
-                id=1, status=TaskStatus.approved, scenario="person_card", document=None,
+                id=1, status=TaskStatus.needs_review, scenario="person_card", document=None,
                 recognized={"_kad_source_v1": source},
             ),
             fields=[], TaskStatus=TaskStatus, request=SimpleNamespace(query_params={}),
             url_for=lambda *_args, **_kwargs: URL("/synthetic"),
             ocr_retry_context=SimpleNamespace(incoming_run=None, outgoing_run=None),
             previous_kad_assignment=988,
+            appointment_source_available=True,
+            approval_current=True,
         )
+        rendered = template.render(**context)
         self.assertIn("Выбран PDF с датой акта 07.07.2099.", rendered)
         self.assertIn("Документ выбрал сотрудник в списке найденных PDF.", rendered)
         self.assertIn("КАД вернул другую версию файла. Создан повторный OCR-запуск №2.", rendered)
         self.assertIn("Основан на задании", rendered)
         self.assertIn("Открыть назначение по предыдущей версии PDF", rendered)
+        self.assertNotIn("Подготовить назначение по акту", rendered)
+        self.assertNotIn("Подтвердить и подготовить назначение", rendered)
         self.assertRegex(rendered, r'<strong>Выбран для обработки:</strong>\s*<a href="https://example\.test/second\.pdf"')
         self.assertNotIn("единственный PDF", rendered)
+        context["task"].status = TaskStatus.approved
+        approved = template.render(**context)
+        self.assertIn("Открыть назначение по предыдущей версии PDF", approved)
+        self.assertNotIn("Создать отдельный внутренний черновик назначения", approved)
+        context["task"].status = TaskStatus.needs_review
+        context["previous_kad_assignment"] = None
+        without_previous = template.render(**context)
+        self.assertIn("Подготовить назначение по акту", without_previous)
+        self.assertIn("Подтвердить и подготовить назначение", without_previous)
 
     def test_inline_field_warning_uses_fixed_copy_and_links_to_input(self) -> None:
         template_text = (Path(__file__).parents[1] / "app/web/templates/review.html").read_text()

@@ -140,10 +140,10 @@
   <a href="{{ url_for('debtor_card_page', debtor_id=internal_assignment.debtor_card_id) }}">Открыть связанную карточку</a>{% endif %}
 </div>
 {% endif %}
-{% if appointment_source_available|default(false) and not internal_assignment %}
+{% if appointment_source_available|default(false) and not internal_assignment and not previous_kad_assignment %}
 <div class="panel"><a class="btn btn-primary" href="{{ url_for('new_assignment_page').include_query_params(task_id=task.id) }}">Подготовить назначение по акту</a></div>
 {% endif %}
-{% if task.status == TaskStatus.approved and approval_current and not internal_assignment %}
+{% if task.status == TaskStatus.approved and approval_current and not internal_assignment and not previous_kad_assignment %}
 <div class="panel">
   {% if internal_card and internal_card.preparation_state == "reviewed" %}
   <p>Создание назначения — отдельное действие после проверки судебного задания и карточки должника.</p>
@@ -230,7 +230,7 @@
       {% endif %}
     </p>
     {% if previous_kad_assignment %}
-    <p><a href="{{ url_for('assignment_page', assignment_id=previous_kad_assignment) }}">Открыть назначение по предыдущей версии PDF</a></p>
+    <p><a class="btn btn-primary" href="{{ url_for('assignment_page', assignment_id=previous_kad_assignment) }}">Открыть назначение по предыдущей версии PDF</a></p>
     {% endif %}
     {% endif %}
     <p>Дело {{ kad_source.caseNumber }}.
@@ -440,7 +440,7 @@
     {% if review_editable %}
     {% set review_action = (url_for('approve_internal_debtor_card', task_id=task.id) if task.scenario in ('person_card', 'entity_review') else url_for('task_approve', task_id=task.id)).include_query_params(**({'registry': request.query_params.get('registry')} if request.query_params.get('registry') else {})) %}
     <div class="actions">
-      {% set can_prepare_assignment = task.scenario in ('person_card', 'entity_review') and (not internal_assignment or (internal_assignment.values|default({})).get('_kad_prepared')) %}
+      {% set can_prepare_assignment = task.scenario in ('person_card', 'entity_review') and not previous_kad_assignment and (not internal_assignment or (internal_assignment.values|default({})).get('_kad_prepared')) %}
       {% if can_prepare_assignment %}
       <button type="submit" name="prepare_assignment" value="1" class="btn-primary"
               formaction="{{ review_action }}"
