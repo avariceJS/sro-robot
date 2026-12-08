@@ -423,6 +423,7 @@ if (workflowMode) {
   const form = document.getElementById("assignment-edit-form");
   const notice = document.getElementById("assignment-refusal-notice");
   const comments = document.getElementById("assignment-comments");
+  const normalSections = form.querySelectorAll("[data-normal-workflow-section]");
   const flags = Array.from(form.querySelectorAll("[data-workflow-flag]"));
   let wasRefusal = workflowMode.value === "refusal";
   let normalComment = wasRefusal && comments.value === "Отказ" ? "" : comments.value;
@@ -435,6 +436,7 @@ if (workflowMode) {
       comments.value = normalComment;
     }
     notice.hidden = !refusal;
+    for (const section of normalSections) section.hidden = refusal;
     for (const control of form.querySelectorAll("[data-normal-workflow]")) control.disabled = refusal;
     for (const control of flags) control.value = refusal || control.id === "assignment-publication" ? "1" : "";
     // Keep normal-mode values in the form while comparing alternatives;

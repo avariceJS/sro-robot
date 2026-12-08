@@ -79,7 +79,9 @@ keeps unsaved form entries. The exact original remains available to download.
 5. Choose whether to present a candidate or record a refusal. A normal draft
    retains the hearing date and marks publication. A refusal records
    `Отказ`, marks refusal, archive and publication, and clears the saved
-   practitioner and next hearing. The source hearing remains visible for
+   practitioner and next hearing. The refusal editor hides the practitioner,
+   hearing and comment controls. Switching back before submitting restores
+   the entries held in the form. The source hearing remains available for
    document preparation and comparison.
 6. Save the internal draft and check the document list. A normal assignment
    uses an extract, the applicable cover letter (standard, Dagestan, Krasnodar,

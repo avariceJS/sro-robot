@@ -115,10 +115,11 @@ test("practitioner search retains current reference until employee chooses a res
   assert.equal(practitioner.value, "Петров Пётр");
 });
 
-test("refusal shows forced flags and comment but retains normal draft for mode comparison", async () => {
+test("refusal hides normal-only controls and retains entries before saving", async () => {
   const mode = new Control("normal");
   const hearing = new Control("30.11.2026");
   const practitioner = new Control("");
+  const normalSections = [new Control(), new Control(), new Control()];
   const flags = [new Control("1"), new Control(""), new Control("")];
   flags[0].id = "assignment-publication";
   const comments = new Control("Комментарий сотрудника");
@@ -128,7 +129,12 @@ test("refusal shows forced flags and comment but retains normal draft for mode c
   missingNotice.querySelectorAll = () => [missingPractitioner];
   const form = new Control();
   form.elements = { namedItem: () => practitioner };
-  form.querySelectorAll = (selector) => selector === "[data-normal-workflow]" ? [hearing, practitioner] : flags;
+  form.querySelectorAll = (selector) => {
+    if (selector === "[data-normal-workflow]") return [hearing, practitioner];
+    if (selector === "[data-normal-workflow-section]") return normalSections;
+    assert.equal(selector, "[data-workflow-flag]");
+    return flags;
+  };
   start({ "assignment-workflow-mode": mode, "assignment-edit-form": form,
     "assignment-refusal-notice": notice, "assignment-comments": comments,
     "assignment-missing-notice": missingNotice,
@@ -142,6 +148,7 @@ test("refusal shows forced flags and comment but retains normal draft for mode c
   assert.equal(hearing.disabled, true);
   assert.equal(hearing.value, "30.11.2026");
   assert.equal(notice.hidden, false);
+  assert.ok(normalSections.every((item) => item.hidden));
   assert.equal(missingPractitioner.hidden, true);
   assert.equal(missingNotice.hidden, true);
   mode.value = "normal";
@@ -150,6 +157,7 @@ test("refusal shows forced flags and comment but retains normal draft for mode c
   assert.equal(comments.value, "Комментарий сотрудника");
   assert.deepEqual(flags.map((item) => item.value), ["1", "", ""]);
   assert.equal(hearing.disabled, false);
+  assert.ok(normalSections.every((item) => !item.hidden));
   assert.equal(missingPractitioner.hidden, false);
   assert.equal(missingNotice.hidden, false);
 });
