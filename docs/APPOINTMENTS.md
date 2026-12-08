@@ -109,8 +109,11 @@ practitioner eligibility statement and the signed consent for this case. A
 refusal has its own extract and letter. Staff obtain the official forms in
 SROArbitr and supply the consent through their approved office channel.
 
-Upload each form as a PDF or DOCX up to 10 MiB. The office converts DOCX on the
-application host with LibreOffice Writer and retains both versions. Use
+Upload forms as PDF or DOCX up to 10 MiB each. Staff can select several files
+from the package page and confirm the form for each. Recognizable export names
+suggest a form. Each accepted upload survives an error in another file.
+The office converts DOCX on the application host with LibreOffice Writer and
+retains both versions. Use
 `SRO_SOFFICE` to select an installed executable, or let the app find
 `soffice` on PATH or in the standard Mac application location. Poppler checks
 and renders up to 30 pages. If the converter or a required font is unavailable,

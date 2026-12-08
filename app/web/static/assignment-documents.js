@@ -1,0 +1,132 @@
+"use strict";
+
+const packageUpload = document.getElementById("court-package-upload");
+
+if (packageUpload) {
+  const slots = JSON.parse(packageUpload.dataset.slots);
+  const form = packageUpload.querySelector("form");
+  const fileInput = form.querySelector('input[type="file"]');
+  const choices = form.querySelector("[data-file-choices]");
+  const status = form.querySelector("[data-upload-status]");
+  const reload = form.querySelector("[data-upload-reload]");
+  const submit = form.querySelector('button[type="submit"]');
+  let entries = [];
+
+  function suggestSlot(filename) {
+    const name = filename.toLowerCase().replace(/[_-]+/g, " ");
+    if (name.includes("выписка из протокола")) {
+      return (slots.find((slot) => ["extract", "refusal_extract"].includes(slot.kind)))?.kind;
+    }
+    if (name.includes("сопроводительное")) {
+      return (slots.find((slot) => slot.kind.startsWith("cover") || slot.kind === "refusal_cover"))?.kind;
+    }
+    if (name.includes("информация о соответствии") || name.includes("сведения о соответствии")) {
+      return "eligibility";
+    }
+    return /(?:^|\s)согласие(?:[\s.]|$)/u.test(name) ? "consent" : "";
+  }
+
+  function checkChoices() {
+    const types = entries.map(({ select }) => select.value).filter(Boolean);
+    const duplicate = new Set(types).size !== types.length;
+    submit.disabled = !entries.length || types.length !== entries.length || duplicate;
+    status.textContent = duplicate ? "Для каждой формы выберите один файл." : "";
+  }
+
+  fileInput.addEventListener("change", () => {
+    const files = Array.from(fileInput.files);
+    choices.replaceChildren();
+    entries = [];
+    if (files.length > slots.length) {
+      submit.disabled = true;
+      status.textContent = `Выберите не более ${slots.length} файлов для этого комплекта.`;
+      return;
+    }
+    const suggestions = files.map((file) => suggestSlot(file.name));
+    for (const [index, file] of files.entries()) {
+      const row = document.createElement("p");
+      const label = document.createElement("label");
+      label.textContent = file.name;
+      const selection = document.createElement("select");
+      selection.id = `court-package-type-${index}`;
+      selection.required = true;
+      label.htmlFor = selection.id;
+      selection.add(new Option("Выберите форму", ""));
+      for (const slot of slots) {
+        if (slot.kind === "consent" && !file.name.toLowerCase().endsWith(".pdf")) continue;
+        selection.add(new Option(
+          slot.version === "0" ? slot.label : `${slot.label} (заменить файл)`, slot.kind,
+        ));
+      }
+      const suggestion = suggestions[index];
+      const suggestedSlot = slots.find((slot) => slot.kind === suggestion);
+      if (suggestedSlot?.version === "0" && suggestions.indexOf(suggestion) === suggestions.lastIndexOf(suggestion)) {
+        selection.value = Array.from(selection.options).some((option) => option.value === suggestion) ? suggestion : "";
+      }
+      selection.addEventListener("change", checkChoices);
+      const note = document.createElement("span");
+      note.className = "field-evidence";
+      row.append(label, selection, note);
+      choices.append(row);
+      entries.push({ file, select: selection, note });
+    }
+    checkChoices();
+  });
+
+  async function uploadFile(entry) {
+    const slot = slots.find((item) => item.kind === entry.select.value);
+    const data = new FormData();
+    data.set("scope", slot.scope);
+    data.set("version", slot.version);
+    data.set("file", entry.file);
+    try {
+      const response = await fetch(slot.uploadUrl, { method: "POST", credentials: "same-origin", body: data });
+      if (response.ok && response.redirected && response.url === slot.documentUrl) {
+        entry.note.textContent = "Загружен. Откройте PDF для сверки.";
+        return true;
+      }
+      if (response.headers.get("content-type")?.includes("application/json")) {
+        const payload = await response.json();
+        if (typeof payload.detail === "string") {
+          entry.note.textContent = payload.detail;
+          return false;
+        }
+      } else {
+        const html = new DOMParser().parseFromString(await response.text(), "text/html");
+        const error = html.getElementById("court-file-error");
+        if (error) {
+          entry.note.textContent = error.textContent.trim();
+          return false;
+        }
+      }
+    } catch {
+      // Reopen the authoritative package before retrying an upload with no response.
+    }
+    entry.note.textContent = "Не удалось подтвердить загрузку. Откройте комплект, чтобы проверить файл.";
+    return false;
+  }
+
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (submit.disabled) return;
+    submit.disabled = true;
+    fileInput.disabled = true;
+    document.getElementById("court-package-summary").hidden = true;
+    const download = document.getElementById("court-package-download");
+    if (download) download.hidden = true;
+    entries.forEach(({ select }) => { select.disabled = true; });
+    let accepted = 0;
+    for (const [index, entry] of entries.entries()) {
+      status.textContent = `Загрузка ${index + 1} из ${entries.length}…`;
+      if (await uploadFile(entry)) accepted += 1;
+    }
+    if (accepted === entries.length) {
+      window.location.reload();
+      return;
+    }
+    status.textContent = `Подтверждена загрузка ${accepted} из ${entries.length}. Проверьте сообщения у файлов.`;
+    reload.hidden = false;
+  });
+
+  packageUpload.hidden = false;
+}

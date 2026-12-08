@@ -15,7 +15,7 @@
 <div class="page-heading">
   <div><h1>{{ label }}</h1>{% if draft.case_number %}<p>{{ draft.case_number }}</p>{% endif %}</div>
 </div>
-{% if error %}<p class="notice danger" role="alert">{{ error }}</p>{% endif %}
+{% if error %}<p id="court-file-error" class="notice danger" role="alert">{{ error }}</p>{% endif %}
 {% if missing %}
 <p class="notice info" role="status">Перед загрузкой заполните и сохраните обязательные поля в <a href="{{ url_for('assignment_page', assignment_id=draft.id) }}">назначении</a>.</p>
 {% endif %}

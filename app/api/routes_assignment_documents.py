@@ -108,8 +108,19 @@ def assignment_documents_page(
     rows = [(kind, label, documents.document_state(draft, kind, files.get(kind), today))
             for kind, label in plan.items()]
     missing = documents.package_missing(db, draft)
+    upload_slots = [{
+        "kind": kind, "label": label, "scope": documents.document_scope(draft, kind),
+        "version": _version(files.get(kind)),
+        "uploadUrl": str(request.url_for(
+            "upload_assignment_document", assignment_id=assignment_id, kind=kind,
+        )),
+        "documentUrl": str(request.url_for(
+            "assignment_document_page", assignment_id=assignment_id, kind=kind,
+        )),
+    } for kind, label in plan.items()] if not missing else []
     return templates.TemplateResponse(request, "assignment_documents.html", {
         "user": user, "draft": draft, "rows": rows, "missing": missing,
+        "upload_slots": upload_slots,
         "reviewed_count": sum(state == "reviewed" for _, _, state in rows),
     })
 
