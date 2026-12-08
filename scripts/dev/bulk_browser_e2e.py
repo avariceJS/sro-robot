@@ -152,7 +152,7 @@ def main() -> int:
         context.add_cookies([{"name": "session", "value": cookie, "url": base}])
         page = context.new_page()
         page.goto(base + "/debtors/intake", wait_until="networkidle")
-        assert_active_section(page, "Физические лица")
+        assert_active_section(page, "Поиск в КАД")
         page.locator('input[name="files"]').set_input_files(intake_paths)
         page.get_by_role("button", name="Загрузить").click()
         operation_ids = open_upload_results(page, expected_task_count)

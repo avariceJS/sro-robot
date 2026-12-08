@@ -688,6 +688,7 @@ def main() -> int:
                 assignment_url = staff_page.url
                 with SessionLocal() as db:
                     draft = db.scalar(select(AssignmentDraft))
+                    draft_id = draft.id
                     debtor = db.get(DebtorCardDraft, draft.debtor_card_id)
                     if debtor.preparation_state != "reviewed" or draft.status != "awaiting_information":
                         raise AssertionError("Staff confirmation failed to unlock the linked pending assignment")
@@ -711,6 +712,14 @@ def main() -> int:
                     staff_page.set_viewport_size({"width": 390, "height": 844})
                     assert_no_overflow(staff_page, 390)
                     staff_page.set_viewport_size({"width": 1280, "height": 800})
+                    if name == "debtor-card":
+                        if staff_page.get_by_role("button", name="Создать отдельное назначение").is_visible():
+                            raise AssertionError("Separate assignment action should require opening its disclosure")
+                        staff_page.get_by_role("link", name="Открыть назначение по акту").click()
+                        staff_page.wait_for_url(f"**/assignments/{draft_id}")
+                        with SessionLocal() as db:
+                            if db.scalar(select(func.count()).select_from(AssignmentDraft)) != 1:
+                                raise AssertionError("Opening the linked assignment created a second draft")
                 staff_context.close()
                 results["staff_confirmation"] = "reviewed debtor and same linked pending assignment"
 

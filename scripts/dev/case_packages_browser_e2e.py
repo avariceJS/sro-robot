@@ -966,6 +966,7 @@ def main() -> int:
                     )) or 0),
                     int(db.scalar(select(func.count()).select_from(Event)) or 0),
                 )
+            page.locator("summary").filter(has_text="История карточки").click()
             revision_two_link = page.locator(
                 f'a[href$="/debtors/{revision_card_id}/revisions/2"]'
             )
@@ -1730,6 +1731,7 @@ def main() -> int:
                 assignment_event_count_before = int(db.scalar(
                     select(func.count()).select_from(Event)
                 ) or 0)
+            page.locator("summary").filter(has_text="История изменений").click()
             first_assignment_revision = page.locator(
                 f'a[href$="/assignments/{assignment_id}/revisions/2"]'
             )

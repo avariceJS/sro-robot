@@ -44,7 +44,15 @@
       <a class="btn btn-primary" href="{{ url_for('task_page', task_id=card.source_task_id) }}">Проверить поля в задании КАД</a>
       {% elif card.entity_kind == 'person' %}
       <button class="btn-secondary" type="submit" name="action" value="close">Закрыть</button>
+      {% if source_assignment and source_assignment.debtor_card_id == card.id %}
+      <a class="btn btn-primary" href="{{ url_for('assignment_page', assignment_id=source_assignment.id) }}">Открыть назначение по акту</a>
+      <details class="office-disclosure">
+        <summary>Другое назначение</summary>
+        <button class="btn-secondary" type="submit" name="action" value="assignment">Создать отдельное назначение</button>
+      </details>
+      {% else %}
       <button class="btn-primary" type="submit" name="action" value="assignment">Создать назначение</button>
+      {% endif %}
       {% set preview_label = 'Заполнить форму СРО' if source_task_approved else 'Открыть карточку СРО' if card_progress.record_url else 'Открыть результат СРО' %}
       <button class="btn-secondary" type="submit" name="action" value="preview" {% if not source_task or (recognition_only and not manual_sro_preview_enabled) %}disabled{% endif %}>{{ preview_label }}</button>
       {% else %}

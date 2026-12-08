@@ -916,7 +916,8 @@ class BulkProcessingPostgresTests(unittest.TestCase):
             app.dependency_overrides.pop(current_user, None)
         self.assertEqual(response.status_code, 200)
         self.assertIn(f"Synthetic valid", response.text)
-        self.assertIn("Связана · открыть запись", response.text)
+        self.assertIn(f'href="{valid_url}" target="_blank" rel="noopener">Открыть запись</a>', response.text)
+        self.assertNotIn(malformed_url, response.text)
         self.assertNotIn("Synthetic malformed", response.text)
 
     def test_source_linked_assignment_autosaves_syncs_approves_and_replays_exact_payload(self):
@@ -2187,7 +2188,7 @@ class BulkProcessingPostgresTests(unittest.TestCase):
             first = client.get("/debtors", params={"q": tag})
             debtor_first_page_ms = (time.perf_counter() - start) * 1000
             self.assertEqual(first.status_code, 200)
-            self.assertIn("1005 всего", first.text)
+            self.assertIn("Всего 1005", first.text)
             self.assertIn("Страница 1 из 21", first.text)
             collected = set(map(int, re.findall(r"/debtors/(\d+)", " ".join(
                 re.findall(r'class="primary-link" href="([^"]+)"', first.text)
@@ -2242,7 +2243,7 @@ class BulkProcessingPostgresTests(unittest.TestCase):
                 len(assignment_selects), 2,
                 f"assignment list must avoid per-row relationship queries: {assignment_selects}",
             )
-            self.assertIn("1005 всего", assignment_page.text)
+            self.assertIn("Всего 1005", assignment_page.text)
             self.assertIn("Страница 1 из 21", assignment_page.text)
             assignment_collected = set(map(int, re.findall(
                 r'href="http://testserver/assignments/(\d+)"', assignment_page.text,
