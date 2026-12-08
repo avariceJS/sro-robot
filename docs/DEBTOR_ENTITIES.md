@@ -30,6 +30,9 @@ entity kinds, names, identifiers, or multiple possible debtors remain
 unresolved for the employee. Suggestions require comparison with the source
 document and employee confirmation before they become a reviewed card. OCR
 does not verify registry existence, legal status, or identifier ownership.
+The review shows the fields for the selected type and keeps cross-type values,
+source evidence and warnings visible. Changing or clearing the type exposes
+the other fields for correction and keeps the entered values.
 
 INN has entity-specific length and checksum validation. OGRN and OGRNIP validate
 their expected length and control digit; KPP is length checked. These are format

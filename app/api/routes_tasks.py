@@ -52,7 +52,7 @@ from ..services.tiff_preview import (
     render_tiff_preview,
 )
 from ..services.fields import scenario_of
-from ..services.assignments import PREPARATION_KEY, reviewed_debtor_match
+from ..services.assignments import ENTITY_CARD_FIELDS, PREPARATION_KEY, reviewed_debtor_match
 from ..observability import request_id_from_scope
 from ..web.templates import templates
 from sro_robot.core.ocr import (
@@ -1022,6 +1022,7 @@ def task_page(
                 if task.document is not None else ""
             ),
             "fields": review_fields,
+            "entity_card_fields": ENTITY_CARD_FIELDS,
             "disposition_review": disposition,
             "alternate_inn": alternate_inn,
             "partial_address": fields.partial_address_hint(task, review_fields, selected_occurrence),

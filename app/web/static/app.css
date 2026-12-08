@@ -809,6 +809,9 @@
   padding-block: calc(var(--spacing) * 1.5);
   overflow-wrap: anywhere;
 }
+.review-field[hidden] {
+  display: none;
+}
 .review-field-label {
   padding-top: calc(var(--spacing) * 2);
 }

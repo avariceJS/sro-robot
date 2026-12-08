@@ -13,6 +13,7 @@ from sro_robot.core.appointment_extract import APPOINTMENT_EVIDENCE_KEY
 from ..db.models import AssignmentDraft, DebtorCardDraft, Task, TaskStatus, User
 from ..services import case_packages, fields, kad_import, kad_operations, ocr_retries, tasks
 from ..services.assignments import (
+    ENTITY_CARD_FIELDS,
     PREPARATION_KEY,
     DraftConflict,
     appointment_source_fields,
@@ -163,6 +164,7 @@ def _review_context(
             if task.document is not None else ""
         ),
         "fields": current_fields,
+        "entity_card_fields": ENTITY_CARD_FIELDS,
         "has_review_uncertainty": any(
             getattr(field, "warning", "") or getattr(field, "uncertain", False)
             for field in current_fields

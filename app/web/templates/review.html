@@ -453,7 +453,9 @@
     <div class="review-field-list">
         {% for f in fields %}
         {% set warning_id = 'review-warning-' ~ f.attr if f.warning and (f.value or f.required or f.warning != 'поле не найдено') else '' %}
-        <div class="review-field">
+        {% set company_field = task.scenario == 'entity_review' and f.attr in entity_card_fields.legal_entity %}
+        {% set proprietor_field = task.scenario == 'entity_review' and f.attr in entity_card_fields.sole_proprietor %}
+        <div class="review-field"{% if company_field != proprietor_field and not warning_id and not f.source_boxes and not f.required and not f.choices %} data-review-field-kind="{{ 'legal_entity' if company_field else 'sole_proprietor' }}"{% endif %}>
           <div class="review-field-label">
             <label for="{{ f.attr }}">{{ f.title }}{% if f.required %} *{% endif %}</label>
             {% if f.attr != 'address_kind' and f.source_boxes and document_preview_kind in ['.pdf', '.jpg', '.jpeg', '.png', '.heic', '.bmp', '.webp'] %}

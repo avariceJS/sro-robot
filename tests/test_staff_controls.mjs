@@ -372,7 +372,7 @@ test("preview zoom percentage follows plus, minus, reset and limits while preser
   const document = {
     addEventListener(name, listener) { listeners[name] = listener; },
     querySelectorAll() { return []; },
-    getElementById() { return image; },
+    getElementById(id) { return id === "source-image" ? image : null; },
     querySelector(selector) { return selector === '[data-image-zoom="reset"]' ? reset : null; },
   };
   const source = await readFile(new URL("../app/web/static/staff-controls.js", import.meta.url), "utf8");
@@ -401,7 +401,11 @@ test("card action buttons do not create a false unsaved-change prompt", async ()
   let beforeUnload;
   const field = { tagName: "INPUT", type: "text", value: "Synthetic", defaultValue: "Synthetic" };
   const form = { elements: [field, ...["close", "assignment", "preview"].map(value => ({ tagName: "BUTTON", type: "submit", value }))], addEventListener() {} };
-  const document = { addEventListener() {}, querySelectorAll: selector => selector === "form[data-unsaved-guard]" ? [form] : [] };
+  const document = {
+    addEventListener() {},
+    getElementById() { return null; },
+    querySelectorAll: selector => selector === "form[data-unsaved-guard]" ? [form] : [],
+  };
   const source = await readFile(new URL("../app/web/static/staff-controls.js", import.meta.url), "utf8");
   vm.runInNewContext(source, { document, window: { addEventListener(name, fn) { if (name === "beforeunload") beforeUnload = fn; } } });
   const unchanged = { prevented: false, preventDefault() { this.prevented = true; } };

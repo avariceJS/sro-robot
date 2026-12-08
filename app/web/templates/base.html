@@ -179,6 +179,7 @@
   {% elif current_path == '/intake-history' and request.query_params.get('source') == 'kad' %}{% set section_active = 'kad' %}
   {% elif current_path in ('/debtors/intake', '/kad-helper') and not request.query_params.get('registry') and not request.query_params.get('intake') %}{% set section_active = 'kad' %}
   {% elif task is defined and (task.recognized|default({}, true)).get('_kad_source_v1') %}{% set section_active = 'kad' %}
+  {% elif task is defined and task.scenario == 'entity_review' and not request.query_params.get('registry') %}{% set section_active = 'organizations' %}
   {% elif card is defined %}{% set section_active = 'persons' if card.entity_kind == 'person' else 'organizations' %}
   {% elif entity_kind is defined %}{% set section_active = 'persons' if entity_kind == 'person' else 'organizations' %}
   {% else %}{% set section_active = registry %}{% endif %}

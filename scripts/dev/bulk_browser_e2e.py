@@ -576,8 +576,35 @@ def main() -> int:
                     source_response = entity_page.request.get(urljoin(entity_page.url, entity_download.get_attribute("href")))
                     if source_response.status != 200 or source_response.body() != (entity_dir / row.document.filename).read_bytes():
                         raise AssertionError("Entity review did not retain its authenticated original")
-                    if entity_page.locator('#review-form [name="entity_kind"]').input_value() != case["expected_kind"]:
+                    review_form = entity_page.locator("#review-form")
+                    kind = review_form.locator('[name="entity_kind"]')
+                    if kind.input_value() != case["expected_kind"]:
                         raise AssertionError("OCR debtor kind differs from synthetic scan label")
+                    assert_active_section(entity_page, "Юрлица и ИП")
+                    if case["expected_kind"] == "legal_entity":
+                        expect(review_form.locator('[name="legal_name"]')).to_be_visible()
+                        expect(review_form.locator('[name="debtor_name"]')).to_be_hidden()
+                        expect(review_form.locator('[name="ogrnip"]')).to_be_hidden()
+                    else:
+                        expect(review_form.locator('[name="debtor_name"]')).to_be_visible()
+                        expect(review_form.locator('[name="legal_name"]')).to_be_hidden()
+                        expect(review_form.locator('[name="ogrn"]')).to_be_hidden()
+                    if case["name"] == "legal_entity":
+                        alternate_name = review_form.locator('[name="debtor_name"]')
+                        kind.select_option("")
+                        expect(alternate_name).to_be_visible()
+                        kind.select_option("sole_proprietor")
+                        expect(alternate_name).to_be_visible()
+                        expect(review_form.locator('[name="legal_name"]')).to_be_visible()
+                        alternate_name.fill("Синтетическое исправление")
+                        kind.select_option("legal_entity")
+                        expect(alternate_name).to_be_visible()
+                        expect(alternate_name).to_have_value("Синтетическое исправление")
+                        alternate_name.fill("")
+                        kind.focus()
+                        kind.select_option("sole_proprietor")
+                        kind.select_option("legal_entity")
+                        expect(alternate_name).to_be_hidden()
                     entity_page.locator('#review-form [name="case_number"]').fill(case["expected_case"])
                     entity_page.locator('#review-form [name="doc_date"]').fill(case["expected_date"])
                     if case["name"] == "legal_entity":
@@ -585,6 +612,11 @@ def main() -> int:
                             "ООО «Исправлено сотрудником»"
                         )
                         entity_page.screenshot(path=str(args.screenshot_dir / "entity-review.png"), full_page=True)
+                        desktop_size = entity_page.viewport_size
+                        entity_page.set_viewport_size({"width": 390, "height": 844})
+                        assert entity_page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+                        review_form.screenshot(path=str(args.screenshot_dir / "entity-review-mobile.png"))
+                        entity_page.set_viewport_size(desktop_size)
                     entity_page.get_by_role("button", name="Подтвердить и подготовить назначение", exact=True).click()
                     if case["name"] == "legal_entity_duplicate":
                         entity_page.wait_for_url(f"**/tasks/{row.id}?internal_card=duplicate")
@@ -817,6 +849,7 @@ def main() -> int:
                         raise AssertionError("Exact person-link replay created an extra revision")
                 entity_flow_result = {
                     "ran": True,
+                    "empty_other_kind_fields_hidden_with_values_preserved": True,
                     "synthetic_company_and_ip_scans_uploaded_together": True,
                     "entity_review_tasks": len(entity_tasks),
                     "reviewed_internal_cards": len(entity_card_ids),

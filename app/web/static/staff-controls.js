@@ -149,6 +149,22 @@
     });
   }
 
+  const review = document.getElementById("review-form");
+  const debtorKind = review?.querySelector('select[name="entity_kind"]');
+  if (debtorKind) {
+    const optionalRows = review.querySelectorAll("[data-review-field-kind]");
+    const showApplicableFields = () => {
+      for (const row of optionalRows) {
+        const input = row.querySelector("input");
+        row.hidden = Boolean(debtorKind.value && debtorKind.value !== row.dataset.reviewFieldKind
+          && !input.value.trim() && document.activeElement !== input);
+      }
+    };
+    review.addEventListener("input", showApplicableFields);
+    debtorKind.addEventListener("change", showApplicableFields);
+    showApplicableFields();
+  }
+
   const guardedForms = new Map();
   for (const form of document.querySelectorAll("form[data-unsaved-guard]")) {
     const state = { submitting: false };
