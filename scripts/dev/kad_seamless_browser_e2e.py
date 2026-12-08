@@ -895,26 +895,55 @@ def main() -> int:
                 results["screenshots"].append(str(screenshot))
                 if case_input.input_value() != fallback_case or date_input.input_value() != ACT_DATE:
                     raise AssertionError("Opening manual upload discarded the KAD query")
-                prod_page.locator("#document-files").set_input_files({
+                fallback_pdf = {
                     "name": "synthetic-fallback-act.pdf", "mimeType": "application/pdf",
                     "buffer": synthetic_pdf(fallback_case, "990000000115"),
-                })
-                prod_page.locator("#document-upload-form").get_by_role("button", name="Загрузить", exact=True).click()
-                manual_open = prod_page.locator("#document-upload-status").get_by_role("link", name="Открыть документ", exact=True)
-                fallback_link = urlsplit(manual_open.get_attribute("href") or "")
-                if ((fallback_link.scheme, fallback_link.netloc) != ("https", "sro-office.ru")
-                        or not re.fullmatch(r"/upload-batches/[0-9a-f]{32}/work", fallback_link.path)
-                        or fallback_link.query != "open_document=1&registry=assignments"):
-                    raise AssertionError("The upload confirmation did not name the exact office work link")
-                # Exercise HTTP redirects on loopback. The store-origin
-                # interceptor never hands live redirect responses to Chrome.
-                fallback_context = browser.new_context(timezone_id=staff_timezone.key)
+                }
+                prod_page.locator("#document-files").set_input_files(fallback_pdf)
+                prod_page.locator("#document-upload-form button[type=submit]").click()
+                prod_open = prod_page.locator("#document-upload-status").get_by_role("link", name="Открыть документ", exact=True)
+                prod_link = urlsplit(prod_open.get_attribute("href") or "")
+                if ((prod_link.scheme, prod_link.netloc) != ("https", "sro-office.ru")
+                        or not re.fullmatch(r"/upload-batches/[0-9a-f]{32}/work", prod_link.path)
+                        or prod_link.query != "open_document=1&registry=assignments"):
+                    raise AssertionError("The store-origin fallback did not link to the exact office receipt")
+
+                # The exact receipt redirect and its tab-local context use the
+                # same loopback origin. The store harness cannot pass the live
+                # navigation redirect back to Chrome.
+                fallback_context = browser.new_context(timezone_id=staff_timezone.key, viewport={"width": 390, "height": 844})
                 fallback_context.route("**/*", allow_loopback)
                 fallback_context.add_cookies([{"name": "session", "value": staff_cookie, "url": base_url}])
                 fallback_page = fallback_context.new_page()
-                fallback_page.goto(f"{base_url}{fallback_link.path}?{fallback_link.query}", wait_until="domcontentloaded")
+                fallback_page.goto(base_url + "/debtors/intake?registry=assignments", wait_until="domcontentloaded")
+                fallback_page.locator("#kad-case-number").fill(fallback_case.replace("А", "A"))
+                fallback_page.locator("#kad-act-date").fill("2026-02-11")
+                fallback_page.get_by_role("link", name="Загрузить PDF с компьютера").click()
+                fallback_page.locator("#document-files").set_input_files(fallback_pdf)
+                fallback_page.locator("#document-upload-form").get_by_role("button", name="Загрузить", exact=True).click()
+                manual_open = fallback_page.locator("#document-upload-status").get_by_role("link", name="Открыть документ", exact=True)
+                fallback_link = urlsplit(manual_open.get_attribute("href") or "")
+                local_origin = urlsplit(base_url)
+                if ((fallback_link.scheme, fallback_link.netloc) != (local_origin.scheme, local_origin.netloc)
+                        or (fallback_link.path, fallback_link.query) != (prod_link.path, prod_link.query)):
+                    raise AssertionError("The upload confirmation did not name the exact office work link")
+                manual_open.click()
                 fallback_page.wait_for_url(re.compile(r"/tasks/\d+\?intake=\d+&registry=assignments$"))
                 fallback_task_id = int(urlsplit(fallback_page.url).path.rsplit("/", 1)[1])
+                comparison = fallback_page.locator("#kad-upload-comparison")
+                expect(comparison).to_contain_text(f"Запрос КАД · {fallback_case} · 11.02.2026")
+                expect(comparison).to_contain_text("Сверьте дату акта по оригиналу", timeout=30000)
+                expect(fallback_page.locator('#review-form [name="doc_date"]')).to_have_value("10.02.2026")
+                assert_no_overflow(fallback_page, 390)
+                screenshot = evidence / "manual-fallback-comparison-mobile.png"
+                comparison.screenshot(path=str(screenshot))
+                results["screenshots"].append(str(screenshot))
+                fallback_context.add_cookies([{"name": "session", "value": other_cookie, "url": base_url}])
+                fallback_page.reload(wait_until="domcontentloaded")
+                expect(comparison).to_be_hidden()
+                fallback_context.add_cookies([{"name": "session", "value": staff_cookie, "url": base_url}])
+                fallback_page.reload(wait_until="domcontentloaded")
+                expect(comparison).to_contain_text("Сверьте дату акта по оригиналу")
                 with SessionLocal() as db:
                     fallback_task = db.get(Task, fallback_task_id)
                     if fallback_task.intake_item.source != IntakeSource.upload or SOURCE_KEY in fallback_task.recognized:
@@ -934,6 +963,15 @@ def main() -> int:
                     manual_received_at.astimezone(staff_timezone).strftime("%d.%m.%Y %H:%M"),
                 )
                 results["receipt_time"] = "both receipt histories used the browser timezone"
+                fallback_page.goto(base_url + "/debtors/intake?registry=assignments", wait_until="domcontentloaded")
+                fallback_page.locator("#kad-case-number").fill(fallback_case)
+                fallback_page.locator("#kad-act-date").fill(ACT_DATE)
+                fallback_page.get_by_role("link", name="Загрузить PDF с компьютера").click()
+                fallback_page.locator("#document-files").set_input_files(fallback_pdf)
+                fallback_page.locator("#document-upload-form button[type=submit]").click()
+                manual_open.click(timeout=30000)
+                fallback_page.wait_for_url(re.compile(rf"/tasks/{fallback_task_id}\?intake=\d+&registry=assignments$"))
+                expect(comparison).to_contain_text("Реквизиты в полях совпадают с запросом.")
                 fallback_page.goto(base_url + "/debtors/intake", wait_until="domcontentloaded")
                 fallback_page.locator("#document-files").set_input_files({
                     "name": "synthetic-act-received-again.pdf", "mimeType": "application/pdf", "buffer": pdf,
@@ -941,6 +979,7 @@ def main() -> int:
                 fallback_page.locator("#document-upload-form button[type=submit]").click()
                 fallback_page.get_by_role("link", name="Открыть документ", exact=True).click(timeout=30000)
                 fallback_page.wait_for_url(re.compile(r"/tasks/\d+\?intake=\d+$"))
+                expect(comparison).to_be_hidden()
                 repeated_task_id = int(urlsplit(fallback_page.url).path.rsplit("/", 1)[1])
                 fallback_page.get_by_role("button", name="Подтвердить только карточку", exact=True).click(timeout=30000)
                 repeated_assignment = fallback_page.get_by_role("link", name="Открыть назначение по этому PDF", exact=True)
@@ -970,6 +1009,7 @@ def main() -> int:
                 if gateway_loads != 3 or fixture_counts["pdf"] != 2:
                     raise AssertionError("Manual upload unexpectedly repeated a KAD request")
                 results["manual_fallback"] = "focused file control, exact upload receipt, staff-confirmed local draft"
+                results["manual_fallback_comparison"] = "mismatching date scoped to employee and receipt; exact replay showed a match"
                 gateway_unavailable = False
 
             # Test the real update-required UI with the production artifact's

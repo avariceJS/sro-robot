@@ -75,6 +75,12 @@ When a retry finishes in `needs_review`, the operation history also offers a sep
 
 The ordinary-browser KAD helper records the exact employee-selected PDF URL under its KAD card URL as the source identity. Another employee selecting that same source and submitting identical PDF bytes is linked to the existing task. A different selected PDF in the same case remains separate, even when its bytes match. Different bytes for one selected URL are held for review unless the employee explicitly chooses a separate reprocessing run; that run gets a new task and a link to its parent run. The service rejects a conflicting case-number or act-date claim for the same selected source. This is source-occurrence identity, not proof that the selected document is the legally correct act; the employee still chooses and reviews it.
 
+After **Загрузить PDF с компьютера** on the KAD search form, one accepted PDF
+can show the entered case and date beside its review. The comparison stays in
+the initiating employee's tab and uses the exact upload receipt. After OCR it
+points to missing or differing fields. Review values and document provenance
+come from the uploaded PDF and the employee's normal confirmation.
+
 Upload retry metadata stores file hashes and opaque request keys, not file contents or OCR text. Confirmed retry history is bounded to 100 old chunk entries; unresolved entries are retained so a retry cannot accidentally create another operation. If local storage is unavailable or full, the uploader falls back to tab storage and then page memory instead of blocking before sending files. If the page-memory fallback is active, keep the page open until the server confirms the result.
 
 ## Extraction and review

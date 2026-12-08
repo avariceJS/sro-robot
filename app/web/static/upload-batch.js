@@ -538,9 +538,12 @@
     if (!target || typeof target.CustomEvent !== "function"
       || typeof target.dispatchEvent !== "function"
       || !batch || typeof batch.id !== "string") return false;
-    return target.dispatchEvent(new target.CustomEvent("sro:mixed-upload-accepted", {
-      detail: { batch_id: batch.id },
-    }));
+    const detail = { batch_id: batch.id };
+    const receipt = batch.file_count === 1 && batch.chunks?.length === 1 ? batch.chunks[0] : null;
+    if (receipt?.accepted && Number.isSafeInteger(receipt.operation_id) && receipt.operation_id > 0) {
+      detail.operation_id = receipt.operation_id;
+    }
+    return target.dispatchEvent(new target.CustomEvent("sro:mixed-upload-accepted", { detail }));
   }
 
   const api = {

@@ -1,6 +1,11 @@
 {% extends "base.html" %}
 {% set preview_refresh_editable = task.status == TaskStatus.awaiting_preview and task.preview_mode == 'durable_closed' and preview_can_refresh|default(false) %}
-{% block extra_head %}<script src="{{ url_for('static', path='field-source.js') }}?v={{ review_asset_versions['field-source.js'] }}" defer></script>{% endblock %}
+{% block extra_head %}
+<script src="{{ url_for('static', path='field-source.js') }}?v={{ review_asset_versions['field-source.js'] }}" defer></script>
+{% if document_preview_kind == '.pdf' %}
+<script src="{{ url_for('static', path='kad-upload-comparison.js') }}?v={{ review_asset_versions['kad-upload-comparison.js'] }}" defer></script>
+{% endif %}
+{% endblock %}
 {% block title %}Задание {{ task.id }} — СРО-робот{% endblock %}
 {% block content %}
 {% set registry_tasks_url = url_for('tasks_page').include_query_params(**({'registry': request.query_params.get('registry')} if request.query_params.get('registry') else {})) %}
@@ -216,6 +221,12 @@
   </div>
   {% if task.document and not kad_source %}<p class="muted">{{ task.document.filename }}</p>{% endif %}
   {% if task.document %}<p><a href="{{ url_for('task_document', task_id=task.id) }}">Скачать исходный документ</a></p>{% endif %}
+  {% if not kad_source and document_preview_kind == '.pdf' and task.intake_operation_id and task.intake_item and task.intake_item.source.value == 'upload' %}
+  <div id="kad-upload-comparison" hidden data-operation="{{ task.intake_operation_id }}" data-employee="{{ user.id }}"{% if task.status in (TaskStatus.needs_review, TaskStatus.approved) %} data-fields-ready{% endif %}>
+    <p class="muted" data-requested></p>
+    <p role="status" data-comparison-result></p>
+  </div>
+  {% endif %}
 
   {% if internal_card %}
   <p>
