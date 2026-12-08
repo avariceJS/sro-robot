@@ -499,6 +499,7 @@ class BulkProcessingPostgresTests(unittest.TestCase):
             )
 
     def test_mixed_source_operation_is_withheld_from_recovery_and_worker_claim(self):
+        filename = f"synthetic-mixed-operation-{self.suffix}.pdf"
         with session_scope() as db:
             operation = IntakeOperation(
                 user_id=self.users[0],
@@ -509,7 +510,7 @@ class BulkProcessingPostgresTests(unittest.TestCase):
             db.flush()
             digest = os.urandom(32).hex()
             document = Document(
-                filename="synthetic-mixed-operation.pdf",
+                filename=filename,
                 stored_path=f"/synthetic/{digest}.pdf",
                 content_hash=digest,
                 source=IntakeSource.upload,
@@ -551,10 +552,10 @@ class BulkProcessingPostgresTests(unittest.TestCase):
             operation_id, task_id = operation.id, task.id
 
         with session_scope() as db:
-            row = next(
-                row for row in bulk.intake_history_page(db, 1)["operations"]
-                if row["operation_id"] == operation_id
-            )
+            history = bulk.intake_history_page(db, filename_query=filename)
+            self.assertEqual(history["total"], 1)
+            row, = history["operations"]
+            self.assertEqual(row["operation_id"], operation_id)
             self.assertEqual(row["recoverable_count"], 0)
             self.assertEqual(row["recovery_withheld_count"], 1)
             with self.assertRaises(LookupError):
