@@ -8,6 +8,8 @@ from fastapi import Request
 from fastapi.responses import HTMLResponse
 from sqlalchemy.orm import Session
 
+from sro_robot.core.appointment_extract import APPOINTMENT_EVIDENCE_KEY
+
 from ..db.models import AssignmentDraft, DebtorCardDraft, Task, TaskStatus, User
 from ..services import case_packages, fields, kad_import, kad_operations, ocr_retries, tasks
 from ..services.assignments import PREPARATION_KEY, appointment_source_fields
@@ -116,6 +118,7 @@ def review_assignment_context(db, task, current_fields):
     """Keep assignment actions consistent across the normal and restored review."""
     assignment = db.query(AssignmentDraft).filter_by(source_task_id=task.id).one_or_none()
     kad_source = (task.recognized or {}).get(kad_import.SOURCE_KEY)
+    appointment = (task.recognized or {}).get(APPOINTMENT_EVIDENCE_KEY)
     shown_case = next((row.value for row in current_fields if row.attr == "case_number"), "")
     previous_assignment = (
         kad_operations.previous_assignment_for_run(db, task.id, task.case_number)
@@ -124,10 +127,13 @@ def review_assignment_context(db, task, current_fields):
         and fields.matches_source_case(task, shown_case, task.case_number)
         else None
     )
+    appointment_source_available = task.status == TaskStatus.needs_review and bool(appointment_source_fields(task))
     return {
         "internal_assignment": assignment,
         "previous_kad_assignment": previous_assignment,
-        "appointment_source_available": task.status == TaskStatus.needs_review and bool(appointment_source_fields(task)),
+        "appointment_source_available": appointment_source_available,
+        "hearing_before_act": (appointment_source_available and isinstance(appointment, dict)
+                               and appointment.get("schedule_issue") == "hearing_before_act"),
     }
 
 

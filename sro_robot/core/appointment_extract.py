@@ -124,8 +124,8 @@ _HEARING_DATE = re.compile(_DATE.pattern.replace(
 ).replace(r'\s+(?P<month>', r'[ \t\r\n]+(?P<month>'), re.I)
 _SCHEDULE_DATE_PREFIX = re.compile(r"[ \t\r\n]+на[ \t\r\n]+", re.I)
 _COMPANY_SCHEDULE_DATE_PREFIX = re.compile(
-    r"[ \t\r\n]+(?:по[ \t\r\n]+рассмотрению[ \t\r\n]+"
-    r"(?:обоснованности[ \t\r\n]+)?заявления[ \t\r\n]+)?на[ \t\r\n]+", re.I,
+    r"[ \t\r\n]+(?:по[ \t\r\n]+(?:рассмотрению[ \t\r\n]+(?:обоснованности[ \t\r\n]+)?"
+    r"|проверке[ \t\r\n]+обоснованности[ \t\r\n]+)заявления[ \t\r\n]+)?на[ \t\r\n]+", re.I,
 )
 _POSTPONED_ORGANIZATION_QUOTE = re.compile(
     r"(?P<label>\bсаморегулируем[а-яё]+[ \t\r\n]+организаци[а-яё]+"
@@ -1233,7 +1233,7 @@ def appointment_task_proposal(variants: list[str], read_caption=None) -> dict | 
                and any(next(_operative_instructions(pattern, text, heading.end()), None) for pattern in patterns)
                for text in readings):
         return None
-    proposed = extract_appointment_fields(readings)
+    proposed = extract_appointment_fields(readings, include_withheld=True)
     cases = {case for text in readings for case, *_ in _case_candidate_locations(text)}
     if read_caption is not None and len(cases) == 1 and not {'case_number', 'doc_date', 'debtor_name'} <= proposed.keys():
         try:
@@ -1243,17 +1243,21 @@ def appointment_task_proposal(variants: list[str], read_caption=None) -> dict | 
         supplemental = [text for text in _readings(captions)[:2]
                         if {case for case, *_ in _case_candidate_locations(text)} == cases]
         if supplemental:
-            combined = extract_appointment_fields(readings, supplemental)
+            combined = extract_appointment_fields(readings, supplemental, include_withheld=True)
             if appointment_preserves_fields({name: proposed[name] for name in APPOINTMENT_SOURCE_FIELDS & proposed.keys()}, combined):
                 proposed = combined
     if not {'case_number', 'doc_date'} <= proposed.keys():
         return None
-    return {'source': 'appointment-ocr:v1',
-            'fields': {name: evidence for name, evidence in proposed.items() if name in APPOINTMENT_SOURCE_FIELDS}}
+    proposal = {'source': 'appointment-ocr:v1',
+                'fields': {name: evidence for name, evidence in proposed.items() if name in APPOINTMENT_SOURCE_FIELDS}}
+    if '_withheld_hearing_date' in proposed:
+        proposal['schedule_issue'] = 'hearing_before_act'
+    return proposal
 
 
 def extract_appointment_fields(
     variants: list[str], caption_readings: list[str] | None = None, *, hearing_readings: list[str] | None = None,
+    include_withheld: bool = False,
 ) -> dict[str, dict]:
     """Return source-bound fields; one optional full rescan may fill a missing schedule.
 
@@ -1272,6 +1276,7 @@ def extract_appointment_fields(
     ambiguous_hearing = False
     recovered_company_hearing = False
     guarded_case_hearing = False
+    repaired_schedule_readings = set()
     hearing_values = defaultdict(set)
     primary_cases = set()
     self_filers = set()
@@ -1491,6 +1496,8 @@ def extract_appointment_fields(
             ambiguous_hearing = ambiguous_hearing or len(dates) > 1 or len(times) > 1
             if len(dates) == 1:
                 add('hearing_date', dates[0][0], *dates[0][1].span())
+                if repaired_quote:
+                    repaired_schedule_readings.add(index)
             if len(times) == 1:
                 time_value, time_match = times[0]
                 if not dates:
@@ -1589,6 +1596,11 @@ def extract_appointment_fields(
             if result['doc_date']['source_variant'] >= len(variants):
                 result.pop('doc_date')
             else:
-                result.pop('hearing_date')
+                withheld = result.pop('hearing_date')
+                reading = withheld['source_variant']
+                if (include_withheld and reading in repaired_schedule_readings
+                        and reading == result['doc_date']['source_variant']
+                        and withheld['source_page'] == result['doc_date']['source_page']):
+                    result['_withheld_hearing_date'] = withheld
                 result.pop('hearing_time', None)
     return result

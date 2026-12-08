@@ -35,6 +35,65 @@ def make_inn(prefix: str, length: int) -> str:
 
 
 class EntityExtractionTests(unittest.TestCase):
+    def test_company_opening_order_repairs_repeated_missing_quote_for_review(self):
+        inn = make_inn("9944", 10)
+        creditor_inn = make_inn("9955", 10)
+        name = "общества с ограниченной ответственностью «Учебный-центр «Север»"
+        wrapped = name.replace("Учебный-центр", "Учебный-\nцентр")
+        identifiers = f"(ИНН {inn}, ОГРН 1999900000010)"
+        applicant_ids = f"(ИНН {creditor_inn}, ОГРН 1999900000021)"
+        caption = (
+            "Арбитражный суд Учебной области\nОПРЕДЕЛЕНИЕ\n"
+            "Дело № А91-14/2099\n07 февраля 2099 года\n"
+            f"ознакомившись с заявлением инспекции №24 {applicant_ids} "
+            f"о признании {name} {identifiers} несостоятельным (банкротом),\n"
+            "Установил:\nМатериалы поступили в суд.\n"
+        )
+        order = (
+            "ОПРЕДЕЛИЛ:\n"
+            f"1. Заявление инспекции № 24 {applicant_ids} от 04 февраля 2099 года "
+            f"принять и возбудить производство по делу о несостоятельности (банкротстве) {wrapped} {identifiers}.\n"
+            "2. Назначить судебное заседание по проверке обоснованности заявления на 28 февраля 2099 года "
+            "в 10 часов 25 минут."
+        )
+        result = parse_variants_for_review([caption + order])
+        self.assertIsInstance(result, EntityDebtorCard)
+        self.assertEqual(result.legal_name.value, name)
+        self.assertEqual(result.legal_name.source, "debtor_entity_candidate:v1")
+        self.assertEqual(result.inn.value, inn)
+        self.assertEqual(result.ogrn.value, "1999900000010")
+        self.assertIsNone(result.address.value)
+        fields = extract_appointment_fields([caption + order])
+        self.assertEqual(fields["hearing_date"]["value"], "28.02.2099")
+        self.assertEqual(fields["hearing_time"]["value"], "10:25")
+        for unsafe in (
+            caption + order.replace("Учебный-\nцентр", "Учебный центр"),
+            caption + order.replace("Север", "Юг"),
+            caption + order.replace(identifiers, f"(ИНН {creditor_inn}, ОГРН 1999900000010)"),
+            caption + order.replace(identifiers, ""),
+            caption + order.replace("Заявление инспекции", "Заявление об отзыве ходатайства инспекции"),
+            caption + order.replace("инспекции № 24", "инспекции № 25"),
+            caption + order.replace("04 февраля", "08 февраля"),
+            caption + order.replace("и возбудить", "и не возбудить"),
+            caption + order + "\nДело № А91-15/2099\n",
+        ):
+            self.assertNotIsInstance(parse_variants_for_review([unsafe]), EntityDebtorCard)
+            self.assertNotIn("hearing_date", extract_appointment_fields([unsafe]))
+        erroneous = caption + order.replace("28 февраля", "28 января")
+        contradictory = extract_appointment_fields([erroneous])
+        self.assertEqual(contradictory["doc_date"]["value"], "07.02.2099")
+        self.assertNotIn("hearing_date", contradictory)
+        self.assertNotIn("hearing_time", contradictory)
+        proposal = appointment_task_proposal([erroneous])
+        self.assertEqual(proposal["schedule_issue"], "hearing_before_act")
+        self.assertNotIn("hearing_date", proposal["fields"])
+        header = caption.split("ознакомившись")[0] + "Дело о банкротстве.\n"
+        orphan = ("ОПРЕДЕЛЕНИЕ\nДело о банкротстве.\nОПРЕДЕЛИЛ:\n"
+                  "Назначить судебное заседание на 28.01.2099 в 10:25.")
+        for unsafe in ([header, orphan], [header + "\fПо делу ранее суд постановил.\n" + orphan.split("ОПРЕДЕЛЕНИЕ\n")[1]]):
+            proposal = appointment_task_proposal(unsafe)
+            self.assertNotIn("schedule_issue", proposal or {})
+
     def test_company_target_repeated_in_caption_and_accepted_petition_is_review_only(self):
         inn = make_inn("9944", 10)
         creditor_inn = make_inn("9955", 10)

@@ -135,6 +135,7 @@ _OPENING_ORDER = re.compile(
 )
 _OTHER_OPENING = re.compile(_OPEN_BANKRUPTCY, re.I)
 _CORPORATE_DETAILS = re.compile(r"[ \t\r\n]*\((?P<details>[^()\f]{4,360})\)")
+_REGISTERED_APPLICANT_NAME = re.compile(r"[А-ЯЁа-яё][А-ЯЁа-яё0-9№., \t\r\n–—-]{3,255}(?=\()")
 _ACCEPTANCE_CAPTION = re.compile(
     r"\b(?:рассмотрев\s+(?:вопрос\s+о\s+принятии\s+)?заявлени[ея]|"
     r"ознакомившись\s+с\s+заявлением)\s+", re.I,
@@ -466,24 +467,28 @@ def _opening_company(tail, *, allow_labeled_address):
     return " ".join(tail[:name_end].casefold().split()), block, requisites
 
 
-def _opening_applicant(text):
+def _opening_applicant(text, *, allow_registered_name=False):
     text = text.lstrip()
     form = LEGAL_PREFIX.match(text)
+    registered_name = None
     if form:
         end = _quoted_name_end(text)
         if not end or text[form.end():end].lstrip()[:1] not in _QUOTE_PAIRS:
             return None
     elif name := NAME_TRIPLE.match(text):
         end = name.end()
+    elif allow_registered_name and (registered_name := _REGISTERED_APPLICANT_NAME.match(text)):
+        end = registered_name.end()
     else:
         return None
     block = _CORPORATE_DETAILS.match(text, end)
     ids = {}
     if block:
         details = block["details"]
-        if not (_SOLE_APPLICANT_INN.fullmatch(details) or (form and _CORPORATE_ID_LIST.fullmatch(details))):
+        if not (_SOLE_APPLICANT_INN.fullmatch(details)
+                or ((form or registered_name) and _CORPORATE_ID_LIST.fullmatch(details))):
             return None
-        lengths = {"ИНН": 10 if form else 12, "ОГРН": 13, "КПП": 9}
+        lengths = {"ИНН": 10 if form or registered_name else 12, "ОГРН": 13, "КПП": 9}
         for field in _APPLICANT_REGISTRY_ID.finditer(details):
             label, value = field[1].upper(), field[2]
             if (label in ids or len(value) != lengths[label]
@@ -491,7 +496,8 @@ def _opening_applicant(text):
                     or (label == "ОГРН" and not validators.valid_ogrn(value))):
                 return None
             ids[label] = value
-    return " ".join(text[:end].casefold().split()), ids, text[block.end() if block else end:]
+    name = " ".join(text[:end].casefold().split())
+    return name, ids, text[block.end() if block else end:]
 
 
 def _caption_matches_opening_company(text, title, order, company, requisites):
@@ -590,19 +596,33 @@ def _opening_debtor_section(text: str) -> tuple[str, int, tuple[int, int] | None
     return tail[:details_end], start, address_span
 
 
-def _company_acceptance_target(text, start, end):
-    subjects = list(_ACCEPTANCE_SUBJECT.finditer(text, start, min(end, start + 650)))
-    if len(subjects) != 1:
-        return None
-    subject, = subjects
-    lead = text[start:subject.start()]
-    if _sentence_end(lead) or any(_outside_quotes(lead, marker.start()) for marker in _OTHER_REQUEST.finditer(lead)):
-        return None
+def _company_acceptance_target(text, start, end, *, opening=False):
+    if opening:
+        subject = _OTHER_OPENING.match(text, start, end)
+        if not subject:
+            return None
+    else:
+        subjects = list(_ACCEPTANCE_SUBJECT.finditer(text, start, min(end, start + 650)))
+        if len(subjects) != 1:
+            return None
+        subject, = subjects
+        lead = text[start:subject.start()]
+        if _sentence_end(lead) or any(_outside_quotes(lead, marker.start()) for marker in _OTHER_REQUEST.finditer(lead)):
+            return None
     tail = text[subject.end():min(end, subject.end() + 450)]
-    form, predicate = LEGAL_PREFIX.match(tail), _BANKRUPTCY_PREDICATE.search(tail)
-    if not form or not predicate:
+    form = LEGAL_PREFIX.match(tail)
+    if not form:
         return None
-    before = tail[:predicate.start()]
+    if opening:
+        details = _CORPORATE_DETAILS.search(tail, form.end())
+        if not details or not re.match(r"[ \t\r\n]*[.;]", tail[details.end():]):
+            return None
+        before = tail[:details.end()]
+    else:
+        predicate = _BANKRUPTCY_PREDICATE.search(tail)
+        if not predicate:
+            return None
+        before = tail[:predicate.start()]
     block = next((
         match for match in _CORPORATE_DETAILS.finditer(before, form.end())
         if not before[match.end():].strip() and _CORPORATE_ID_LABEL.search(match["details"])
@@ -618,7 +638,10 @@ def _company_acceptance_target(text, start, end):
 
 
 def _accepted_company_evidence(text, variant):
-    from .appointment_extract import _filed_with_court, _findings_caption_cases, _operative
+    from .appointment_extract import (
+        _appointment_caption_dates, _DATE, _date_value, _direct_act_context, _filed_with_court,
+        _findings_caption_cases, _operative,
+    )
 
     first_page = _page_window_end(text, 0, len(text))
     if "огрн" not in text[:min(first_page, 6000)].casefold():
@@ -634,24 +657,35 @@ def _accepted_company_evidence(text, variant):
     findings = _FINDINGS.search(text, title.end(), first_page)
     intro = _ACCEPTANCE_CAPTION.search(text, title.end(), findings.start()) if findings else None
     acceptance = _ACCEPTANCE_ORDER.match(text, order.end())
-    if not intro or not acceptance or '\f' in acceptance[0]:
+    opening = _OPENING_ORDER.match(text, order.start(), first_page) if not acceptance else None
+    if not intro or (not acceptance and not (opening and opening["petition"])) or (acceptance and '\f' in acceptance[0]):
         return None
-    cases = _findings_caption_cases(text[:intro.start()])
+    header = text[:intro.start()]
+    cases = _findings_caption_cases(header)
     if len(cases) != 1 or _case_candidates(text) != cases:
         return None
     caption = _company_acceptance_target(text, intro.end(), findings.start())
+    disposition_start = opening.start("opening") if opening else acceptance.end()
     order_end = _page_window_end(text, order.start(), len(text))
-    if next_item := _NEXT_ORDER_ITEM.search(text, acceptance.end(), order_end):
+    if next_item := _NEXT_ORDER_ITEM.search(text, disposition_start, order_end):
         order_end = next_item.start()
-    if _CONTRARY_ACCEPTANCE.search(text, acceptance.end(), order_end):
+    applicant_start = opening.start("petition") if opening else acceptance.end()
+    if (_CONTRARY_ACCEPTANCE.search(text, applicant_start, order_end)
+            or opening and _OTHER_OPENING.search(text, opening.end())):
         return None
-    disposition = _company_acceptance_target(text, acceptance.end(), order_end)
+    disposition = _company_acceptance_target(text, disposition_start, order_end, opening=bool(opening))
     if not caption or not disposition:
         return None
     subject, name, form, block, malformed = caption
     order_subject, ordered_name, _, order_block, order_malformed = disposition
-    identity = name.casefold().split()
-    if not block or identity != ordered_name.casefold().split():
+    def comparable_name(raw):
+        if opening:
+            raw = re.sub(r"(?<=[А-ЯЁа-яёA-Za-z])(-)[ \t]*\r?\n[ \t]*(?=[А-ЯЁа-яёA-Za-z])", r"\1", raw)
+        return " ".join(raw.split())
+
+    identity = comparable_name(name).casefold()
+    if (not block or identity != comparable_name(ordered_name).casefold()
+            or opening and not (order_block and malformed and order_malformed)):
         return None
     requisites = _corporate_requisites(block["details"], allow_labeled_address=True)
     if not requisites:
@@ -661,7 +695,23 @@ def _accepted_company_evidence(text, variant):
         confirmed = _corporate_requisites(order_block["details"], allow_labeled_address=True)
         if not confirmed or confirmed[:2] != requisites[:2]:
             return None
-    applicant_ranges = [(intro.end(), subject.start()), (acceptance.end(), order_subject.start())]
+    applicant_ranges = [(intro.end(), subject.start()), (applicant_start, order_subject.start())]
+    if opening:
+        dates = list(_appointment_caption_dates(header, title))
+        caption_applicant = _opening_applicant(text[intro.end():subject.start()], allow_registered_name=True)
+        order_applicant = _opening_applicant(opening["petition"], allow_registered_name=True)
+        if len(dates) != 1 or not caption_applicant or not order_applicant:
+            return None
+        caption_name, caption_ids, caption_tail = caption_applicant
+        order_name, order_ids, order_tail = order_applicant
+        if (caption_tail.strip() or re.sub(r"№ +", "№", caption_name) != re.sub(r"№ +", "№", order_name)
+                or not {"ИНН", "ОГРН"} <= caption_ids.keys() or caption_ids != order_ids):
+            return None
+        if order_tail.strip():
+            filed = _DATED_PETITION_TAIL.fullmatch(order_tail)
+            filing_date = _date_value(_DATE.fullmatch(filed["date"])) if filed else None
+            if not filing_date or datetime.strptime(filing_date, "%d.%m.%Y") > datetime.strptime(dates[0][0], "%d.%m.%Y"):
+                return None
     contexts = [intro.start(), subject.start(), order.start(), order_subject.start()]
     quote_check = text
     if malformed and order_malformed:
@@ -672,7 +722,7 @@ def _accepted_company_evidence(text, variant):
             text[findings.end():filing.start()]
         ):
             repeated = _company_acceptance_target(text, filing.end(), first_page)
-            if repeated and repeated[4] and repeated[1].casefold().split() == identity:
+            if repeated and repeated[4] and comparable_name(repeated[1]).casefold() == identity:
                 if repeated[3]:
                     repeated_ids = _corporate_requisites(repeated[3]["details"], allow_labeled_address=True)
                     if not repeated_ids or repeated_ids[:2] != requisites[:2]:
@@ -687,6 +737,12 @@ def _accepted_company_evidence(text, variant):
     if any(not _outside_quotes(quote_check, pos, across_pages=True)
            or not _party_context_current(quote_check, pos) for pos in contexts):
         return None
+    if opening:
+        petition_text = quote_check[slice(*opening.span("petition"))]
+        if (not _direct_act_context(quote_check, order_end)
+                or any(_outside_quotes(petition_text, marker.start())
+                       for marker in _OTHER_REQUEST.finditer(petition_text))):
+            return None
     for left, right in applicant_ranges:
         lead = quote_check[left:right]
         if (_identifier_span(lead, left, "ИНН", inn, 10, variant, text)
@@ -701,7 +757,7 @@ def _accepted_company_evidence(text, variant):
     fields = {
         "entity_kind": _field("legal_entity", warning, ENTITY_CANDIDATE_SOURCE, legal_form_span),
         "legal_form": _field(legal_form, warning, ENTITY_CANDIDATE_SOURCE, legal_form_span),
-        "legal_name": _field(" ".join(name.split()), warning, ENTITY_CANDIDATE_SOURCE,
+        "legal_name": _field(comparable_name(name), warning, ENTITY_CANDIDATE_SOURCE,
                              _literal_span(name, start, name, variant, text)),
         "inn": _field(inn, warning, ENTITY_CANDIDATE_SOURCE,
                       _identifier_span(details, details_start, "ИНН", inn, 10, variant, text)),
