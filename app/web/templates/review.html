@@ -216,8 +216,26 @@
 
   {% if kad_source %}
   {% set kad_pdf_date_check = kad_source.selectionReason == 'employee_selected_for_pdf_date_check' %}
-  <div class="panel">
-    <strong>Документ из КАД</strong>
+  {% set selected = kad_source.candidates|selectattr('url', 'equalto', kad_source.selectedUrl)|first|default(none) %}
+  {% set chronological_date = selected.get('actDate') if selected and selected.get('actDate') else
+    (kad_source.get('actDate') if not kad_pdf_date_check else none) %}
+  <section class="mt-4 border-t border-slate-200 pt-3" aria-labelledby="kad-source-label">
+    <p class="mb-1">
+      <strong id="kad-source-label">Акт из КАД</strong> · {{ kad_source.caseNumber }}
+      {% if chronological_date %} · в хронологии {{ chronological_date[8:10] }}.{{ chronological_date[5:7] }}.{{ chronological_date[0:4] }}{% endif %}
+    </p>
+    <p class="mb-2"><a href="{{ kad_source.selectedUrl }}" target="_blank" rel="noopener noreferrer">{{ selected.label if selected else 'PDF в КАД' }}</a>
+      · <a href="{{ kad_source.cardUrl }}" target="_blank" rel="noopener noreferrer">Карточка дела</a>
+    </p>
+    {% if kad_pdf_date_check %}
+    <p class="muted">
+      {% if task.status in (TaskStatus.needs_review, TaskStatus.approved) %}
+        Дата на первой странице совпала с запросом — {{ kad_source.actDate[8:10] }}.{{ kad_source.actDate[5:7] }}.{{ kad_source.actDate[0:4] }}.
+      {% else %}
+        Дата для сверки с первой страницей PDF — {{ kad_source.actDate[8:10] }}.{{ kad_source.actDate[5:7] }}.{{ kad_source.actDate[0:4] }}.
+      {% endif %}
+    </p>
+    {% endif %}
     {% if kad_source.get('run_generation', 1) > 1 %}
     <p role="status">
       {% if kad_source.run_reason == 'changed_pdf' %}КАД вернул другую версию файла. Создан повторный OCR-запуск №{{ kad_source.run_generation }}.
@@ -232,23 +250,6 @@
     <p><a class="btn btn-primary" href="{{ url_for('assignment_page', assignment_id=previous_kad_assignment) }}">Открыть назначение по предыдущей версии PDF</a></p>
     {% endif %}
     {% endif %}
-    <p>Дело {{ kad_source.caseNumber }}.
-      {% if kad_pdf_date_check %}
-        Дата для сверки с первой страницей PDF — {{ kad_source.actDate[8:10] }}.{{ kad_source.actDate[5:7] }}.{{ kad_source.actDate[0:4] }}.
-        {% if task.status in (TaskStatus.needs_review, TaskStatus.approved) %}Номер дела и дата совпали с запросом. Проверьте выбранный акт перед подтверждением.{% endif %}
-      {% elif kad_source.get('actDate') %}
-        Выбран PDF с датой акта {{ kad_source.actDate[8:10] }}.{{ kad_source.actDate[5:7] }}.{{ kad_source.actDate[0:4] }}.
-      {% else %}
-        Выбран PDF из раскрытой хронологии.
-      {% endif %}
-      Тип акта требует проверки.
-    </p>
-    {% set selected = kad_source.candidates|selectattr('url', 'equalto', kad_source.selectedUrl)|first|default(none) %}
-    <p><strong>Выбран для обработки:</strong>
-      <a href="{{ kad_source.selectedUrl }}" target="_blank" rel="noopener noreferrer">{{ selected.label if selected else 'PDF в КАД' }}</a>
-      {% if selected and selected.get('actDate') %} · в хронологии КАД {{ selected.actDate[8:10] }}.{{ selected.actDate[5:7] }}.{{ selected.actDate[0:4] }}{% endif %}
-      · <a href="{{ kad_source.cardUrl }}" target="_blank" rel="noopener noreferrer">Карточка дела</a>
-    </p>
     <details id="kad-source-chronology">
       <summary class="cursor-pointer">Хронология КАД ({{ kad_source.candidates|length }} PDF)</summary>
       <p class="muted">Помощник сохранил видимую часть хронологии. Тип акта сверяйте по оригиналу.</p>
@@ -265,7 +266,7 @@
         {% if kad_pdf_date_check %}Сотрудник выбрал PDF для сверки даты.{% elif kad_source.selectionReason == 'employee_selected_visible_document' %}Документ выбрал сотрудник в списке найденных PDF.{% elif kad_source.selectionReason == 'unique_act_date' %}В прежнем импорте был записан автоматический выбор по дате.{% else %}В прежнем импорте был записан выбор единственного видимого PDF.{% endif %}
       </small>
     </details>
-  </div>
+  </section>
   {% endif %}
 
 {% if task.status == TaskStatus.awaiting_preview and (not recognition_only or manual_sro_preview_enabled|default(false)) %}

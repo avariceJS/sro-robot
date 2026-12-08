@@ -83,8 +83,11 @@
     #mixed-batch img { width: 100%; max-height: 500px; object-fit: contain; }
     #mixed-batch iframe { width: 100%; height: 500px; }
   </style>
-  <p><small>Дождитесь окончания отправки. Если она прервётся, выберите партию ниже и добавьте тот же набор файлов в исходном порядке.</small></p>
-  <div id="upload-batch-recovery" aria-live="polite"><h3>Общие партии загрузки</h3><p class="muted">Проверяем последние партии загрузки…</p></div>
+  <details id="upload-batch-options" class="mt-3 text-sm text-slate-700"{% if request.query_params.get('resume_batch') is not none %} open{% endif %}>
+    <summary class="cursor-pointer">Продолжить прежнюю загрузку</summary>
+    <p class="muted">Выберите партию и добавьте тот же набор файлов в исходном порядке.</p>
+    <div id="upload-batch-recovery" aria-live="polite"><p class="muted">Проверяем последние партии загрузки…</p></div>
+  </details>
   <script src="{{ url_for('static', path='upload-batch.js') }}" defer></script>
   <script src="{{ url_for('static', path='mixed-batches.js') }}" defer></script>
 </div>

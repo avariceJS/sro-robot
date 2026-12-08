@@ -2355,6 +2355,7 @@ def main() -> int:
             recovery_page.get_by_role("link", name="Продолжить эту партию").click()
             recovery_page.wait_for_url(re.compile(rf"resume_batch={shared_batch_id}(?:#|$)"))
             expect(recovery_page.locator("#document-upload-status")).to_contain_text("Партия выбрана")
+            expect(recovery_page.locator("#upload-batch-options")).to_have_attribute("open", "")
             if urlsplit(recovery_page.url).query != f"resume_batch={shared_batch_id}":
                 raise AssertionError("Batch work continuation did not retain the exact batch ID")
             with SessionLocal() as db:
@@ -2574,8 +2575,13 @@ def main() -> int:
             expect(page.locator("a[data-operation-id]")).to_have_count(0)
             expect(page.get_by_text("В этой партии пока нет принятых частей", exact=False)).to_be_visible()
             page.goto(base + "/debtors/intake", wait_until="networkidle")
-            older_batches = page.locator("#upload-batch-recovery").get_by_role("button", name="Старее →")
+            older_batches = page.locator("#upload-batch-recovery").get_by_role(
+                "button", name="Старее →", include_hidden=True
+            )
             expect(older_batches).to_have_count(1)
+            expect(older_batches).to_be_hidden()
+            page.get_by_text("Продолжить прежнюю загрузку", exact=True).click()
+            expect(older_batches).to_be_visible()
             older_batches.click()
             oldest_visible_id = second_page["batches"][0]["id"]
             expect(
@@ -2713,7 +2719,7 @@ def main() -> int:
             lost_registration_button = page.locator("#upload-batch-recovery").get_by_role("button").filter(
                 has_text=lost_registration_id[:8]
             )
-            expect(lost_registration_button).to_have_count(1)
+            expect(lost_registration_button).to_be_visible()
             lost_registration_button.click()
             expect(page.locator("#document-upload-status")).to_contain_text("Партия выбрана")
             upload_options.click()

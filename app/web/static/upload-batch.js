@@ -632,6 +632,7 @@
   const recoveryPanel = typeof document.getElementById === "function"
     ? document.getElementById("upload-batch-recovery")
     : null;
+  const recoveryOptions = recoveryPanel?.parentElement;
   let selectedTransportBatch = null;
   let selectingTransportBatch = false;
   let batchListPage = 0;
@@ -812,9 +813,6 @@
       const payload = await response.json();
       if (generation !== listRefreshGeneration) return;
       recoveryPanel.replaceChildren();
-      const heading = document.createElement("h3");
-      heading.textContent = "Общие партии загрузки";
-      recoveryPanel.appendChild(heading);
       const batches = Array.isArray(payload.batches) ? payload.batches : [];
       const renderPager = () => {
         const pager = document.createElement("p");
@@ -1000,6 +998,7 @@
         status.appendChild(document.createTextNode(`Задания созданы для ${result.acceptedFiles} файлов.`));
       }
     } else {
+      if (recoveryOptions) recoveryOptions.open = true;
       status.textContent = result.unknownOutcome
         ? `Загрузка прервалась: принято ${result.acceptedFiles} из ${files.length} файлов. Ответ на часть ${result.failedChunk + 1} не подтверждён. Выберите эту партию, затем нажмите «Загрузить», чтобы продолжить.`
         : `Часть ${result.failedChunk + 1} не принята (HTTP ${result.httpStatus || "ошибка"}). Ранее принятые части сохранены.`;
@@ -1058,6 +1057,7 @@
         });
         await processSharedTransport(files, selectedTransportBatch, Boolean(newRunInput && newRunInput.checked), fingerprints);
       } catch (error) {
+        if (recoveryOptions) recoveryOptions.open = true;
         await refreshTransportBatches();
         status.textContent = error && error.message
           ? error.message

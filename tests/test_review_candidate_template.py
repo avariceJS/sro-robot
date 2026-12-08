@@ -82,7 +82,8 @@ class ReviewCandidateTemplateTests(unittest.TestCase):
                 id=1, status=TaskStatus.needs_review, scenario="person_card", document=None,
                 recognized={"_kad_source_v1": source},
             ),
-            fields=[], TaskStatus=TaskStatus, request=SimpleNamespace(query_params={}),
+            fields=[], TaskStatus=TaskStatus,
+            request=SimpleNamespace(query_params={}, url=URL("/tasks/1")),
             url_for=lambda *_args, **_kwargs: URL("/synthetic"),
             ocr_retry_context=SimpleNamespace(incoming_run=None, outgoing_run=None),
             previous_kad_assignment=988,
@@ -90,14 +91,14 @@ class ReviewCandidateTemplateTests(unittest.TestCase):
             approval_current=True,
         )
         rendered = template.render(**context)
-        self.assertIn("Выбран PDF с датой акта 07.07.2099.", rendered)
+        self.assertIn('id="kad-source-label">Акт из КАД</strong> · А99-1234/2099', rendered)
         self.assertIn("Документ выбрал сотрудник в списке найденных PDF.", rendered)
         self.assertIn("КАД вернул другую версию файла. Создан повторный OCR-запуск №2.", rendered)
         self.assertIn("Основан на задании", rendered)
         self.assertIn("Открыть назначение по предыдущей версии PDF", rendered)
         self.assertNotIn("Выбрать проверенную карточку для назначения", rendered)
         self.assertNotIn("Подтвердить и подготовить назначение", rendered)
-        self.assertRegex(rendered, r'<strong>Выбран для обработки:</strong>\s*<a href="https://example\.test/second\.pdf"')
+        self.assertIn('<p class="mb-2"><a href="https://example.test/second.pdf"', rendered)
         self.assertNotIn("единственный PDF", rendered)
         context["task"].status = TaskStatus.approved
         approved = template.render(**context)
@@ -118,6 +119,18 @@ class ReviewCandidateTemplateTests(unittest.TestCase):
             r'<summary class="cursor-pointer">Назначение по этому акту</summary>',
         )
         self.assertIn("Подтвердить и подготовить назначение", without_appointment_evidence)
+
+        source["selectionReason"] = "employee_selected_for_pdf_date_check"
+        source["actDate"] = "2099-07-08"
+        context["task"].status = TaskStatus.recognizing
+        pending_date_check = template.render(**context)
+        self.assertIn("Дата для сверки с первой страницей PDF — 08.07.2099.", pending_date_check)
+        self.assertNotIn("Дата на первой странице совпала с запросом", pending_date_check)
+        context["task"].status = TaskStatus.needs_review
+        verified_date_check = template.render(**context)
+        self.assertIn("Дата на первой странице совпала с запросом — 08.07.2099.", verified_date_check)
+        self.assertIn("Акт из КАД</strong> · А99-1234/2099", verified_date_check)
+        self.assertIn("· в хронологии 07.07.2099", verified_date_check)
 
     def test_restored_review_keeps_the_existing_kad_assignment_action(self) -> None:
         docket = "А99-1234/2099"
