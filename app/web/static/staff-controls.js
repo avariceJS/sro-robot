@@ -10,8 +10,7 @@
     const notice = viewer.querySelector("[data-tiff-page-notice]");
     const previousButton = viewer.querySelector('[data-tiff-page-step="-1"]');
     const nextButton = viewer.querySelector('[data-tiff-page-step="1"]');
-    const previewUrl = viewer.dataset.previewUrl;
-    if (!image || !label || !notice || !previousButton || !nextButton || !previewUrl) continue;
+    if (!image || !label || !notice || !previousButton || !nextButton || !viewer.dataset.previewUrl) continue;
 
     let currentPage = 1;
     let pageCount = 0;
@@ -29,6 +28,7 @@
       loading = true;
       const thisRequest = ++requestId;
       const previousPage = Number(image.dataset.loadedPage || 0);
+      const previewUrl = viewer.dataset.previewUrl;
       announcePageChange(0);
       previousButton.disabled = true;
       nextButton.disabled = true;
@@ -37,6 +37,7 @@
       try {
         let response;
         for (let attempt = 0; attempt < 2; attempt += 1) {
+          if (thisRequest !== requestId) return;
           const separator = previewUrl.includes("?") ? "&" : "?";
           response = await fetch(`${previewUrl}${separator}page=${page}`, {
             credentials: "same-origin",
@@ -106,6 +107,16 @@
 
     previousButton.addEventListener("click", () => loadPage(currentPage - 1));
     nextButton.addEventListener("click", () => loadPage(currentPage + 1));
+    viewer.addEventListener("source-documentchange", () => {
+      currentPage = 1;
+      pageCount = 0;
+      loading = false;
+      image.removeAttribute("src");
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+      objectUrl = null;
+      announcePageChange(0);
+      loadPage(1);
+    });
     loadPage(1);
   }
 

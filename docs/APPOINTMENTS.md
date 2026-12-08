@@ -38,6 +38,9 @@ Reprocessing the same KAD PDF also offers the earlier confirmed handoff when
 it is the sole assignment in that source lineage for the verified case.
 Finishing a KAD office assignment checks the case and act date against its
 current approved source. Correct these fields in the source review if needed.
+The linked act opens one page at a time in the assignment form using the same
+local, authenticated preview as document review. Switching acts for comparison
+keeps unsaved form entries. The exact original remains available to download.
 
 ## From act to draft
 

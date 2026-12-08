@@ -233,10 +233,12 @@ test("server-returned unsaved values still warn before leaving the form", async 
   assert.equal(submitting.prevented, false);
 });
 
-test("TIFF page navigation uses same-page requests and keeps unsaved review input", async () => {
+test("page navigation and document changes retain unsaved form input", async () => {
   const listeners = {};
   const pageRequests = [];
   const revoked = [];
+  let releaseOldPage;
+  const oldPage = new Promise((resolve) => { releaseOldPage = resolve; });
   const reviewValue = { value: "unsaved correction" };
   const image = {
     id: "source-image",
@@ -245,6 +247,7 @@ test("TIFF page navigation uses same-page requests and keeps unsaved review inpu
     style: {},
     listeners: {},
     addEventListener(name, listener) { this.listeners[name] = listener; },
+    removeAttribute(name) { if (name === "src") this._src = undefined; },
     set src(value) {
       this._src = value;
       this.listeners.load?.();
@@ -263,6 +266,7 @@ test("TIFF page navigation uses same-page requests and keeps unsaved review inpu
   };
   const viewer = {
     dataset: { previewUrl: "/tasks/41/document/preview" },
+    addEventListener(name, listener) { listeners[name] = listener; },
     querySelector(selector) {
       return {
         "#source-image": image,
@@ -291,6 +295,7 @@ test("TIFF page navigation uses same-page requests and keeps unsaved review inpu
     Event,
     fetch: async (url, options) => {
       pageRequests.push({ url, options });
+      if (url === "/tasks/41/document/preview?page=3") await oldPage;
       const isFirstPageTwoAttempt = url.endsWith("?page=2")
         && pageRequests.filter(({ url: requestedUrl }) => requestedUrl.endsWith("?page=2")).length === 1;
       if (isFirstPageTwoAttempt) {
@@ -329,6 +334,23 @@ test("TIFF page navigation uses same-page requests and keeps unsaved review inpu
   assert.deepEqual(revoked, ["blob:page-1"]);
   assert.equal(reviewValue.value, "unsaved correction");
   assert.equal(image.alt, "Страница документа 2 из 3");
+
+  listeners["next:click"]();
+  assert.equal(pageRequests.at(-1).url, "/tasks/41/document/preview?page=3");
+  viewer.dataset.previewUrl = "/tasks/42/document/preview?raster=1";
+  listeners["source-documentchange"]();
+  assert.equal(image.src, undefined);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(pageRequests.at(-1).url, "/tasks/42/document/preview?raster=1&page=1");
+  assert.equal(label.textContent, "Страница 1 из 3");
+  assert.equal(previous.disabled, true);
+  assert.equal(reviewValue.value, "unsaved correction");
+  assert.deepEqual(revoked, ["blob:page-1", "blob:page-3"]);
+  const selectedImage = image.src;
+  releaseOldPage();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(image.src, selectedImage);
+  assert.equal(image.dataset.loadedPage, "1");
 });
 
 test("preview zoom percentage follows plus, minus, reset and limits while preserving rotation", async () => {

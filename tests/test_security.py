@@ -432,6 +432,7 @@ class SameOriginMutationTests(unittest.IsolatedAsyncioTestCase):
             "/tasks/17/save",
             "/tasks/17/approve",
             "/tasks/17/review-recovery",
+            "/assignments/17",
         ):
             with self.subTest(review_path=path):
                 review_headers = await collect_headers(path)
@@ -441,12 +442,15 @@ class SameOriginMutationTests(unittest.IsolatedAsyncioTestCase):
                 )
                 self.assertIn(b"img-src 'self' blob:", review_csp)
                 self.assertIn(b"script-src 'self'", review_csp)
+                self.assertIn((b"x-frame-options", b"DENY"), review_headers)
+                self.assertIn((b"cache-control", b"no-store"), review_headers)
 
         for path in (
             "/tasks/17/document",
             "/tasks/17/other",
             "/tasks/17/document/preview/extra",
             "/tasks/not-an-id/document/preview",
+            "/assignments/17/documents",
         ):
             with self.subTest(path=path):
                 headers = await collect_headers(path)

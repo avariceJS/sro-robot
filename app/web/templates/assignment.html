@@ -152,13 +152,15 @@
     {% if source_documents|length > 1 %}
     <label for="assignment-source-select">Выбрать акт для сверки</label>
     <select id="assignment-source-select" aria-controls="assignment-source-preview">
-      {% for item in source_documents %}<option value="{{ item.task_id }}" data-preview-url="{{ item.preview_url }}" data-download-url="{{ item.download_url }}" {% if item.task_id == draft.source_task_id %}selected{% endif %}>{{ item.label }}</option>{% endfor %}
+      {% for item in source_documents %}<option value="{{ item.task_id }}" data-preview-url="{{ item.preview_url }}?raster=1" data-download-url="{{ item.download_url }}" {% if item.task_id == draft.source_task_id %}selected{% endif %}>{{ item.label }}</option>{% endfor %}
     </select>
     {% endif %}
     {% set initial_source = (source_documents | selectattr('task_id', 'equalto', draft.source_task_id) | first) %}
     <p id="assignment-source-current" class="muted" aria-live="polite">{{ initial_source.label }}</p>
     <p><a id="assignment-source-download" href="{{ initial_source.download_url }}" target="_blank" rel="noreferrer">Скачать выбранный оригинал</a></p>
-    <iframe id="assignment-source-preview" class="document-preview" src="{{ initial_source.preview_url }}" title="Оригинал судебного акта" referrerpolicy="no-referrer"></iframe>
+    {% set tiff_preview_id = 'assignment-source-preview' %}
+    {% set tiff_preview_url = initial_source.preview_url ~ '?raster=1' %}
+    {% include 'document_tiff_preview.html' %}
     {% endif %}
   </section>
   {% if membership_packages %}

@@ -1693,7 +1693,7 @@ def main() -> int:
             # Exercise the new read-only assignment revision view with two
             # authenticated employees, keeping a different unsaved value in
             # the first employee's editor while inspecting both saved changes.
-            page.goto(base + f"/assignments/{assignment_id}", wait_until="networkidle")
+            page.goto(base + f"/assignments/{assignment_id}", wait_until="domcontentloaded")
             page.locator('#assignment-edit-form [name="applicant"]').fill(
                 "Первый синтетический заявитель"
             )
@@ -1706,7 +1706,7 @@ def main() -> int:
                 "name": "session", "value": revision_editor_cookie, "url": base,
             }])
             assignment_revision_page = assignment_revision_context.new_page()
-            assignment_revision_page.goto(base + f"/assignments/{assignment_id}", wait_until="networkidle")
+            assignment_revision_page.goto(base + f"/assignments/{assignment_id}", wait_until="domcontentloaded")
             assignment_revision_page.locator('#assignment-edit-form [name="comments"]').fill(
                 "Второй синтетический комментарий\nВторая строка комментария"
             )
@@ -1714,7 +1714,7 @@ def main() -> int:
             assignment_revision_page.wait_for_url(f"**/assignments/{assignment_id}?saved=1")
             assignment_revision_context.close()
 
-            page.goto(base + f"/assignments/{assignment_id}", wait_until="networkidle")
+            page.goto(base + f"/assignments/{assignment_id}", wait_until="domcontentloaded")
             page.locator("#assignment-edit-form summary").filter(has_text="Дополнительные сведения назначения").click()
             page.locator('#assignment-edit-form [name="judge_name"]').fill(
                 "Несохранённое значение сотрудника"
@@ -1798,10 +1798,9 @@ def main() -> int:
                         or assignment_event_count_after_view != assignment_event_count_before):
                     raise AssertionError("Viewing assignment revisions mutated the assignment, history, or audit events")
 
-            page.goto(base + f"/assignments/{assignment_id}", wait_until="networkidle")
+            page.goto(base + f"/assignments/{assignment_id}", wait_until="domcontentloaded")
             evidence_select = page.locator("#assignment-source-select")
-            if evidence_select.count() != 1:
-                raise AssertionError("Explicitly linked assignment did not show its source evidence selector")
+            expect(evidence_select).to_be_visible()
             source_option_text = evidence_select.locator("option").all_text_contents()
             assignment_source_filename = next(text for text in source_option_text if source_filename in text)
             assignment_later_filename = next(text for text in source_option_text if "renamed-later-act-" in text)
@@ -1810,19 +1809,24 @@ def main() -> int:
             assignment_form = page.locator("#assignment-edit-form")
             assignment_form.locator('[name="case_number"]').fill("UNSAVED-CASE-CHECK")
             assignment_form.locator('[name="comments"]').fill("Несохранённая сверка сохраняется при переключении")
-            evidence_select.select_option(str(later_task_id))
+            selected_preview_url = f"/tasks/{later_task_id}/document/preview?raster=1"
+            with page.expect_response(
+                lambda response: response.status == 200 and response.url == f"{base}{selected_preview_url}&page=1"
+            ) as preview_response:
+                evidence_select.select_option(str(later_task_id))
             if page.locator("#assignment-source-current").inner_text() != assignment_later_filename:
                 raise AssertionError("Assignment evidence label did not preserve the exact renamed intake filename")
             if assignment_form.locator('[name="case_number"]').input_value() != "UNSAVED-CASE-CHECK":
                 raise AssertionError("Switching evidence discarded an unsaved assignment field")
             if "Несохранённая сверка" not in assignment_form.locator('[name="comments"]').input_value():
                 raise AssertionError("Switching evidence discarded unsaved assignment comments")
-            preview_path = page.locator("#assignment-source-preview").get_attribute("src")
+            preview = page.locator("#assignment-source-preview")
+            preview_path = preview.get_attribute("data-preview-url")
             download_path = page.locator("#assignment-source-download").get_attribute("href")
-            if preview_path != f"/tasks/{later_task_id}/document/preview" or download_path != f"/tasks/{later_task_id}/document":
+            if preview_path != selected_preview_url or download_path != f"/tasks/{later_task_id}/document":
                 raise AssertionError("Evidence switching did not select the exact act preview and download")
-            preview_response = page.request.get(base + preview_path)
-            if preview_response.status != 200 or not preview_response.body().startswith(b"%PDF-"):
+            expect(preview.locator('img[data-loaded-page="1"]')).to_be_visible()
+            if preview_response.value.headers["content-type"] != "image/png":
                 raise AssertionError("Selected synthetic act did not load through the safe preview endpoint")
             with SessionLocal() as db:
                 unchanged_assignment = db.get(AssignmentDraft, assignment_id)

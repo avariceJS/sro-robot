@@ -126,7 +126,8 @@ if (sourceSelect) {
   sourceSelect.addEventListener("change", () => {
     const option = sourceSelect.selectedOptions[0];
     if (!option || !preview || !download || !current) return;
-    preview.src = option.dataset.previewUrl;
+    preview.dataset.previewUrl = option.dataset.previewUrl;
+    preview.dispatchEvent(new Event("source-documentchange"));
     download.href = option.dataset.downloadUrl;
     current.textContent = option.textContent;
   });

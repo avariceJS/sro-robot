@@ -21,8 +21,8 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 _SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 _DOCUMENT_PREVIEW_PATH = re.compile(r"/tasks/[0-9]+/document/preview\Z")
 _UPLOAD_BATCH_CHUNK_PATH = re.compile(r"/upload-batches/[0-9a-f]{32}/chunks/[0-9]+\Z")
-_TASK_REVIEW_PATH = re.compile(
-    r"/tasks/[0-9]+(?:/(?:save|approve|review-recovery))?\Z"
+_RASTER_REVIEW_PATH = re.compile(
+    r"(?:/tasks/[0-9]+(?:/(?:save|approve|review-recovery))?|/assignments/[0-9]+)\Z"
 )
 REQUEST_ID_HEADER = b"x-request-id"
 _SECURITY_HEADERS = {
@@ -46,10 +46,9 @@ _DOCUMENT_PREVIEW_SECURITY_HEADERS = {
         b"default-src 'none'; sandbox; frame-ancestors 'self'"
     ),
 }
-_TASK_REVIEW_SECURITY_HEADERS = {
+_RASTER_REVIEW_SECURITY_HEADERS = {
     **_SECURITY_HEADERS,
-    # TIFF page blobs are created only from same-origin, authenticated preview
-    # responses by the first-party review controller.
+    # Page images come from authenticated, same-origin preview responses.
     b"content-security-policy": (
         b"default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; "
         b"form-action 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
@@ -715,12 +714,12 @@ class SecurityHeadersMiddleware:
                 is_document_preview = bool(
                     _DOCUMENT_PREVIEW_PATH.fullmatch(scope.get("path", ""))
                 )
-                is_task_review = bool(_TASK_REVIEW_PATH.fullmatch(scope.get("path", "")))
+                is_raster_review = bool(_RASTER_REVIEW_PATH.fullmatch(scope.get("path", "")))
                 security_headers = (
                     _DOCUMENT_PREVIEW_SECURITY_HEADERS
                     if is_document_preview
-                    else _TASK_REVIEW_SECURITY_HEADERS
-                    if is_task_review
+                    else _RASTER_REVIEW_SECURITY_HEADERS
+                    if is_raster_review
                     else _SECURITY_HEADERS
                 )
                 headers = [
