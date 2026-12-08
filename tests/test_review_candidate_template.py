@@ -31,11 +31,11 @@ class ReviewCandidateTemplateTests(unittest.TestCase):
             ocr_retry_context=SimpleNamespace(eligible=False),
             kad_failure_message=ACT_DATE_MISMATCH,
         )
-        for registry, query in (("persons", "?registry=persons"), ("mixed", "")):
+        for registry, query in (("persons", "&amp;registry=persons"), ("mixed", "")):
             with self.subTest(registry=registry):
                 rendered = template.render(**context, request=SimpleNamespace(query_params={"registry": registry}))
                 self.assertIn(ACT_DATE_MISMATCH, rendered)
-                self.assertIn(f'/synthetic{query}#kad-search">Вернуться к поиску в КАД', rendered)
+                self.assertIn(f'/synthetic?retry_kad_task=1{query}#kad-search">Вернуться к поиску в КАД', rendered)
                 self.assertNotIn("Открыть новую загрузку", rendered)
                 self.assertNotIn("private diagnostic", rendered)
 

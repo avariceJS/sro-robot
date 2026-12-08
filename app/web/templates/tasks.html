@@ -17,12 +17,13 @@
 <section id="kad-search" class="panel kad-search" aria-labelledby="kad-search-title">
   <h1 id="kad-search-title">Поиск судебного акта в КАД</h1>
   <form id="kad-browser-search" data-kad-verify-pdf-date="1" action="{{ url_for('tasks_page') }}" method="get">
+    {% if kad_retry_case %}<p class="muted">Данные взяты из предыдущего поиска. Сверьте номер дела и дату с PDF перед новым поиском.</p>{% endif %}
     <div class="kad-search-fields">
       <label for="kad-case-number">Номер дела
-        <input id="kad-case-number" type="text" name="case_number" placeholder="А40-12345/2026" maxlength="64" required autocomplete="off" class="kad-search-input">
+        <input id="kad-case-number" type="text" name="case_number" value="{{ kad_retry_case }}" placeholder="А40-12345/2026" maxlength="64" required autocomplete="off" class="kad-search-input">
       </label>
       <label for="kad-act-date">Дата акта
-        <input id="kad-act-date" type="date" name="act_date" aria-describedby="kad-act-date-help" class="kad-search-input">
+        <input id="kad-act-date" type="date" name="act_date" value="{{ kad_retry_date }}" aria-describedby="kad-act-date-help" class="kad-search-input">
       </label>
       <button type="submit" class="btn-primary">Найти дело в КАД</button>
     </div>

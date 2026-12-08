@@ -389,13 +389,17 @@ def tasks_page(
 ):
     # The dedicated mixed entry is upload-only; its exact folders are created
     # from batch receipts after intake, so no unrelated task worklist is read.
-    dashboard = {} if request.query_params.get("registry") == "mixed" else _dashboard_context(db, request)
+    mixed_upload = request.query_params.get("registry") == "mixed"
+    dashboard = {} if mixed_upload else _dashboard_context(db, request)
+    retry_source = {} if mixed_upload else _kad_search_retry_source(db, request.query_params.get("retry_kad_task"))
     return templates.TemplateResponse(
         request,
         "tasks.html",
         {
             "user": user,
             **dashboard,
+            "kad_retry_case": retry_source.get("caseNumber", ""),
+            "kad_retry_date": retry_source.get("actDate", ""),
             "upload_idempotency_key": secrets.token_hex(24),
             "upload_max_files": settings.upload_max_files,
             "upload_max_batch_files": settings.upload_max_batch_files,
@@ -404,6 +408,20 @@ def tasks_page(
             "recognition_only": settings.sro_recognition_only,
         },
     )
+
+
+def _kad_search_retry_source(db: Session, value: str | None) -> dict:
+    task_id = _positive_dashboard_id(value)
+    if task_id is None:
+        return {}
+    task = db.get(Task, task_id)
+    if task is None or task.status != TaskStatus.failed:
+        return {}
+    source = task.recognized.get(kad_import.SOURCE_KEY) if isinstance(task.recognized, dict) else None
+    try:
+        return kad_import.validate_source(source)
+    except ValueError:
+        return {}
 
 
 @router.api_route("/intake-history", methods=["GET", "POST"], name="intake_history_page")

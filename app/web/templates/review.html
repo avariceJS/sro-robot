@@ -131,8 +131,11 @@
   {% if kad_source %}
   {% set kad_registry = request.query_params.get('registry') %}
   <p>{{ kad_failure_message or "Не удалось распознать судебный акт из КАД." }}</p>
-  <p>Сверьте номер дела и дату на первой странице PDF, затем запустите поиск в КАД заново.</p>
-  <a class="btn" href="{{ url_for('tasks_page').include_query_params(**({'registry': kad_registry} if kad_registry in ('persons', 'organizations', 'assignments') else {})) }}#kad-search">Вернуться к поиску в КАД</a>
+  <p>Сверьте номер дела и дату на первой странице PDF, затем запустите новый поиск.</p>
+  <div class="actions">
+    {% if task.document %}<a class="btn" href="#source-heading">Посмотреть исходный PDF</a>{% endif %}
+    <a class="btn btn-primary" href="{{ url_for('tasks_page').include_query_params(retry_kad_task=task.id, **({'registry': kad_registry} if kad_registry in ('persons', 'organizations', 'assignments') else {})) }}#kad-search">Вернуться к поиску в КАД</a>
+  </div>
   {% else %}
   <p>Документ не обработан. Остальные документы партии продолжают обрабатываться.</p>
   {% if ocr_retry_context.eligible %}

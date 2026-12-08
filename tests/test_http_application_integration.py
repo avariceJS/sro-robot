@@ -27,6 +27,7 @@ from app.db.schema import EXPECTED_SCHEMA_REVISION, _RUNTIME_FUNCTIONS, _RUNTIME
 from app.main import app
 from app.services.auth import hash_password
 from app.services import auth
+from app.services.kad_import import SOURCE_KEY
 from app.observability import access_logger
 from app.security import (
     ActionRequestAdmissionMiddleware,
@@ -1006,6 +1007,53 @@ class HTTPApplicationIntegrationTests(unittest.TestCase):
         self.assertTrue(_supported_upload_filename("Synthetic.webp"))
         self.assertTrue(_supported_upload_filename("Synthetic.HEIC"))
         self.assertFalse(_supported_upload_filename("Synthetic.gif"))
+
+    def test_failed_kad_task_can_restore_its_verified_search_criteria(self) -> None:
+        card = "11111111-2222-4333-8444-555555555555"
+        pdf = f"https://kad.arbitr.ru/Kad/PdfDocument/{card}/99999999-8888-4777-8666-555555555555/act.pdf"
+        source = {
+            "requestId": "12345678-1234-4234-8234-123456789abc",
+            "caseNumber": "А41-58/2026",
+            "actDate": "2026-02-10",
+            "cardUrl": f"https://kad.arbitr.ru/Card/{card}",
+            "selectedUrl": pdf,
+            "candidates": [{"url": pdf, "label": "Synthetic act", "actDate": "2026-02-10"}],
+            "candidateInventoryComplete": False,
+            "selectionReason": "employee_selected_visible_document",
+        }
+        task = SimpleNamespace(status=TaskStatus.failed, recognized={SOURCE_KEY: source})
+        dashboard = {
+            "task_rows": [], "counts": {"total": 0, "queued": 0}, "page": 1, "pages": 1,
+            "oldest_queued_age_seconds": None,
+        }
+        app.dependency_overrides[current_user] = lambda: self.user
+        try:
+            with (
+                patch.object(self.session, "get", return_value=task) as fetch,
+                patch("app.api.routes_tasks.bulk.bulk_task_context", return_value=dashboard),
+            ):
+                url = "/debtors/intake?retry_kad_task=42"
+                response = self.client.get(url)
+                self.assertEqual(response.status_code, 200)
+                fetch.assert_called_once_with(Task, 42)
+                self.assertRegex(response.text, r'id="kad-case-number"[^>]+value="А41-58/2026"')
+                self.assertRegex(response.text, r'id="kad-act-date"[^>]+value="2026-02-10"')
+                self.assertNotIn(pdf, response.text)
+                self.assertRegex(response.text, r'name="kad_reprocess">')
+                self.assertEqual(response.headers["cache-control"], "no-store")
+                for non_retryable in (
+                    SimpleNamespace(status=TaskStatus.approved, recognized={SOURCE_KEY: source}),
+                    SimpleNamespace(status=TaskStatus.failed, recognized={SOURCE_KEY: {"caseNumber": source["caseNumber"]}}),
+                    None,
+                ):
+                    fetch.return_value = non_retryable
+                    retry = self.client.get(url)
+                    self.assertRegex(retry.text, r'id="kad-case-number"[^>]+value=""')
+                fetch.reset_mock()
+                self.client.get("/debtors/intake?retry_kad_task=2147483648")
+                fetch.assert_not_called()
+        finally:
+            app.dependency_overrides.pop(current_user, None)
 
     def test_upload_route_refuses_unsupported_type_before_creating_intake(self) -> None:
         app.dependency_overrides[current_user] = lambda: self.user

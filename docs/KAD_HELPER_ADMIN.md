@@ -90,6 +90,10 @@ from the same case. The worker verifies the docket and date in the current
 act's first-page caption. The selected chronology date and requested
 act date remain separate in the task. A successful check opens local review;
 staff confirmation is required to create any cards or assignments.
+After a rejected import, staff can view the stored PDF and return to search
+with the failed task's original docket and requested date. The fields remain
+editable. Opening the form leaves the receipt and task history untouched and
+requires an explicit search before any new request.
 
 The extension does not read KAD login cookies, passwords, or KAD page auth storage.
 The office service page uses its own `sessionStorage` for a pending request UUID
