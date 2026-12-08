@@ -7,6 +7,8 @@ from types import SimpleNamespace
 
 from jinja2 import DictLoader, Environment
 
+from app.web.templates import templates
+
 
 class _FormParser(HTMLParser):
     def __init__(self):
@@ -32,6 +34,7 @@ class AssignmentEditorTemplateTests(unittest.TestCase):
     def render_editor(self, **overrides):
         path = Path(__file__).parents[1] / "app/web/templates/assignment.html"
         env = Environment(loader=DictLoader({"base.html": "{% block content %}{% endblock %}"}), autoescape=True)
+        env.globals["review_asset_versions"] = templates.env.globals["review_asset_versions"]
         draft = SimpleNamespace(
             id=91, status="draft", version=2, source_role="applicant", source_task_id=77,
             debtor_card_id=None, debtor_card=None, case_number="А40-123/2026",
