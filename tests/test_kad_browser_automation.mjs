@@ -515,6 +515,103 @@ test('runCard leaves an already expanded matching chronology alone', async () =>
   assert.equal(section.toggle.clicks, 0);
 });
 
+function pagedChronology(dates, {loadRows = true, clearRows = false, initialDelay = 0} = {}) {
+  const doc = makeDoc({ href: CARD, title: CASE, bodyText: CASE });
+  const heading = new Element(CASE);
+  let time = 0, page = 1, loaded = initialDelay ? 0 : 1, readyAt = initialDelay;
+  const clicks = [];
+  const rows = [];
+  const links = dates.map((date, index) => {
+    const candidate = link(doc, `Act ${index + 1}`, pdfUrl(CARD_ID, DOC_ID, `page-${index + 1}.pdf`));
+    const event = new Element(candidate.innerText, {'data-date': date});
+    event.querySelector = () => null;
+    candidate.closest = selector => selector === '.js-chrono-item' ? event : null;
+    rows.push(event);
+    return candidate;
+  });
+  const section = chronology(doc, CASE, [], true);
+  const pager = new Element();
+  pager.querySelectorAll = selector => selector === '.js-chrono-pagination-pager-item[data-page_num]' ? controls : [];
+  const controls = dates.map((_, index) => {
+    const number = index + 1;
+    const node = new Element(String(number), {'data-page_num': String(number)});
+    node.classList = {contains: name => name === 'js-chrono-pagination-pager-item--active' && page === number};
+    node.click = () => {
+      clicks.push(number);
+      page = number;
+      if (clearRows) loaded = 0;
+      readyAt = time + 3;
+    };
+    return node;
+  });
+  section.items.querySelectorAll = selector => {
+    if (selector === '.js-chrono-pagination') return [pager];
+    if (!loaded) return [];
+    if (selector === 'a') return [links[loaded - 1]];
+    if (selector === '.js-chrono-items-wrapper .js-chrono-item') return [rows[loaded - 1]];
+    return [];
+  };
+  if (clearRows || initialDelay) {
+    const headerResult = link(doc, 'Persistent result', pdfUrl(CARD_ID, DOC_ID, 'A99-12345-2099_20240301_Result.pdf'));
+    const headerDate = new Element('01.03.2024');
+    const original = section.header.querySelectorAll;
+    section.header.querySelectorAll = selector => selector === '.b-case-result > a' ? [headerResult]
+      : selector === '.b-reg-date' ? [headerDate] : original(selector);
+  }
+  doc.querySelectorAll = selector => selector === 'h1, h2, h3, h4, [role=heading]' ? [heading]
+    : selector === '.b-chrono-item-header' ? [section.header] : [];
+  const options = { ...quickOptions(), cardUrl: CARD, timeoutMs: 35, now: () => time, sleep: async ms => {
+    time += ms;
+    if (loadRows && time >= readyAt) loaded = page;
+  } };
+  return {doc, options, links, clicks};
+}
+
+test('runCard follows older chronology pages only until the exact date is visible', async () => {
+  const {doc, options, links, clicks} = pagedChronology(['29.02.2024', '28.02.2024', '27.02.2024', '26.02.2024']);
+  const result = await kad.runCard(doc, CASE, {...options, requestedDate: '2024-02-27'});
+  assert.deepEqual(clicks, [2, 3]);
+  assert.deepEqual(result.candidates.map(item => item.href), [links[2].href]);
+  assert.equal(result.selectionRequired, true);
+  assert.equal(result.inventoryComplete, false);
+  assert.equal(result.chronologyPage, 3);
+});
+
+test('chronology pagination never exports rows left stale by an unconfirmed transition', async () => {
+  const {doc, options, clicks} = pagedChronology(['29.02.2024', '28.02.2024'], {loadRows: false});
+  await assert.rejects(kad.runCard(doc, CASE, {...options, requestedDate: '2024-02-28'}),
+    error => error.code === 'documents-timeout');
+  assert.deepEqual(clicks, [2]);
+});
+
+test('a persistent header PDF cannot stand in for rows loading on a new page', async () => {
+  const {doc, options, links, clicks} = pagedChronology(['29.02.2024', '28.02.2024', '27.02.2024'], {clearRows: true});
+  const result = await kad.runCard(doc, CASE, {...options, requestedDate: '2024-02-28'});
+  assert.deepEqual(clicks, [2]);
+  assert.equal(result.chronologyPage, 2);
+  assert.equal(result.candidates.find(item => item.actDate === '2024-02-28')?.href, links[1].href);
+});
+
+test('a result header does not replace the first page while its event rows load', async () => {
+  const {doc, options, links, clicks} = pagedChronology(['29.02.2024', '28.02.2024'], {initialDelay: 5});
+  const result = await kad.runCard(doc, CASE, {...options, requestedDate: '2024-02-29'});
+  assert.deepEqual(clicks, []);
+  assert.equal(result.chronologyPage, 1);
+  assert.equal(result.candidates.find(item => item.actDate === '2024-02-29')?.href, links[0].href);
+});
+
+test('chronology pagination is capped and requires a day earlier than the current page', async () => {
+  const dates = ['29.02.2024', '28.02.2024', '27.02.2024', '26.02.2024', '25.02.2024'];
+  const missingOld = pagedChronology(dates);
+  const result = await kad.runCard(missingOld.doc, CASE, {...missingOld.options, requestedDate: '2024-02-25'});
+  assert.deepEqual(missingOld.clicks, [2, 3, 4]);
+  assert.equal(result.candidates[0].actDate, '2024-02-26');
+
+  const missingRecent = pagedChronology(dates);
+  await kad.runCard(missingRecent.doc, CASE, {...missingRecent.options, requestedDate: '2024-03-01'});
+  assert.deepEqual(missingRecent.clicks, []);
+});
+
 test('runCard offers the visible result PDF at the matching instance header date', async () => {
   const doc = makeDoc({ href: CARD, title: CASE, bodyText: CASE });
   const heading = new Element(CASE);

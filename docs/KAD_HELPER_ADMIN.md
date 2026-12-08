@@ -79,6 +79,11 @@ shows that limitation and still requires an employee to choose a candidate. Stop
 and escalate when a candidate is missing or changes, or when an access challenge,
 acquisition failure, or unknown receipt prevents a safe handoff.
 
+For an older requested date, the helper can follow up to three consecutive
+visible pages in one verified chronology section. It waits for the page's
+rows to load and rechecks the active page and its PDF list before acquisition.
+Only candidates on the verified current page are offered.
+
 When no visible document matches the requested act date, the office can offer
 an explicit repeat search to check the printed date. Staff choose one PDF
 from the same case. The worker verifies the docket and date in the current

@@ -7,7 +7,7 @@ const CARD = 'https://kad.arbitr.ru/Card/11111111-2222-3333-4444-555555555555';
 const PDF = 'https://kad.arbitr.ru/Kad/PdfDocument/11111111-2222-3333-4444-555555555555/12345678-1234-1234-1234-123456789012/decision.pdf';
 const RUN = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
 
-async function deliverSelection({collectCandidates, acquireResult, deferSelect = false} = {}) {
+async function deliverSelection({collectCandidates, acquireResult, deferSelect = false, chronologyPage, currentChronologyPage} = {}) {
   const listeners = [];
   const messages = [];
   let releaseSelect;
@@ -16,7 +16,7 @@ async function deliverSelection({collectCandidates, acquireResult, deferSelect =
   const job = {
     requestId: RUN, phase: 'documents', caseNumber: 'А99-12345/2099', actDate: '2024-02-29',
     cardUrl: CARD, bridge: {serviceTab: 1}, candidateInventoryComplete: false,
-    candidates: [candidate],
+    candidates: [candidate], chronologyPage,
   };
   const api = {runtime: {
     getManifest: () => ({version: '0.3.0'}),
@@ -43,6 +43,7 @@ async function deliverSelection({collectCandidates, acquireResult, deferSelect =
   };
   const automation = {
     inspectPage: () => ({state: 'ok'}),
+    currentChronologyPage,
     collectOpenChronologyCandidates: () => collectCandidates ? collectCandidates(candidate) : [{href: PDF, url: PDF, label: candidate.label, actDate: candidate.actDate}],
   };
   const protocol = {
@@ -77,6 +78,25 @@ test('service selection is acknowledged after revalidation and before PDF naviga
   await new Promise(resolve => setTimeout(resolve, 0));
   assert.deepEqual(messages.slice(-3), ['get', 'select', 'acquire']);
   assert.equal(messages.includes('stop'), false, 'expected navigation channel closure must not cancel the background capture');
+});
+
+test('changing the chronology page rejects stale PDFs left visible during loading', async () => {
+  const {responsePromise, messages} = await deliverSelection({chronologyPage: 2, currentChronologyPage: () => 3});
+  const response = await responsePromise;
+  assert.equal(response.error, 'document_changed');
+  assert.equal(messages.includes('select'), false);
+  assert.equal(messages.includes('acquire'), false);
+});
+
+test('changing pages while saving a selection cannot start PDF acquisition', async () => {
+  let page = 2;
+  const pending = await deliverSelection({chronologyPage: 2, currentChronologyPage: () => page, deferSelect: true});
+  while (!pending.releaseSelect) await new Promise(resolve => setTimeout(resolve, 0));
+  page = 3;
+  pending.releaseSelect();
+  const response = await pending.responsePromise;
+  assert.equal(response.error, 'document_changed');
+  assert.equal(pending.messages.includes('acquire'), false);
 });
 
 test('service acknowledgment does not wait for the native PDF capture response', async () => {

@@ -434,10 +434,37 @@
       sections.map(section => section.items), sections.map(section => section.header));
   }
 
+  function chronologyPage(doc, section) {
+    const pagers = Array.from(section.items.querySelectorAll('.js-chrono-pagination'))
+      .filter(node => visibleOutsideHelper(node, doc));
+    if (pagers.length !== 1) return null;
+    const controls = Array.from(pagers[0].querySelectorAll('.js-chrono-pagination-pager-item[data-page_num]'))
+      .filter(node => visibleOutsideHelper(node, doc)
+        && (node.innerText ?? node.textContent)?.trim() === node.getAttribute('data-page_num'));
+    const active = controls.filter(node => node.classList.contains('js-chrono-pagination-pager-item--active'));
+    const page = active.length === 1 ? active[0].getAttribute('data-page_num') : null;
+    if (!/^[1-9]\d{0,3}$/.test(page || '')) return null;
+    const next = controls.filter(node => node.getAttribute('data-page_num') === String(Number(page) + 1)
+      && !node.disabled && node.getAttribute('aria-disabled') !== 'true' && typeof node.click === 'function');
+    return {number: Number(page), next: next.length === 1 ? next[0] : null};
+  }
+
+  function chronologyRows(doc, section) {
+    return Array.from(section.items.querySelectorAll('.js-chrono-items-wrapper .js-chrono-item'))
+      .filter(node => visibleOutsideHelper(node, doc))
+      .map(node => JSON.stringify([node.getAttribute('data-id'), node.getAttribute('data-date'), node.innerText ?? node.textContent]));
+  }
+
+  function currentChronologyPage(doc, caseNumber) {
+    const sections = chronologySections(doc, caseNumber);
+    if (sections.length !== 1 || !sections[0].expanded || !visibleOutsideHelper(sections[0].items, doc)) return null;
+    return chronologyPage(doc, sections[0])?.number ?? null;
+  }
+
   async function runCard(doc, caseNumber, options = {}) {
     const q = normalizeCase(caseNumber);
     if (!/^А\d+-\d+\/\d{4}$/.test(q)) fail("invalid-case", "Case number format is not supported");
-    const { signal, timeoutMs = 15000, pollIntervalMs = 250, sleep = pause, now = () => Date.now(), cardUrl = doc.location?.href || doc.URL, settleMs = 2000, candidateSettleMs = 750 } = options;
+    const { signal, requestedDate, timeoutMs = 15000, pollIntervalMs = 250, sleep = pause, now = () => Date.now(), cardUrl = doc.location?.href || doc.URL, settleMs = 2000, candidateSettleMs = 750 } = options;
     const parsedCard = validateCardUrl(cardUrl);
     if (!parsedCard) fail("invalid-card-url", "Current page is not a public KAD card URL");
     const monitor = installScriptErrorMonitor(doc.defaultView);
@@ -446,6 +473,7 @@
       let didClick = false;
       let identityVerified = false;
       let inventorySignature = null, inventorySince = now();
+      let pageTransition = null, pagesAdvanced = 0;
       const deadline = now() + timeoutMs;
       await waitForPageReady(doc, monitor, {signal, deadline, now, sleep, pollIntervalMs, settleMs});
       while (now() <= deadline) {
@@ -467,9 +495,30 @@
             }
             const candidates = collectOpenChronologyCandidates(doc, q, parsedCard.href, sections);
             if (candidates) {
-              const signature = JSON.stringify(candidates.map(item => `${item.href}|${item.actDate || ""}`).sort());
+              const page = requestedDate && sections.length === 1 ? chronologyPage(doc, sections[0]) : null;
+              const rows = page ? chronologyRows(doc, sections[0]) : [];
+              // The result link in the header can appear before the first
+              // event page and remains visible between subsequent pages.
+              if ((page && !rows.length) || (pageTransition && (page?.number !== pageTransition.expected
+                  || rows.some(row => pageTransition.previousRows.has(row))))) {
+                inventorySignature = null;
+                await sleep(pollIntervalMs);
+                continue;
+              }
+              const signature = JSON.stringify([rows, candidates.map(item => `${item.href}|${item.actDate || ""}`).sort()]);
               if (signature !== inventorySignature) { inventorySignature = signature; inventorySince = now(); }
-              if (candidates.length && now() - inventorySince >= candidateSettleMs) return { state: "candidates", cardUrl: parsedCard.href, cardId: parsedCard.cardId, candidates, inventoryComplete: false, selectionRequired: true };
+              if (candidates.length && now() - inventorySince >= candidateSettleMs) {
+                if (page?.next && rows.length && pagesAdvanced < 3
+                    && candidates.every(item => item.actDate && item.actDate > requestedDate)) {
+                  pageTransition = {expected: page.number + 1, previousRows: new Set(rows)};
+                  pagesAdvanced += 1;
+                  didClick = true;
+                  page.next.click();
+                } else {
+                  return { state: "candidates", cardUrl: parsedCard.href, cardId: parsedCard.cardId, candidates, inventoryComplete: false, selectionRequired: true,
+                    ...(page ? {chronologyPage: page.number} : {}) };
+                }
+              }
             } else { inventorySignature = null; }
           }
         }
@@ -482,5 +531,6 @@
   }
 
   return { KadAutomationError, normalizeCase, validateCardUrl, inspectPage, installScriptErrorMonitor,
-    snapshot, resultStateChanged, exactFreshIds, collectExactCaseLinks, collectPdfCandidates, collectOpenChronologyCandidates, runSearch, runCard };
+    snapshot, resultStateChanged, exactFreshIds, collectExactCaseLinks, collectPdfCandidates,
+    collectOpenChronologyCandidates, currentChronologyPage, runSearch, runCard };
 });

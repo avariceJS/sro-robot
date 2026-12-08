@@ -70,6 +70,7 @@
     if (abort.signal.aborted || location.href !== job.cardUrl) return false;
     const {state} = A.inspectPage(document);
     if (state !== 'ok') throw Object.assign(new Error(state), {code: state});
+    if (job.chronologyPage && A.currentChronologyPage(document, job.caseNumber) !== job.chronologyPage) return false;
     const current = A.collectOpenChronologyCandidates(document, job.caseNumber, job.cardUrl);
     if (!current) return false;
     const normalizedInventory = items => items.map(item => ({
@@ -235,9 +236,13 @@
       return;
     }
     show(`Проверяю карточку ${job.caseNumber} и раскрываю хронологию дела…`);
-    const result = await A.runCard(document, job.caseNumber, {signal: abort.signal, cardUrl: job.cardUrl, timeoutMs: 45000, sleep});
+    const result = await A.runCard(document, job.caseNumber, {
+      signal: abort.signal, cardUrl: job.cardUrl, timeoutMs: 45000, sleep,
+      requestedDate: job.verifyPrintedDate ? null : job.actDate,
+    });
     const candidates = result.candidates.map(item => ({url: item.href, label: item.label, ...(item.actDate ? {actDate: item.actDate} : {})}));
-    job = (await send('candidates', {candidates, inventoryComplete: result.inventoryComplete})).job;
+    job = (await send('candidates', {candidates, inventoryComplete: result.inventoryComplete,
+      ...(result.chronologyPage ? {chronologyPage: result.chronologyPage} : {})})).job;
     if (!abort.signal.aborted) await showDocuments(candidates);
   }
   main().catch(async error => {

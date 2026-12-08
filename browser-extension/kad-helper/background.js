@@ -136,6 +136,10 @@ async function handle(message, sender) {
     } else if (message.type === 'candidates') {
       if (job.phase !== 'card' || P.cardURL(url.href) !== job.cardUrl) throw new Error('invalid_transition');
       if (message.inventoryComplete !== false) throw new Error('incomplete_inventory');
+      const chronologyPage = message.chronologyPage;
+      if (chronologyPage !== undefined && (!Number.isInteger(chronologyPage) || chronologyPage < 1 || chronologyPage > 9999)) {
+        throw new Error('invalid_candidates');
+      }
       if (!Array.isArray(message.candidates) || !message.candidates.length || message.candidates.length > 100) throw new Error('invalid_candidates');
       const cardId = new URL(job.cardUrl).pathname.split('/')[2].toLowerCase();
       const candidates = message.candidates.map(item => {
@@ -146,7 +150,8 @@ async function handle(message, sender) {
         return {url: pdf.href, label: item.label, ...(P.actDate(item.actDate) ? {actDate: item.actDate} : {})};
       });
       if (new Set(candidates.map(item => item.url)).size !== candidates.length) throw new Error('duplicate_candidates');
-      job = {...job, phase: 'documents', candidates, candidateInventoryComplete: false};
+      job = {...job, phase: 'documents', candidates, candidateInventoryComplete: false,
+        ...(chronologyPage === undefined ? {} : {chronologyPage})};
     } else if (message.type === 'select') {
       if (job.phase !== 'documents' || P.cardURL(url.href) !== job.cardUrl || !job.candidates.some(item => item.url === message.url)) throw new Error('invalid_selection');
       if (job.selectedUrl) throw new Error('invalid_selection');
