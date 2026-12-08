@@ -9,7 +9,7 @@ from . import morph
 from .extract import (
     CASE_NUMBER_TOKEN, MONTHS, MONTHS_RE, NAME_TRIPLE, WORD,
     ROLE_BOUNDARY, _FOREIGN_BIOGRAPHY_PERSON, _PATRONYMIC_SHAPE, _QUOTE_PAIRS,
-    _case_candidate_locations, _court_candidates,
+    _REFERENCED_DECISION_TITLE, _case_candidate_locations, _court_candidates,
     _operative_postal_address, _outside_quotes, _practitioner_identifiers, _role_identity_key, _source_page_at,
     extract_applicant_evidence, _party_context_current,
 )
@@ -777,13 +777,18 @@ def _readings(variants):
 
 
 _JURISDICTION_SUFFIX = re.compile(
-    r"[ \t]*\r?\n[ \t]*(?:области|края|(?:автономного[ \t]+)?округа)\b"
+    r"[ \t]*\r?\n[ \t]*(?:области|края|республики|(?:автономного[ \t]+)?округа)\b"
     r"(?=[ \t]*(?:[.,;]|\r?\n|\Z))", re.I,
 )
 _REGION_ADJECTIVE_END = re.compile(r"(?:ского|ской|ного|ной|ового|овой)$", re.I)
 _CLIPPED_COURT_END = re.compile(
-    r"(?:^|\s)(?:[а-яё]|обл|респ|окр|кра|республики|города)$"
+    r"(?:^|\s)(?:[а-яё]|обл|респ|окр|кра|города)$"
     r"|(?:ского|ской|ного|ной|ового|овой)\s+[а-яё]{1,3}$", re.I,
+)
+_NAMED_JURISDICTION = re.compile(
+    r"Арбитражный суд (?:(?:Республики|города) [а-яё-]+(?: [а-яё-]+){0,3}"
+    r"|[а-яё-]+(?: [а-яё-]+){0,3} (?:области|края|округа)"
+    r"|(?:[а-яё-]+ ){0,3}[а-яё-]+(?:ской|ной|овой) Республики)", re.I,
 )
 
 
@@ -799,10 +804,48 @@ def _appointment_courts(header):
                 continue
             end = suffix.end()
             name = ' '.join(header[start:end].split())
+        if name.casefold().endswith(' республики'):
+            if ('\f' in header[:end] or not _NAMED_JURISDICTION.fullmatch(name)
+                    or not _outside_quotes(header, start)
+                    or not _outside_quotes(header, end) or not _party_context_current(header, start)
+                    or _REFERENCED_DECISION_TITLE.search(header, 0, start)):
+                continue
         if re.fullmatch(r"Арбитражный суд(?: [А-ЯЁа-яё-]+){1,6}", name, re.I) and not re.search(
             r"\b(?:суд\s+суд|заявление|официальн\w*\s+сайт)\b", name, re.I
         ):
             yield name, start, end
+
+
+def _discard_court_fragments(header, courts, title, cases, act_dates):
+    """Keep a dated masthead when only incomplete lines recur after its metadata."""
+    if len(courts) < 2 or not title or len(cases) != 1 or len(act_dates) != 1:
+        return courts
+    _, case_start, case_end = cases[0]
+    _, date_start, date_end = act_dates[0]
+    metadata_end = max(case_end, date_end)
+    if ('\f' in header[:metadata_end] or min(case_start, date_start) < title.end()
+            or not _outside_quotes(_CAPTION_DAY_QUOTE.sub(r'\1 ', header), date_start)
+            or not _outside_quotes(header, case_start)):
+        return courts
+
+    masthead, *later = courts
+    name, start, end = masthead
+    if (end > title.start() or not _NAMED_JURISDICTION.fullmatch(name)
+            or header[header.rfind('\n', 0, start) + 1:start].strip()
+            or not _outside_quotes(header, start) or not _outside_quotes(header, title.start())
+            or _REFERENCED_DECISION_TITLE.search(header, 0, title.start())
+            or _REPRODUCED_ORDER.search(header, 0, metadata_end)
+            or not _party_context_current(header, metadata_end)):
+        return courts
+    for value, left, right in later:
+        line_start = header.rfind('\n', 0, left) + 1
+        line_end = header.find('\n', right)
+        if (left < metadata_end or '\f' in header[:right] or len(value.split()) != 3
+                or not name.casefold().startswith(value.casefold())
+                or header[line_start:left].strip()
+                or header[right:line_end if line_end != -1 else len(header)].strip()):
+            return courts
+    return [masthead]
 
 
 def _appointment_caption_dates(header, title):
@@ -1010,7 +1053,7 @@ def extract_appointment_fields(
             for value, start, end in cases:
                 add('case_number', value, start, end,
                     source='appointment:case-year' if short_case else 'appointment:text')
-        courts = list(_appointment_courts(header))
+        courts = _discard_court_fragments(header, list(_appointment_courts(header)), title, cases, act_dates)
         for value, start, end in courts:
             add('court', value, start, end)
         if not courts and title and body and cases and len(act_dates) == 1:

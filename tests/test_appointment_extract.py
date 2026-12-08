@@ -251,17 +251,41 @@ class AppointmentExtractionTests(unittest.TestCase):
                         'Арбитражный суд Учебного ка',
                         'Арбитражный суд Учебной',
                         'Арбитражный суд Республики',
+                        '«\nАрбитражный суд Учебной Республики\n»',
+                        '«Цитируемый старый акт\f\nАрбитражный суд Учебной Республики\n»',
+                        'В предыдущем определении указано:\nАрбитражный суд Учебной Республики',
                         'Арбитражный суд Учебного\fкрая',
                         'Арбитражный суд\nОПРЕДЕЛЕНИЕ'):
             with self.subTest(clipped=clipped):
                 caption = CAPTION.replace('Арбитражный суд Учебной области', clipped) + RECITAL
                 self.assertNotIn('court', extract_appointment_fields([caption]))
         for raw, expected in (('Арбитражный суд Учебного\nкрая', 'Арбитражный суд Учебного края'),
+                              ('Арбитражный суд\nУчебной Народной Республики',
+                               'Арбитражный суд Учебной Народной Республики'),
+                              ('Арбитражный суд Учебной\nРеспублики', 'Арбитражный суд Учебной Республики'),
                               ('Арбитражный суд Учебной области', 'Арбитражный суд Учебной области')):
             text = CAPTION.replace('Арбитражный суд Учебной области', raw) + RECITAL
             field = extract_appointment_fields([text])['court']
             self.assertEqual(field['value'], expected)
             self.assertEqual(text[field['source_start']:field['source_end']], raw)
+
+    def test_dated_masthead_takes_precedence_over_a_later_incomplete_court_line(self):
+        fragment = 'Арбитражный суд Учебно\n'
+        text = CAPTION + fragment + RECITAL
+        field = extract_appointment_fields([text])['court']
+        self.assertEqual(field['value'], 'Арбитражный суд Учебной области')
+        self.assertEqual(field['source'], 'appointment:text')
+        self.assertEqual(text[field['source_start']:field['source_end']], field['value'])
+
+        for uncertain in (CAPTION + 'Арбитражный суд Второго края\n' + RECITAL,
+                          CAPTION + 'Арбитражный суд Москвы\n' + RECITAL,
+                          CAPTION + fragment.rstrip() + ' в составе судьи.\n' + RECITAL,
+                          CAPTION + '\f' + fragment + RECITAL,
+                          CAPTION.replace('5 мая 2099 г.\n', fragment + '5 мая 2099 г.\n') + RECITAL,
+                          CAPTION.replace('5 мая 2099 г.\n', '') + fragment + RECITAL,
+                          '«\n' + CAPTION + '»\n' + fragment + RECITAL):
+            with self.subTest(uncertain=uncertain):
+                self.assertNotIn('court', extract_appointment_fields([uncertain]))
 
     def test_initial_named_petition_separates_explicit_debtor_from_filer(self):
         opening = ('Ознакомившись с заявлением Образцова Петра Сергеевича '
