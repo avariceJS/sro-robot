@@ -22,7 +22,8 @@ _SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 _DOCUMENT_PREVIEW_PATH = re.compile(r"/tasks/[0-9]+/document/preview\Z")
 _UPLOAD_BATCH_CHUNK_PATH = re.compile(r"/upload-batches/[0-9a-f]{32}/chunks/[0-9]+\Z")
 _RASTER_REVIEW_PATH = re.compile(
-    r"(?:/tasks/[0-9]+(?:/(?:save|approve|review-recovery))?|/assignments/[0-9]+)\Z"
+    r"(?:/tasks/[0-9]+(?:/(?:save|approve|review-recovery))?"
+    r"|/assignments/[0-9]+|/debtors/[0-9]+(?:/related-person/search)?)\Z"
 )
 REQUEST_ID_HEADER = b"x-request-id"
 _SECURITY_HEADERS = {

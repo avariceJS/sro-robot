@@ -433,6 +433,8 @@ class SameOriginMutationTests(unittest.IsolatedAsyncioTestCase):
             "/tasks/17/approve",
             "/tasks/17/review-recovery",
             "/assignments/17",
+            "/debtors/17",
+            "/debtors/17/related-person/search",
         ):
             with self.subTest(review_path=path):
                 review_headers = await collect_headers(path)
@@ -451,6 +453,9 @@ class SameOriginMutationTests(unittest.IsolatedAsyncioTestCase):
             "/tasks/17/document/preview/extra",
             "/tasks/not-an-id/document/preview",
             "/assignments/17/documents",
+            "/debtors",
+            "/debtors/17/related-person",
+            "/debtors/not-an-id",
         ):
             with self.subTest(path=path):
                 headers = await collect_headers(path)
@@ -458,6 +463,7 @@ class SameOriginMutationTests(unittest.IsolatedAsyncioTestCase):
                 self.assertTrue(any(
                     key.lower() == b"content-security-policy"
                     and b"frame-ancestors 'none'" in value
+                    and b"blob:" not in value
                     for key, value in headers
                 ))
 

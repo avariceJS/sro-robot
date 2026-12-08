@@ -127,11 +127,14 @@
 {% if source_task and source_document_available %}
 <div class="panel">
   <div class="section-heading"><div><h2>Исходный документ</h2><p class="muted">Сверьте данные карточки с актом.</p></div><a href="{{ url_for('task_document', task_id=source_task.id) }}">Скачать оригинал</a></div>
-  {% if source_document_preview_kind == '.pdf' %}<iframe class="document-preview" src="{{ url_for('task_document_preview', task_id=source_task.id) }}" title="Исходный судебный документ PDF" loading="lazy"></iframe>
-  {% elif source_document_preview_kind in ['.jpg', '.jpeg', '.png', '.heic', '.bmp', '.webp'] %}
+  {% if source_document_preview_kind in ['.pdf', '.jpg', '.jpeg', '.png', '.heic', '.bmp', '.webp'] %}
+    {% if source_document_preview_kind == '.pdf' %}
+      {% set tiff_preview_id = 'debtor-source-preview' %}
+      {% set tiff_preview_lazy = true %}
+    {% endif %}
     {% set tiff_preview_url = url_for('task_document_preview', task_id=source_task.id) ~ '?raster=1' %}
-      {% set image_preview_src = url_for('task_document_preview', task_id=source_task.id) %}
-      {% include 'document_tiff_preview.html' %}
+    {% set image_preview_src = '' if source_document_preview_kind == '.pdf' else url_for('task_document_preview', task_id=source_task.id) %}
+    {% include 'document_tiff_preview.html' %}
   {% else %}<p>Встроенный просмотр поддерживает PDF, JPEG и PNG. Для этого формата скачайте оригинал.</p>{% endif %}
 </div>
 {% endif %}

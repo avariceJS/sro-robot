@@ -130,7 +130,16 @@
       announcePageChange(0);
       loadPage(1);
     });
-    loadPage(1);
+    if (viewer.dataset.previewOnVisible !== undefined && typeof IntersectionObserver === "function") {
+      const observer = new IntersectionObserver(([entry]) => {
+        if (!entry.isIntersecting) return;
+        observer.disconnect();
+        loadPage(1);
+      }, { rootMargin: "64px" });
+      observer.observe(viewer);
+    } else {
+      loadPage(1);
+    }
   }
 
   function hasUnsavedChanges(form) {

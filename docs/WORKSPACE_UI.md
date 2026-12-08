@@ -19,6 +19,9 @@ until an employee reviews and saves it as reviewed. Review fields, source
 document and any OCR suggestions stay available for comparison. An SRO record
 link is not shown as verified unless the application has a confirmed saved
 record reference.
+Debtor cards with a linked PDF use the same paged viewer as document review
+and appointment evidence. Pages load when staff scroll to the viewer. The
+original remains available for download.
 
 Employees correct the fields and explicitly confirm or cancel. Confirmation
 may create or update an internal reviewed card under the

@@ -293,15 +293,36 @@ def main() -> int:
 
         page.goto(f"{base}/debtors/intake?intake={intake_value}&status=needs_review", wait_until="networkidle")
         card_link = prepared_rows.first.get_by_role("link", name="Внутренняя карточка", exact=True)
+        original_size = page.viewport_size
+        page.set_viewport_size({"width": 390, "height": 844})
+        card_preview_requests = []
+
+        def watch_card_preview(request):
+            preview = urlsplit(request.url)
+            if (preview.path == f"/tasks/{prepared_card_source_task_id}/document/preview"
+                    and parse_qs(preview.query).get("raster") == ["1"]):
+                card_preview_requests.append(preview.path)
+
+        page.on("request", watch_card_preview)
         card_link.click()
         page.wait_for_url("**/debtors/*")
+        page.wait_for_load_state("networkidle")
         assert_active_section(page, "Физические лица")
-        card_preview = page.locator("iframe.document-preview")
-        if card_preview.count() != 1:
-            raise AssertionError("Reviewed debtor card did not embed its source PDF")
+        assert not card_preview_requests
+        source_viewer = page.locator("#debtor-source-preview")
+        source_viewer.scroll_into_view_if_needed()
+        card_preview = source_viewer.locator('#source-image[data-loaded-page="1"]')
+        expect(card_preview).to_be_visible()
+        assert card_preview_requests
+        page.remove_listener("request", watch_card_preview)
+        assert card_preview.evaluate("image => image.complete && image.naturalWidth > 0")
+        assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+        with page.expect_download() as source_download:
+            page.get_by_role("link", name="Скачать оригинал", exact=True).click()
+        assert hashlib.sha256(source_download.value.path().read_bytes()).hexdigest() == downloaded_hash
+        card_preview.screenshot(path=str(args.screenshot_dir / "debtor-source-mobile.png"))
+        page.set_viewport_size(original_size)
         card_preview.scroll_into_view_if_needed()
-        if args.headed:
-            page.wait_for_timeout(1500)
         page.screenshot(path=str(args.screenshot_dir / "prepared-card.png"), full_page=True)
         prepared_card_id = int(urlsplit(page.url).path.rsplit("/", 1)[1])
         card_form = page.locator("#debtor-edit-form")
@@ -445,6 +466,7 @@ def main() -> int:
         with replay_page.expect_response(
             lambda response: urlsplit(response.url).path == preview_path
             and parse_qs(urlsplit(response.url).query).get("raster") == ["1"]
+            and response.ok
         ) as preview_response_info:
             manual_row.locator("a").filter(has_text="Проверить").first.click()
             replay_page.locator("[data-tiff-preview]").scroll_into_view_if_needed()
@@ -466,7 +488,7 @@ def main() -> int:
                 f"status={preview_response.status}, api={raster_readback.status}, type={raster_headers.get('content-type')!r}, "
                 f"page={raster_headers.get('x-document-page')!r}, cache={raster_headers.get('cache-control')!r}"
             )
-        # The PDF response still serves the internal card's source viewer.
+        # The raw response supports the sandboxed work-package PDF viewer.
         preview_body_response = replay_page.request.get(base + preview_path)
         preview_headers = preview_body_response.headers
         preview_body = preview_body_response.body()
@@ -867,6 +889,7 @@ def main() -> int:
     screenshots = [
         "dashboard.png",
         "prepared-card.png",
+        "debtor-source-mobile.png",
         "low-resolution-date-review.png",
         "oversized-image-preview-fallback.png",
     ]
@@ -905,6 +928,7 @@ def main() -> int:
         "intentional_same_bytes_reprocessing": repeat_result,
         "dashboard_review_filter_rows": review_count,
         "dashboard_automatically_prepared_cards": automatic_card_count,
+        "debtor_source_pdf_rendered_at_390_px": True,
         "dashboard_reviewed_filter_after_confirmation": True,
         "dashboard_status_filter_rows": filter_rows,
         "dashboard_page_size": dashboard_page_size,
