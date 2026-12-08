@@ -20,7 +20,6 @@ from sqlalchemy.orm import Session
 
 from ..db.base import get_session
 from ..db.models import (
-    AssignmentDraft,
     MAX_INTAKE_FILENAME_CHARACTERS,
     DebtorCardDraft,
     Document,
@@ -35,7 +34,7 @@ from ..db.models import (
     User,
 )
 from ..settings import settings
-from ..services import bulk, case_packages, fields, kad_import, kad_operations, mixed_intake, ocr_retries, outbox, tasks
+from ..services import bulk, case_packages, fields, kad_import, mixed_intake, ocr_retries, outbox, tasks
 from ..services.artifacts import (
     image_within_inline_preview_limit,
     read_document,
@@ -53,7 +52,7 @@ from ..services.tiff_preview import (
     render_tiff_preview,
 )
 from ..services.fields import scenario_of
-from ..services.assignments import PREPARATION_KEY, appointment_source_fields
+from ..services.assignments import PREPARATION_KEY
 from ..observability import request_id_from_scope
 from ..web.templates import templates
 from sro_robot.core.ocr import (
@@ -70,7 +69,7 @@ from ..workers.queues import (
 )
 from .deps import current_user
 from .params import DatabaseId, MAX_DATABASE_ID
-from .review_conflicts import review_conflict_response, review_recovery_response
+from .review_conflicts import review_assignment_context, review_conflict_response, review_recovery_response
 
 router = APIRouter(tags=["tasks"])
 logger = logging.getLogger(__name__)
@@ -976,18 +975,7 @@ def task_page(
         db, task, request.query_params.get("ocr_review_operation")
     )
     internal_card = db.query(DebtorCardDraft).filter_by(source_task_id=task.id).one_or_none()
-    internal_assignment = db.query(AssignmentDraft).filter_by(source_task_id=task.id).one_or_none()
-    recognized = task.recognized or {}
-    kad_source = recognized.get(kad_import.SOURCE_KEY) or {}
     review_fields, selected_occurrence = fields.review_fields_with_occurrence(task)
-    shown_case = next((row.value for row in review_fields if row.attr == "case_number"), "")
-    previous_kad_assignment = (
-        kad_operations.previous_assignment_for_run(db, task.id, task.case_number)
-        if internal_assignment is None and task.status in (TaskStatus.needs_review, TaskStatus.approved)
-        and isinstance(kad_source, dict) and kad_source.get("reprocessed_from_task_id") and task.case_number
-        and fields.matches_source_case(task, shown_case, task.case_number)
-        else None
-    )
     preparation = (task.recognized or {}).get(PREPARATION_KEY) or {}
     alternate_inn = fields.alternate_person_inn(task, review_fields)
     refresh_eligibility = (
@@ -1017,9 +1005,7 @@ def task_page(
             "TaskStatus": TaskStatus,
             "status_ru": tasks.status_label(db, task),
             "internal_card": internal_card,
-            "internal_assignment": internal_assignment,
-            "previous_kad_assignment": previous_kad_assignment,
-            "appointment_source_available": task.status == TaskStatus.needs_review and bool(appointment_source_fields(task)),
+            **review_assignment_context(db, task, review_fields),
             "approval_current": bool(
                 task.status == TaskStatus.approved and tasks.approval_matches(db, task)
             ),

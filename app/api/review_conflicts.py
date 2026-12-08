@@ -9,8 +9,8 @@ from fastapi.responses import HTMLResponse
 from sqlalchemy.orm import Session
 
 from ..db.models import AssignmentDraft, DebtorCardDraft, Task, TaskStatus, User
-from ..services import case_packages, fields, ocr_retries, tasks
-from ..services.assignments import PREPARATION_KEY
+from ..services import case_packages, fields, kad_import, kad_operations, ocr_retries, tasks
+from ..services.assignments import PREPARATION_KEY, appointment_source_fields
 from ..web.templates import templates
 
 
@@ -112,6 +112,25 @@ def review_recovery_response(
     return response
 
 
+def review_assignment_context(db, task, current_fields):
+    """Keep assignment actions consistent across the normal and restored review."""
+    assignment = db.query(AssignmentDraft).filter_by(source_task_id=task.id).one_or_none()
+    kad_source = (task.recognized or {}).get(kad_import.SOURCE_KEY)
+    shown_case = next((row.value for row in current_fields if row.attr == "case_number"), "")
+    previous_assignment = (
+        kad_operations.previous_assignment_for_run(db, task.id, task.case_number)
+        if assignment is None and task.status in (TaskStatus.needs_review, TaskStatus.approved)
+        and isinstance(kad_source, dict) and kad_source.get("reprocessed_from_task_id") and task.case_number
+        and fields.matches_source_case(task, shown_case, task.case_number)
+        else None
+    )
+    return {
+        "internal_assignment": assignment,
+        "previous_kad_assignment": previous_assignment,
+        "appointment_source_available": task.status == TaskStatus.needs_review and bool(appointment_source_fields(task)),
+    }
+
+
 def _review_context(
     request, task, user, db, current_fields, operation_ids, ocr_review_operation_id,
 ):
@@ -132,7 +151,7 @@ def _review_context(
         "TaskStatus": TaskStatus,
         "status_ru": tasks.status_label(db, task),
         "internal_card": db.query(DebtorCardDraft).filter_by(source_task_id=task.id).one_or_none(),
-        "internal_assignment": db.query(AssignmentDraft).filter_by(source_task_id=task.id).one_or_none(),
+        **review_assignment_context(db, task, current_fields),
         "approval_current": bool(
             task.status == TaskStatus.approved and tasks.approval_matches(db, task)
         ),

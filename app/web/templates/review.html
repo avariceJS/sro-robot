@@ -439,16 +439,24 @@
 
     {% if review_editable %}
     {% set review_action = (url_for('approve_internal_debtor_card', task_id=task.id) if task.scenario in ('person_card', 'entity_review') else url_for('task_approve', task_id=task.id)).include_query_params(**({'registry': request.query_params.get('registry')} if request.query_params.get('registry') else {})) %}
+    {% set can_prepare_assignment = task.scenario in ('person_card', 'entity_review') and not previous_kad_assignment and (not internal_assignment or (internal_assignment.values|default({})).get('_kad_prepared')) %}
+    {% set assignment_needs_act_check = can_prepare_assignment and kad_source and not internal_assignment and not appointment_source_available|default(false) %}
+    {% macro confirm_review(button_class) -%}
+    <button type="submit" formaction="{{ review_action }}" formmethod="post" class="{{ button_class }}">Подтвердить</button>
+    {%- endmacro %}
     <div class="actions">
-      {% set can_prepare_assignment = task.scenario in ('person_card', 'entity_review') and not previous_kad_assignment and (not internal_assignment or (internal_assignment.values|default({})).get('_kad_prepared')) %}
+      {% if not can_prepare_assignment or assignment_needs_act_check %}{{ confirm_review('btn-primary') }}{% endif %}
       {% if can_prepare_assignment %}
+      {% if assignment_needs_act_check %}
+      <details>
+        <summary class="cursor-pointer">Назначение по этому акту</summary>
+        <p class="muted">Перед созданием назначения проверьте резолютивную часть PDF. OCR не подтвердило основание для назначения.</p>
+      {% endif %}
       <button type="submit" name="prepare_assignment" value="1" class="btn-primary"
               formaction="{{ review_action }}"
               formmethod="post">{{ "Подтвердить и открыть назначение" if internal_assignment else "Подтвердить и подготовить назначение" }}</button>
+      {% if assignment_needs_act_check %}</details>{% else %}{{ confirm_review('btn-secondary') }}{% endif %}
       {% endif %}
-      <button type="submit"
-              formaction="{{ review_action }}"
-              formmethod="post" class="{{ 'btn-secondary' if can_prepare_assignment else 'btn-primary' }}">Подтвердить</button>
       <a class="btn" href="{{ url_for('home_page') }}">Отмена</a>
     </div>
     {% elif preview_refresh_editable %}

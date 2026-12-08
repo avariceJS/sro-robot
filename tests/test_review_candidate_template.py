@@ -1,11 +1,13 @@
 from pathlib import Path
 from types import SimpleNamespace
 import unittest
+from unittest.mock import MagicMock, patch
 
 from jinja2 import DictLoader, Environment
 from starlette.datastructures import URL
 
 from app.db.models import TaskStatus
+from app.api.review_conflicts import _review_context
 from app.services.kad_import import ACT_DATE_MISMATCH
 from app.web.templates import templates
 
@@ -106,6 +108,41 @@ class ReviewCandidateTemplateTests(unittest.TestCase):
         without_previous = template.render(**context)
         self.assertIn("Подготовить назначение по акту", without_previous)
         self.assertIn("Подтвердить и подготовить назначение", without_previous)
+        self.assertNotIn("Назначение по этому акту</summary>", without_previous)
+        context["appointment_source_available"] = False
+        without_appointment_evidence = template.render(**context)
+        self.assertNotIn("Подготовить назначение по акту", without_appointment_evidence)
+        self.assertRegex(
+            without_appointment_evidence,
+            r'class="btn-primary">Подтвердить</button>\s+<details>\s+'
+            r'<summary class="cursor-pointer">Назначение по этому акту</summary>',
+        )
+        self.assertIn("Подтвердить и подготовить назначение", without_appointment_evidence)
+
+    def test_restored_review_keeps_the_existing_kad_assignment_action(self) -> None:
+        docket = "А99-1234/2099"
+        task = SimpleNamespace(
+            id=990, case_number=docket, status=TaskStatus.needs_review, document=None,
+            recognized={"_kad_source_v1": {"reprocessed_from_task_id": 988}},
+        )
+        db = MagicMock()
+        db.query.return_value.filter_by.return_value.one_or_none.return_value = None
+        prefix = "app.api.review_conflicts."
+        with (
+            patch(prefix + "case_packages.active_case_packages_for_task", return_value=[]),
+            patch(prefix + "tasks.status_label", return_value="Проверить"),
+            patch(prefix + "ocr_retries.context_for_task"),
+            patch(prefix + "appointment_source_fields", return_value={"case_number": docket}),
+            patch(prefix + "fields.matches_source_case", return_value=True) as matches_source,
+            patch(prefix + "kad_operations.previous_assignment_for_run", return_value=987) as previous,
+        ):
+            context = _review_context(
+                None, task, None, db, [SimpleNamespace(attr="case_number", value=docket)], [], None,
+            )
+        self.assertTrue(context["appointment_source_available"])
+        self.assertEqual(context["previous_kad_assignment"], 987)
+        matches_source.assert_called_once_with(task, docket, docket)
+        previous.assert_called_once_with(db, task.id, docket)
 
     def test_inline_field_warning_uses_fixed_copy_and_links_to_input(self) -> None:
         template_text = (Path(__file__).parents[1] / "app/web/templates/review.html").read_text()
