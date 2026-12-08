@@ -3723,7 +3723,7 @@ def parse_file(
     )
     # Business debtors use a separate, conservative parser. Do not run the
     # person-name normalizer over a company or an entrepreneur name.
-    from .appointment_extract import appointment_task_proposal
+    from .appointment_extract import appointment_preserves_fields, appointment_task_proposal
     from .entity_extract import EntityDebtorCard
     card = parse_variants_for_review(variants)
     caption_reader = None
@@ -3757,6 +3757,17 @@ def parse_file(
             if isinstance(card, DebtorCard):
                 _retain_pdf_disposition(card, variants)
             _retain_pdf_caption_metadata(card, variants, budget, expected_kad_case)
+            date_field = card.doc_date
+            if (len(variants) == 1 and card.doc_type.value == "решение"
+                    and not card.case_number.warning and 1 in budget.text_layer_pages and not budget.ocr_pages
+                    and date_field.source == ACT_CAPTION_DATE_SOURCE and date_field.source_page == 1
+                    and not (appointment and ("hearing_date" in appointment["fields"] or "schedule_issue" in appointment))):
+                projected = appointment_task_proposal(
+                    variants, verified_decision_date=(date_field.value, date_field.source_start, date_field.source_end),
+                )
+                if (projected and "hearing_date" in projected["fields"] and
+                        (not appointment or appointment_preserves_fields(appointment["fields"], projected["fields"]))):
+                    card.appointment_evidence = projected
         if locations is not None and card is original_card:
             locations.bind_card(card)
         _retain_ocr_review_gate(card, budget)

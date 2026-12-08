@@ -7,7 +7,7 @@ import re
 
 from . import morph
 from .extract import (
-    CASE_NUMBER_TOKEN, MONTHS, MONTHS_RE, NAME_TRIPLE, WORD,
+    CASE_NUMBER_TOKEN, _KAD_ABBREVIATED_CASE_TOKEN, MONTHS, MONTHS_RE, NAME_TRIPLE, WORD,
     ROLE_BOUNDARY, _FOREIGN_BIOGRAPHY_PERSON, _PATRONYMIC_SHAPE, _QUOTE_PAIRS,
     _APPEAL_ARGUMENT_INTRO, _CAPTION_ACT_NAME, _CAPTION_REPORT, _COPIED_ACT_INTRO, _DECISION_CASE_LINE, _DECISION_TITLE,
     _DETERMINATION_DATE_REFERENCE, _OTHER_ACT_TITLE, _PETITION_SELF_REQUEST, _REFERENCED_DECISION_TITLE,
@@ -148,6 +148,22 @@ _DECISION_SRO_QUOTE = re.compile(
     r"\bсоюза[ \t\r\n]+арбитражных[ \t\r\n]+управляющих[ \t\r\n]*"
     r"(?P<opening>«)(?P<name>саморегулируемая[ \t\r\n]+организация[ \t\r\n]+"
     r"«[^«»\f.;:]{1,120}»)(?![ \t\r\n]*»)", re.I,
+)
+_PDF_SRO_QUOTE = re.compile(
+    r"\b(?:ассоциации|союза)[ \t\r\n]+(?P<opening>«)(?P<name>"
+    r"саморегулируемая[ \t\r\n]+организация[ \t\r\n]+арбитражных[ \t\r\n]+управляющих[ \t\r\n]+"
+    r"«[^«»\f.;:]{1,140}»)", re.I,
+)
+_PDF_MANAGER_MEMBERSHIP_QUOTE = re.compile(
+    r"[ \t\r\n]*,[ \t\r\n]*(?:ИНН[ \t\r\n]+\d{10,12}[ \t\r\n]*,[ \t\r\n]*)?"
+    r"являющ[а-яё]+[ \t\r\n]+членом[ \t\r\n]+" + _PDF_SRO_QUOTE.pattern +
+    r"[ \t\r\n]*,[ \t\r\n]*регистрационный[ \t\r\n]+номер"
+    r"[ \t\r\n]+в[ \t\r\n]+(?:сводном|едином)[ \t\r\n]+государственном[ \t\r\n]+реестре"
+    r"[ \t\r\n]+арбитражных[ \t\r\n]+управляющих[ \t\r\n]+(?:№[ \t]*)?\d{1,8}\b", re.I,
+)
+_PDF_MANAGER_REPORT_DATE_PREFIX = re.compile(
+    r"[ \t\r\n]+по[ \t\r\n]+рассмотрению[ \t\r\n]+отч[её]та[ \t\r\n]+"
+    r"(?:финансового|арбитражного)[ \t\r\n]+управляющего[ \t\r\n]+на[ \t\r\n]+", re.I,
 )
 _CURRENT_MANAGER_MEMBERSHIP = re.compile(
     r"(?im)^[ \t]*(?:\d{1,2}[.)][ \t]*)?утвердить[ \t\r\n]+финансовым[ \t\r\n]+"
@@ -1134,6 +1150,47 @@ def _decision_quote_scope(text, start):
     return repaired if _direct_act_context(repaired, after.end()) else text
 
 
+def _pdf_manager_quote_scope(text: str, start: int) -> str:
+    managers = list(_operative_instructions(_PRACTITIONER, text, start))
+    if len(managers) != 1 or not _outside_operative_quotes(text, start, managers[0].start()):
+        return text
+    manager = managers[0]
+    membership = _PDF_MANAGER_MEMBERSHIP_QUOTE.match(text, manager.end(), manager.end() + 520)
+    if not membership or "\f" in text[manager.start():membership.end()]:
+        return text
+    cases = _case_candidates(text)
+    if len(cases) != 1:
+        return text
+    (case,) = cases
+    short_case = case[:-4] + case[-2:]
+    if any(normalize_case_number(match[0]) != short_case for match in
+           re.finditer(rf"\b{_KAD_ABBREVIATED_CASE_TOKEN}\b", text, re.I)):
+        return text
+    unmatched = []
+    for mark in re.finditer(r"[«»]", text):
+        if mark[0] == "«":
+            unmatched.append(mark.start())
+        elif unmatched:
+            unmatched.pop()
+    openings = [membership.start("opening")]
+    if openings[0] not in unmatched:
+        return text
+    if not _direct_act_context(text, manager.start()):
+        previous = [
+            match for match in _PDF_SRO_QUOTE.finditer(text, 0, start)
+            if match.start("opening") in unmatched
+            and " ".join(match["name"].casefold().split()) == " ".join(membership["name"].casefold().split())
+        ]
+        if len(previous) != 1:
+            return text
+        openings.append(previous[0].start("opening"))
+    chars = list(text)
+    for opening in openings:
+        chars[opening] = " "
+    repaired = "".join(chars)
+    return repaired if _direct_act_context(repaired, manager.start()) else text
+
+
 def _preceding_instruction_character(text, start, position, *, check_running_header):
     previous = position - 1
     while previous >= start and text[previous].isspace():
@@ -1288,7 +1345,9 @@ def operative_hearing_dates(text):
                 yield value
 
 
-def appointment_task_proposal(variants: list[str], read_caption=None) -> dict | None:
+def appointment_task_proposal(
+    variants: list[str], read_caption=None, *, verified_decision_date: tuple[str, int, int] | None = None,
+) -> dict | None:
     """Provide source-bound OCR evidence for an explicit internal draft action."""
     readings = _readings(variants)
     patterns = (_HEARING, _HEARING_REVISION, _PRACTITIONER, _REFUSED_PRACTITIONER)
@@ -1301,7 +1360,9 @@ def appointment_task_proposal(variants: list[str], read_caption=None) -> dict | 
             break
     else:
         return None
-    proposed = extract_appointment_fields(readings, include_withheld=True)
+    proposed = extract_appointment_fields(
+        readings, include_withheld=True, verified_decision_date=verified_decision_date,
+    )
     cases = {case for text in readings for case, *_ in _case_candidate_locations(text)}
     if read_caption is not None and len(cases) == 1 and not {'case_number', 'doc_date', 'debtor_name'} <= proposed.keys():
         try:
@@ -1325,7 +1386,7 @@ def appointment_task_proposal(variants: list[str], read_caption=None) -> dict | 
 
 def extract_appointment_fields(
     variants: list[str], caption_readings: list[str] | None = None, *, hearing_readings: list[str] | None = None,
-    include_withheld: bool = False,
+    include_withheld: bool = False, verified_decision_date: tuple[str, int, int] | None = None,
 ) -> dict[str, dict]:
     """Return source-bound fields; one optional full rescan may fill a missing schedule.
 
@@ -1372,7 +1433,8 @@ def extract_appointment_fields(
                 })
 
         cases = [(normalize_case_number(m['value']), *m.span('value')) for m in _CASE_LINE.finditer(header)]
-        decision_date = _decision_full_text_date(text) if not title else None
+        pdf_decision_date = verified_decision_date if not title and len(variants) == 1 and index == 0 else None
+        decision_date = (pdf_decision_date or _decision_full_text_date(text)) if not title else None
         act_dates = list(_appointment_caption_dates(header, title)) if title else [decision_date] if decision_date else []
         short_case = False
         abbreviated = list(_SHORT_CAPTION_CASE.finditer(header))
@@ -1523,7 +1585,12 @@ def extract_appointment_fields(
                 add(key, value, *offsets)
         if not heading or index >= len(variants):
             continue
-        decision_quotes = _decision_quote_scope(text, heading.end()) if decision_date else text
+        if pdf_decision_date:
+            decision_quotes = _pdf_manager_quote_scope(text, heading.end())
+            if decision_quotes is text:
+                continue
+        else:
+            decision_quotes = _decision_quote_scope(text, heading.end()) if decision_date else text
         hearings = list(_operative_instructions(_HEARING, text, heading.end(), decision_quotes=decision_quotes))
         guarded_case_hearing = guarded_case_hearing or any(
             match.groupdict().get('case_hearing') or match.groupdict().get('results_hearing') for match in hearings
@@ -1553,12 +1620,16 @@ def extract_appointment_fields(
             times = [(value, m) for m in _TIME.finditer(text, start, limit) if (value := _time_value(m))]
             claim_review = hearings[0].groupdict().get('claim_review')
             case_hearing = hearings[0].groupdict().get('case_hearing') or hearings[0].groupdict().get('results_hearing')
-            if claim_review or case_hearing or repaired_quote:
+            if claim_review or case_hearing or repaired_quote or pdf_decision_date:
                 # Count every structural order before requiring a date. A
                 # second order that states only a time still creates ambiguity.
                 claim_review_hearing = claim_review_hearing or bool(claim_review)
                 date_prefix = _SCHEDULE_DATE_PREFIX if claim_review or case_hearing else _COMPANY_SCHEDULE_DATE_PREFIX
-                prefix = date_prefix.match(text, start, limit)
+                if pdf_decision_date:
+                    prefix = (_PDF_MANAGER_REPORT_DATE_PREFIX.match(text, start, limit)
+                              if repaired_quote and _direct_act_context(decision_quotes, hearings[0].start()) else None)
+                else:
+                    prefix = date_prefix.match(text, start, limit)
                 if len(dates) != 1 or not prefix or dates[0][1].start() != prefix.end():
                     ambiguous_hearing = True
                     dates = []

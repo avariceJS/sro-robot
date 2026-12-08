@@ -15,6 +15,61 @@ OPERATIVE = '\nОПРЕДЕЛИЛ:\n'
 
 
 class AppointmentExtractionTests(unittest.TestCase):
+    def test_text_pdf_recovers_a_report_hearing_after_registered_manager_membership(self):
+        from sro_robot.core import ocr
+
+        caption = (
+            'Арбитражный суд Учебной области\nРЕШЕНИЕ\n'
+            'г. Учебный                         Дело № А99-4321/2099\n'
+            '                                   5 мая 2099 года\n'
+            'Арбитражный суд Учебной области в составе судьи.\n'
+            'Рассмотрев заявление о признании несостоятельным (банкротом), суд установил:\n'
+            'Материалы дела исследованы в судебном заседании.\n'
+        )
+        membership = (
+            'Утвердить финансовым управляющим Примерова Ивана Ивановича, ИНН 990000000041, '
+            'являющегося членом Ассоциации «Саморегулируемая организация арбитражных управляющих '
+            '«Учебная», регистрационный номер в сводном государственном реестре арбитражных '
+            'управляющих 12345, почтовый адрес для направления корреспонденции.\n'
+        )
+        hearing = ('Назначить судебное заседание по рассмотрению отчета арбитражного управляющего '
+                   'на 21 июня 2099 года в 10 часов 10 минут.\n')
+        text = caption + '\f\nРЕШИЛ:\n' + membership + hearing + '\f'
+        with (
+            patch.object(ocr, '_pdf_page_metadata', return_value=(2, [])),
+            patch.object(ocr, 'pdf_text_layer', return_value=text) as text_layer,
+            patch.object(ocr, '_load_pdf_pages') as raster,
+        ):
+            card = parse_file('synthetic-report-hearing.pdf')
+            fields = card.appointment_evidence['fields']
+            self.assertEqual(fields['doc_date']['value'], '05.05.2099')
+            self.assertEqual(fields['practitioner']['value'], 'Примеров Иван Иванович')
+            schedule = fields['hearing_date']
+            self.assertEqual(schedule['value'], '21.06.2099')
+            self.assertEqual(schedule['source_page'], 2)
+            self.assertEqual(text[schedule['source_start']:schedule['source_end']], '21 июня 2099')
+            self.assertNotIn('hearing_date', extract_appointment_fields([text]))
+            for unsafe in (
+                text.replace('регистрационный номер', 'контактный телефон'),
+                text.replace(hearing, 'В выписке из прежнего акта указано: «\n' + hearing + '»'),
+                text.replace('21 июня', '21 апреля'),
+                text.replace(hearing, hearing + hearing.replace('21 июня', '22 июня')),
+                text.replace(hearing, hearing.rstrip() + '»\n'),
+                text.replace(caption, caption + '«Документ со сведениями сторон. ' * 14),
+                text.replace(hearing, 'Дело № А99-7654/99\n' + hearing),
+                text.replace(' по рассмотрению отчета арбитражного управляющего', ''),
+                text.replace('«Учебная»,', '«Учебная»»,').replace(
+                    'на 21 июня 2099 года в 10 часов 10 минут.',
+                    '\nФинансовому управляющему представить материалы не позднее 21 июня 2099 года.',
+                ),
+            ):
+                text_layer.return_value = unsafe
+                withheld = parse_file('synthetic-report-hearing.pdf').appointment_evidence
+                self.assertNotIn('hearing_date', (withheld or {}).get('fields', {}))
+            text_layer.return_value = text.replace(hearing, '')
+            self.assertIsNone(parse_file('synthetic-report-hearing.pdf').appointment_evidence)
+        raster.assert_not_called()
+
     def test_running_case_header_does_not_hide_a_schedule_on_the_next_page(self):
         order = 'Назначить судебное заседание по проверке обоснованности заявления на 09 час. 20 мин. 21 июня 2099 года.'
         prefix = CAPTION + RECITAL + OPERATIVE + 'Заявление принять к производству.\n'

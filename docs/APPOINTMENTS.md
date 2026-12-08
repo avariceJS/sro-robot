@@ -74,7 +74,9 @@ keeps unsaved form entries. The exact original remains available to download.
    date comes from the current operative clause. The debtor and practitioner
    names found in the act remain visible as source evidence. Select a specific
    practitioner from the private office catalogue. Search results alone
-   never establish a link.
+   never establish a link. In a text-layer decision with a verified caption,
+   an explicit report hearing can follow a practitioner registry clause with
+   an unclosed organization name. The hearing keeps its literal span.
 4. Enter the outgoing number allocated on the office list for this act. Enter
    the protocol number, item and date in their own fields. Saving binds the
    outgoing number to the selected debtor card in this assignment. The editor
