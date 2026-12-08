@@ -12,7 +12,7 @@ import hmac
 import json
 import re
 
-from sqlalchemy import select, text
+from sqlalchemy import or_, select, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
@@ -640,6 +640,46 @@ def create_debtor_card_from_task(
     return debtor
 
 
+def reviewed_debtor_match(db: Session, task: Task) -> DebtorCardDraft | None:
+    """Find one reviewed card using only compatible identifiers from current approval."""
+    if task.status != TaskStatus.approved or task.scenario not in {"person_card", "entity_review"}:
+        return None
+    values = task.values or {}
+    kind = "person" if task.scenario == "person_card" else str(values.get("entity_kind") or "")
+    if kind not in ENTITY_KINDS or (task.scenario == "entity_review" and kind == "person"):
+        return None
+    identifiers = {}
+    raw_inn = str(values.get("inn") or "").strip()
+    if raw_inn:
+        inn = digits(raw_inn)
+        if (not is_digit_presentation(raw_inn) or len(inn) != (10 if kind == "legal_entity" else 12)
+                or len(set(inn)) < 2 or not valid_inn(inn)):
+            return None
+        identifiers["inn"] = inn
+    registry_field = {"legal_entity": "ogrn", "sole_proprietor": "ogrnip"}.get(kind)
+    if registry_field and values.get(registry_field):
+        try:
+            identifiers[registry_field] = _validated_registry_id(kind, registry_field, values[registry_field])
+        except DraftNotReady:
+            return None
+    if not identifiers or not task_service.approval_matches(db, task):
+        return None
+    matches = db.scalars(select(DebtorCardDraft).where(
+        DebtorCardDraft.entity_kind == kind,
+        or_(*(getattr(DebtorCardDraft, key) == value for key, value in identifiers.items())),
+    ).limit(2)).all()
+    if len(matches) != 1 or matches[0].preparation_state != "reviewed":
+        return None
+    match = matches[0]
+    if any(getattr(match, key) not in (None, "", value) for key, value in identifiers.items()):
+        return None
+    if kind == "person" and values.get("snils"):
+        stored_snils = ((match.values or {}).get("snils") or {}).get("value")
+        if stored_snils and digits(str(stored_snils)) != digits(str(values["snils"])):
+            return None
+    return match
+
+
 def create_assignment_draft(
     db: Session,
     debtor_card_id: int,
@@ -676,11 +716,15 @@ def create_assignment_draft(
         raise DraftNotReady("Внутренняя карточка должника не найдена")
     if debtor.preparation_state != "reviewed":
         raise DraftNotReady("Сначала проверьте и сохраните внутреннюю карточку должника")
-    if office_handoff and (
-        source_task is None or debtor.source_task_id != source_task.id
-        or source_task.status != TaskStatus.approved
-    ):
-        raise DraftNotReady("Нужна проверенная карточка должника по этому акту")
+    if office_handoff:
+        if source_task is None or source_task.status != TaskStatus.approved:
+            raise DraftNotReady("Нужна проверенная карточка должника по этому акту")
+        if debtor.source_task_id != source_task.id:
+            if source_review_token != task_service.review_token(source_task):
+                raise DraftConflict("Исходное задание изменилось; проверьте акт и повторите выбор должника")
+            match = reviewed_debtor_match(db, source_task)
+            if match is None or match.id != debtor.id:
+                raise DraftConflict("Реквизиты карточки изменились или не совпадают с проверенным актом")
     if source_task_id is not None:
         # Serialize concurrent staff/worker retries by the exact source task.
         # The same debtor and case can have independent assignments from other

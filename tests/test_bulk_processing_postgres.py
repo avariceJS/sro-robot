@@ -2848,7 +2848,12 @@ class BulkProcessingPostgresTests(unittest.TestCase):
             assignments.update_debtor_card(db, manual.id, self.users[0], manual.version, {
                 "last_name": "Макетова", "first_name": "Анна", "inn": self.inn,
             })
-            manual_id = manual.id
+            manual_id, manual_version = manual.id, manual.version
+            other = assignments.create_manual_debtor_card(db, self.users[0])
+            assignments.update_debtor_card(db, other.id, self.users[0], other.version, {
+                "last_name": "Тёзка", "first_name": "Анна",
+            })
+            other_id = other.id
         duplicate_id = self.make_task()
         self.recognize(duplicate_id)
         with SessionLocal() as db:
@@ -2859,11 +2864,45 @@ class BulkProcessingPostgresTests(unittest.TestCase):
         self.assertEqual(response.status_code, 303)
         self.assertEqual(response.headers["location"], f"/tasks/{duplicate_id}?internal_card=duplicate")
         with SessionLocal() as db:
+            approved = db.get(Task, duplicate_id)
+            self.assertTrue(tasks.approval_matches(db, approved))
+            current_token = tasks.review_token(approved)
+            self.assertIsNone(db.scalar(select(AssignmentDraft).where(AssignmentDraft.source_task_id == duplicate_id)))
+
+        assignment_path = f"/tasks/{duplicate_id}/debtors/{manual_id}/assignments"
+        app.dependency_overrides[current_user] = lambda: SimpleNamespace(id=self.users[1])
+        try:
+            with TestClient(app, base_url="http://testserver") as client:
+                review = client.get(response.headers["location"])
+                self.assertEqual(review.status_code, 200)
+                self.assertIn(f'href="http://testserver/debtors/{manual_id}">Макетова Анна</a>', review.text)
+                self.assertIn(f'action="http://testserver{assignment_path}"', review.text)
+                form = {"reuse_reviewed_debtor": "1", "source_review_token": current_token}
+                headers = {"Origin": "http://testserver"}
+                stale = client.post(assignment_path, headers=headers,
+                                    data={**form, "source_review_token": token}, follow_redirects=False)
+                self.assertEqual(stale.status_code, 409)
+                wrong = client.post(f"/tasks/{duplicate_id}/debtors/{other_id}/assignments",
+                                    headers=headers, data=form, follow_redirects=False)
+                self.assertEqual(wrong.status_code, 409)
+                first = client.post(assignment_path, headers=headers, data=form, follow_redirects=False)
+                replay = client.post(assignment_path, headers=headers, data=form, follow_redirects=False)
+                self.assertEqual((first.status_code, replay.status_code), (303, 303))
+                self.assertEqual(first.headers["location"], replay.headers["location"])
+        finally:
+            app.dependency_overrides.pop(current_user, None)
+        with SessionLocal() as db:
             task = db.get(Task, duplicate_id)
             self.assertTrue(tasks.approval_matches(db, task))
-            self.assertEqual(db.get(DebtorCardDraft, manual_id).inn, self.inn)
+            manual = db.get(DebtorCardDraft, manual_id)
+            self.assertEqual(manual.inn, self.inn)
+            self.assertEqual(manual.version, manual_version)
             self.assertIsNone(db.scalar(select(DebtorCardDraft).where(DebtorCardDraft.source_task_id == duplicate_id)))
-            self.assertIsNone(db.scalar(select(AssignmentDraft).where(AssignmentDraft.source_task_id == duplicate_id)))
+            draft = db.execute(select(AssignmentDraft).where(AssignmentDraft.source_task_id == duplicate_id)).scalar_one()
+            self.assertEqual(draft.debtor_card_id, manual_id)
+            self.assertEqual(draft.case_number, "А99-12345/2099")
+            self.assertEqual(draft.values["case_date"], "14.10.2099")
+            self.assertEqual(draft.status, "awaiting_information")
 
     def test_combined_approval_cannot_overwrite_a_manually_corrected_prepared_card(self):
         task_id = self.make_task()

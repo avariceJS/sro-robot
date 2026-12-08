@@ -1118,10 +1118,13 @@ async def link_assignment_to_debtor(
         if _confidence_at_least(court_field, 0.7):
             source_court = str(court_field["value"]).strip()
     try:
+        form = await request.form(max_files=0, max_fields=2)
+        reuse_reviewed_debtor = form.get("reuse_reviewed_debtor") == "1"
         source_options = {}
-        if appointment_review:
-            form = await request.form(max_files=0, max_fields=1)
+        if appointment_review or reuse_reviewed_debtor:
             source_options["source_review_token"] = str(form.get("source_review_token", ""))
+        if reuse_reviewed_debtor:
+            source_options.update(initial_status="awaiting_information", office_handoff=True)
         draft = assignments.create_assignment_draft(
             db, debtor_id, user.id, source_task_id=task.id,
             source_case_number=source_case, source_court=source_court,

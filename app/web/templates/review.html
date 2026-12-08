@@ -67,6 +67,16 @@
   </table></div>
 </div>
 {% endif %}
+{% if matching_debtor and approval_current and not internal_assignment and not previous_kad_assignment %}
+<section class="panel" aria-label="Проверенная карточка должника">
+<p role="status">По реквизитам акта найдена проверенная карточка: <a href="{{ url_for('debtor_card_page', debtor_id=matching_debtor.id) }}">{{ matching_debtor.display_name }}</a>.</p>
+  <form method="post" action="{{ url_for('link_assignment_to_debtor', task_id=task.id, debtor_id=matching_debtor.id) }}">
+    <input type="hidden" name="reuse_reviewed_debtor" value="1">
+    <input type="hidden" name="source_review_token" value="{{ review_token }}">
+    <button class="btn-primary" type="submit">Подготовить назначение по найденной карточке</button>
+  </form>
+</section>
+{% endif %}
 {% if internal_card_error == "duplicate" %}
 {% if task.status == TaskStatus.approved and approval_current and task.scenario == 'person_card' and manual_sro_preview_enabled|default(false) %}
 <section class="panel" aria-labelledby="confirmed-preview-heading">
@@ -77,8 +87,8 @@
     <a class="btn" href="{{ url_for('home_page') }}">Закрыть</a>
   </form>
 </section>
-{% else %}
-<p class="field-warning" role="alert">Внутренняя карточка с таким ИНН уже существует. Проверьте возможный дубль в списке внутренних карточек.</p>
+{% elif not matching_debtor %}
+<p class="field-warning" role="alert">Карточка с такими реквизитами уже существует. Проверьте её в реестре.</p>
 {% endif %}
 {% endif %}
 {% if preparation_reason or has_review_uncertainty %}
@@ -145,7 +155,7 @@
   <a href="{{ url_for('debtor_card_page', debtor_id=internal_assignment.debtor_card_id) }}">Открыть связанную карточку</a>{% endif %}
 </div>
 {% endif %}
-{% if task.status == TaskStatus.approved and approval_current and not internal_assignment and not previous_kad_assignment %}
+{% if task.status == TaskStatus.approved and approval_current and not internal_assignment and not previous_kad_assignment and not matching_debtor %}
 <div class="panel">
   {% if internal_card and internal_card.preparation_state == "reviewed" %}
   <p>Создание назначения — отдельное действие после проверки судебного задания и карточки должника.</p>
@@ -439,13 +449,13 @@
     {% if review_editable %}
     {% set debtor_review = task.scenario in ('person_card', 'entity_review') %}
     {% set review_action = (url_for('approve_internal_debtor_card', task_id=task.id) if debtor_review else url_for('task_approve', task_id=task.id)).include_query_params(**({'registry': request.query_params.get('registry')} if request.query_params.get('registry') else {})) %}
-    {% set can_prepare_assignment = debtor_review and not previous_kad_assignment and (not internal_assignment or (internal_assignment.values|default({})).get('_kad_prepared')) %}
+    {% set can_prepare_assignment = debtor_review and not matching_debtor and not previous_kad_assignment and (not internal_assignment or (internal_assignment.values|default({})).get('_kad_prepared')) %}
     {% set assignment_needs_act_check = can_prepare_assignment and kad_source and not internal_assignment and not appointment_source_available|default(false) %}
     {% macro confirm_review(button_class) -%}
     <button type="submit" formaction="{{ review_action }}" formmethod="post" class="{{ button_class }}">{{ "Подтвердить только карточку" if debtor_review else "Подтвердить" }}</button>
     {%- endmacro %}
     <div class="actions">
-      {% if not can_prepare_assignment or assignment_needs_act_check %}{{ confirm_review('btn-primary') }}{% endif %}
+      {% if not can_prepare_assignment or assignment_needs_act_check %}{{ confirm_review('btn-secondary' if matching_debtor else 'btn-primary') }}{% endif %}
       {% if can_prepare_assignment %}
       {% if assignment_needs_act_check %}
       <details>

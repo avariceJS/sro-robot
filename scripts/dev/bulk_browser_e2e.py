@@ -545,8 +545,25 @@ def main() -> int:
                     entity_page.get_by_role("button", name="Подтвердить и подготовить назначение", exact=True).click()
                     if case["name"] == "legal_entity_duplicate":
                         entity_page.wait_for_url(f"**/tasks/{row.id}?internal_card=duplicate")
-                        if "возможный дубль" not in entity_page.locator("body").inner_text().casefold():
-                            raise AssertionError("Duplicate company identifier was not shown for employee review")
+                        matching_card_id = entity_card_ids[0]
+                        match = entity_page.get_by_role("status").filter(has_text="найдена проверенная карточка")
+                        if not (match.get_by_role("link").get_attribute("href") or "").endswith(f"/debtors/{matching_card_id}"):
+                            raise AssertionError("Duplicate review did not identify the existing reviewed company")
+                        with SessionLocal() as db:
+                            if db.scalar(select(AssignmentDraft).where(AssignmentDraft.source_task_id == row.id)) is not None:
+                                raise AssertionError("Duplicate review created an assignment before the employee selected the card")
+                        entity_page.goto(f"{base}/tasks/{row.id}", wait_until="domcontentloaded")
+                        entity_page.locator('#source-image[data-loaded-page="1"]').wait_for()
+                        entity_page.screenshot(path=str(args.screenshot_dir / "entity-existing-card.png"), full_page=True)
+                        entity_page.get_by_role("button", name="Подготовить назначение по найденной карточке").click()
+                        entity_page.wait_for_url("**/assignments/*?created=1")
+                        with SessionLocal() as db:
+                            reused = db.execute(select(AssignmentDraft).where(AssignmentDraft.source_task_id == row.id)).scalar_one()
+                            if (reused.debtor_card_id != matching_card_id or reused.case_number != case["expected_case"]
+                                    or reused.values["case_date"] != case["expected_date"]
+                                    or reused.status != "awaiting_information"):
+                                raise AssertionError("Company reuse lost the new act's details or linked another debtor")
+                            assignment_ids.append(reused.id)
                         duplicate_refused = True
                         continue
                     entity_page.wait_for_url("**/assignments/*?created=1")
@@ -688,8 +705,8 @@ def main() -> int:
                         assignment_replay_after_navigation = True
                         if args.complete_office_handoff:
                             complete_office_handoff(entity_page, assignment_id)
-                if len(entity_card_ids) != 2 or len(assignment_ids) != 2 or not duplicate_refused:
-                    raise AssertionError("Entity review did not produce two cards, two assignments, and one duplicate refusal")
+                if len(entity_card_ids) != 2 or len(assignment_ids) != 3 or not duplicate_refused:
+                    raise AssertionError("Entity review did not use two cards for three distinct acts")
                 ip_card_id = entity_card_ids[1]
                 person_name = "Синтетический Связанный"
                 entity_page.goto(f"{base}/debtors/new?entity_kind=person", wait_until="networkidle")
