@@ -703,6 +703,69 @@ class AppointmentExtractionTests(unittest.TestCase):
                 self.assertNotIn('hearing_date', fields)
                 self.assertNotIn('hearing_time', fields)
 
+    def test_standalone_postponement_reads_the_new_schedule_from_the_order(self):
+        prefix = CAPTION + RECITAL + OPERATIVE
+        postponement = ('Отложить судебное заседание на 21.06.2099 года на 09 часов 20 минут, '
+                        'которое состоится в помещении суда.')
+        raw = prefix + postponement
+        fields = extract_appointment_fields([raw])
+        for key, value, literal in (
+            ('hearing_date', '21.06.2099', '21.06.2099'),
+            ('hearing_time', '09:20', '09 часов 20 минут'),
+        ):
+            field = fields[key]
+            self.assertEqual(field['value'], value)
+            self.assertEqual(raw[field['source_start']:field['source_end']], literal)
+        original = prefix + 'Назначить судебное заседание на 15.06.2099 в 10:30.'
+        for variants in (
+            [original + '\n2. ' + postponement],
+            [original, raw],
+            [raw, original, original],
+            [raw + '\nОтменить судебное заседание.'],
+            [raw + '\nСудебное заседание на 21 июня 2099 года отменить.'],
+            [raw + '\n2. ' + postponement.replace('21.06.2099', '22.06.2099')],
+            [raw, prefix + 'Судебное заседание отложить на 22.06.2099 в 10:30.'],
+            [raw, raw.replace('21.06.2099', '22.06.2099')],
+            [prefix + f'В предыдущем акте указано: «{postponement}»'],
+            [CAPTION + RECITAL + 'В другом деле суд указал:' + OPERATIVE + postponement],
+            [CAPTION + RECITAL + 'В другом деле суд указал:\f' + OPERATIVE + postponement],
+            [CAPTION + RECITAL + '«Здесь воспроизводится представленный акт.\f' + OPERATIVE + postponement + '»'],
+            [CAPTION + RECITAL + '«Здесь воспроизводится акт с названием «Ассоциация членов «Макет» проходила проверку.'
+             '\f' + OPERATIVE + postponement + '»'],
+            [CAPTION + RECITAL + '«Ассоциация подала заявление к обществу «Макет» о принятии документов.'
+             '\f' + OPERATIVE + postponement + '»'],
+            [CAPTION + RECITAL + '«Союз представил документы об обществе «Макет» и получил копию.'
+             '\f' + OPERATIVE + postponement + '»'],
+            [prefix + 'Заявитель просит:\n1. Изучить документы.\n2. ' + postponement],
+            [prefix + 'В другом деле суд указал:\n1. Изучить документы.\n2. ' + postponement],
+            [prefix + '\fДело № А91-14/2099\n2. ' + postponement],
+            [prefix + postponement.replace('на 21.06', 'на\f21.06')],
+            [prefix + postponement.replace('21.06.2099', '03.05.2099')],
+            [prefix + postponement.replace('21.06.2099', '31.06.2099')],
+            [prefix + postponement.replace('на 21.06.2099', 'до 21.06.2099')],
+        ):
+            with self.subTest(variants=variants):
+                result = extract_appointment_fields(variants)
+                self.assertNotIn('hearing_date', result)
+                self.assertNotIn('hearing_time', result)
+        next_page = extract_appointment_fields([CAPTION + RECITAL + '\f' + OPERATIVE + postponement])
+        self.assertEqual(next_page['hearing_date']['source_page'], 2)
+        self.assertEqual(next_page['hearing_date']['value'], '21.06.2099')
+        nested_org = (CAPTION + RECITAL + 'Указана саморегулируемая организация арбитражных управляющих '
+                      '«Ассоциация арбитражных управляющих «Макет».\f')
+        for heading_prefix in (nested_org, nested_org.replace('«Макет».', '«Макет» России».')):
+            schedule = extract_appointment_fields([heading_prefix + OPERATIVE + postponement])
+            self.assertEqual(schedule['hearing_date']['value'], '21.06.2099')
+        postponed_date_only = prefix + 'Отложить судебное заседание на 21.06.2099.'
+        initial_date_only = prefix + 'Назначить судебное заседание на 21.06.2099.'
+        for primary, supplemental in (
+            (postponed_date_only, prefix + 'Назначить судебное заседание на 21.06.2099 в 09:20.'),
+            (initial_date_only, raw),
+        ):
+            result = extract_appointment_fields([primary], hearing_readings=[supplemental])
+            self.assertEqual(result['hearing_date']['value'], '21.06.2099')
+            self.assertNotIn('hearing_time', result)
+
     def test_unrelated_corrections_do_not_remove_an_explicit_schedule(self):
         for correction in (
             'Изменить порядок рассмотрения заявления.',

@@ -76,11 +76,13 @@ _HEARING = re.compile(
 _SCHEDULE_SUBJECT = (r"(?:дат[аыуе]|врем(?:я|ени)|мест[оае])\s+(?:проведения\s+)?"
                      r"(?:судебного\s+)?заседания\b")
 _HEARING_REVISION = re.compile(
-    rf"{_CLAUSE_START}(?:(?:перенести|отложить|отменить)\s+(?:ранее\s+)?(?:"
+    rf"{_CLAUSE_START}(?:(?:перенести|(?P<postpone>отложить)|отменить)\s+(?:ранее\s+)?(?:"
     r"(?:(?:назначенное|предварительное|судебное)\s+)*заседание"
     r"|(?:рассмотрение|(?P<petition_check>проверку))\s+обоснованности\s+заявления)\b"
     r"|отменить\s+назначение\s+(?:судебного\s+)?заседания\b"
-    r"|(?:назначенное\s+)?(?:предварительное\s+)?судебное\s+заседание\s+отменить\b"
+    r"|(?:назначенное\s+)?(?:предварительное\s+)?судебное\s+заседание"
+    rf"(?:[ \t]+на[ \t]+{_DATE.pattern}(?:[ \t]+(?:года|г\.))?)?"
+    r"\s+(?:отменить|отложить|перенести)\b"
     rf"|(?:изменить|исправить|уточнить)\b(?:(?<=\d)\.(?=\d)|[^.;:\f]){{0,200}}\b{_SCHEDULE_SUBJECT}"
     rf"|{_SCHEDULE_SUBJECT}\s+(?:изменить|исправить|уточнить)\b"
     rf"|внести\s+(?:исправлени[ея]|изменени[ея]|уточнени[ея])\s+во?\s+{_SCHEDULE_SUBJECT})",
@@ -98,6 +100,15 @@ _HEARING_STOP = re.compile(
 _HEARING_DATE = re.compile(_DATE.pattern.replace(
     r'\s+(?P<year>', r'(?:[ \t\r\n]+|[ \t]*\r?\n[ \t]*[•·][ \t]+)(?P<year>',
 ).replace(r'\s+(?P<month>', r'[ \t\r\n]+(?P<month>'), re.I)
+_POSTPONED_DATE_PREFIX = re.compile(r"[ \t\r\n]+на[ \t\r\n]+", re.I)
+_POSTPONED_ORGANIZATION_QUOTE = re.compile(
+    r"(?P<label>\bсаморегулируем[а-яё]+[ \t\r\n]+организаци[а-яё]+"
+    r"[ \t\r\n]+арбитражных[ \t\r\n]+управляющих[ \t\r\n]+)«"
+    r"(?P<name>(?:ассоциаци[яию]|союз|некоммерческое[ \t]+партн[её]рство)"
+    r"[ \t\r\n]+арбитражных[ \t\r\n]+управляющих[ \t\r\n]+"
+    r"«[^«»\f.;:]{1,180}»)(?![ \t\r\n]*»)",
+    re.I,
+)
 _SCHEDULE_CONNECTOR = re.compile(r"\s*(?:(?:г\.?|года|мск)\s*)?,?\s*(?:(?:на|в)\s+)?", re.I)
 _TIME = re.compile(
     r"(?<![\d.])(?P<hour>\d{1,2})(?:[ \t]*:[ \t]*(?P<minute>\d{2})"
@@ -842,6 +853,28 @@ def _operative_instructions(pattern, text, start):
                 yield match
 
 
+def _explicit_postponement(text, heading, revision):
+    preface = text[heading.end():revision.start()]
+    if not revision['postpone'] or preface.strip() or '\f' in preface + revision[0]:
+        return False
+    preamble = text[:heading.start()]
+    before_heading = preamble.replace('\f', '\n')
+    if not _outside_quotes(before_heading, len(before_heading)):
+        older_pages, page_break, current_page = preamble.rpartition('\f')
+        # A misread nested SRO name can leave a spurious opening mark.
+        # Repair bounded quote pairs on earlier pages only.
+        older_pages = _POSTPONED_ORGANIZATION_QUOTE.sub(r'\g<label> \g<name>', older_pages)
+        before_heading = (older_pages + page_break + current_page).replace('\f', '\n')
+        if not _outside_quotes(before_heading, len(before_heading)):
+            return False
+    if not _party_context_current(before_heading, len(before_heading)):
+        return False
+    limit = min(len(text), revision.end() + 120)
+    prefix = _POSTPONED_DATE_PREFIX.match(text, revision.end(), limit)
+    date = _HEARING_DATE.match(text, prefix.end(), limit) if prefix else None
+    return date is not None and _date_value(date) is not None
+
+
 def has_hearing_appointment(variants: list[str]) -> bool:
     """Check whether an operative clause identifies a hearing even if its schedule is unreadable."""
     return any(
@@ -893,6 +926,7 @@ def extract_appointment_fields(
     proposals = defaultdict(list)
     paired_readings = set()
     revised_hearing = False
+    schedule_types = set()
     current_hearing = False
     ambiguous_hearing = False
     hearing_values = defaultdict(set)
@@ -1070,10 +1104,18 @@ def extract_appointment_fields(
         if not heading or index >= len(variants):
             continue
         hearings = list(_operative_instructions(_HEARING, text, heading.end()))
-        # A later correction/cancellation cannot leave the original schedule current.
-        # Keep the hearing event visible for review rather than guessing a replacement.
-        revised = next(_operative_instructions(_HEARING_REVISION, text, heading.end()), None)
-        revised_hearing = revised_hearing or revised is not None
+        revisions = list(_operative_instructions(_HEARING_REVISION, text, heading.end()))
+        # A standalone postponement can directly state the new date. An older
+        # scheduling clause or a second revision makes that interpretation unsafe.
+        postponed = (not hearings and len(revisions) == 1
+                     and _explicit_postponement(text, heading, revisions[0]))
+        if postponed:
+            hearings = revisions
+            schedule_types.add('postponement')
+        elif hearings:
+            schedule_types.add('initial')
+        revised = bool(revisions) and not postponed
+        revised_hearing = revised_hearing or revised
         ambiguous_hearing = ambiguous_hearing or len(hearings) > 1
         current_hearing = current_hearing or len(hearings) == 1
         if len(hearings) == 1 and not revised:
@@ -1150,14 +1192,18 @@ def extract_appointment_fields(
         pair = result['hearing_date']['value'], result['hearing_time']['value']
         if pair not in paired_readings:
             del result['hearing_time']
+    revised_hearing = revised_hearing or len(schedule_types) > 1
     if revised_hearing:
         result.pop('hearing_date', None)
+        result.pop('hearing_time', None)
+    if 'postponement' in schedule_types and 'hearing_date' not in result:
         result.pop('hearing_time', None)
     supplemental = _readings(hearing_readings)
     keys = ('hearing_date', 'hearing_time')
     cases = {row['value'] for row in proposals.get('case_number', ())
              if row['source_variant'] < len(variants)}
     if (len(supplemental) == 1 and current_hearing and not revised_hearing and not ambiguous_hearing
+            and 'postponement' not in schedule_types and not _HEARING_REVISION.search(supplemental[0])
             and len(cases) == 1 and not all(key in result for key in keys)):
         # A full rescan supplies only a complete, case-bound schedule. It cannot
         # repair primary disagreements or introduce any other participant/field.
