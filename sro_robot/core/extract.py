@@ -907,6 +907,124 @@ def _petition_biographies(text: str) -> Iterator[_ApplicationCandidate]:
         )
 
 
+_PROCEEDING_EXTENSION = re.compile(
+    rf"[ \t\r\n]*(?:\d{{1,2}}[.)][ \t]*)?продлить[ \t\r\n]+срок[ \t\r\n]+процедуры"
+    rf"[ \t\r\n]+реализации[ \t\r\n]+имущества[ \t\r\n]+граждан(?:ина|ки)"
+    rf"[ \t\r\n]+(?P<name>{_OPERATIVE_NAME})[ \t\r\n]+(?:на|до)\b",
+    re.I,
+)
+_SRO_NAME_DUPLICATED_QUOTE = re.compile(
+    r"(?P<member>\bчлен(?:ом)?[ \t\r\n]+(?:ассоциации|союза|некоммерческого[ \t]+партн[её]рства)"
+    r"[ \t\r\n]+)«(?P<name>саморегулируемая[ \t\r\n]+организация[ \t\r\n]+"
+    r"арбитражных[ \t\r\n]+управляющих[ \t\r\n]+«[^«»\f.;:]{1,120}»)"
+    r"(?![ \t\r\n]*»)",
+    re.I,
+)
+_FINANCIAL_MANAGER_ROLE = (
+    r"финансовым[ \t\r\n]+управляющим"
+    r"(?:[ \t\r\n]+(?:имуществом[ \t\r\n]+)?должника)?"
+)
+_HISTORICAL_FINANCIAL_MANAGER = re.compile(
+    rf"\b(?:{_FINANCIAL_MANAGER_ROLE}[ \t\r\n]+утвержд[её]н[а]?"
+    rf"|утвержд[её]н[а]?[ \t\r\n]+{_FINANCIAL_MANAGER_ROLE})[ \t\r\n]+"
+    rf"{_OPERATIVE_NAME}[ \t\r\n–—-]*\((?P<bio>{_OPERATIVE_BIOGRAPHY})\)",
+    re.I,
+)
+_JUDGMENT_REVOCATION = re.compile(
+    r"\bрешение\b(?:[ \t\r\n]+(?:арбитражного[ \t\r\n]+)?суда"
+    r"(?:[ \t\r\n]+[А-ЯЁа-яё-]+){0,7}?)?"
+    r"(?:[ \t\r\n]+от[ \t\r\n]+\d{1,2}\.\d{1,2}\.\d{4})?"
+    r"[ \t\r\n]+(?:было[ \t\r\n]+)?отменен[оа]\b",
+    re.I,
+)
+
+
+def _continued_proceeding_person(text: str) -> _ApplicationCandidate | None:
+    """Propose an earlier judgment's biography corroborated by the current order."""
+    if "продлить" not in text.casefold() or len(text) > 40_000:
+        return None
+    from .appointment_extract import _CASE_LINE, _REPRODUCED_ORDER, _appointment_caption_dates, _operative
+
+    heading = _operative(text)
+    if not heading or not heading[0].lstrip().casefold().startswith("о"):
+        return None
+    title = _OTHER_ACT_TITLE.search(text, 0, min(2000, _page_window_end(text, 0, heading.start())))
+    if (not title or not title["determination"] or not _outside_quotes(text, title.start())
+            or _OTHER_ACT_TITLE.search(text, title.end()) or _DECISION_TITLE.search(text)):
+        return None
+    order = _PROCEEDING_EXTENSION.match(text, heading.end())
+    if (not order or _PROCEEDING_EXTENSION.search(text, order.end())
+            or _REPRODUCED_ORDER.search(text, title.end(), heading.start())):
+        return None
+    before_order = text[:heading.start()]
+    quotation_context = before_order.replace("\f", "\n")
+    if not _outside_quotes(quotation_context, len(quotation_context)):
+        older, page_break, current = before_order.rpartition("\f")
+        # A known inline SRO membership label can carry a redundant opening
+        # mark in earlier pages. Preserve offsets and leave balanced text alone.
+        older = _SRO_NAME_DUPLICATED_QUOTE.sub(r"\g<member> \g<name>", older)
+        quotation_context = (older + page_break + current).replace("\f", "\n")
+    if (not _outside_quotes(quotation_context, len(quotation_context))
+            or not _party_context_current(quotation_context, len(quotation_context))):
+        return None
+    caption = _CASE_LINE.search(text, 0, min(1300, _page_window_end(text, 0, heading.start())))
+    if not caption or not _outside_quotes(text, caption.start()):
+        return None
+    case = validators.normalize_case_number(caption["value"])
+    if _case_candidates(text) != {case}:
+        return None
+    history = list(_PRIOR_BANKRUPTCY_JUDGMENT.finditer(text, caption.end(), heading.start()))
+    if len(history) != 1:
+        return None
+    judgment = history[0]
+    normalized = morph.person_triplet(tuple(judgment["name"].split()))
+    if (not normalized or _role_identity_key(judgment["name"]) != _role_identity_key(order["name"])
+            or validators.normalize_case_number(judgment["case"]) != case
+            or not _outside_quotes(quotation_context, judgment.start())
+            or not _outside_quotes(text, judgment.start()) or not _party_context_current(text, judgment.start())
+            or _JUDGMENT_REVOCATION.search(text, judgment.end(), heading.start())):
+        return None
+    caption_end = min(1300, _page_window_end(text, 0, judgment.start()))
+    dates = {value for value, _, _ in _appointment_caption_dates(text[:caption_end], title)}
+    if len(dates) != 1:
+        return None
+    try:
+        prior_date = date(*reversed(tuple(map(int, judgment["date"].split(".")))))
+        act_date = date(*reversed(tuple(map(int, next(iter(dates)).split(".")))))
+    except ValueError:
+        return None
+    if prior_date >= act_date:
+        return None
+    biography = judgment["bio"]
+    if (ROLE_BOUNDARY.search(biography) or _FOREIGN_BIOGRAPHY_PERSON.search(biography)
+            or any(_PATRONYMIC_SHAPE.fullmatch(name[3]) for name in NAME_TRIPLE.finditer(biography))):
+        return None
+    attributes = _PARENTHESIZED_PERSONAL_LABEL.sub(r" \1 ", biography)
+    fields = detect_person_attributes(attributes, 0, len(attributes))
+    if (not fields.inn_location or not fields.snils_location
+            or not _PETITION_INN_LABEL.search(attributes, 0, fields.inn_location[0])
+            or not _PETITION_SNILS_LABEL.search(attributes, 0, fields.snils_location[0])):
+        return None
+    for manager in _HISTORICAL_FINANCIAL_MANAGER.finditer(text, judgment.end(), heading.start()):
+        personal = _PARENTHESIZED_PERSONAL_LABEL.sub(r" \1 ", manager["bio"])
+        manager_inn, _ = _section_inn(personal)
+        manager_snils, _ = _section_snils(personal)
+        if manager_inn == fields.inn or (manager_snils and validators.digits(manager_snils) == validators.digits(fields.snils)):
+            return None
+    start = judgment.start("bio")
+    postal = _operative_postal_address(biography)
+    return _ApplicationCandidate(
+        name=" ".join(judgment["name"].split()), name_location=judgment.span("name"),
+        role_location=order.span(), anchor_kind="continued_proceeding", normalized_name=normalized,
+        inn=fields.inn, snils=fields.snils,
+        inn_location=tuple(start + offset for offset in fields.inn_location),
+        snils_location=tuple(start + offset for offset in fields.snils_location),
+        address=postal[0] if postal else None, address_kind=postal[1] if postal else None,
+        address_location=tuple(start + offset for offset in postal[2]) if postal else None,
+        address_partial=postal[3] if postal else False,
+    )
+
+
 def _application_candidates(text: str) -> tuple[list[_ApplicationCandidate], bool]:
     candidates: list[_ApplicationCandidate] = []
     for anchor_kind, pattern in (
@@ -1389,6 +1507,16 @@ def _header(text: str) -> str:
 
 # One evidenced case-family grammar for selection, source spans and conflicts.
 CASE_NUMBER_TOKEN = r"(?:[АA]\s?\d{1,2}|СИП)\s?[-–—]\s?\d{1,7}\s?/\s?\d{4}"
+_PRIOR_BANKRUPTCY_JUDGMENT = re.compile(
+    r"(?im)^[ \t]*решением[ \t\r\n]+арбитражного[ \t\r\n]+суда"
+    r"[ \t\r\n]+[А-ЯЁа-яё \t\r\n-]{2,100}?[ \t\r\n]+от[ \t\r\n]+"
+    r"(?P<date>\d{1,2}\.\d{1,2}\.\d{4})"
+    r"(?:[ \t\r\n]+\(резолютивная[ \t\r\n]+[А-ЯЁа-яё \t\r\n]{1,60}"
+    r"[ \t\r\n]+от[ \t\r\n]+\d{1,2}\.\d{1,2}\.\d{4}\))?"
+    rf"[ \t\r\n]+по[ \t\r\n]+делу[ \t\r\n]+(?:[№N][ \t]*)?(?P<case>{CASE_NUMBER_TOKEN})"
+    rf"[ \t\r\n]+(?P<name>{_OPERATIVE_NAME})[ \t\r\n]*\((?P<bio>{_OPERATIVE_BIOGRAPHY})\)"
+    r"[ \t\r\n]+признан[а]?[ \t\r\n]+несостоятельн(?:ым|ой)[ \t\r\n]*\([ \t]*банкротом[ \t]*\)",
+)
 # Preserve the existing compact-only unlabelled fallback; labelled occurrences
 # and the all-occurrence integrity scan retain optional single whitespace.
 CASE_NUMBER_COMPACT_TOKEN = CASE_NUMBER_TOKEN.replace(r"\s?", "")
@@ -2295,6 +2423,8 @@ def _collect_application_candidate(
     for index, text in enumerate(variants[:5]):
         variant_candidates, truncated = _application_candidates(text)
         if not role_evidence[index].fio:
+            if continued := _continued_proceeding_person(text):
+                variant_candidates.insert(0, continued)
             for candidate in _petition_biographies(text):
                 already_covered = any(
                     existing.name_location == candidate.name_location

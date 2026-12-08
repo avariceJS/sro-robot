@@ -39,6 +39,64 @@ def office_fields(card):
 
 
 class RoleAttributionRegressions(unittest.TestCase):
+    def test_explicit_extension_corroborates_same_case_judgment_for_review_only(self):
+        caption = CAPTION.replace("РЕШЕНИЕ", "ОПРЕДЕЛЕНИЕ")
+        address = "654321, г. Учебный, ул. Макетная, д. 8, кв. 21"
+        judgment = (
+            "Решением Арбитражного суда Учебной области от 01.08.2099 "
+            "(резолютивная часть объявлена от 29.07.2099) по делу А99-1234/2099 "
+            f"{NAME} (дата рождения: 09.09.1980; место рождения: г. Учебный; "
+            f"адрес регистрации: {address}; страховой номер (СНИЛС): 112-233-445 95; "
+            f"ИНН {DEBTOR_INN}) признана несостоятельной (банкротом).\n"
+            f"Финансовым управляющим утверждён Макетов Марк Львович (ИНН {MANAGER_INN}).\n"
+        )
+        order = ("ОПРЕДЕЛИЛ:\nПродлить срок процедуры реализации имущества гражданки "
+                 "Примеровой Елены Максовны на один месяц.\n")
+        for boundary in (
+            "\n",
+            'Член ассоциации «Саморегулируемая организация арбитражных управляющих «Учебная»\n\f',
+            '«Саморегулируемая организация арбитражных управляющих «Учебная» России».\n\f',
+        ):
+            source = caption + judgment + boundary + order
+            card = parse([source])
+            self.assertIsNone(card.fio_raw.value)
+            self.assertIsNone(card.inn.value)
+            task = SimpleNamespace(
+                scenario="person_card",
+                recognized={**card_to_fields(card), REVIEW_SUGGESTIONS_KEY: card.review_suggestions},
+                values={},
+            )
+            fields = {field.attr: field for field in review_fields(task)}
+            self.assertEqual(fields["inn"].value, DEBTOR_INN)
+            self.assertEqual(fields["snils"].value, "112-233-445 95")
+            self.assertEqual(fields["address_kind"].value, "registration")
+            self.assertEqual(fields["address"].value, address)
+            self.assertEqual(fields["address"].evidence_status, "uncertain")
+            self.assertEqual(source[fields["address"].source_start:fields["address"].source_end], address)
+        for source in (
+            caption + judgment.replace("А99-1234", "А99-9800") + order,
+            caption + judgment.replace("01.08.2099", "19.12.2099") + order,
+            caption + judgment + order.replace("Примеровой Елены Максовны", "Макетова Марка Львовича"),
+            caption + judgment + "«Цитата предыдущего акта\f" + order + "»",
+            caption + judgment + order + order.split("\n", 1)[1],
+            caption + "«\n" + judgment + "»\n" + order,
+            caption + "«Цитата старого решения\f" + judgment + "»\n" + order,
+            caption + judgment + "Предыдущее решение приведено ниже.\n" + order,
+            caption + judgment + "В другом деле суд указал:\f\n" + order,
+            caption + judgment + '«Саморегулируемая организация арбитражных управляющих «Учебная» '
+                                 'высказалась об ином акте.\f\n' + order + "»",
+            caption + judgment + "Указанное решение отменено.\n" + order,
+            caption + judgment + "Решение Арбитражного суда Учебной области от 01.08.2099 отменено.\n" + order,
+            caption + judgment.replace(MANAGER_INN, DEBTOR_INN) + order,
+            caption + judgment.replace(MANAGER_INN, DEBTOR_INN).replace(
+                "Финансовым управляющим утверждён", "Утверждён финансовым управляющим",
+            ) + order,
+            caption + "19.12.2099\n" + judgment + order,
+            caption + judgment + "\fОПРЕДЕЛЕНИЕ\n" + order,
+            caption + judgment.replace("112-233-445 95", "112-233-445 96") + order,
+        ):
+            self.assertFalse(any(item.get("role_location") for item in parse([source]).review_suggestions))
+
     def test_wrapped_address_with_glued_locality_reaches_the_review_form(self):
         for locality in ("г.Макетный", "пос.Учебный", "с.Примерное", "г.Нижний Новгород"):
             with self.subTest(locality=locality):
