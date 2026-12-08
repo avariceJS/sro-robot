@@ -116,6 +116,10 @@ _HEARING_DATE = re.compile(_DATE.pattern.replace(
     r'\s+(?P<year>', r'(?:[ \t\r\n]+|[ \t]*\r?\n[ \t]*[•·][ \t]+)(?P<year>',
 ).replace(r'\s+(?P<month>', r'[ \t\r\n]+(?P<month>'), re.I)
 _SCHEDULE_DATE_PREFIX = re.compile(r"[ \t\r\n]+на[ \t\r\n]+", re.I)
+_COMPANY_SCHEDULE_DATE_PREFIX = re.compile(
+    r"[ \t\r\n]+(?:по[ \t\r\n]+рассмотрению[ \t\r\n]+"
+    r"(?:обоснованности[ \t\r\n]+)?заявления[ \t\r\n]+)?на[ \t\r\n]+", re.I,
+)
 _POSTPONED_ORGANIZATION_QUOTE = re.compile(
     r"(?P<label>\bсаморегулируем[а-яё]+[ \t\r\n]+организаци[а-яё]+"
     r"[ \t\r\n]+арбитражных[ \t\r\n]+управляющих[ \t\r\n]+)«"
@@ -971,11 +975,28 @@ def _operative(text):
     return None if _QUOTED_HEADING.search(prefix) else heading
 
 
+def _outside_operative_quotes(text, start, position):
+    return _outside_quotes(text[start:position], position - start, across_pages=True)
+
+
 def _operative_instructions(pattern, text, start):
+    quote_check = text
+    checked_acceptance = False
     for match in pattern.finditer(text, start):
         # The added petition-check wording is also common in quoted requests.
         if ((pattern is _HEARING or match.groupdict().get('petition_check'))
-                and not _outside_quotes(text[start:match.start()], match.start() - start)):
+                and not _outside_operative_quotes(quote_check, start, match.start())):
+            if not checked_acceptance:
+                # Only a verified company's own name can have its unmatched
+                # opener ignored. Leave quotation marks in the source intact.
+                from .entity_extract import _accepted_company_evidence
+                evidence = _accepted_company_evidence(text, 0)
+                if evidence:
+                    _, _, quote_check = evidence
+                checked_acceptance = True
+            if not _outside_operative_quotes(quote_check, start, match.start()):
+                continue
+        if quote_check is not text and not _party_context_current(quote_check, match.start()):
             continue
         if match.groupdict().get('claim_review'):
             preceding = text[:match.start()].replace('\f', '\n')
@@ -1011,7 +1032,7 @@ def _operative_instructions(pattern, text, start):
                 r"^[ \t]*производство\s+по\s+делу\s+о\s+банкротстве\b", text[match.end():end], re.I | re.M
             ):
                 continue
-            if (_outside_quotes(text[start:match.start()], match.start() - start)
+            if (_outside_operative_quotes(quote_check, start, match.start())
                     and any(re.search(r'\bна\s*$', text[match.end():date.start()], re.I)
                             for date in _DATE.finditer(text, match.end(), end))):
                 yield match
@@ -1094,6 +1115,7 @@ def extract_appointment_fields(
     claim_review_hearing = False
     current_hearing = False
     ambiguous_hearing = False
+    recovered_company_hearing = False
     hearing_values = defaultdict(set)
     primary_cases = set()
     self_filers = set()
@@ -1272,6 +1294,10 @@ def extract_appointment_fields(
         if not heading or index >= len(variants):
             continue
         hearings = list(_operative_instructions(_HEARING, text, heading.end()))
+        repaired_quote = any(
+            not _outside_operative_quotes(text, heading.end(), match.start()) for match in hearings
+        )
+        recovered_company_hearing = recovered_company_hearing or repaired_quote
         revisions = list(_operative_instructions(_HEARING_REVISION, text, heading.end()))
         # A standalone postponement can directly state the new date. An older
         # scheduling clause or a second revision makes that interpretation unsafe.
@@ -1293,9 +1319,13 @@ def extract_appointment_fields(
             limit = boundary.start() if boundary else limit
             dates = [(value, m) for m in _HEARING_DATE.finditer(text, start, limit) if (value := _date_value(m))]
             times = [(value, m) for m in _TIME.finditer(text, start, limit) if (value := _time_value(m))]
-            if hearings[0].groupdict().get('claim_review'):
-                claim_review_hearing = True
-                prefix = _SCHEDULE_DATE_PREFIX.match(text, start, limit)
+            claim_review = hearings[0].groupdict().get('claim_review')
+            if claim_review or repaired_quote:
+                # Count every structural order before requiring a date. A
+                # second order that states only a time still creates ambiguity.
+                claim_review_hearing = claim_review_hearing or bool(claim_review)
+                date_prefix = _SCHEDULE_DATE_PREFIX if claim_review else _COMPANY_SCHEDULE_DATE_PREFIX
+                prefix = date_prefix.match(text, start, limit)
                 if len(dates) != 1 or not prefix or dates[0][1].start() != prefix.end():
                     ambiguous_hearing = True
                     dates = []
@@ -1368,7 +1398,9 @@ def extract_appointment_fields(
         if pair not in paired_readings:
             del result['hearing_time']
     revised_hearing = revised_hearing or len(schedule_types) > 1
-    if revised_hearing:
+    if recovered_company_hearing:
+        ambiguous_hearing = ambiguous_hearing or any(len(values) > 1 for values in hearing_values.values())
+    if revised_hearing or (recovered_company_hearing and ambiguous_hearing):
         result.pop('hearing_date', None)
         result.pop('hearing_time', None)
     if ('postponement' in schedule_types or claim_review_hearing) and 'hearing_date' not in result:

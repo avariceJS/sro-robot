@@ -617,7 +617,7 @@ def _company_acceptance_target(text, start, end):
     return subject, name, form, block, marks == '««»'
 
 
-def _accepted_company_fields(text, variant):
+def _accepted_company_evidence(text, variant):
     from .appointment_extract import _filed_with_court, _findings_caption_cases, _operative
 
     first_page = _page_window_end(text, 0, len(text))
@@ -698,7 +698,7 @@ def _accepted_company_fields(text, variant):
     warning = "Сверьте наименование и реквизиты должника в заявлении с оригиналом"
     legal_form = form[0].strip()
     legal_form_span = _literal_span(name, start, legal_form, variant, text)
-    return next(iter(cases)), {
+    fields = {
         "entity_kind": _field("legal_entity", warning, ENTITY_CANDIDATE_SOURCE, legal_form_span),
         "legal_form": _field(legal_form, warning, ENTITY_CANDIDATE_SOURCE, legal_form_span),
         "legal_name": _field(" ".join(name.split()), warning, ENTITY_CANDIDATE_SOURCE,
@@ -708,16 +708,17 @@ def _accepted_company_fields(text, variant):
         "ogrn": _field(ogrn, warning, ENTITY_CANDIDATE_SOURCE,
                        _identifier_span(details, details_start, "ОГРН", ogrn, 13, variant, text)),
     }
+    return next(iter(cases)), fields, quote_check
 
 
 def review_company_acceptance(variants):
-    evidence = [_accepted_company_fields(_clean(text), index) for index, text in enumerate(variants)]
+    evidence = [_accepted_company_evidence(_clean(text), index) for index, text in enumerate(variants)]
     if not all(evidence) or len({
         (docket, fields["legal_name"].value, fields["inn"].value, fields["ogrn"].value)
-        for docket, fields in evidence
+        for docket, fields, _ in evidence
     }) != 1:
         return None
-    docket, fields = evidence[0]
+    docket, fields, _ = evidence[0]
     card = parse_entity(variants)
     if (card.case_number.value != docket or card.case_number.warning
             or any(getattr(card, attr).value for attr in ("legal_name", "debtor_name", "inn", "ogrn", "ogrnip", "address", "kpp"))):

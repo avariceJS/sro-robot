@@ -8,6 +8,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from sro_robot.core.entity_extract import EntityDebtorCard, detect_entity_kind, parse_entity
+from sro_robot.core.appointment_extract import appointment_task_proposal, extract_appointment_fields
 from sro_robot.core.extract import parse_file, parse_variants_for_review
 from sro_robot.core.models import DebtorCard
 from sro_robot.core.validators import valid_inn, valid_ogrn, valid_ogrnip
@@ -69,6 +70,48 @@ class EntityExtractionTests(unittest.TestCase):
                 self.assertEqual(result.legal_name.source, "debtor_entity_candidate:v1")
                 self.assertTrue(result.legal_name.warning)
                 self.assertIsNone(result.address.value)
+                proposed = appointment_task_proposal([text])["fields"]["hearing_date"]
+                self.assertEqual(proposed["value"], "28.02.2099")
+                self.assertEqual(text[proposed["source_start"]:proposed["source_end"]], "28.02.2099")
+        quoted_hearing = order.replace("2. Назначить", "«\n2. Назначить") + "»"
+        self.assertNotIn("hearing_date", extract_appointment_fields([caption + quoted_hearing]))
+        revised = order + "\n3. Отменить проверку обоснованности заявления."
+        self.assertNotIn("hearing_date", extract_appointment_fields([caption + revised]))
+        for first_order in (order, order.replace(target, target + "»")):
+            two_hearings = first_order + "\n3. Назначить судебное заседание в 14:25."
+            fields = extract_appointment_fields([caption + two_hearings])
+            self.assertNotIn("hearing_date", fields)
+            self.assertNotIn("hearing_time", fields)
+        timed = order.replace("28.02.2099.", "28.02.2099, 10:25.")
+        for alternate in (
+            timed + "\n3. Назначить судебное заседание в 14:25.",
+            timed.replace("на 28.02.2099, 10:25", "в 14:25"),
+            timed.replace("10:25", "14:25"),
+        ):
+            for readings in ([caption + timed, caption + alternate], [caption + alternate, caption + timed]):
+                fields = extract_appointment_fields(readings)
+                self.assertNotIn("hearing_date", fields)
+                self.assertNotIn("hearing_time", fields)
+        for extra in (
+            "2. Приобщить следующее изложение ранее вынесенного определения: дело рассмотрено.\n",
+            "Заявитель просит: удовлетворить ходатайство.\n",
+        ):
+            reported = order.replace("2. Назначить", extra + "3. Назначить")
+            self.assertNotIn("hearing_date", extract_appointment_fields([caption + reported]))
+        opposed = order.replace(" на 28.02.2099.",
+                                ", не согласившись с предложением представителя «на 28.02.2099 в 10:25».")
+        self.assertNotIn("hearing_date", extract_appointment_fields([caption + opposed]))
+        attached_quote = (
+            "\nВ приложении приведен фрагмент «Заявление принято к производству.\n\f\n"
+            "2. Назначить судебное заседание на 03.03.2099.»"
+        )
+        self.assertEqual(
+            extract_appointment_fields([caption + order + attached_quote])["hearing_date"]["value"],
+            "28.02.2099",
+        )
+        without_current_hearing = (caption + order.split("\n2.")[0] + attached_quote)
+        for text in (without_current_hearing, without_current_hearing.replace(target, target + "»")):
+            self.assertNotIn("hearing_date", extract_appointment_fields([text]))
         for text in (
             caption + order.replace(target, "общества с ограниченной ответственностью «Иной завод»"),
             caption + order.replace("1. Принять заявление уполномоченного органа",
