@@ -1827,16 +1827,27 @@ _DETERMINATION_BODY_START = re.compile(
     r"|у[ \t]*с[ \t]*т[ \t]*а[ \t]*н[ \t]*о[ \t]*в[ \t]*и[ \t]*л[ао]?[ \t]*:)",
 )
 _DETERMINATION_DATE_REFERENCE = re.compile(
-    rf"\b(?:(?:выписка|выдержка|цитата|текст)[ \t]+(?:из[ \t]+)?{_CAPTION_ACT_NAME}"
+    rf"\b(?:(?:выписка|выдержка|цитата|текст|копия)[ \t]+(?:из[ \t]+)?{_CAPTION_ACT_NAME}"
     rf"|(?:обжалуем[а-яё]*|предыдущ[а-яё]*|цитируем[а-яё]*)[ \t]+{_CAPTION_ACT_NAME})\b",
     re.I,
 )
-_DETERMINATION_CITY = r"(?i:г\.)[ \t]*[А-ЯЁ][а-яёА-ЯЁ]+(?:[- ][А-ЯЁ][а-яёА-ЯЁ]+){0,3}"
+_CAPTION_PLACE_NAME = r"[А-ЯЁ][а-яёА-ЯЁ]+(?:[- ][А-ЯЁ][а-яёА-ЯЁ]+){0,3}"
+_DETERMINATION_CITY = rf"(?i:г\.)[ \t]*{_CAPTION_PLACE_NAME}"
 _DETERMINATION_DATE_PREFIX = re.compile(
     rf"[ \t]*(?:(?i:дата[ \t]+судебного[ \t]+акта)[ \t]*:|{_DETERMINATION_CITY})?[ \t]*",
 )
 _DETERMINATION_DATE_SUFFIX = re.compile(
     rf"[ \t]*(?i:год(?:а)?|г\.?)?[ \t]*[.,]?[ \t]*(?:{_DETERMINATION_CITY})?[ \t\r]*",
+)
+_DETERMINATION_OPENING_SUBTITLE = re.compile(
+    r"[ \t]*\r?\n\s*(?i:о\s+принятии\s+(?:к\s+производству\s+)?заявления\s+(?:должника|кредитора)"
+    r"(?:\s+о\s+признании\s+(?:(?:его|е[её]|себя|должника)\s+)?несостоятельн(?:ым|ой)"
+    r"(?:\s*\(\s*банкротом\s*\))?)?"
+    r"(?:\s*,\s*(?:о\s+)?подготовке\s+дела\s+к\s+судебному\s+разбирательству)?"
+    r"(?:\s*,?\s*и\s+(?:о\s+)?назначении\s+судебного\s+заседания"
+    r"(?:\s+по\s+(?:проверке|рассмотрению)\s+обоснованности"
+    r"\s+(?:(?:заявления|требований)\s+заявителя|заявления))?)?)"
+    rf"[ \t]*(?:\r?\n\s*(?i:г\.|с\.|п\.|пос\.)[ \t]*{_CAPTION_PLACE_NAME})?[ \t\r\n]*",
 )
 
 
@@ -1857,7 +1868,7 @@ def _determination_caption_date(text: str, expected_case: str) -> str | None:
     if not body:
         return None
     header = text[:body.start()]
-    if _DETERMINATION_DATE_REFERENCE.search(header):
+    if _DETERMINATION_DATE_REFERENCE.search(header) or _APPEAL_ARGUMENT_INTRO.search(header):
         return None
     cases = list(_CASE_LINE.finditer(header))
     if (len(cases) != 1 or _case_candidates(header) != {expected_case}
@@ -1870,7 +1881,6 @@ def _determination_caption_date(text: str, expected_case: str) -> str | None:
     date_line_start = header.rfind("\n", 0, start) + 1
     if (start - title.end() > 250 or int(value[-4:]) < int(expected_case[-4:])
             or not _DETERMINATION_DATE_PREFIX.fullmatch(header[date_line_start:start])
-            or ROLE_BOUNDARY.search(header, title.end(), start)
             or not _outside_quotes(header, start) or not _party_context_current(header, start)):
         return None
     line_end = header.find("\n", end)
@@ -1881,9 +1891,14 @@ def _determination_caption_date(text: str, expected_case: str) -> str | None:
     case_line_end = header.find("\n", case.end())
     if case_line_end < 0:
         case_line_end = len(header)
-    if case_line_start <= start and end <= case.start():
-        # The date and its allowed city prefix already cover the left column.
+    joint_row = case_line_start <= start and end <= case.start()
+    if joint_row:
+        # The date and its allowed locality prefix already cover the left column.
         case_line_start = end
+    if ROLE_BOUNDARY.search(header, title.end(), start) and (
+        not joint_row or not _DETERMINATION_OPENING_SUBTITLE.fullmatch(header[title.end():date_line_start])
+    ):
+        return None
     if (not _DETERMINATION_DATE_SUFFIX.fullmatch(header[case_line_start:case.start()])
             or not _DETERMINATION_DATE_SUFFIX.fullmatch(header[case.end():case_line_end])):
         return None

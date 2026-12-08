@@ -301,6 +301,37 @@ class ExtractionTests(unittest.TestCase):
             with self.subTest(source=source):
                 self.assertIsNotNone(parse([source]).doc_date.warning)
 
+    def test_opening_subtitle_roles_do_not_make_a_joint_docket_and_act_date_ambiguous(self) -> None:
+        title = 'Арбитражный суд Учебной области\nОПРЕДЕЛЕНИЕ\n'
+        subject = ('о принятии заявления должника о признании себя несостоятельным (банкротом),\n'
+                   'о подготовке дела к судебному разбирательству и назначении судебного заседания\n'
+                   'по рассмотрению обоснованности заявления заявителя\n')
+        metadata = '«7» ноября 2099 года    Дело № А99-123/2099\n'
+        body = ('Арбитражный суд Учебной области в составе судьи.\n'
+                'Ранее по тому же делу вынесено определение от 06.08.2099.\n')
+        for subtitle in (subject + '\nс. Учебное\n',
+                         'о принятии к производству заявления кредитора\n'):
+            source = title + subtitle + metadata + body
+            with self.subTest(subtitle=subtitle):
+                field = parse([source]).doc_date
+                self.assertEqual(field.value, '07.11.2099')
+                self.assertEqual(source[field.source_start:field.source_end], '«7» ноября 2099')
+                self.assertIsNone(field.warning)
+
+        for reference in (subject + 'Кредитор просил принять заявление.\n',
+                          subject.replace('о подготовке', 'в предыдущем определении указано о подготовке'),
+                          '«\n' + subject + '»\n',
+                          subject + 'Дата рождения: 15.05.1980\n'):
+            with self.subTest(reference=reference):
+                self.assertIsNotNone(parse([title + reference + metadata + body]).doc_date.warning)
+        separated_case = metadata.replace('    Дело', '\nДело')
+        self.assertIsNotNone(parse([title + subject + separated_case + body]).doc_date.warning)
+        for reported in ('К апелляционной жалобе приложена копия определения:\n',
+                         'В апелляционной жалобе заявитель указал следующее:\n'):
+            with self.subTest(reported=reported):
+                source = reported + title + subject + metadata + body
+                self.assertIsNotNone(parse([source]).doc_date.warning)
+
     def test_explicit_decision_caption_pair_uses_full_text_date_and_span(self) -> None:
         for announced in ('оглашена', 'объявлена'):
             for column in ('', '«25» ноября 2099 года    '):
