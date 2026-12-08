@@ -12,6 +12,7 @@ from sro_robot.core.validators import normalize_case_number
 
 SOURCE_KEY = "_kad_source_v1"
 PDF_DATE_CHECK = "employee_selected_for_pdf_date_check"
+STORED_PDF_DATE_CHECK = "employee_rechecked_stored_pdf"
 ACT_DATE_MISMATCH = "Дата акта в PDF не совпала с запросом КАД. Проверьте дату акта и выбранный документ."
 MISMATCH_MESSAGES = {
     "case": "Номер дела в PDF не совпал с запросом КАД. Проверьте выбранный судебный акт.",
@@ -29,7 +30,11 @@ class KadDocumentMismatch(ValueError):
         super().__init__(f"KAD document {field} mismatch")
 
 
-def validate_source(value: dict) -> dict:
+def requires_pdf_date_check(source: dict) -> bool:
+    return source.get("selectionReason") in (PDF_DATE_CHECK, STORED_PDF_DATE_CHECK)
+
+
+def validate_source(value: dict, *, allow_stored_pdf: bool = False) -> dict:
     if not isinstance(value, dict):
         raise ValueError("invalid_source")
     if value.get("candidateInventoryComplete") is not False:
@@ -87,15 +92,21 @@ def validate_source(value: dict) -> dict:
     selected_candidate = next((item for item in normalized if item["url"] == selected), None)
     if not selected_candidate:
         raise ValueError("invalid_selection")
-    if reason not in ("employee_selected_visible_document", PDF_DATE_CHECK):
-        raise ValueError("invalid_reason")
     # Visible chronology stability does not prove that the full case inventory
     # loaded, so the service intake path always requires an employee choice.
-    if reason == PDF_DATE_CHECK:
+    if reason == STORED_PDF_DATE_CHECK and allow_stored_pdf:
+        if not requested_date or any(
+            item["url"] != selected and item.get("actDate") == requested_date for item in normalized
+        ):
+            raise ValueError("invalid_selection")
+    elif reason == PDF_DATE_CHECK:
         if not requested_date or any(item.get("actDate") == requested_date for item in normalized):
             raise ValueError("invalid_selection")
-    elif requested_date and selected_candidate.get("actDate") != requested_date:
-        raise ValueError("invalid_selection")
+    elif reason == "employee_selected_visible_document":
+        if requested_date and selected_candidate.get("actDate") != requested_date:
+            raise ValueError("invalid_selection")
+    else:
+        raise ValueError("invalid_reason")
     return {"provider": "kad.arbitr.ru", "requestId": run, "caseNumber": number,
             "candidateInventoryComplete": False,
             "cardUrl": card, "selectedUrl": selected, "candidates": normalized,
@@ -121,9 +132,9 @@ def _literal_on_first_page(field) -> bool:
 def check_case(source: dict | None, card) -> None:
     if source is None:
         return
-    validated = validate_source(source)
+    validated = validate_source(source, allow_stored_pdf=True)
     expected = validated["caseNumber"]
-    verify_pdf_date = validated["selectionReason"] == PDF_DATE_CHECK
+    verify_pdf_date = requires_pdf_date_check(validated)
     case = getattr(card, "case_number", None)
     actual = getattr(case, "value", None)
     if not actual or normalize_case_number(str(actual)) != expected:

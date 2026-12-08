@@ -80,6 +80,13 @@ confirm the request if it comes from the current first-page caption, agrees
 across readings and belongs to the same docket. A different announcement date
 cannot pass as the full-text date. The act still needs staff review.
 
+After a KAD act-date mismatch, enter the date from the first page and use
+**Проверить сохранённый PDF**. This creates a linked review of the verified
+original file without contacting KAD. The first-page and docket checks still
+apply. Repeating the same correction reopens its review. When the saved
+chronology assigns the entered date to a different PDF, choose the correct act
+in KAD.
+
 After **Загрузить PDF с компьютера** on the KAD search form, one accepted PDF
 can show the entered case and date beside its review. The comparison stays in
 the initiating employee's tab and uses the exact upload receipt. After OCR it

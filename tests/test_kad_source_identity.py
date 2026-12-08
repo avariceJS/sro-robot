@@ -99,7 +99,8 @@ class KadSourceIdentityPostgreSQLTests(unittest.TestCase):
             "selectionReason": "employee_selected_visible_document",
         })
 
-    def create_run(self, user_id: int, key: str, source: dict, *, reprocess: bool = False) -> int:
+    def create_run(self, user_id: int, key: str, source: dict, *, reprocess: bool = False,
+                   correction_of: int | None = None) -> int:
         digest = hashlib.sha256(self.pdf_bytes).hexdigest()
         with session_scope() as db:
             decision = kad_operations.begin_import(
@@ -109,6 +110,7 @@ class KadSourceIdentityPostgreSQLTests(unittest.TestCase):
                 manifest_sha256=tasks.intake_manifest("kad_browser", [digest]),
                 source=source,
                 reprocess=reprocess,
+                correction_of=correction_of,
             )
             if not decision.is_new:
                 assert decision.task is not None
@@ -415,3 +417,43 @@ class KadSourceIdentityPostgreSQLTests(unittest.TestCase):
             self.assertEqual(source["reprocessed_from_task_id"], first)
             self.assertEqual(source["selectionReason"], kad_import.PDF_DATE_CHECK)
             self.assertEqual(source["run_reason"], "corrected_pdf_date")
+
+    def test_stored_date_check_reuses_the_canonical_correction_and_fences_a_stale_parent(self) -> None:
+        source = self.source()
+        source["actDate"] = "2026-02-09"
+        source["selectionReason"] = kad_import.PDF_DATE_CHECK
+        source["candidates"][0]["actDate"] = "2026-02-10"
+        first = self.create_run(self.users[0], "1" * 48, source)
+        with session_scope() as db:
+            task = db.get(Task, first)
+            self.assertTrue(tasks.claim_unleased_task(db, task))
+            self.assertTrue(tasks.fail(db, task, kad_import.ACT_DATE_MISMATCH))
+
+        corrected = kad_import.validate_source({
+            **source, "actDate": "2026-02-10", "selectionReason": kad_import.STORED_PDF_DATE_CHECK,
+        }, allow_stored_pdf=True)
+        # A local correction must use the exact bytes recorded for its parent.
+        with patch.object(self, "pdf_bytes", PDF_BYTES + b"different bytes"):
+            with self.assertRaises(kad_operations.KadSourceConflict):
+                self.create_run(self.users[0], "5" * 48, corrected, correction_of=first)
+        second = self.create_run(self.users[0], "2" * 48, corrected, correction_of=first)
+        self.assertNotEqual(second, first)
+        self.assertEqual(self.create_run(self.users[0], "2" * 48, corrected, correction_of=first), second)
+        self.assertEqual(self.create_run(self.users[1], "3" * 48, corrected, correction_of=first), second)
+
+        with session_scope() as db:
+            task = db.get(Task, second)
+            self.assertTrue(tasks.claim_unleased_task(db, task))
+            self.assertTrue(tasks.fail(db, task, kad_import.ACT_DATE_MISMATCH))
+        another_date = {**corrected, "actDate": "2026-02-11"}
+        with self.assertRaises(kad_operations.KadSourceConflict):
+            self.create_run(self.users[1], "4" * 48, another_date, correction_of=first)
+
+        with SessionLocal() as db:
+            self.assertEqual(db.get(Task, first).recognized[kad_import.SOURCE_KEY]["actDate"], "2026-02-09")
+            stored = db.get(Task, second).recognized[kad_import.SOURCE_KEY]
+            self.assertEqual(stored["actDate"], "2026-02-10")
+            self.assertEqual(stored["reprocessed_from_task_id"], first)
+            self.assertEqual(db.scalar(select(func.count()).select_from(KadSourceRun).where(
+                KadSourceRun.source_identity_sha256 == kad_operations.source_identity(source),
+            )), 2)

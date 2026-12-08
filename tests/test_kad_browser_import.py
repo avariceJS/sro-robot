@@ -448,6 +448,99 @@ class KadBrowserImportHttpTests(unittest.TestCase):
         self.sro_preview_enqueue.assert_not_called()
         self.task_route_sro_preview_enqueue.assert_not_called()
 
+    def failed_date_check(self, candidates=None):
+        self.document.content_hash = hashlib.sha256(PDF_BYTES).hexdigest()
+        self.document.stored_path = f"/synthetic/{self.document.content_hash}.pdf"
+        source = source_payload(
+            actDate="2026-02-09", selectionReason=kad_import.PDF_DATE_CHECK,
+            candidates=candidates or [{"url": PDF_URL, "label": "Synthetic act", "actDate": "2026-02-10"}],
+        )
+        failed = SimpleNamespace(
+            id=1100, status=TaskStatus.failed, error=kad_import.ACT_DATE_MISMATCH,
+            recognized={kad_import.SOURCE_KEY: {**source, "sha256": self.document.content_hash}},
+            document=self.document,
+            intake_item=SimpleNamespace(source=IntakeSource.kad, document_id=self.document.id),
+        )
+        self.db.get.return_value = failed
+        return failed
+
+    def test_staff_can_correct_date_using_the_already_stored_pdf(self) -> None:
+        failed = self.failed_date_check()
+        self.decision.generation = 2
+        self.decision.parent_task_id = failed.id
+        self.decision.run_reason = "corrected_pdf_date"
+        with patch("app.api.routes_kad_import.read_document", return_value=(PDF_BYTES, "application/pdf", ".pdf")):
+            response = self.client.post(
+                "/tasks/1100/check-stored-kad-date?registry=assignments",
+                data={"act_date": "2026-02-10"}, headers={"Origin": "http://testserver"},
+                follow_redirects=False,
+            )
+
+        self.assertEqual(response.status_code, 303)
+        self.assertEqual(response.headers["location"], "/tasks/1101?registry=assignments")
+        self.store_document.assert_not_called()
+        self.assertEqual(self.begin_import.call_args.kwargs["correction_of"], failed.id)
+        source = self.task.recognized[kad_import.SOURCE_KEY]
+        self.assertEqual(source["selectionReason"], "employee_rechecked_stored_pdf")
+        self.assertEqual(source["actDate"], "2026-02-10")
+        self.assertEqual(source["candidates"], failed.recognized[kad_import.SOURCE_KEY]["candidates"])
+        self.assertEqual(source["reprocessed_from_task_id"], failed.id)
+        self.assertEqual(failed.recognized[kad_import.SOURCE_KEY]["actDate"], "2026-02-09")
+        self.create_intent.assert_called_once_with(self.db, task_id=1101, operation_id=801, job_kind="ocr")
+        self.sro_preview_enqueue.assert_not_called()
+
+    def test_browser_import_cannot_claim_a_stored_pdf_correction(self) -> None:
+        source = source_payload(actDate="2026-02-11", selectionReason=kad_import.STORED_PDF_DATE_CHECK)
+        self.assertEqual(self.post(source=source).status_code, 422)
+        self.begin_import.assert_not_called()
+
+    def test_stored_date_check_requires_the_office_origin(self) -> None:
+        self.failed_date_check()
+        response = self.client.post(
+            "/tasks/1100/check-stored-kad-date", data={"act_date": "2026-02-10"},
+            headers={"Origin": "https://unrelated.example"}, follow_redirects=False,
+        )
+        self.assertEqual(response.status_code, 403)
+        self.begin_import.assert_not_called()
+
+    def test_stored_date_check_cannot_select_another_visible_act(self) -> None:
+        self.failed_date_check([
+            {"url": PDF_URL, "label": "Synthetic act", "actDate": "2026-02-10"},
+            {"url": PDF_URL.replace("act.pdf", "other.pdf"), "label": "Another act", "actDate": "2026-02-11"},
+        ])
+        with patch("app.api.routes_kad_import.read_document") as read:
+            response = self.client.post(
+                "/tasks/1100/check-stored-kad-date", data={"act_date": "2026-02-11"},
+                headers={"Origin": "http://testserver"}, follow_redirects=False,
+            )
+        self.assertEqual(response.headers["location"], "/tasks/1100?kad_date_retry=other_document")
+        read.assert_not_called()
+        self.begin_import.assert_not_called()
+
+    def test_stored_date_check_rejects_an_unverified_original(self) -> None:
+        failed = self.failed_date_check()
+        with patch("app.api.routes_kad_import.read_document", side_effect=FileNotFoundError) as read:
+            response = self.client.post(
+                "/tasks/1100/check-stored-kad-date", data={"act_date": "2026-02-10"},
+                headers={"Origin": "http://testserver"}, follow_redirects=False,
+            )
+        self.assertEqual(response.headers["location"], "/tasks/1100?kad_date_retry=missing_pdf")
+        self.assertEqual(read.call_args.args[:2], (failed.document.stored_path, failed.document.content_hash))
+        self.begin_import.assert_not_called()
+        self.create_intent.assert_not_called()
+
+    def test_stored_date_check_opens_the_durable_task_when_queue_delivery_is_uncertain(self) -> None:
+        self.failed_date_check()
+        self.dispatch.side_effect = QueueUnavailable("synthetic queue failure")
+        with patch("app.api.routes_kad_import.read_document", return_value=(PDF_BYTES, "application/pdf", ".pdf")):
+            response = self.client.post(
+                "/tasks/1100/check-stored-kad-date", data={"act_date": "2026-02-10"},
+                headers={"Origin": "http://testserver"}, follow_redirects=False,
+            )
+        self.assertEqual(response.headers["location"], "/tasks/1101?ocr_retry=pending")
+        self.db.commit.assert_called_once()
+        self.dispatch.assert_called_once_with(self.db, 1201)
+
     def test_import_persists_the_server_run_reason_with_its_source_parent(self) -> None:
         self.decision.generation = 2
         self.decision.parent_task_id = 990
@@ -636,27 +729,29 @@ class KadTaskProvenanceTests(unittest.TestCase):
         from app.services import assignments
         from sro_robot.core.extract import parse
 
-        provenance = kad_import.validate_source(source_payload(
-            actDate="2026-02-10", selectionReason=kad_import.PDF_DATE_CHECK,
-            candidates=[{"url": PDF_URL, "label": "Synthetic act", "actDate": "2026-02-12"}],
-        ))
         card = parse(["Арбитражный суд Учебной области\nОПРЕДЕЛЕНИЕ\n"
                       f"Дело № {CASE_NUMBER}\n10 февраля 2026 г.\n"
                       "Арбитражный суд Учебной области в составе судьи.\n"
                       "Должник: Иванов Иван Иванович (ИНН 990000000041)\nУСТАНОВИЛ:\n\f"])
         self.assertIsNone(assignments.automatic_preparation_reason(card))
-        task = SimpleNamespace(id=70, status=TaskStatus.recognizing,
-                               recognized={kad_import.SOURCE_KEY: provenance},
-                               assignee_id=4, scenario="person_card")
-        db = MagicMock()
-        with (patch.object(tasks, "lock_task_for_update"),
-              patch.object(assignments, "prepare_debtor_card_from_ocr") as prepare,
-              patch.object(assignments, "prepare_kad_assignment") as create):
-            self.assertTrue(tasks.save_recognized(db, task, card))
-        prepare.assert_not_called()
-        create.assert_not_called()
-        self.assertEqual(task.status, TaskStatus.needs_review)
-        self.assertEqual(task.recognized[kad_import.SOURCE_KEY], provenance)
+        for reason in (kad_import.PDF_DATE_CHECK, kad_import.STORED_PDF_DATE_CHECK):
+            with self.subTest(reason=reason):
+                provenance = kad_import.validate_source(source_payload(
+                    actDate="2026-02-10", selectionReason=reason,
+                    candidates=[{"url": PDF_URL, "label": "Synthetic act", "actDate": "2026-02-12"}],
+                ), allow_stored_pdf=True)
+                task = SimpleNamespace(id=70, status=TaskStatus.recognizing,
+                                       recognized={kad_import.SOURCE_KEY: provenance},
+                                       assignee_id=4, scenario="person_card")
+                db = MagicMock()
+                with (patch.object(tasks, "lock_task_for_update"),
+                      patch.object(assignments, "prepare_debtor_card_from_ocr") as prepare,
+                      patch.object(assignments, "prepare_kad_assignment") as create):
+                    self.assertTrue(tasks.save_recognized(db, task, card))
+                prepare.assert_not_called()
+                create.assert_not_called()
+                self.assertEqual(task.status, TaskStatus.needs_review)
+                self.assertEqual(task.recognized[kad_import.SOURCE_KEY], provenance)
 
     def test_dated_kad_recognition_stages_assignment_only_from_qualified_debtor(self):
         from app.services import assignments

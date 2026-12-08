@@ -34,7 +34,7 @@ from ..db.models import (
     User,
 )
 from ..settings import settings
-from ..services import bulk, case_packages, fields, kad_import, mixed_intake, ocr_retries, outbox, tasks
+from ..services import bulk, case_packages, fields, kad_import, kad_operations, mixed_intake, ocr_retries, outbox, tasks
 from ..services.artifacts import (
     image_within_inline_preview_limit,
     read_document,
@@ -419,7 +419,7 @@ def _kad_search_retry_source(db: Session, value: str | None) -> dict:
         return {}
     source = task.recognized.get(kad_import.SOURCE_KEY) if isinstance(task.recognized, dict) else None
     try:
-        return kad_import.validate_source(source)
+        return kad_import.validate_source(source, allow_stored_pdf=True)
     except ValueError:
         return {}
 
@@ -1074,6 +1074,8 @@ def task_page(
                 task.error if task.status == TaskStatus.failed and task.error in kad_import.MISMATCH_MESSAGES.values()
                 else None
             ),
+            "kad_date_retry_available": bool(kad_operations.stored_date_retry_source(task)),
+            "kad_date_retry_notice": request.query_params.get("kad_date_retry"),
             "ocr_retry_context": ocr_retries.context_for_task(db, task),
             "ocr_retry_notice": request.query_params.get("ocr_retry", ""),
             "review_operation_ids": review_operation_ids or [],

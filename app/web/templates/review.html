@@ -141,11 +141,26 @@
 <div class="panel" role="alert">
   {% if kad_source %}
   {% set kad_registry = request.query_params.get('registry') %}
+  {% set kad_registry_query = {'registry': kad_registry} if kad_registry in ('persons', 'organizations', 'assignments') else {} %}
   <p>{{ kad_failure_message or "Не удалось распознать судебный акт из КАД." }}</p>
+  {% if kad_date_retry_notice == 'invalid_date' %}<p class="field-warning">Укажите исправленную дату акта с первой страницы PDF.</p>
+  {% elif kad_date_retry_notice == 'other_document' %}<p class="field-warning">На эту дату в хронологии есть другой акт. Выберите его в КАД.</p>
+  {% elif kad_date_retry_notice == 'missing_pdf' %}<p class="field-warning">Исходный PDF недоступен. Выберите документ заново.</p>
+  {% elif kad_date_retry_notice == 'conflict' %}<p class="field-warning">Проверьте последнее задание по этому PDF в <a href="{{ url_for('intake_history_page') }}">журнале загрузок</a>.</p>
+  {% elif kad_date_retry_notice == 'unavailable' %}<p class="field-warning">Повторная сверка этого задания недоступна.</p>
+  {% endif %}
+  {% if kad_date_retry_available %}
+  <form class="actions" method="post" action="{{ url_for('check_stored_kad_date', task_id=task.id).include_query_params(**kad_registry_query) }}">
+    <label for="stored-kad-act-date">Дата с первой страницы PDF</label>
+    <input id="stored-kad-act-date" type="date" name="act_date" required>
+    <button class="btn-primary" type="submit">Проверить сохранённый PDF</button>
+  </form>
+  {% else %}
   <p>Сверьте номер дела и дату на первой странице PDF, затем запустите новый поиск.</p>
+  {% endif %}
   <div class="actions">
     {% if task.document %}<a class="btn" href="#source-heading">Посмотреть исходный PDF</a>{% endif %}
-    <a class="btn btn-primary" href="{{ url_for('tasks_page').include_query_params(retry_kad_task=task.id, **({'registry': kad_registry} if kad_registry in ('persons', 'organizations', 'assignments') else {})) }}#kad-search">Вернуться к поиску в КАД</a>
+    <a class="btn{% if not kad_date_retry_available %} btn-primary{% endif %}" href="{{ url_for('tasks_page').include_query_params(retry_kad_task=task.id, **kad_registry_query) }}#kad-search">Вернуться к поиску в КАД</a>
   </div>
   {% else %}
   <p>Документ не обработан. Остальные документы партии продолжают обрабатываться.</p>
@@ -254,7 +269,7 @@
   {% endif %}
 
   {% if kad_source %}
-  {% set kad_pdf_date_check = kad_source.selectionReason == 'employee_selected_for_pdf_date_check' %}
+  {% set kad_pdf_date_check = kad_source.selectionReason in ('employee_selected_for_pdf_date_check', 'employee_rechecked_stored_pdf') %}
   {% set selected = kad_source.candidates|selectattr('url', 'equalto', kad_source.selectedUrl)|first|default(none) %}
   {% set chronological_date = selected.get('actDate') if selected and selected.get('actDate') else
     (kad_source.get('actDate') if not kad_pdf_date_check else none) %}
@@ -302,7 +317,7 @@
         {% endfor %}
       </ul>
       <small>
-        {% if kad_pdf_date_check %}Сотрудник выбрал PDF для сверки даты.{% elif kad_source.selectionReason == 'employee_selected_visible_document' %}Документ выбрал сотрудник в списке найденных PDF.{% elif kad_source.selectionReason == 'unique_act_date' %}В прежнем импорте был записан автоматический выбор по дате.{% else %}В прежнем импорте был записан выбор единственного видимого PDF.{% endif %}
+        {% if kad_source.selectionReason == 'employee_rechecked_stored_pdf' %}Сотрудник уточнил дату по сохранённому PDF.{% elif kad_pdf_date_check %}Сотрудник выбрал PDF для сверки даты.{% elif kad_source.selectionReason == 'employee_selected_visible_document' %}Документ выбрал сотрудник в списке найденных PDF.{% elif kad_source.selectionReason == 'unique_act_date' %}В прежнем импорте был записан автоматический выбор по дате.{% else %}В прежнем импорте был записан выбор единственного видимого PDF.{% endif %}
       </small>
     </details>
   </section>

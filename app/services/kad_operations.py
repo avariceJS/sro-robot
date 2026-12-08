@@ -15,6 +15,7 @@ from ..db.models import (
     AssignmentDraft,
     DebtorCardDraft,
     IntakeOperation,
+    IntakeSource,
     KadImportRequestReceipt,
     KadSourceRun,
     Task,
@@ -118,10 +119,28 @@ def _assert_source_claim_matches(task: Task, source: dict) -> None:
         raise KadSourceConflict(
             "Для того же PDF указаны другие дело или дата акта. Сверьте выбранный документ."
         )
-    if (prior.get("selectionReason") == kad_import.PDF_DATE_CHECK) != (
-        source.get("selectionReason") == kad_import.PDF_DATE_CHECK
-    ):
+    if kad_import.requires_pdf_date_check(prior) != kad_import.requires_pdf_date_check(source):
         raise KadSourceConflict("Для выбранного PDF уже есть задание с другим способом сверки даты.")
+
+
+def stored_date_retry_source(task: Task) -> dict | None:
+    """Only a saved KAD intake with a recorded date mismatch can be checked locally."""
+    if task.status != TaskStatus.failed or task.error != kad_import.ACT_DATE_MISMATCH:
+        return None
+    recognized = task.recognized or {}
+    source = recognized.get(kad_import.SOURCE_KEY)
+    if set(recognized) != {kad_import.SOURCE_KEY} or not isinstance(source, dict):
+        return None
+    document = task.document
+    item = task.intake_item
+    if (document is None or item is None or item.source != IntakeSource.kad
+            or item.document_id != document.id or source.get("sha256") != document.content_hash):
+        return None
+    try:
+        validated = kad_import.validate_source(source, allow_stored_pdf=True)
+    except ValueError:
+        return None
+    return validated if validated.get("actDate") else None
 
 
 def _corrects_unrecognized_date_claim(task: Task, source: dict) -> bool:
@@ -130,8 +149,8 @@ def _corrects_unrecognized_date_claim(task: Task, source: dict) -> bool:
     if (task.status != TaskStatus.failed or set(recognized) != {kad_import.SOURCE_KEY}
             or not isinstance(prior, dict) or prior.get("caseNumber") != source.get("caseNumber")):
         return False
-    prior_check = prior.get("selectionReason") == kad_import.PDF_DATE_CHECK
-    new_check = source.get("selectionReason") == kad_import.PDF_DATE_CHECK
+    prior_check = kad_import.requires_pdf_date_check(prior)
+    new_check = kad_import.requires_pdf_date_check(source)
     date_changed = prior.get("actDate") != source.get("actDate")
     if prior_check:
         return date_changed or not new_check
@@ -156,6 +175,7 @@ def begin_import(
     manifest_sha256: str,
     source: dict,
     reprocess: bool,
+    correction_of: int | None = None,
 ) -> KadImportDecision:
     """Reserve a request and resolve its canonical selected-source run.
 
@@ -309,6 +329,13 @@ def begin_import(
         # selected these actual bytes in a fresh request, so retain them as a new
         # linked version rather than discard them or overwrite the earlier file.
         # Existing request-key replay checks above still require exact bytes.
+
+    if correction_of is not None and (
+        latest_task is None or latest_task.id != correction_of or not corrected_date_check
+        or stored_date_retry_source(latest_task) is None
+        or manifest_sha256 != tasks.intake_manifest("kad_browser", [latest_task.document.content_hash])
+    ):
+        raise KadSourceConflict("Для этого PDF уже открыта другая проверка. Обновите задание.")
 
     if reprocess and latest is None:
         raise KadSourceConflict(

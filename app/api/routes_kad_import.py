@@ -2,18 +2,23 @@
 import hashlib
 import json
 import re
+from urllib.parse import urlencode
+from uuid import NAMESPACE_URL, uuid5
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, Form, HTTPException, Request
+from fastapi.responses import RedirectResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 from starlette.datastructures import UploadFile
 
 from .deps import current_user
+from .params import DatabaseId
 from ..db.base import get_session
-from ..db.models import IntakeOperation, IntakeSource, User
+from ..db.models import IntakeOperation, IntakeSource, Task, User
 from ..observability import request_id_from_scope
 from ..services import outbox, tasks
-from ..services.kad_import import SOURCE_KEY, validate_source
+from ..services.artifacts import read_document
+from ..services.kad_import import SOURCE_KEY, STORED_PDF_DATE_CHECK, validate_source
 from ..services import kad_operations
 from ..settings import settings
 from ..workers.queues import QueueUnavailable
@@ -44,35 +49,43 @@ async def import_pdf(request: Request, user: User = Depends(current_user), db: S
         content = await upload.read(settings.upload_max_file_bytes + 1)
         if len(content) > settings.upload_max_file_bytes:
             raise HTTPException(413, "PDF превышает допустимый размер")
-        if not content.startswith(b"%PDF-") or b"%%EOF" not in content[-4096:]:
-            raise HTTPException(422, "КАД не вернул целый PDF-документ")
 
+    return _accept_pdf(db, user.id, key, source, content, request_id_from_scope(request.scope), reprocess=reprocess)
+
+
+def _accept_pdf(
+    db: Session, user_id: int, key: str, source: dict, content: bytes, request_id: str | None,
+    *, reprocess: bool = False, stored_task: Task | None = None,
+) -> dict:
+    if not content.startswith(b"%PDF-") or b"%%EOF" not in content[-4096:]:
+        raise HTTPException(422, "КАД не вернул целый PDF-документ")
     digest = hashlib.sha256(content).hexdigest()
     try:
         decision = kad_operations.begin_import(
             db,
-            user_id=user.id,
+            user_id=user_id,
             request_key=key,
             manifest_sha256=tasks.intake_manifest("kad_browser", [digest]),
             source=source,
             reprocess=reprocess,
+            correction_of=stored_task.id if stored_task is not None else None,
         )
     except (tasks.IntakeOperationConflict, kad_operations.KadSourceConflict) as exc:
         raise HTTPException(
             409,
             {"code": "kad_source_conflict", "message": str(exc)},
         ) from None
-    request_id = request_id_from_scope(request.scope)
     if decision.is_new:
         operation = decision.operation
         try:
-            document = tasks.store_document(db, "kad-document.pdf", content, IntakeSource.kad, user.id)
+            document = (stored_task.document if stored_task is not None
+                        else tasks.store_document(db, "kad-document.pdf", content, IntakeSource.kad, user_id))
         except (OSError, tasks.ExistingDocumentUnavailable):
             raise HTTPException(503, "Хранилище документа недоступно") from None
         item = tasks.create_intake_item(db, operation_id=operation.id, item_index=0,
                                        document=document, filename="kad-document.pdf",
-                                       source=IntakeSource.kad, received_by_id=user.id)
-        task = tasks.create_task(db, document, user_id=user.id, request_id=request_id,
+                                       source=IntakeSource.kad, received_by_id=user_id)
+        task = tasks.create_task(db, document, user_id=user_id, request_id=request_id,
                                  intake_operation_id=operation.id, intake_item_id=item.id)
         # Keep source and explicit run lineage per task, not on a content-shared Document.
         task_source = {
@@ -86,13 +99,13 @@ async def import_pdf(request: Request, user: User = Depends(current_user), db: S
             task_source["run_reason"] = decision.run_reason
         task.recognized = {SOURCE_KEY: task_source}
         task.case_number = source["caseNumber"]
-        kad_operations.complete_import(db, decision, task, user.id)
+        kad_operations.complete_import(db, decision, task, user_id)
     else:
         operation = decision.operation
         task = decision.task
         if task is None:
             raise HTTPException(409, "Не удалось подтвердить результат предыдущего приёма")
-        tasks.log_intake_replay(db, [task], user.id, request_id)
+        tasks.log_intake_replay(db, [task], user_id, request_id)
     intent = outbox.create_intake_intent(db, task_id=task.id, operation_id=operation.id, job_kind="ocr")
     db.commit()
     queued = True
@@ -106,6 +119,62 @@ async def import_pdf(request: Request, user: User = Depends(current_user), db: S
         "reused": not decision.is_new,
         "run_generation": decision.generation,
     }
+
+
+@router.post("/tasks/{task_id}/check-stored-kad-date", name="check_stored_kad_date")
+def check_stored_kad_date(
+    request: Request,
+    task_id: DatabaseId,
+    act_date: str = Form(max_length=10),
+    registry: str | None = None,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_session),
+) -> RedirectResponse:
+    def redirect(path: str, **flags: str) -> RedirectResponse:
+        if registry in {"persons", "organizations", "assignments"}:
+            flags["registry"] = registry
+        return RedirectResponse(path + ("?" + urlencode(flags) if flags else ""), status_code=303)
+
+    review_url = f"/tasks/{task_id}"
+    task = db.get(Task, task_id)
+    if task is None:
+        raise HTTPException(404, "Задание не найдено")
+    prior = kad_operations.stored_date_retry_source(task)
+    if prior is None:
+        return redirect(review_url, kad_date_retry="unavailable")
+    if act_date == prior["actDate"]:
+        return redirect(review_url, kad_date_retry="invalid_date")
+    if any(item.get("actDate") == act_date and item["url"] != prior["selectedUrl"] for item in prior["candidates"]):
+        return redirect(review_url, kad_date_retry="other_document")
+
+    # A repeat of the same form action resolves its durable receipt, even if
+    # the first response was lost or the OCR worker already finished.
+    material = f"sro-robot/stored-kad-date/v1:{user.id}:{task.id}:{act_date}"
+    key = hashlib.sha256(material.encode()).hexdigest()[:48]
+    try:
+        source = validate_source({
+            **prior, "requestId": str(uuid5(NAMESPACE_URL, material)),
+            "selectionReason": STORED_PDF_DATE_CHECK, "actDate": act_date,
+        }, allow_stored_pdf=True)
+    except ValueError:
+        return redirect(review_url, kad_date_retry="invalid_date")
+
+    document = task.document
+    try:
+        content, _, suffix = read_document(document.stored_path, document.content_hash,
+                                           settings.upload_dir, settings.upload_max_file_bytes)
+    except (OSError, ValueError, TypeError):
+        return redirect(review_url, kad_date_retry="missing_pdf")
+    if suffix != ".pdf":
+        return redirect(review_url, kad_date_retry="missing_pdf")
+    try:
+        result = _accept_pdf(db, user.id, key, source, content, request_id_from_scope(request.scope), stored_task=task)
+    except HTTPException as exc:
+        db.rollback()
+        return redirect(review_url, kad_date_retry="conflict" if exc.status_code == 409 else "missing_pdf")
+    if not result["queued"]:
+        return redirect(result["task_url"], ocr_retry="pending")
+    return redirect(result["task_url"])
 
 
 @router.get("/kad-helper/receipt/{key}", name="kad_import_receipt")
