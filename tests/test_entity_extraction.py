@@ -41,10 +41,11 @@ class EntityExtractionTests(unittest.TestCase):
         order = ("О П Р Е Д Е Л И Л:\n1. Принять заявление ООО «Учебный кредитор» "
                  f"и возбудить производство по делу о несостоятельности (банкротстве) {name} "
                  f"(ИНН {inn}, ОГРН 1999900000010).")
+        postal = "990001\nг. Учебный, ул. Садовая, д. 7"
         for clause in (
             order,
             order.replace("Принять заявление ООО «Учебный кредитор» и в", "В"),
-            order.replace("(ИНН", "(990001, г. Учебный, ул. Садовая, д. 7, ИНН"),
+            order.replace("(ИНН", f"({postal}, ИНН"),
         ):
             with self.subTest(clause=clause):
                 source = heading + clause
@@ -54,6 +55,11 @@ class EntityExtractionTests(unittest.TestCase):
                 self.assertEqual(card.inn.value, inn)
                 self.assertEqual(card.ogrn.value, "1999900000010")
                 self.assertEqual(source[card.inn.source_start:card.inn.source_end], inn)
+                self.assertIsNone(card.address_kind.value)
+                if postal in clause:
+                    self.assertEqual(card.address.value, " ".join(postal.split()))
+                    self.assertEqual(source[card.address.source_start:card.address.source_end], postal)
+                    self.assertIsNotNone(card.address_kind.warning)
         for foreign in (
             "В другом деле суд указал:\n" + order,
             "«" + order + "»",
@@ -67,9 +73,24 @@ class EntityExtractionTests(unittest.TestCase):
             "ОПРЕДЕЛИЛ:\nВ удовлетворении заявления отказать.\n" + order,
             order.replace("Учебный завод", ""),
             order.replace("(ИНН", "(сведения предоставил директор Иванов Иван Иванович, ИНН"),
+            order.replace("(ИНН", "(990001, г. Учебный, ИНН"),
+            order.replace("(ИНН", f"({postal}, адрес на конверте, ИНН"),
         ):
             with self.subTest(foreign=foreign):
                 self.assertIsInstance(parse_variants_for_review([heading + foreign]), DebtorCard)
+
+        for lead in (
+            "990001, г. Учебный ул. Садовая, д. 7",
+            "990001, г. Учебный, д. 7",
+        ):
+            card = parse_variants_for_review([heading + order.replace("(ИНН", f"({lead}, ИНН")])
+            self.assertIsInstance(card, EntityDebtorCard)
+            self.assertEqual(card.inn.value, inn)
+            self.assertEqual(card.ogrn.value, "1999900000010")
+            self.assertIsNone(card.address.value)
+        reported = "990001, сведения предоставил директор, д. 7"
+        card = parse_variants_for_review([heading + order.replace("(ИНН", f"({reported}, ИНН")])
+        self.assertIsNone(card.address.value)
 
         person = "Иванов Иван Иванович (далее — должник) обратился в суд.\n"
         for variants in ([heading + person + order], [heading + order, heading + person]):

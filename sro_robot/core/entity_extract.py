@@ -31,6 +31,7 @@ from .extract import (
     _locate_case_number,
     _locate_doc_date,
     _locate_doc_type,
+    _operative_postal_address,
     _page_window_end,
     _role_evidence,
     _scoped_address,
@@ -366,7 +367,40 @@ class EntityDebtorCard:
     raw_text: str = ""
 
 
-def _opening_debtor_section(text: str) -> tuple[str, int, bool] | None:
+def _corporate_requisites(details: str) -> tuple[str, str, tuple[int, int] | None] | None:
+    """Validate owned identifiers and an optional complete, unlabeled postal address."""
+    label = _CORPORATE_ID_LABEL.search(details)
+    if (not label or not _CORPORATE_ID_LIST.fullmatch(details[label.start():])
+            or ROLE_BOUNDARY.search(details) or LEGAL_ANYWHERE.search(details)):
+        return None
+    lead = details[:label.start()]
+    postal_span = None
+    if lead.strip():
+        if not lead.rstrip().endswith(","):
+            return None
+        start = len(lead) - len(lead.lstrip())
+        end = len(lead.rstrip(" ,\t\r\n"))
+        raw_postal = lead[start:end]
+        if not re.match(r"^\d{6}(?=[, \t\r\n])", raw_postal):
+            return None
+        postal = " ".join(raw_postal.split())
+        address, _, warning = _scoped_address("адрес регистрации: " + postal)
+        if address != postal or warning:
+            return None
+        # A distinct, stricter check governs which address reaches the form.
+        # The corporate source provides no address type.
+        parsed = _operative_postal_address("адрес регистрации: " + raw_postal)
+        if parsed and not parsed[3] and parsed[0] == postal:
+            postal_span = start, end
+    identifiers = details[label.start():]
+    inn, _ = _single_token(identifiers, "ИНН", 10)
+    ogrn, _ = _single_token(identifiers, r"ОГРН(?!ИП)", 13)
+    if not (inn and validators.valid_inn(inn) and ogrn and validators.valid_ogrn(ogrn)):
+        return None
+    return inn, ogrn, postal_span
+
+
+def _opening_debtor_section(text: str) -> tuple[str, int, tuple[int, int] | None] | None:
     """Read the named company in a current first-operative bankruptcy order."""
     if "возбудить" not in text.casefold():
         return None
@@ -407,36 +441,19 @@ def _opening_debtor_section(text: str) -> tuple[str, int, bool] | None:
     if quoted_name[:1] not in _QUOTE_PAIRS or not re.search(r"[А-ЯЁа-яёA-Za-z0-9]", quoted_name[1:-1]):
         return None
     block = _CORPORATE_DETAILS.match(tail, name_end)
-    if not block:
+    if not block or not (requisites := _corporate_requisites(block["details"])):
         return None
-    details = block["details"]
-    label = _CORPORATE_ID_LABEL.search(details)
-    if not label or not _CORPORATE_ID_LIST.fullmatch(details[label.start():]):
-        return None
-    lead = details[:label.start()]
-    if lead.strip():
-        postal = " ".join(lead.rstrip(" ,\t\r\n").split())
-        if not lead.rstrip().endswith(",") or not re.match(r"^\d{6}(?=[, \t])", postal):
-            return None
-        # Compare the complete address shape. This validates the separator
-        # before the requisites, but assigns no address type.
-        address, _, warning = _scoped_address("адрес регистрации: " + postal)
-        if address != postal or warning:
-            return None
-    identifiers = details[label.start():]
-    inn, _ = _single_token(identifiers, "ИНН", 10)
-    ogrn, _ = _single_token(identifiers, r"ОГРН(?!ИП)", 13)
-    if not (inn and validators.valid_inn(inn) and ogrn and validators.valid_ogrn(ogrn)):
-        return None
-    if ROLE_BOUNDARY.search(details) or LEGAL_ANYWHERE.search(details):
-        return None
-    return tail[:block.end("details")], start, False
+    address_span = None
+    if requisites[2]:
+        begin, end = requisites[2]
+        address_span = block.start("details") + begin, block.start("details") + end
+    return tail[:block.end()], start, address_span
 
 
 def _debtor_sections_with_offsets_and_truncation(
     text: str, *, allow_opening: bool = True,
-) -> list[tuple[str, int, bool]]:
-    sections: list[tuple[str, int, bool]] = []
+) -> list[tuple[str, int, bool, tuple[int, int] | None]]:
+    sections: list[tuple[str, int, bool, tuple[int, int] | None]] = []
     for marker in re.finditer(r"\bдолжник(?:а|у|ом|е|и|ов|ами|ах)?\b\s*[:—-]?", text, re.I):
         if ("\f" in marker[0] or not _outside_quotes(text, marker.start())
                 or not _party_context_current(text, marker.start())):
@@ -457,7 +474,7 @@ def _debtor_sections_with_offsets_and_truncation(
         leading = len(raw_section) - len(raw_section.lstrip(" :—-\t\r\n"))
         section = raw_section.strip(" :—-\t\r\n")
         if section:
-            sections.append((section, start + leading, truncated))
+            sections.append((section, start + leading, truncated, None))
     # Some court acts identify an organization before a parenthetical debtor
     # role: "ООО «... » (далее — должник)". The exact role is explicit evidence;
     # later OCR disagreement can still limit the result to a review candidate.
@@ -481,27 +498,28 @@ def _debtor_sections_with_offsets_and_truncation(
         if re.search(r"\b(?:представител\w*|кредитор\w*|заявител\w*)\b", between, re.I):
             continue
         start = window_start + nearest.start()
-        if any(offset <= start < offset + len(section) for section, offset, _ in sections):
+        if any(offset <= start < offset + len(section) for section, offset, _, _ in sections):
             continue
         end = _entity_section_end(text, marker.end(), min(len(text), start + 800))
         raw_section = text[start:end]
         section = raw_section.strip(" :—-\t\r\n")
         if section:
-            sections.append((section, start, end == start + 800 and end < len(text) and text[end] != "\f"))
+            sections.append((section, start, end == start + 800 and end < len(text) and text[end] != "\f", None))
     if allow_opening and not any(
         LEGAL_PREFIX.match(section) or IP_PREFIX.match(section) or PERSON_PREFIX.match(section)
         or NAME_TRIPLE.match(section)
-        for section, _, _ in sections
+        for section, _, _, _ in sections
     ):
         if opening := _opening_debtor_section(text):
-            sections.append(opening)
+            section, offset, address_span = opening
+            sections.append((section, offset, False, address_span))
     return sections
 
 
 def _debtor_sections_with_offsets(text: str) -> list[tuple[str, int]]:
     return [
         (section, offset)
-        for section, offset, _truncated in _debtor_sections_with_offsets_and_truncation(text)
+        for section, offset, _, _ in _debtor_sections_with_offsets_and_truncation(text)
     ]
 
 
@@ -525,7 +543,7 @@ def detect_entity_kind(text: str) -> str | None:
 def has_explicit_entity_marker(text: str, *, allow_opening: bool = True) -> bool:
     return any(
         IP_PREFIX.match(section) or LEGAL_PREFIX.match(section)
-        for section, _, _ in _debtor_sections_with_offsets_and_truncation(_clean(text), allow_opening=allow_opening)
+        for section, _, _, _ in _debtor_sections_with_offsets_and_truncation(_clean(text), allow_opening=allow_opening)
     )
 
 
@@ -600,7 +618,7 @@ def _single_token(section: str, label: str, length: int) -> tuple[str | None, st
 
 def _section_candidate(section: str, section_start: int, section_truncated: bool,
                        variant_index: int, text: str, name_end: int | None = None,
-                       generic_legal: bool = False):
+                       generic_legal: bool = False, *, opening_address: tuple[int, int] | None = None):
     if IP_PREFIX.match(section):
         kind = "sole_proprietor"
         rest = IP_PREFIX.sub("", section, count=1)
@@ -682,6 +700,15 @@ def _section_candidate(section: str, section_start: int, section_truncated: bool
         if len(address_matches) > 1:
             address = None
             address_location = None
+    elif opening_address:
+        start, end = opening_address
+        address = " ".join(section[start:end].split())
+        address_location = (
+            variant_index, section_start + start, section_start + end,
+            section[max(0, start - 50):min(len(section), end + 50)],
+            _source_page_at(text, section_start + start),
+        )
+        address_kind_warning = "Тип адреса явно не указан в документе; выберите после проверки"
     short_name_match = _first_outside(SHORT_NAME, section)
     short_name = None
     if short_name_match:
@@ -848,8 +875,10 @@ def parse_entity(variants: list[str]) -> EntityDebtorCard:
     for variant_index, text in enumerate(variants):
         sections = _debtor_sections_with_offsets_and_truncation(text)
         candidates: list[tuple[str, str | None, str | None, str | None]] = []
-        for section, section_start, section_truncated in sections:
-            candidate = _section_candidate(section, section_start, section_truncated, variant_index, text)
+        for section, section_start, section_truncated, opening_address in sections:
+            candidate = _section_candidate(
+                section, section_start, section_truncated, variant_index, text, opening_address=opening_address,
+            )
             if candidate:
                 candidates.append(candidate)
         if len(candidates) == 1:
