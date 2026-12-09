@@ -33,7 +33,8 @@ function harness({ field = "inn", boxes = [{ page: 1, x: .1, y: .2, width: .3, h
   const label = { style: {}, addEventListener(n, fn) { this.listeners ||= {}; this.listeners[n] = fn; }, getBoundingClientRect() { return { left: 700, top: 90, width: 70, height: 22 }; } };
   const marker = { textContent: "1", hidden: false, dataset: { fieldSourceMarker: field, sourceValue: "123", sourceBoxes: JSON.stringify(boxes) }, style: {},
     addEventListener(n, fn) { this.listeners ||= {}; this.listeners[n] = fn; },
-    closest() { return { querySelector(sel) { return sel === "label" ? label : notice; } }; }, getBoundingClientRect() { return { left: 700, top: 90, width: 22, height: 22 }; } };
+    parentElement: { querySelector(sel) { return sel === "label" ? label : notice; } },
+    closest() { return null; }, getBoundingClientRect() { return { left: 700, top: 90, width: 22, height: 22 }; } };
   const input = { id: field, value: "123", addEventListener(n, fn) { this.listeners ||= {}; this.listeners[n] = fn; }, getBoundingClientRect() { return { left: 650, top: 90, width: 300, height: 30 }; } };
   const toggle = { attributes: { "aria-checked": "true" }, listeners: {}, setAttribute(k, v) { this.attributes[k] = v; }, addEventListener(n, fn) { this.listeners[n] = fn; } };
   const document = { querySelector(sel) { return sel === "[data-source-toggle]" ? toggle : null; }, getElementById(id) { return id === "source-image" ? image : id === field ? input : null; },
@@ -94,6 +95,9 @@ test("invalid and non-first-page geometry is withheld", async () => {
   const h = harness({ boxes: [{ page: 2, x: 0, y: 0, width: .5, height: .2 }, { page: 1, x: .8, y: 0, width: .4, height: .2 }] });
   vm.runInNewContext(await h.source, { document: h.document, window: { addEventListener() {} } });
   assert.equal(h.workspace.children.at(-1).children.some((node) => node.attributes.class === "source-pointer-hit"), false);
+  let intercepted = false;
+  h.label.listeners.click({ preventDefault() { intercepted = true; } });
+  assert.equal(intercepted, false, "a label without a source on the visible page retains input focus behavior");
 });
 
 test("tall images retain fit sizing and failed previews remove pointers", async () => {

@@ -47,7 +47,7 @@
     return { x: scaleX > 0 ? 1 / scaleX : 0, y: scaleY > 0 ? 1 / scaleY : 0 };
   }
   function report(item, message) {
-    const notice = item.marker.closest("td")?.querySelector("[data-field-source-notice]");
+    const notice = item.notice;
     if (notice) { notice.textContent = message; notice.hidden = !message; }
   }
   function syncLayout() {
@@ -155,25 +155,26 @@
   }
   function setHover(item) { if (!enabled) return; hovered = item; setActive(); }
   function togglePin(item) {
-    if (!enabled || item.stale || !item.available || unavailable) return;
+    if (!enabled || item.stale || !item.available || unavailable) return false;
     pinned = pinned === item ? null : item;
     if (!pinned) hovered = null;
     setActive();
     for (const hit of pointers?.querySelectorAll(".source-pointer-hit") || []) hit.setAttribute("aria-pressed", String(Number(hit.dataset.sourceIndex) === fields.indexOf(pinned)));
+    return true;
   }
   for (const marker of document.querySelectorAll("[data-field-source-marker]")) {
     const input = document.getElementById(marker.dataset.fieldSourceMarker);
     if (!input) continue;
-    const label = marker.closest("td")?.querySelector("label");
-    const item = { marker, input, label, stale: false }; fields.push(item);
+    const group = marker.parentElement;
+    const label = group?.querySelector("label");
+    const notice = group?.querySelector("[data-field-source-notice]");
+    const item = { marker, input, label, notice, stale: false }; fields.push(item);
     marker.dataset.sourceIndex = String(fields.length - 1);
     input.addEventListener("focus", () => setHover(item)); input.addEventListener("blur", () => { hovered = null; setActive(); });
     input.addEventListener("mouseenter", () => setHover(item)); input.addEventListener("mouseleave", () => { hovered = null; setActive(); });
     label?.addEventListener("mouseenter", () => setHover(item)); label?.addEventListener("mouseleave", () => { hovered = null; setActive(); });
     label?.addEventListener("click", (event) => {
-      if (!enabled) return;
-      event.preventDefault(); // Toggle the source instead of moving input focus.
-      togglePin(item);
+      if (togglePin(item)) event.preventDefault();
     });
     if (label) label.style.cursor = "pointer";
     input.addEventListener("input", () => {
