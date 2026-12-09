@@ -24,6 +24,7 @@ if (packageUpload) {
   const status = form.querySelector("[data-upload-status]");
   const reload = form.querySelector("[data-upload-reload]");
   const submit = form.querySelector('button[type="submit"]');
+  const uploadTimeout = 120_000; // Word conversion and PDF inspection run before the upload response.
   const refusalPackage = slots.some((slot) => slot.kind === "refusal_extract");
   const cover = slots.find((slot) => slot.kind.startsWith("cover") || slot.kind === "refusal_cover");
   const regionalCoverNames = {
@@ -109,30 +110,36 @@ if (packageUpload) {
     data.set("version", slot.version);
     data.set("file", entry.file);
     try {
-      const response = await fetch(slot.uploadUrl, { method: "POST", credentials: "same-origin", body: data });
+      const response = await fetch(slot.uploadUrl, {
+        method: "POST", credentials: "same-origin", body: data, signal: AbortSignal.timeout(uploadTimeout),
+      });
       if (response.ok && response.redirected && response.url === slot.documentUrl) {
         entry.note.textContent = "Файл в комплекте.";
         return true;
       }
-      if (response.headers.get("content-type")?.includes("application/json")) {
-        const payload = await response.json();
-        if (typeof payload.detail === "string") {
-          entry.note.textContent = payload.detail;
-          return false;
+      if (!response.redirected) {
+        const contentType = response.headers.get("content-type") || "";
+        if ([400, 404, 409, 422].includes(response.status) && contentType.includes("application/json")) {
+          const payload = await response.json();
+          if (typeof payload.detail === "string") {
+            entry.note.textContent = payload.detail;
+            return false;
+          }
         }
-      } else {
-        const html = new DOMParser().parseFromString(await response.text(), "text/html");
-        const error = html.getElementById("court-file-error");
-        if (error) {
-          entry.note.textContent = error.textContent.trim();
-          return false;
+        if ([422, 503].includes(response.status) && contentType.includes("text/html")) {
+          const html = new DOMParser().parseFromString(await response.text(), "text/html");
+          const error = html.getElementById("court-file-error");
+          if (error) {
+            entry.note.textContent = error.textContent.trim();
+            return false;
+          }
         }
       }
     } catch {
       // Reopen the authoritative package before retrying an upload with no response.
     }
     entry.note.textContent = "Не удалось подтвердить загрузку. Откройте комплект, чтобы проверить файл.";
-    return false;
+    return null;
   }
 
   form.addEventListener("submit", async (event) => {
@@ -147,7 +154,9 @@ if (packageUpload) {
     let accepted = 0;
     for (const [index, entry] of entries.entries()) {
       status.textContent = `Загрузка ${index + 1} из ${entries.length}…`;
-      if (await uploadFile(entry)) accepted += 1;
+      const uploaded = await uploadFile(entry);
+      if (uploaded === null) break;
+      if (uploaded) accepted += 1;
     }
     if (accepted === entries.length) {
       window.location.reload();

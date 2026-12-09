@@ -123,6 +123,8 @@ Upload forms as PDF or DOCX up to 10 MiB each. Staff can select several files
 from the package page and confirm the form for each. Recognizable export names
 suggest a form when the named workflow and region agree with the saved draft.
 Each accepted upload survives an error in another file.
+If the browser cannot confirm an upload, it stops sending further files and
+offers to reopen the package to check what the server saved.
 The office converts DOCX on the application host with LibreOffice Writer and
 retains both versions. Use
 `SRO_SOFFICE` to select an installed executable, or let the app find

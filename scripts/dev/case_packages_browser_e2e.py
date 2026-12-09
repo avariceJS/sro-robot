@@ -424,6 +424,32 @@ def verify_court_document_package(page, base: str, user_id: int, debtor_card_id:
     with ZipFile(downloaded.value.path()) as archive:
         assert [archive.read(name) for name in archive.namelist()] == originals
 
+    page.goto(package_url)
+    upload_requests = []
+
+    def drop_upload_response(route):
+        upload_requests.append(urlsplit(route.request.url).path)
+        response = route.fetch(max_redirects=0)
+        assert response.status == 303
+        route.abort("failed")
+
+    upload_urls = f"**/assignments/{assignment_id}/documents/*/upload"
+    page.route(upload_urls, drop_upload_response)
+    file_picker.set_input_files([
+        {"name": f"{name}.pdf", "mimeType": "application/pdf", "buffer": pdf}
+        for name, pdf in zip(names[:2], originals[:2])
+    ])
+    page.locator("#court-package-type-0").select_option("extract")
+    page.locator("#court-package-type-1").select_option("cover_krasnodar")
+    page.get_by_role("button", name="Загрузить выбранные файлы").click()
+    reopen = page.get_by_role("link", name="Обновить комплект")
+    expect(reopen).to_be_visible()
+    assert upload_requests == [f"/assignments/{assignment_id}/documents/extract/upload"]
+    expect(page.get_by_text("Не удалось подтвердить загрузку.", exact=False)).to_be_visible()
+    reopen.click()
+    expect(page.get_by_text("4 из 4 проверено")).to_be_visible()
+    page.unroute(upload_urls, drop_upload_response)
+
 
 def _write_synthetic_stored_pdf(content: bytes) -> Path:
     digest = hashlib.sha256(content).hexdigest()
