@@ -613,6 +613,105 @@ class DocumentTypeCaptionTests(unittest.TestCase):
                     self.assertNotEqual(result.court.source, "act_caption_court")
         raster.assert_not_called()
 
+    def test_native_selected_personal_bankruptcy_subtitle_confirms_the_printed_date(self):
+        case = "А99-123/2026"
+        issuer = "Арбитражный суд Учебной области"
+        date_text = "10 февраля 2026"
+        title = f"{issuer}\nРЕШЕНИЕ\n"
+        abbreviated = (
+            "о признании гражданина несостоятельным\n"
+            "(банкротом) и введении процедуры реализации его имущества\n"
+            f"г. Учебный    Дело № {case}\n{date_text} года\n"
+        )
+        written = (
+            "о признании должника – гражданина банкротом\n"
+            f"Дело № {case}\nгород Учебный    {date_text} года\n"
+        )
+        hearing = (
+            "Рассмотрев в судебном заседании дело по заявлению Тестова Ивана Ивановича "
+            "(ИНН: 990000000041, СНИЛС: 112-233-445 95)\n"
+            "о признании его несостоятельным (банкротом),\n"
+        )
+        body = (
+            f"{issuer} в составе судьи Тестов И. И.,\n"
+            "при ведении протокола судебного заседания помощником судьи Тестовой А. А.,\n"
+            + hearing + "УСТАНОВИЛ:\nСтороны извещены о судебном заседании. "
+            + "Участники представили письменные пояснения по делу. " * 7 + "\f"
+        )
+        reading = title + abbreviated + body
+        path = Path("synthetic-native-personal-bankruptcy-subtitle.pdf")
+        with (
+            patch.object(ocr, "_pdf_page_metadata", return_value=(2, [])),
+            patch.object(ocr, "pdf_text_layer", return_value=reading) as text_layer,
+            patch.object(ocr, "_load_pdf_pages") as raster,
+        ):
+            for caption in (abbreviated, written):
+                with self.subTest(caption=caption):
+                    if caption == abbreviated:
+                        opening = body.replace(" 95)", " 95, дата\nрождения: 01.01.1980)")
+                    else:
+                        opening = body.replace(
+                            "(ИНН:", "(1 января 1980 года рождения, место рождения: г. Учебный, ИНН:",
+                        ).replace(
+                            ")\nо признании его",
+                            "), зарегистрированный по адресу (по учетным данным): г. Учебный, дом 10,\nо признании его",
+                        )
+                    native = title + caption + opening
+                    text_layer.return_value = native
+                    card = parse_file(path, expected_kad_case=case)
+                    self.assertEqual((card.doc_date.value, card.doc_date.source, card.doc_date.warning),
+                                     ("10.02.2026", "act_caption_date", None))
+                    self.assertEqual((card.court.value, card.court.source), (issuer, "act_caption_court"))
+                    self.assertEqual(native[card.doc_date.source_start:card.doc_date.source_end], date_text)
+                    self.assertNotEqual(parse_file(path).doc_date.source, "act_caption_date")
+                    self.assertNotEqual(parse_file(path, expected_kad_case="А42-111/2026").doc_date.source,
+                                        "act_caption_date")
+            self.assertNotEqual(parse([reading]).doc_date.source, "act_caption_date")
+            continuation = "\n" + "Продолжение документа. " * 12 + "\f"
+            split_subtitle = reading.replace(
+                "РЕШЕНИЕ\n", "г. Учебный, улица Учебная, дом 10. Телефон канцелярии: 000-00-00.\nРЕШЕНИЕ\n",
+            ).replace("несостоятельным\n", "несостоятельным\f")
+            for other in (
+                "Копия решения\n" + reading,
+                reading.replace("о признании гражданина", "По заявлению гражданина"),
+                reading.replace("его имущества\n", "его имущества по сведениям заявителя\n"),
+                reading.replace("РЕШЕНИЕ\n", "РЕШЕНИЕ\nПрежняя выписка:\n"),
+                split_subtitle,
+                reading.replace(date_text, "30 февраля 2026"),
+                reading.replace(case, case + "-17"),
+                reading.replace("УСТАНОВИЛ:", "Заявление принято к рассмотрению."),
+                reading.replace(hearing, "Рассмотрев иск о взыскании задолженности за поставку товара,\n"),
+                reading.replace(hearing, "Рассмотрев заявление о признании общества несостоятельным (банкротом),\n"),
+                reading.replace("о признании его", "о признании общества с ограниченной ответственностью"),
+                reading.replace("ИНН:", "ИНН представителя:"),
+                reading.replace("ИНН:", "ИНН помощника Образцова Петра Петровича:"),
+                reading.replace("ИНН:", "представитель Образцов Пётр Петрович, ИНН:"),
+                reading.replace("ИНН: ", ""),
+                reading.replace("(ИНН:", "(третье лицо: ИНН:"),
+                reading.replace("(ИНН:", "(указаны чужие реквизиты: ИНН:"),
+                reading.replace(", СНИЛС:", ", реквизиты третьего лица, СНИЛС:"),
+                reading.replace(" 95)", " 95, реквизиты другого лица)"),
+                reading.replace("(ИНН:", "(1 января 1980 года рождения, место рождения: г. Учебный, "
+                                         "далее указаны чужие реквизиты, ИНН:"),
+                reading.replace(" 95)", " 95, адрес: г. Учебный, д. 10; приведены чужие реквизиты)"),
+                reading.replace(" 95)", " 95, адрес: г. Учебный, д. 10; данные другого лица)"),
+                reading.replace("112-233-445 95", "112-233-445 94"),
+                title + abbreviated + body.replace(issuer + " в составе", "Арбитражный суд Другой области в составе"),
+                title + written.replace("Дело №", "г. Другой Дело №") + body,
+                reading + "г. Учебный\n\n11 февраля 2026 года" + continuation,
+                reading + "Дело № А42-4321/26" + continuation,
+                reading + "Арбитражный суд Другой области" + continuation,
+                reading + f"{issuer}\nДело № {case}\n11 февраля 2026 года" + continuation,
+                reading + "о признании должника – гражданина банкротом\n"
+                          f"Дело № {case}\n\n11 февраля 2026 года" + continuation,
+            ):
+                with self.subTest(reading=other):
+                    text_layer.return_value = other
+                    result = parse_file(path, expected_kad_case=case)
+                    self.assertNotEqual(result.doc_date.source, "act_caption_date")
+                    self.assertNotEqual(result.court.source, "act_caption_court")
+        raster.assert_not_called()
+
     def test_native_decision_pairs_numeric_case_row_with_the_declared_full_text_date(self):
         case = "А99-123/2026"
         issuer = "Арбитражный суд Учебной области"
