@@ -1,9 +1,10 @@
-from datetime import date
+from datetime import date, datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
+from app.api import routes_assignment_documents as routes
 from app.services import assignment_documents as documents
 
 
@@ -74,6 +75,57 @@ class AssignmentDocumentTests(unittest.TestCase):
             documents.prepare_document("consent.docx", b"word", "consent", self.draft.case_number)
         with self.assertRaisesRegex(documents.DocumentError, "не является PDF"):
             documents.prepare_document("cover.pdf", b"word", "cover", self.draft.case_number)
+
+    def test_only_the_same_currently_reviewed_file_keeps_its_confirmation(self):
+        scope = documents.document_scope(self.draft, "consent")
+        reviewed_at = datetime(2026, 12, 9, tzinfo=timezone.utc)
+        for existing_scope, expiry, contents, keep_review in (
+            (scope, self.today, b"original", True),
+            (scope, date(2026, 12, 8), b"original", False),
+            ("old-scope", self.today, b"original", False),
+            (scope, self.today, b"replacement", False),
+        ):
+            with self.subTest(expiry=expiry, scope=existing_scope, contents=contents):
+                db = Mock()
+                saved = SimpleNamespace(
+                    version=2, scope_digest=existing_scope, filename="original.pdf",
+                    original_docx=None, pdf=b"original",
+                    reviewed_at=reviewed_at, reviewed_by_id=4,
+                    signed_on=date(2026, 12, 1), valid_through=expiry,
+                )
+                incoming = documents.PreparedDocument("copied.pdf", None, contents, "matched")
+                with (
+                    patch.object(routes, "_require_assignment", return_value=self.draft),
+                    patch.object(routes, "_require_current") as require_current,
+                    patch.object(routes, "_file", return_value=saved),
+                    patch.object(documents, "office_date", return_value=self.today),
+                ):
+                    routes._save_upload(db, 3, 1, "consent", scope, "2", incoming)
+                require_current.assert_called_once_with(db, self.draft, "consent", scope, "2", saved)
+                if keep_review:
+                    db.commit.assert_not_called()
+                    self.assertEqual((saved.version, saved.reviewed_at, saved.reviewed_by_id), (2, reviewed_at, 4))
+                    self.assertEqual(saved.valid_through, self.today)
+                else:
+                    db.commit.assert_called_once()
+                    self.assertEqual((saved.version, saved.pdf, saved.reviewed_at), (3, contents, None))
+
+    def test_same_word_original_keeps_the_reviewed_pdf_after_a_different_conversion(self):
+        scope = documents.document_scope(self.draft, "extract")
+        db = Mock()
+        saved = SimpleNamespace(
+            version=2, scope_digest=scope, original_docx=b"word", pdf=b"reviewed-pdf",
+            reviewed_at=datetime(2026, 12, 9, tzinfo=timezone.utc), valid_through=None,
+        )
+        with (
+            patch.object(routes, "_require_assignment", return_value=self.draft),
+            patch.object(routes, "_require_current"),
+            patch.object(routes, "_file", return_value=saved),
+        ):
+            routes._save_upload(db, 3, 1, "extract", scope, "2",
+                                documents.PreparedDocument("copied.docx", b"word", b"new-pdf", "matched"))
+        db.commit.assert_not_called()
+        self.assertEqual((saved.version, saved.pdf), (2, b"reviewed-pdf"))
 
 
 if __name__ == "__main__":

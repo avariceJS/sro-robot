@@ -17,6 +17,7 @@ from urllib.error import URLError
 from urllib.parse import parse_qs, urlencode, urljoin, urlsplit
 from urllib.request import urlopen
 import uuid
+from zipfile import ZipFile
 
 from PIL import Image, ImageDraw, ImageFont
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError, expect, sync_playwright
@@ -52,6 +53,7 @@ from app.db.models import (
 )
 from app.services import case_packages
 from app.services import assignments
+from app.services.assignment_documents import office_date
 from app.services import outbox
 from app.services import upload_transport
 from app.services import leases, tasks
@@ -358,6 +360,59 @@ def _synthetic_pdf(label: str) -> bytes:
         f"trailer\n<< /Size {len(offsets)} /Root 1 0 R >>\nstartxref\n{xref_offset}\n%%EOF\n".encode("ascii")
     )
     return bytes(result)
+
+
+def verify_court_document_package(page, base: str, user_id: int, debtor_card_id: int) -> None:
+    with SessionLocal() as db:
+        draft = AssignmentDraft(
+            debtor_card_id=debtor_card_id, case_number="А99-321/2026",
+            values={"case_date": "10.02.2026", "arbitration_court": "Арбитражный суд Учебной области",
+                    "outgoing_number": "synthetic-outgoing", "protocol_number": "3",
+                    "protocol_item_number": "2", "protocol_date": "11.02.2026",
+                    "practitioner": "Синтетический Управляющий", "practitioner_reference": "synthetic-practitioner",
+                    "workflow_mode": "normal", "workflow_region": "krasnodar"},
+            created_by_id=user_id, updated_by_id=user_id,
+        )
+        db.add(draft)
+        db.flush()
+        assignment_id = draft.id
+        db.commit()
+    page.goto(f"{base}/assignments/{assignment_id}")
+    page.get_by_role("link", name="Открыть комплект").click()
+    package_url = page.url
+    expect(page.get_by_role("heading", name="Комплект для суда")).to_be_visible()
+    assert page.request.get(package_url + "/download").status == 409
+    names = ("выписка из протокола", "сопроводительное письмо", "информация о соответствии", "согласие")
+    originals = [_synthetic_pdf(f"Synthetic court document {index} A99-321/2026") for index in range(len(names))]
+    page.locator("#court-package-files").set_input_files([
+        {"name": f"{name}.pdf", "mimeType": "application/pdf", "buffer": pdf}
+        for name, pdf in zip(names, originals)
+    ])
+    page.get_by_role("button", name="Загрузить выбранные файлы").click()
+    expect(page.get_by_text("На сверке", exact=True)).to_have_count(4)
+    page.get_by_role("link", name="Выписка из протокола").click()
+    for kind in ("extract", "cover_krasnodar", "eligibility", "consent"):
+        page.wait_for_url(f"**/documents/{kind}")
+        expect(page.get_by_text("Страница 1 из 1", exact=True)).to_be_visible()
+        if kind == "consent":
+            page.get_by_label("Дата подписания").fill(office_date().isoformat())
+        page.get_by_role("checkbox").check()
+        page.get_by_role("button", name="Подтвердить сверку").click()
+        expect(page.get_by_text("Документ проверен", exact=False)).to_be_visible()
+        if kind != "consent":
+            page.get_by_role("link", name="Сверить следующий PDF").click()
+    original_link = page.get_by_role("link", name="Скачать PDF", exact=True)
+    reviewed_href = original_link.get_attribute("href")
+    page.get_by_label("Файл документа").set_input_files({
+        "name": "Тот же оригинал.pdf", "mimeType": "application/pdf", "buffer": originals[-1],
+    })
+    page.get_by_role("button", name="Загрузить и открыть PDF").click()
+    expect(page.get_by_text("Документ проверен", exact=False)).to_be_visible()
+    expect(original_link).to_have_attribute("href", reviewed_href)
+    with page.expect_download() as downloaded:
+        page.get_by_role("link", name="Скачать комплект ZIP").click()
+    with ZipFile(downloaded.value.path()) as archive:
+        assert [archive.read(name) for name in archive.namelist()] == originals
 
 
 def _write_synthetic_stored_pdf(content: bytes) -> Path:
@@ -2121,6 +2176,9 @@ def main() -> int:
             )
             if older_act.count() != 1:
                 raise AssertionError("The older same-case source act was inaccessible on candidate page 2")
+            with SessionLocal() as db:
+                debtor_card_id = db.get(AssignmentDraft, manual_assignment_id).debtor_card_id
+            verify_court_document_package(page, base, user_id, debtor_card_id)
             browser.close()
 
             # Restart the owned app and recover an exact accepted upload as
@@ -2886,6 +2944,7 @@ def main() -> int:
                 "same_debtor_assignments_stay_separate": True,
                 "assignment_membership_visible_to_second_employee": True,
                 "assignment_backlink_preserves_unsaved_input": True,
+                "court_document_zip_and_review_survive_exact_reupload": True,
                 "stale_replay_rejected": True,
                 "membership_history_visible": True,
                 "membership_history_pagination": True,

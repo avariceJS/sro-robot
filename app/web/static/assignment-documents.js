@@ -96,7 +96,7 @@ if (packageUpload) {
     try {
       const response = await fetch(slot.uploadUrl, { method: "POST", credentials: "same-origin", body: data });
       if (response.ok && response.redirected && response.url === slot.documentUrl) {
-        entry.note.textContent = "Загружен. Откройте PDF для сверки.";
+        entry.note.textContent = "Файл в комплекте.";
         return true;
       }
       if (response.headers.get("content-type")?.includes("application/json")) {

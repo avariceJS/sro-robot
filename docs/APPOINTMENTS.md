@@ -137,8 +137,9 @@ The source file remains available for inspection.
 
 Review applies to the saved case and practitioner for consent, and to the
 saved assignment particulars and debtor-card revision for the other forms.
-An edit outside that scope can preserve the review. When each required file
-has a current review, **Скачать комплект ZIP** downloads the separate PDFs
+An edit outside that scope can preserve the review. Uploading the same original
+again preserves its current review and the exact PDF that was checked. When each
+required file has a current review, **Скачать комплект ZIP** downloads the separate PDFs
 with stable names. Uploaded originals and converted PDFs live in private
 office PostgreSQL storage, so its ordinary database backup includes them.
 Keep that storage and its backups private. The application does not send files

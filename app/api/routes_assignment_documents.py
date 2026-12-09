@@ -240,6 +240,11 @@ def _save_upload(db, user_id, assignment_id, kind, scope, version, prepared: doc
     draft = _require_assignment(db, assignment_id, lock=True)
     file = _file(db, assignment_id, kind)
     _require_current(db, draft, kind, scope, version, file)
+    if (file is not None and documents.document_state(draft, kind, file, documents.office_date()) == "reviewed"
+            and file.original_docx == prepared.original_docx
+            and (prepared.original_docx is not None or file.pdf == prepared.pdf)):
+        db.rollback()
+        return
     if file is None:
         file = AssignmentDocument(assignment_id=assignment_id, kind=kind, version=0)
         db.add(file)
