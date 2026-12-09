@@ -2063,7 +2063,7 @@ _DECISION_DATE_PAIR = re.compile(
     rf"(?:[ \t]*(?P<printed>{_CAPTION_DATE}){_CAPTION_DATE_END}(?:[ \t]*\r?\n)*)?"
     r"[ \t]*резолютивная[ \t]+часть(?:[ \t]+(?P<decision>решения))?[ \t]+"
     r"(?:(?:оглашена|объявлена)[ \t]+(?:в[ \t]+(?:открытом[ \t]+)?судебном[ \t]+заседании[ \t]+)?"
-    r"|(?P<adopted>принята)[ \t]+)"
+    r"|(?P<adopted>принята)[ \t]+|(?P<prepared>изготовлена)[ \t]+)"
     rf"(?P<announced>{_CAPTION_DATE}){_CAPTION_DATE_END}"
     r"(?:[ \t]*\r?\n)*"
     r"[ \t]*(?:полный[ \t]+текст[ \t]+решения[ \t]+изготовлен|"
@@ -2155,7 +2155,7 @@ def _decision_subtitle_date(text, title, caption_limit, expected_case):
 
 def _decision_full_text_date(
     text: str, expected_case: str | None = None, *, composition_start: int | None = None,
-    numeric_case_row: re.Match[str] | None = None,
+    numeric_case_row: re.Match[str] | None = None, separate_production: bool = False,
 ) -> tuple[str, int, int] | None:
     """Read exact decision-caption statements across formatting-only blanks."""
     title = _DECISION_TITLE.search(text, 0, 650)
@@ -2186,14 +2186,19 @@ def _decision_full_text_date(
             return None
         caption_end = case.end() + hearing.start()
     else:
-        if not case['column_date'] or not case.end() <= composition_start <= caption_limit:
+        if ((not case['column_date'] and not separate_production)
+                or not case.end() <= composition_start <= caption_limit):
             return None
         caption_end = composition_start
     pair = _DECISION_DATE_PAIR.match(text, case.end(), caption_end)
     if (not pair or (not pair['decision'] and not pair['printed'])
-            or len(_case_candidates(text[title.end():caption_end])) != 1):
+            or len(_case_candidates(text[title.end():caption_end])) != 1
+            or bool(pair['prepared']) != separate_production
+            or (separate_production and (composition_start is None or case['column_date'] or not pair['printed']))):
         return None
-    if numeric_case_row and any(_MIXED_NUMERIC_DATE.fullmatch(pair[name] or "") for name in ("printed", "announced", "full")):
+    if (numeric_case_row or separate_production) and any(
+        _MIXED_NUMERIC_DATE.fullmatch(pair[name] or "") for name in ("printed", "announced", "full")
+    ):
         return None
     if composition_start is not None and text[pair.end():caption_end].strip():
         return None
@@ -2203,13 +2208,13 @@ def _decision_full_text_date(
         and _BANKRUPTCY_DECISION_SUBTITLE.fullmatch(text, title.end(), case.start())
     ):
         return None
-    if (pair['adopted'] or pair['reordered']) and not (
+    if (pair['adopted'] or pair['reordered'] or pair['prepared']) and not (
         pair['decision'] and (case['column_date'] or pair['printed'])
         and re.search(r"\bарбитражный[ \t]+суд\b", text[:title.start()], re.I)
         and _party_context_current(text, title.start())
     ):
         return None
-    if (has_role_subtitle or pair['adopted'] or pair['reordered']) and (
+    if (has_role_subtitle or pair['adopted'] or pair['reordered'] or pair['prepared']) and (
         _COPIED_ACT_INTRO.search(text, 0, caption_end)
         or _CAPTION_REPORT.search(text, case.end(), caption_end)
         or not _outside_quotes(text, caption_end, across_pages=True)
@@ -2241,7 +2246,9 @@ def _decision_full_text_date(
         parsed = [date(*reversed([int(part) for part in item[0].split('.')])) for item in selected]
     except ValueError:
         return None
-    return selected[1] if parsed[0] <= parsed[1] else None
+    if parsed[0] > parsed[1] or (separate_production and parsed[0] == parsed[1]):
+        return None
+    return selected[1]
 
 
 _DETERMINATION_BODY_START = re.compile(
@@ -2588,7 +2595,7 @@ ACT_CAPTION_DATE_SOURCE = "act_caption_date"
 
 
 def _native_paired_decision_caption(
-    text: str, case: str, *, allow_numeric_case_row: bool = False,
+    text: str, case: str, *, native_text_only: bool = False,
 ) -> tuple[tuple[str, int, int], re.Match[str]] | None:
     """Return the issue date and matching court masthead of a native PDF decision."""
     from .appointment_extract import _REPRODUCED_ORDER, _direct_act_context
@@ -2633,10 +2640,28 @@ def _native_paired_decision_caption(
             or (sip_alias and not _native_sip_caption_context(text, case, title, body, reasoning))):
         return None
     issue = _decision_full_text_date(text, case, composition_start=body.start())
-    if not issue and allow_numeric_case_row and not sip:
+    if not issue and native_text_only and not sip:
         numeric_row = _PDF_NUMERIC_DECISION_CASE_LINE.search(text, title.end(), min(body.start(), title.end() + 250))
-        if numeric_row and _native_regional_issuer(text, case, "решение", " ".join(courts[0]['court'].split())):
+        issuer = " ".join(courts[0]['court'].split())
+        issuer_key = issuer.casefold().split()
+        same_case = {case, case[:-4] + case[-2:]}
+        if numeric_row and _native_regional_issuer(text, case, "решение", issuer):
             issue = _decision_full_text_date(text, case, composition_start=body.start(), numeric_case_row=numeric_row)
+        if (not issue and not numeric_row
+                and (prepared := _decision_full_text_date(
+                    text, case, composition_start=body.start(), separate_production=True,
+                ))
+                and _native_regional_issuer(text, case, "решение", issuer)
+                and not _PDF_LATER_CAPTION_DATE.search(text, body.end())
+                and not _PDF_EXPLICIT_CURRENT_DECISION_DATE.search(text, body.end())
+                and not any(row['date'] or validators.normalize_case_number(row['case']) not in same_case
+                            for row in _PDF_DOCKET_LINE.finditer(text, body.end()))
+                and not any(line['composition'] or not line['court']
+                            for line in _PDF_ACT_COURT_LINE.finditer(text, page_end))
+                and not _PDF_WRAPPED_DECISION_COMPOSITION.search(text, body.end())
+                and not any(caption['court'].casefold().split() != issuer_key
+                            for caption in _PDF_COURT_AND_DOCKET.finditer(text, page_end))):
+            issue = prepared
     return (issue, courts[0]) if issue else None
 
 
@@ -3112,7 +3137,7 @@ def _retain_pdf_caption_metadata(card, variants: list[str], budget, expected_kad
             # paired dates, beyond the proof used for ordinary standalone dates.
             printed_date = None if docket else _printed_issue_caption(text, current_case, standalone_decision_date=True)
             if not printed_date and (caption := _native_paired_decision_caption(
-                    text, current_case, allow_numeric_case_row=not budget.ocr_pages)):
+                    text, current_case, native_text_only=not budget.ocr_pages)):
                 printed_date, court = caption
             if (not printed_date and docket is None and not budget.ocr_pages
                     and current_case == expected_kad_case
