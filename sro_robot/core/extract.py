@@ -2222,8 +2222,10 @@ _PDF_DECISION_COMPOSITION = re.compile(
 )
 _JUDICIAL_ORDER_TITLE = re.compile(r"^[ \t]*(?P<title>судебный[ \t]+приказ)[ \t]*\r?$", re.I | re.M)
 _JUDICIAL_ORDER_COPY = re.compile(
-    r"\b(?:(?:копия|текст|выдержка|цитата)\s+(?:из\s+)?судебного\s+приказа"
-    r"|(?:воспроизводится|приложен(?:\s+к\s+материалам\s+дела)?)\s+судебный\s+приказ)\b", re.I,
+    r"^[ \t]*приложение[ \t]*\r?$"
+    r"|\b(?:(?:копия|текст|выдержка|цитата|выписка)\s+(?:из\s+)?судебного\s+приказа"
+    r"|(?:воспроизводится|воспроизвед[её]н|приводится|привед[её]н|цитируется|процитирован"
+    r"|приложен(?:\s+к\s+материалам\s+дела)?)\s+судебный\s+приказ)\b", re.I | re.M,
 )
 _JUDICIAL_ORDER_RESULT = re.compile(r"^[ \t]*взыскать\b", re.I | re.M)
 _PDF_ACT_COURT_LINE = re.compile(
@@ -2569,7 +2571,7 @@ def _native_decision_docket_with_later_references(text: str, case: str) -> re.Ma
     return labelled[0]
 
 
-def _native_judicial_order_caption(text: str, case: str) -> tuple[re.Match[str], str, str] | None:
+def _native_judicial_order_caption(text: str, case: str) -> tuple[re.Match[str], str, str, re.Match[str]] | None:
     from .appointment_extract import _CASE_LINE
 
     title_limit = _page_window_end(text, 0, 550)
@@ -2605,7 +2607,7 @@ def _native_judicial_order_caption(text: str, case: str) -> tuple[re.Match[str],
             or any(line['composition'] or (line['court'] or '').casefold().split() != court
                    for line in _PDF_ACT_COURT_LINE.finditer(opening, body.end()))):
         return None
-    return title, header, opening
+    return title, header, opening, courts[0]
 
 
 def _retain_pdf_caption_metadata(card, variants: list[str], budget, expected_kad_case: str | None) -> set[str]:
@@ -2629,16 +2631,20 @@ def _retain_pdf_caption_metadata(card, variants: list[str], budget, expected_kad
         if (current_case.startswith('СИП-') and not card.case_number.warning
                 and ' '.join((card.court.value or '').casefold().split()) != 'суд по интеллектуальным правам'
                 and (sip_court := _native_sip_court_caption(text, current_case))):
-            card.court = Field(" ".join(sip_court['court'].split()), 1.0, "act_caption_court")
-            _set_field_location(card.court, text, 0, *sip_court.span('court'))
+            card.court = _caption_court_field(text, sip_court)
             layout_fields.add("court")
         if not card.case_number.warning and (order := _native_judicial_order_caption(text, current_case)):
             from .appointment_extract import _appointment_caption_dates
 
-            title, header, opening = order
+            title, header, opening, order_court = order
             card.doc_type = Field("судебный приказ", 1.0, "act_caption_type")
             _set_field_location(card.doc_type, text, 0, *title.span("title"))
             layout_fields.add("doc_type")
+            # The masthead may follow a numeric print reference. Other
+            # introductory text can belong to a document reproducing the order.
+            if re.fullmatch(r"\s*(?:\d[\d()/_.–—-]*\s*)?", text[:order_court.start()]):
+                card.court = _caption_court_field(text, order_court)
+                layout_fields.add("court")
             dates = [item for item in _date_candidates(header) if item[1] >= title.end()]
             if (len(dates) == 1 and dates == list(_appointment_caption_dates(header, title))
                     and dates[0][0] == date_field.value and dates[0][0][-4:] >= current_case[-4:]
@@ -2673,8 +2679,7 @@ def _retain_pdf_caption_metadata(card, variants: list[str], budget, expected_kad
     if not printed_date or (docket and printed_date[0] != date_field.value):
         return layout_fields
     if court:
-        card.court = Field(" ".join(court['court'].split()), 1.0, "act_caption_court")
-        _set_field_location(card.court, text, 0, *court.span('court'))
+        card.court = _caption_court_field(text, court)
         layout_fields.add("court")
     if docket:
         card.case_number = Field(current_case, 1.0, "kad_verified_case_caption")
@@ -2859,6 +2864,12 @@ def _set_field_location(field: Field, text: str, variant_index: int, start: int,
     field.source_start = start
     field.source_end = end
     field.source_excerpt = text[max(0, start - 50):min(len(text), end + 50)]
+
+
+def _caption_court_field(text: str, court: re.Match[str]) -> Field:
+    field = Field(" ".join(court['court'].split()), 1.0, "act_caption_court")
+    _set_field_location(field, text, 0, *court.span('court'))
+    return field
 
 
 def _source_page_at(text: str, offset: int) -> int | None:

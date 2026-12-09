@@ -513,7 +513,7 @@ class KadImportProvenanceTests(unittest.TestCase):
             self.assertNotEqual(parse_file(path, expected_kad_case=special_case).doc_date.source, ACT_CAPTION_DATE_SOURCE)
         raster.assert_not_called()
 
-    def test_native_judicial_order_uses_its_own_title_and_printed_date(self) -> None:
+    def test_native_judicial_order_uses_its_own_title_issuing_court_and_printed_date(self) -> None:
         from pathlib import Path
 
         from sro_robot.core import ocr
@@ -541,12 +541,28 @@ class KadImportProvenanceTests(unittest.TestCase):
             self.assertEqual(text[verified.doc_type.source_start:verified.doc_type.source_end], title)
             self.assertEqual(text[verified.doc_date.source_start:verified.doc_date.source_end], "10 февраля 2026")
             self.assertIsNone(verified.appointment_evidence)
+            text_layer.return_value = text.replace("договору.", "договору.\nРанее спор рассмотрел арбитражный суд Другой области.")
+            court = parse_file(path, expected_kad_case=CASE_NUMBER).court
+            self.assertEqual(court.value, "Арбитражный суд Учебной области")
+            self.assertEqual((court.source, court.source_page, court.warning), ("act_caption_court", 1, None))
+            self.assertEqual(text[court.source_start:court.source_end], court.value)
+            for prefix in ("101/62-73(3)\n\n", "123_45678\n"):
+                text_layer.return_value = prefix + text
+                self.assertEqual(parse_file(path, expected_kad_case=CASE_NUMBER).court.source, "act_caption_court")
+            text_layer.return_value = "Перечень приложенных материалов.\n" + text
+            self.assertNotEqual(parse_file(path, expected_kad_case=CASE_NUMBER).court.source, "act_caption_court")
             text_layer.return_value = text.replace("Взыскать", "Арбитражный суд Учебной области\nПРИКАЗАЛ:\nВзыскать")
             self.assertIsNone(kad_import.check_case(selected, parse_file(path, expected_kad_case=CASE_NUMBER)))
             for other in (
                 heading + "«\n" + title + particulars + "»\n" + body,
                 heading + "Приложение 3\n" + title + particulars + body,
+                "Приложение\n" + text,
+                "Выписка из судебного приказа\n" + text,
                 "Ниже воспроизводится судебный приказ.\n" + text,
+                "Арбитражный суд Другой области рассмотрел заявление.\n"
+                "Ниже приводится судебный приказ.\n" + text,
+                "Ниже цитируется судебный приказ.\n" + text,
+                "Ниже приведён судебный приказ.\n" + text,
                 "Приложен судебный приказ.\n" + text,
                 heading + title + particulars + body.replace("Учебной", "Другой"),
                 text.replace("Рассмотрев заявление", "Арбитражный суд Другой области в составе судьи.\nРассмотрев заявление"),
@@ -565,6 +581,7 @@ class KadImportProvenanceTests(unittest.TestCase):
                     text_layer.return_value = other
                     unverified = parse_file(path, expected_kad_case=CASE_NUMBER)
                     self.assertNotEqual(unverified.doc_type.value, "судебный приказ")
+                    self.assertNotEqual(unverified.court.source, "act_caption_court")
                     with self.assertRaises(kad_import.KadDocumentMismatch):
                         kad_import.check_case(selected, unverified)
             for ambiguous_date in (
