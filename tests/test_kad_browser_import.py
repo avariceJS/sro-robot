@@ -610,6 +610,74 @@ class KadImportProvenanceTests(unittest.TestCase):
             self.assertNotEqual(parse_file(path, expected_kad_case=special_case).doc_date.source, ACT_CAPTION_DATE_SOURCE)
         raster.assert_not_called()
 
+    def test_native_disposition_is_identified_from_its_own_first_page(self) -> None:
+        from pathlib import Path
+
+        from sro_robot.core import ocr
+
+        title = "РЕЗОЛЮТИВНАЯ ЧАСТЬ РЕШЕНИЯ СУДА"
+        text = (
+            "Арбитражный суд Учебной области\nИменем Российской Федерации\n"
+            f"{title}\nо признании гражданина несостоятельным\nг. Учебный\n"
+            f"10 февраля 2026 года           Дело № {CASE_NUMBER}\n"
+            "Арбитражный суд рассмотрел заявление кредитора по материалам дела.\n"
+            "Руководствуясь статьями закона, арбитражный суд\nРЕШИЛ:\n"
+            "Признать заявление обоснованным. Порядок обжалования разъяснён участникам.\n\f"
+        )
+        path = Path("synthetic-disposition.pdf")
+        with (
+            patch.object(ocr, "_pdf_page_metadata", return_value=(1, [])),
+            patch.object(ocr, "pdf_text_layer", return_value=text) as text_layer,
+            patch.object(ocr, "_load_pdf_pages") as raster,
+        ):
+            card = parse_file(path, expected_kad_case=CASE_NUMBER)
+            self.assertEqual(card.doc_type.value, "резолютивная часть решения")
+            self.assertEqual(text[card.doc_type.source_start:card.doc_type.source_end], title)
+            self.assertEqual(card.doc_type.source_page, 1)
+            self.assertEqual(card.doc_date.value, "10.02.2026")
+            self.assertNotEqual(card.doc_date.source, ACT_CAPTION_DATE_SOURCE)
+            self.assertIsNone(card.appointment_evidence)
+            text_layer.return_value = text.replace("Признать заявление обоснованным.",
+                                                   "Исковые требования по спорному договору удовлетворить.")
+            self.assertEqual(parse_file(path, expected_kad_case=CASE_NUMBER).doc_type.value,
+                             "резолютивная часть решения")
+            for other in (
+                "Приложение 3\n" + text,
+                "Ниже приведено решение.\n" + text,
+                text.replace(title, f"Приложение\n{title}"),
+                text.replace(title, f"Копия резолютивной части решения\n{title}"),
+                text.replace(title, f"Выписка из резолютивной части решения\n{title}"),
+                text.replace(title, f"«\n{title}\n»"),
+                text.replace("Именем Российской Федерации\n", ""),
+                text.replace("РЕШИЛ:", "Взыскатель просит:"),
+                text.split("Признать заявление", 1)[0] + "\f",
+                text.replace("Признать заявление обоснованным.",
+                             "Исковые требования истец просит удовлетворить."),
+                text.replace("Признать заявление обоснованным.",
+                             "Исковые требования истец предлагает удовлетворить."),
+                text.replace("Признать заявление обоснованным.",
+                             "Исковые требования изложены следующим образом: «удовлетворить заявление»."),
+                text.replace("Признать заявление обоснованным.",
+                             "Исковые требования приведены в заявлении.\n"
+                             "Ранее другой суд постановил: удовлетворить требования."),
+                text.replace("РЕШИЛ:", "Дело № а42-4321/26\nРЕШИЛ:"),
+                text.replace("РЕШИЛ:", "Дело № а42-4321/2026\nРЕШИЛ:"),
+                text.replace("РЕШИЛ:", "РЕШЕНИЕ\nРЕШИЛ:"),
+                text.replace("РЕШИЛ:", "СУДЕБНЫЙ ПРИКАЗ\nРЕШИЛ:"),
+                text.replace("РЕШИЛ:", "Арбитражный суд Другой области\nРЕШИЛ:"),
+            ):
+                text_layer.return_value = other
+                self.assertNotEqual(parse_file(path, expected_kad_case=CASE_NUMBER).doc_type.value,
+                                    "резолютивная часть решения")
+            text_layer.return_value = text.replace(CASE_NUMBER, "СИП-123/2026")
+            self.assertNotEqual(parse_file(path, expected_kad_case="СИП-123/2026").doc_type.value,
+                                "резолютивная часть решения")
+            with patch.object(ocr, "_pdf_page_metadata", return_value=(2, [])):
+                text_layer.return_value = text + text.replace(title, "РЕШЕНИЕ")
+                self.assertNotEqual(parse_file(path, expected_kad_case=CASE_NUMBER).doc_type.value,
+                                    "резолютивная часть решения")
+        raster.assert_not_called()
+
     def test_native_judicial_order_uses_its_own_title_issuing_court_and_printed_date(self) -> None:
         from pathlib import Path
 
@@ -632,12 +700,16 @@ class KadImportProvenanceTests(unittest.TestCase):
             patch.object(ocr, "pdf_text_layer", return_value=text) as text_layer,
             patch.object(ocr, "_load_pdf_pages") as raster,
         ):
-            verified = parse_file(path, expected_kad_case=CASE_NUMBER)
-            self.assertIsNone(kad_import.check_case(selected, verified))
-            self.assertEqual(verified.doc_type.value, "судебный приказ")
-            self.assertEqual(text[verified.doc_type.source_start:verified.doc_type.source_end], title)
-            self.assertEqual(text[verified.doc_date.source_start:verified.doc_date.source_end], "10 февраля 2026")
-            self.assertIsNone(verified.appointment_evidence)
+            spaced_title = "С У Д Е Б Н Ы Й П РИ К А З"
+            for printed in (title, spaced_title):
+                document = text.replace(title, printed)
+                text_layer.return_value = document
+                verified = parse_file(path, expected_kad_case=CASE_NUMBER)
+                self.assertIsNone(kad_import.check_case(selected, verified))
+                self.assertEqual(verified.doc_type.value, "судебный приказ")
+                self.assertEqual(document[verified.doc_type.source_start:verified.doc_type.source_end], printed)
+                self.assertEqual(document[verified.doc_date.source_start:verified.doc_date.source_end], "10 февраля 2026")
+                self.assertIsNone(verified.appointment_evidence)
             text_layer.return_value = text.replace("договору.", "договору.\nРанее спор рассмотрел арбитражный суд Другой области.")
             court = parse_file(path, expected_kad_case=CASE_NUMBER).court
             self.assertEqual(court.value, "Арбитражный суд Учебной области")
@@ -652,6 +724,9 @@ class KadImportProvenanceTests(unittest.TestCase):
             self.assertIsNone(kad_import.check_case(selected, parse_file(path, expected_kad_case=CASE_NUMBER)))
             for other in (
                 heading + "«\n" + title + particulars + "»\n" + body,
+                "Копия судебного приказа\n" + text.replace(title, spaced_title),
+                text.replace(title, "Копия С У Д Е Б Н О Г О П Р И К А З А\n" + spaced_title),
+                text.replace(title, spaced_title.replace("Й П", "ЙП")),
                 heading + "Приложение 3\n" + title + particulars + body,
                 "Приложение\n" + text,
                 "Выписка из судебного приказа\n" + text,

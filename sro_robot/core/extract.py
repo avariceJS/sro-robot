@@ -2344,14 +2344,32 @@ _SIP_REASONING = re.compile(
 _PDF_DECISION_COMPOSITION = re.compile(
     rf"^[ \t]*{_PDF_COURT_NAME}[ \t]+в[ \t]+составе\b", re.I | re.M,
 )
-_JUDICIAL_ORDER_TITLE = re.compile(r"^[ \t]*(?P<title>судебный[ \t]+приказ)[ \t]*\r?$", re.I | re.M)
+_JUDICIAL_ORDER_WORDS = tuple(r"[ \t]*".join(word) for word in ("судебный", "приказ"))
+_JUDICIAL_ORDER_GENITIVE = r"\s+".join(r"[ \t]*".join(word) for word in ("судебного", "приказа"))
+_JUDICIAL_ORDER_TITLE = re.compile(
+    r"^[ \t]*(?P<title>" + r"[ \t]+".join(_JUDICIAL_ORDER_WORDS) + r")[ \t]*\r?$", re.I | re.M,
+)
 _JUDICIAL_ORDER_COPY = re.compile(
     r"^[ \t]*приложение[ \t]*\r?$"
-    r"|\b(?:(?:копия|текст|выдержка|цитата|выписка)\s+(?:из\s+)?судебного\s+приказа"
+    rf"|\b(?:(?:копия|текст|выдержка|цитата|выписка)\s+(?:из\s+)?{_JUDICIAL_ORDER_GENITIVE}"
     r"|(?:воспроизводится|воспроизвед[её]н|приводится|привед[её]н|цитируется|процитирован"
-    r"|приложен(?:\s+к\s+материалам\s+дела)?)\s+судебный\s+приказ)\b", re.I | re.M,
+    rf"|приложен(?:\s+к\s+материалам\s+дела)?)\s+{r'\s+'.join(_JUDICIAL_ORDER_WORDS)})\b", re.I | re.M,
 )
 _JUDICIAL_ORDER_RESULT = re.compile(r"^[ \t]*взыскать\b", re.I | re.M)
+_DECISION_DISPOSITION_TITLE = re.compile(
+    r"^[ \t]*(?P<title>резолютивная[ \t]+часть[ \t]+решения[ \t]+суда)[ \t]*\r?$", re.I | re.M,
+)
+_DECISION_DISPOSITION_RULING = re.compile(r"^[ \t]*решил[ \t]*:[ \t]*\r?$", re.I | re.M)
+_DECISION_DISPOSITION_COPY = re.compile(
+    r"^[ \t]*приложение[ \t]*\r?$"
+    r"|\b(?:(?:копия|текст|выдержка|цитата|выписка)\s+(?:из\s+)?резолютивной\s+части\s+решения"
+    r"|(?:воспроизводится|воспроизведена|приводится|приведена|цитируется|приложена)"
+    r"\s+резолютивная\s+часть\s+решения)\b", re.I | re.M,
+)
+_DECISION_DISPOSITION_RESULT = re.compile(
+    r"(?:\d{1,2}[.)][ \t]+)?(?:(?P<claim>исковые\s+требования\b.{1,900}?)\b(?P<claim_verb>удовлетворить)"
+    r"|(?P<verb>признать|удовлетворить|отказать|взыскать))\b", re.I | re.S,
+)
 _PDF_ACT_COURT_LINE = re.compile(
     rf"^[ \t]*(?:судья[ \t]+арбитражного[ \t]+суда\b|{_PDF_COURT_NAME}"
     r"(?:(?P<composition>[ \t]+в[ \t]+(?:составе|лице[ \t]+судьи))\b|[ \t]*\r?$))", re.I | re.M,
@@ -2839,6 +2857,50 @@ def _native_judicial_order_caption(text: str, case: str) -> tuple[re.Match[str],
     return title, header, opening, courts[0]
 
 
+def _native_decision_disposition_title(text: str, case: str) -> re.Match[str] | None:
+    first_page = text.split("\f", 1)[0]
+    title = _DECISION_DISPOSITION_TITLE.search(first_page, 0, 550)
+    if not title or not case.startswith("А") or _DECISION_DISPOSITION_TITLE.search(first_page, title.end()):
+        return None
+    rulings = list(_DECISION_DISPOSITION_RULING.finditer(first_page, title.end()))
+    mastheads = list(_PDF_COURT_MASTHEAD.finditer(first_page, 0, title.start()))
+    if len(rulings) != 1 or len(mastheads) != 1 or mastheads[0]["sip"]:
+        return None
+    court = mastheads[0]
+    ruling = rulings[0]
+    issuer = court["court"].casefold().split()
+    after_ruling = first_page[ruling.end():]
+    body = after_ruling.lstrip()
+    statement = re.split(r"\r?\n[ \t]*\r?\n", body, maxsplit=1)[0]
+    result = _DECISION_DISPOSITION_RESULT.match(statement)
+    if not result:
+        return None
+    verb = ruling.end() + len(after_ruling) - len(body) + result.start("claim_verb" if result["claim"] else "verb")
+    if (not _PDF_MASTHEAD_PREFIX.fullmatch(first_page[:court.start()])
+            or not re.search(r"^[ \t]*именем[ \t]+российской[ \t]+федерации[ \t]*\r?$",
+                             first_page[court.end():title.start()], re.I | re.M)
+            or not _outside_quotes(first_page, title.start())
+            or not _outside_quotes(first_page, ruling.start())
+            or not _party_context_current(first_page, verb)
+            or not _outside_quotes(first_page, verb)
+            or re.search(r"[!?]|\.(?=\s+[А-ЯЁA-Z])|(?i:\b(?:ранее|постановил[ао]?|решил[ао]?|определил[ао]?)\b)",
+                         result["claim"] or "")
+            or _DECISION_TITLE.search(text)
+            or any(pattern.search(first_page) for pattern in (
+                _OTHER_ACT_TITLE, _JUDICIAL_ORDER_TITLE, _CAPTION_ATTACHMENT_LINE,
+                _PDF_REPRODUCED_ACT_NOTICE,
+            ))
+            or _DECISION_DISPOSITION_COPY.search(first_page, 0, ruling.start())
+            or _COPIED_ACT_INTRO.search(first_page, 0, ruling.start())
+            or _CAPTION_REPORT.search(first_page, 0, ruling.start())
+            or any((line["court"] or "").casefold().split() != issuer
+                   for line in _PDF_ACT_COURT_LINE.finditer(first_page, title.end(), ruling.start()))
+            or not _native_pdf_caption_docket_matches(first_page, case)):
+        return None
+    dockets = list(_DECISION_CASE_LINE.finditer(first_page, title.end(), ruling.start()))
+    return title if len(dockets) == 1 and validators.normalize_case_number(dockets[0]["number"]) == case else None
+
+
 def _retain_pdf_caption_metadata(card, variants: list[str], budget, expected_kad_case: str | None) -> set[str]:
     """Keep caption evidence supported by the first PDF text-layer page."""
     if len(variants) != 1 or 1 not in budget.text_layer_pages or 1 in budget.ocr_pages:
@@ -2857,6 +2919,11 @@ def _retain_pdf_caption_metadata(card, variants: list[str], budget, expected_kad
     if current_case:
         if expected_kad_case and current_case != expected_kad_case:
             return layout_fields
+        if (card.doc_type.value in {None, "заявление"} and not card.case_number.warning and not budget.ocr_pages
+                and (disposition := _native_decision_disposition_title(text, current_case))):
+            card.doc_type = Field("резолютивная часть решения", 1.0, "act_caption_type")
+            _set_field_location(card.doc_type, text, 0, *disposition.span("title"))
+            return layout_fields | {"doc_type"}
         if (current_case.startswith('СИП-') and not card.case_number.warning
                 and ' '.join((card.court.value or '').casefold().split()) != 'суд по интеллектуальным правам'
                 and (sip_court := _native_sip_court_caption(text, current_case))):
@@ -4327,7 +4394,8 @@ def parse_file(
                     and expected_kad_case and card.case_number.value == expected_kad_case
                     and not card.case_number.warning):
                 _retain_native_registration_address_hint(card, expected_kad_case, budget.text_layer_pages)
-            if (isinstance(card, DebtorCard) and card.doc_type.source == "act_caption_type" and not budget.ocr_pages
+            if (isinstance(card, DebtorCard) and card.doc_type.value == "судебный приказ"
+                    and card.doc_type.source == "act_caption_type" and not budget.ocr_pages
                     and not card.review_suggestions and not card.applicant_evidence and not appointment
                     and not any(getattr(card, name).value for name in (
                         "fio_raw", "last_name", "first_name", "middle_name", "inn", "snils", "address", "address_kind",
