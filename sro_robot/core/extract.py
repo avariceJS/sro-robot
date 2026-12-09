@@ -2211,6 +2211,16 @@ _DECISION_DATE_REFERENCE = re.compile(
 _SIP_COURT_NAME = r"суд[ \t]+по[ \t]+интеллектуальным[ \t]+правам"
 _PDF_COURT_NAME = rf"(?P<court>(?P<sip>{_SIP_COURT_NAME})|арбитражный[ \t]+суд[ \t]+[а-яё][а-яё \t-]{{1,100}}?)"
 _PDF_COURT_MASTHEAD = re.compile(rf"^[ \t]*{_PDF_COURT_NAME}[ \t]*\r?$", re.I | re.M)
+_PDF_MASTHEAD_PREFIX = re.compile(r"\s*(?:\d[\d()/_.–—-]*\s*)?")
+_PDF_REPRODUCED_ACT_NOTICE = re.compile(
+    rf"^[ \t]*(?:(?:ниже|далее)[ \t]+привед[её]н[ао]?[ \t]+"
+    rf"|(?:копия|выписка|выдержка|цитата)[ \t]+(?:из[ \t]+)?){_CAPTION_ACT_NAME}\b", re.I | re.M,
+)
+_PDF_LATER_CAPTION_DATE = re.compile(
+    rf"^[ \t]*(?:{_DECISION_DATE_REFERENCE.pattern}"
+    r"|дата[ \t]+(?:(?:вынесения|принятия)[ \t]+)?(?:судебного[ \t]+акта|решения|определения)"
+    r"|полный[ \t]+текст[ \t]+определения)\b", re.I | re.M,
+)
 _SIP_COMPOSITION = re.compile(
     r"^[ \t]*суд[ \t]+(?:по[ \t]+)?интеллектуальным[ \t]+правам[ \t]+в[ \t]+составе\b", re.I | re.M,
 )
@@ -2498,6 +2508,48 @@ def _native_pdf_caption_docket_matches(text: str, case: str) -> bool:
                                    for match in re.finditer(rf"\b{short_case_token}\b", text, re.I))
 
 
+def _native_regional_issuer(text: str, case: str, act: str, shown_court: str | None) -> re.Match[str] | None:
+    from .appointment_extract import _CASE_LINE, _COURT_FINDINGS, _JUDGE_NAME, _REPRODUCED_ORDER, _direct_act_context
+
+    if not case.startswith('А'):
+        return None
+    first_page = text.split("\f", 1)[0]
+    title = (_DECISION_TITLE if act == "решение" else _OTHER_ACT_TITLE).search(first_page, 0, 550)
+    if not title or (act == "определение" and not title['determination']):
+        return None
+    mastheads = list(_PDF_COURT_MASTHEAD.finditer(first_page, 0, title.start()))
+    composition = _PDF_DECISION_COMPOSITION.search(first_page, title.end(), title.end() + 550)
+    if len(mastheads) != 1 or not composition:
+        return None
+    court = mastheads[0]
+    issuer = " ".join(court['court'].split())
+    issuer_key = issuer.casefold().split()
+    if (court['sip'] or issuer != shown_court or issuer_key != composition['court'].casefold().split()
+            or not _PDF_MASTHEAD_PREFIX.fullmatch(first_page[:court.start()])):
+        return None
+    judge = re.match(rf"[ \t\r\n:]*(?:председательствующего[ \t\r\n–—:-]+)?судьи[ \t\r\n–—:-]+{_JUDGE_NAME}",
+                     first_page[composition.end():composition.end() + 160], re.I)
+    dockets = list(_CASE_LINE.finditer(first_page, title.end(), composition.start()))
+    findings = _COURT_FINDINGS.search(first_page, composition.end())
+    opening_end = findings.start() if findings and _outside_quotes(first_page, findings.start()) else len(first_page)
+    if (not judge or len(dockets) != 1 or validators.normalize_case_number(dockets[0]['value']) != case
+            or not _direct_act_context(first_page, composition.end() + judge.end())
+            or any(_REPRODUCED_ORDER.search(line) for line in first_page.splitlines())
+            or _PDF_REPRODUCED_ACT_NOTICE.search(first_page)
+            or not _native_pdf_caption_docket_matches(first_page, case)
+            or _CAPTION_ATTACHMENT_LINE.search(first_page)
+            or re.search(r"^[ \t]*приложение[ \t]*\r?$", first_page, re.I | re.M)
+            or _COPIED_ACT_INTRO.search(first_page, 0, opening_end)
+            or _DECISION_DATE_REFERENCE.search(first_page, composition.end(), opening_end)
+            or _PDF_LATER_CAPTION_DATE.search(first_page, composition.end())
+            or _SIP_COMPOSITION.search(first_page, title.end())
+            or _PDF_ACT_COURT_LINE.search(first_page, title.end(), composition.start())
+            or any(line['composition'] or (line['court'] or '').casefold().split() != issuer_key
+                   for line in _PDF_ACT_COURT_LINE.finditer(first_page, composition.end()))):
+        return None
+    return court
+
+
 def _native_sip_caption_context(
     text: str, case: str, title: re.Match[str], body: re.Match[str], reasoning: int,
 ) -> bool:
@@ -2642,7 +2694,7 @@ def _retain_pdf_caption_metadata(card, variants: list[str], budget, expected_kad
             layout_fields.add("doc_type")
             # The masthead may follow a numeric print reference. Other
             # introductory text can belong to a document reproducing the order.
-            if re.fullmatch(r"\s*(?:\d[\d()/_.–—-]*\s*)?", text[:order_court.start()]):
+            if _PDF_MASTHEAD_PREFIX.fullmatch(text[:order_court.start()]):
                 card.court = _caption_court_field(text, order_court)
                 layout_fields.add("court")
             dates = [item for item in _date_candidates(header) if item[1] >= title.end()]
@@ -4093,9 +4145,17 @@ def parse_file(
                 if entity is not None:
                     card = original_card = entity
             date_field = card.doc_date
-            if (len(variants) == 1 and card.doc_type.value == "решение"
-                    and not card.case_number.warning and 1 in budget.text_layer_pages and not budget.ocr_pages
-                    and date_field.source == ACT_CAPTION_DATE_SOURCE and date_field.source_page == 1
+            verified_native_date = (len(variants) == 1 and not card.case_number.warning and 1 in budget.text_layer_pages
+                                    and not budget.ocr_pages and date_field.source == ACT_CAPTION_DATE_SOURCE
+                                    and date_field.source_page == 1)
+            if (verified_native_date and card.doc_type.value in {"решение", "определение"}
+                    and card.case_number.value and card.court.warning
+                    and (not expected_kad_case or card.case_number.value == expected_kad_case)
+                    and (issuer := _native_regional_issuer(variants[0], card.case_number.value, card.doc_type.value,
+                                                          card.court.value))):
+                card.court = _caption_court_field(variants[0], issuer)
+                layout_fields.add("court")
+            if (verified_native_date and card.doc_type.value == "решение"
                     and not (appointment and ("hearing_date" in appointment["fields"] or "schedule_issue" in appointment))):
                 projected = appointment_task_proposal(
                     variants, verified_decision_date=(date_field.value, date_field.source_start, date_field.source_end),
