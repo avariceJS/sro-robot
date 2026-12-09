@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import re
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from datetime import datetime
 
 from . import morph, validators
@@ -200,6 +200,16 @@ _OPENING_ORDER = re.compile(
 )
 _OTHER_OPENING = re.compile(_OPEN_BANKRUPTCY, re.I)
 _CORPORATE_DETAILS = re.compile(r"[ \t\r\n]*\((?P<details>[^()\f]{4,360})\)")
+_JUDICIAL_ORDER_DEBTOR = re.compile(r"\bк[ \t\r\n]+должнику\b[ \t\r\n]*[:–—-]?[ \t\r\n]*", re.I)
+_JUDICIAL_ORDER_RECOVERY = re.compile(
+    r"[ \t]*взыскать[ \t\r\n]+со?[ \t\r\n]+(?:должника\b[ \t\r\n]*[:–—-]?[ \t\r\n]*)?", re.I,
+)
+_JUDICIAL_ORDER_REQUEST = re.compile(r"\s+о\s+выдаче\s+судебного\s+приказа\b", re.I)
+_JUDICIAL_ORDER_BENEFICIARY = re.compile(r"\s+в\s+пользу\b", re.I)
+_JUDICIAL_ORDER_ADDITIONAL_LEGAL_FORM = re.compile(
+    r"товариществ(?:о|а|у|ом|е)\s+собственников\s+(?:недвижимости|жилья)", re.I,
+)
+_JUDICIAL_ORDER_REPRESENTATION = re.compile(r"\b(?:в\s+лице|директор\w*|ликвидатор\w*)\b", re.I)
 _REGISTERED_APPLICANT_NAME = re.compile(r"[А-ЯЁа-яё][А-ЯЁа-яё0-9№., \t\r\n–—-]{3,255}(?=\()")
 _ACCEPTANCE_CAPTION = re.compile(
     r"\b(?:рассмотрев\s+(?:вопрос\s+о\s+принятии\s+)?заявлени[ея]|"
@@ -867,6 +877,79 @@ def _company_registry_fields(text, variant, details, offset, inn, ogrn, warning)
         for key, label, value, length in (("inn", "ИНН", inn, 10), ("ogrn", "ОГРН", ogrn, 13))
     }
     return fields if all(field.source_start is not None for field in fields.values()) else None
+
+
+def _judicial_order_company_subject(text: str, offset: int, end: int, suffix):
+    tail = text[offset:end]
+    quoted_start = next((index for index, character in enumerate(tail[:320]) if character in _QUOTE_PAIRS), None)
+    if quoted_start is None:
+        return None
+    prefix = tail[:quoted_start].strip()
+    name_end = _quoted_name_end(tail[:430])
+    block = _CORPORATE_DETAILS.match(tail, name_end) if name_end else None
+    trailing = suffix.match(tail, block.end()) if block else None
+    if not trailing:
+        return None
+    title = " ".join(tail[quoted_start + 1:name_end - 1].casefold().split())
+    raw_name = tail[:name_end]
+    if LEGAL_PREFIX.fullmatch(prefix) and (known_form := _corporate_name_key(raw_name)):
+        form = known_form[0]
+    elif _JUDICIAL_ORDER_ADDITIONAL_LEGAL_FORM.fullmatch(prefix):
+        form = "товарищество " + " ".join(prefix.casefold().split()[1:])
+    else:
+        return None
+    details = block['details']
+    if any(pattern.search(details) for pattern in (
+        ROLE_BOUNDARY, _JUDICIAL_ORDER_REPRESENTATION, LEGAL_ANYWHERE, _JUDICIAL_ORDER_ADDITIONAL_LEGAL_FORM, _QUOTE_MARK,
+    )):
+        return None
+    inn, inn_warning = _single_token(details, "ИНН", 10)
+    ogrn, ogrn_warning = _single_token(details, r"ОГРН(?!ИП)", 13)
+    if not title or inn_warning or ogrn_warning or not inn or not ogrn:
+        return None
+    if not validators.valid_inn(inn) or not validators.valid_ogrn(ogrn):
+        return None
+    return (form, title, inn, ogrn), raw_name, block, offset, offset + trailing.end()
+
+
+def review_judicial_order_company(card, text: str, opening_end: int) -> EntityDebtorCard | None:
+    """Offer a corporation for review when both parts of the order name it."""
+    normalized = _clean(text)
+    result_start = len(_clean(text[:opening_end]))
+    title_end = len(_clean(text[:card.doc_type.source_end]))
+    page_end = _page_window_end(normalized, 0, len(normalized))
+    roles = [role for role in _JUDICIAL_ORDER_DEBTOR.finditer(normalized, title_end, result_start)
+             if _outside_quotes(normalized, role.start()) and _party_context_current(normalized, role.start())]
+    recovery = _JUDICIAL_ORDER_RECOVERY.match(normalized, result_start, page_end)
+    if len(roles) != 1 or not recovery:
+        return None
+    role = roles[0]
+    opening = _judicial_order_company_subject(normalized, role.end(), result_start, _JUDICIAL_ORDER_REQUEST)
+    result = _judicial_order_company_subject(normalized, recovery.end(), page_end, _JUDICIAL_ORDER_BENEFICIARY)
+    if not opening or not result or opening[0] != result[0]:
+        return None
+    (_, _, inn, ogrn), raw_name, details, offset, _ = opening
+    beneficiary_start = result[-1]
+    claimant_sections = (normalized[title_end:role.start()], normalized[beneficiary_start:min(page_end, beneficiary_start + 800)])
+    number_pattern = "|".join(r"\s*".join(number) for number in (inn, ogrn))
+    reused_number = re.compile(rf"(?<!\d)(?:{number_pattern})(?!\d)")
+    if any(reused_number.search(section) for section in claimant_sections):
+        return None
+    warning = "Сверьте наименование и реквизиты должника в судебном приказе"
+    fields = _company_registry_fields(normalized, 0, details['details'], offset + details.start('details'),
+                                      inn, ogrn, warning)
+    if not fields:
+        return None
+    location = _literal_span(raw_name, role.end(), raw_name, 0, normalized)
+    fields['entity_kind'] = _field("legal_entity", warning, ENTITY_CANDIDATE_SOURCE, location)
+    fields['legal_name'] = _field(" ".join(raw_name.split()), warning, ENTITY_CANDIDATE_SOURCE, location)
+    suggestion = {"kind": "entity_candidate", "warning": warning,
+                  "copyable_fields": ["legal_name", "inn", "ogrn"],
+                  "fields": {name: asdict(value) for name, value in fields.items()}}
+    return EntityDebtorCard(
+        **fields, case_number=card.case_number, court=card.court, doc_type=card.doc_type, doc_date=card.doc_date,
+        raw_text=card.raw_text, review_suggestions=[suggestion],
+    )
 
 
 def _company_alias_conflicts(text, start, end, entity_key, current):

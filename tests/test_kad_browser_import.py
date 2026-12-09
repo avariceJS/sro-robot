@@ -579,6 +579,75 @@ class KadImportProvenanceTests(unittest.TestCase):
                 self.assertNotEqual(unverified.doc_date.source, ACT_CAPTION_DATE_SOURCE)
         raster.assert_not_called()
 
+    def test_judicial_order_company_requisites_are_a_source_bound_review_candidate(self) -> None:
+        from pathlib import Path
+
+        from sro_robot.core import ocr
+        from sro_robot.core.extract import _clean
+        from sro_robot.core.mixed_classification import classify_card
+
+        debtor = "ИНН 9900000218, ОГРН 1269900000215"
+        claimant = "ИНН 9900000225, ОГРН 1269900000226"
+        title = "Арбитражный суд Учебной области\nСУДЕБНЫЙ ПРИКАЗ\n"
+        opening = (
+            f"г. Учебный               Дело № {CASE_NUMBER}\n10 февраля 2026 года\n"
+            "Арбитражный суд Учебной области в составе судьи.\n"
+            f"Рассмотрев заявление взыскателя ООО «Пример» ({claimant})\n"
+            "к должнику – Обществу с ограниченной ответственностью «Учебный долг»\n"
+            f"({debtor}) о выдаче судебного приказа.\n"
+        )
+        result = (
+            "Взыскать с должника – Общества с ограниченной ответственностью «Учебный долг» "
+            f"(123456, г. Учебный; {debtor}) в пользу ООО «Пример» ({claimant}) задолженность.\n\f"
+        )
+        path = Path("synthetic-judicial-company.pdf")
+        with (
+            patch.object(ocr, "_pdf_page_metadata", return_value=(1, [])),
+            patch.object(ocr, "pdf_text_layer", return_value=title + opening + result) as text_layer,
+            patch.object(ocr, "_load_pdf_pages") as raster,
+        ):
+            reviewed = parse_file(path, expected_kad_case=CASE_NUMBER)
+            self.assertEqual(classify_card(reviewed).reason, "review_entity_candidate")
+            self.assertEqual(reviewed.inn.value, "9900000218")
+            self.assertEqual(reviewed.ogrn.value, "1269900000215")
+            self.assertIn("Учебный долг", reviewed.legal_name.value)
+            self.assertTrue(reviewed.legal_name.warning)
+            self.assertFalse(reviewed.address.value)
+            self.assertIsNone(reviewed.appointment_evidence)
+            self.assertEqual(reviewed.review_suggestions[0]["fields"]["inn"]["value"], "9900000218")
+            self.assertEqual(reviewed.inn.source_page, 1)
+            contents = "\n" * 12 + title + opening + result
+            text_layer.return_value = contents
+            centered = parse_file(path, expected_kad_case=CASE_NUMBER)
+            self.assertEqual(_clean(contents)[centered.inn.source_start:centered.inn.source_end].strip(), "9900000218")
+            text_layer.return_value = (title + opening.replace("Обществу с ограниченной ответственностью", "Товариществу собственников недвижимости")
+                                       + result.replace("Общества с ограниченной ответственностью", "Товарищества собственников недвижимости"))
+            self.assertEqual(classify_card(parse_file(path, expected_kad_case=CASE_NUMBER)).reason, "review_entity_candidate")
+            for other in (
+                opening + result.replace("Учебный долг", "Иная компания"),
+                opening + result.replace("Общества с ограниченной ответственностью", "Акционерного общества"),
+                opening + result.replace(debtor, claimant, 1),
+                opening + result.replace(claimant, debtor),
+                opening + result.replace(f"({claimant})", f", {debtor},"),
+                opening + result.replace(f"({claimant})", f"(г. Учебный) ({debtor})"),
+                opening + result.replace(claimant, "ИНН/КПП 9900000218/990001001, ОГРН 1269900000226"),
+                opening + result.replace(claimant, "ИНН/КПП 990000 0218/990001001, ОГРН 1269900000226"),
+                opening.replace(claimant, "ИНН 9900000225, ОГРН 12699000\n00215") + result,
+                opening.replace(claimant, debtor) + result,
+                opening.replace("к должнику", "к свидетелю") + result,
+                opening.replace(debtor, "представитель: " + debtor) + result.replace(debtor, "представитель: " + debtor),
+                opening.replace(debtor, "ООО «Иной субъект», " + debtor) + result.replace(debtor, "ООО «Иной субъект», " + debtor),
+                opening.replace(debtor, "АНО «Иной субъект», " + debtor) + result.replace(debtor, "АНО «Иной субъект», " + debtor),
+                opening.replace("Обществу", "гражданину в лице Общества") + result.replace("Общества", "гражданина в лице Общества"),
+                opening.replace("Обществу", "не к Обществу") + result.replace("Общества", "не с Общества"),
+            ):
+                with self.subTest(other=other[-130:]):
+                    text_layer.return_value = title + other
+                    unverified = parse_file(path, expected_kad_case=CASE_NUMBER)
+                    self.assertNotEqual(classify_card(unverified).reason, "review_entity_candidate")
+                    self.assertFalse(unverified.inn.value)
+        raster.assert_not_called()
+
     def test_pdf_date_check_verifies_the_printed_decision_date_before_the_announcement(self) -> None:
         from sro_robot.core.extract import parse
 

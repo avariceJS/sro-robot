@@ -3962,7 +3962,7 @@ def parse_file(
     # Business debtors use a separate, conservative parser. Do not run the
     # person-name normalizer over a company or an entrepreneur name.
     from .appointment_extract import appointment_preserves_fields, appointment_task_proposal
-    from .entity_extract import EntityDebtorCard
+    from .entity_extract import EntityDebtorCard, review_judicial_order_company
     card = parse_variants_for_review(variants)
     caption_reader = None
     if appointment_caption and path.suffix.lower() in OFFICE_PHOTO_FORMATS:
@@ -3996,6 +3996,15 @@ def parse_file(
             if isinstance(card, DebtorCard):
                 _retain_pdf_disposition(card, variants)
             layout_fields = _retain_pdf_caption_metadata(card, variants, budget, expected_kad_case)
+            if (isinstance(card, DebtorCard) and card.doc_type.source == "act_caption_type" and not budget.ocr_pages
+                    and not card.review_suggestions and not card.applicant_evidence and not appointment
+                    and not any(getattr(card, name).value for name in (
+                        "fio_raw", "last_name", "first_name", "middle_name", "inn", "snils", "address", "address_kind",
+                    ))
+                    and (order := _native_judicial_order_caption(variants[0], card.case_number.value))):
+                entity = review_judicial_order_company(card, variants[0], len(order[2]))
+                if entity is not None:
+                    card = original_card = entity
             date_field = card.doc_date
             if (len(variants) == 1 and card.doc_type.value == "решение"
                     and not card.case_number.warning and 1 in budget.text_layer_pages and not budget.ocr_pages
