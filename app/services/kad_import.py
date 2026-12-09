@@ -14,10 +14,11 @@ SOURCE_KEY = "_kad_source_v1"
 PDF_DATE_CHECK = "employee_selected_for_pdf_date_check"
 STORED_PDF_DATE_CHECK = "employee_rechecked_stored_pdf"
 ACT_DATE_MISMATCH = "Дата акта в PDF не совпала с запросом КАД. Проверьте дату акта и выбранный документ."
+ACT_DATE_CAPTION_UNVERIFIED = "Не удалось подтвердить номер дела и дату по заголовку на первой странице PDF."
 MISMATCH_MESSAGES = {
     "case": "Номер дела в PDF не совпал с запросом КАД. Проверьте выбранный судебный акт.",
     "act date": ACT_DATE_MISMATCH,
-    "act date caption": "Не удалось подтвердить номер дела и дату по заголовку на первой странице PDF.",
+    "act date caption": ACT_DATE_CAPTION_UNVERIFIED,
 }
 UUID = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
 

@@ -913,6 +913,25 @@ class KadBrowserImportHttpTests(unittest.TestCase):
         self.create_intent.assert_called_once_with(self.db, task_id=1101, operation_id=801, job_kind="ocr")
         self.sro_preview_enqueue.assert_not_called()
 
+    def test_staff_can_recheck_an_unverified_caption_on_the_original_requested_date(self) -> None:
+        failed = self.failed_date_check()
+        form = {"act_date": "2026-02-09"}
+        url = "/tasks/1100/check-stored-kad-date"
+        with patch("app.api.routes_kad_import.read_document", return_value=(PDF_BYTES, "application/pdf", ".pdf")) as read:
+            rejected = self.client.post(url, data=form, headers={"Origin": "http://testserver"}, follow_redirects=False)
+            self.assertEqual(rejected.headers["location"], "/tasks/1100?kad_date_retry=invalid_date")
+            read.assert_not_called()
+            failed.error = kad_import.ACT_DATE_CAPTION_UNVERIFIED
+            response = self.client.post(url, data=form, headers={"Origin": "http://testserver"}, follow_redirects=False)
+        self.assertEqual(response.headers["location"], "/tasks/1101")
+        self.assertEqual(self.begin_import.call_args.kwargs["correction_of"], failed.id)
+        self.assertTrue(self.begin_import.call_args.kwargs["reprocess"])
+        self.assertFalse(self.store_document.called)
+        source = self.task.recognized[kad_import.SOURCE_KEY]
+        self.assertEqual(source["actDate"], form["act_date"])
+        self.assertEqual(source["selectionReason"], kad_import.STORED_PDF_DATE_CHECK)
+        self.sro_preview_enqueue.assert_not_called()
+
     def test_browser_import_cannot_claim_a_stored_pdf_correction(self) -> None:
         source = source_payload(actDate="2026-02-11", selectionReason=kad_import.STORED_PDF_DATE_CHECK)
         self.assertEqual(self.post(source=source).status_code, 422)

@@ -493,3 +493,31 @@ class KadSourceIdentityPostgreSQLTests(unittest.TestCase):
             latest_page = client.get(f"/tasks/{latest}")
             self.assertEqual(latest_page.status_code, 200)
             self.assertIn('id="stored-kad-act-date"', latest_page.text)
+
+    def test_same_date_caption_retry_reuses_stored_bytes_and_one_generation(self) -> None:
+        prior = {**self.source(), "actDate": "2026-02-09", "selectionReason": kad_import.PDF_DATE_CHECK}
+        first = self.create_run(self.users[0], "1" * 48, prior)
+        with session_scope() as db:
+            task = db.get(Task, first)
+            self.assertTrue(tasks.claim_unleased_task(db, task))
+            self.assertTrue(tasks.fail(db, task, kad_import.ACT_DATE_CAPTION_UNVERIFIED))
+        source = kad_import.validate_source({**prior, "selectionReason": kad_import.STORED_PDF_DATE_CHECK},
+                                            allow_stored_pdf=True)
+        with patch.object(self, "pdf_bytes", PDF_BYTES + b"different bytes"):
+            with self.assertRaises(kad_operations.KadSourceConflict):
+                self.create_run(self.users[0], "5" * 48, source, reprocess=True, correction_of=first)
+        second = self.create_run(self.users[0], "2" * 48, source, reprocess=True, correction_of=first)
+        self.assertNotEqual(second, first)
+        self.assertEqual(self.create_run(self.users[0], "2" * 48, source, reprocess=True, correction_of=first), second)
+        with self.assertRaises(kad_operations.KadSourceConflict):
+            self.create_run(self.users[1], "3" * 48, source, reprocess=True, correction_of=first)
+        with SessionLocal() as db:
+            original = db.get(Task, first)
+            rechecked = db.get(Task, second)
+            self.assertEqual(original.error, kad_import.ACT_DATE_CAPTION_UNVERIFIED)
+            self.assertEqual(original.document_id, rechecked.document_id)
+            receipt = rechecked.recognized[kad_import.SOURCE_KEY]
+            self.assertEqual(receipt["actDate"], prior["actDate"])
+            self.assertEqual(receipt["reprocessed_from_task_id"], first)
+            self.assertEqual(receipt["run_generation"], 2)
+            self.assertEqual(receipt["run_reason"], "requested_reprocess")

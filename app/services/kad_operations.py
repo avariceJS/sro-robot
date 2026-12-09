@@ -139,8 +139,10 @@ def _assert_source_claim_matches(task: Task, source: dict) -> None:
 
 
 def stored_date_retry_source(task: Task) -> dict | None:
-    """Only a saved KAD intake with a recorded date mismatch can be checked locally."""
-    if task.status != TaskStatus.failed or task.error != kad_import.ACT_DATE_MISMATCH:
+    """Only a saved KAD intake with an unresolved act date can be checked locally."""
+    if task.status != TaskStatus.failed or task.error not in (
+        kad_import.ACT_DATE_MISMATCH, kad_import.ACT_DATE_CAPTION_UNVERIFIED,
+    ):
         return None
     recognized = task.recognized or {}
     source = recognized.get(kad_import.SOURCE_KEY)
@@ -154,6 +156,8 @@ def stored_date_retry_source(task: Task) -> dict | None:
     try:
         validated = kad_import.validate_source(source, allow_stored_pdf=True)
     except ValueError:
+        return None
+    if task.error == kad_import.ACT_DATE_CAPTION_UNVERIFIED and not kad_import.requires_pdf_date_check(validated):
         return None
     return validated if validated.get("actDate") else None
 
@@ -345,8 +349,10 @@ def begin_import(
         # linked version rather than discard them or overwrite the earlier file.
         # Existing request-key replay checks above still require exact bytes.
 
+    caption_retry = (reprocess and source.get("selectionReason") == kad_import.STORED_PDF_DATE_CHECK
+                     and latest_task is not None and latest_task.error == kad_import.ACT_DATE_CAPTION_UNVERIFIED)
     if correction_of is not None and (
-        latest_task is None or latest_task.id != correction_of or not corrected_date_check
+        latest_task is None or latest_task.id != correction_of or not (corrected_date_check or caption_retry)
         or stored_date_retry_source(latest_task) is None
         or manifest_sha256 != tasks.intake_manifest("kad_browser", [latest_task.document.content_hash])
     ):

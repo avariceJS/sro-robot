@@ -1080,6 +1080,7 @@ def task_page(
                 else None
             ),
             "kad_date_retry_available": kad_date_retry_available,
+            "kad_caption_retry": kad_date_retry_available and task.error == kad_import.ACT_DATE_CAPTION_UNVERIFIED,
             "newer_kad_review": newer_kad_review,
             "kad_date_retry_notice": request.query_params.get("kad_date_retry"),
             "ocr_retry_context": ocr_retries.context_for_task(db, task),

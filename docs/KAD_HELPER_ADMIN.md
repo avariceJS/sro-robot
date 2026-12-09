@@ -94,6 +94,10 @@ After a rejected import, staff can view the stored PDF and return to search
 with the failed task's original docket and requested date. The fields remain
 editable. Opening the form leaves the receipt and task history untouched and
 requires an explicit search before any new request.
+If the saved PDF did not establish the docket and date in its caption, staff
+can retry the original requested date locally. The explicit action creates a
+linked review using the same verified file, and a repeated submission opens
+that review. The previous failure remains in the intake history.
 If a search stops before PDF transfer, **Загрузить PDF с компьютера** beside
 the KAD controls takes staff to the file picker. An accepted single PDF links
 directly to its document review. The uploaded file keeps its manual intake

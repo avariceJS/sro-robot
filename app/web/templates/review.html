@@ -143,7 +143,7 @@
   {% set kad_registry = request.query_params.get('registry') %}
   {% set kad_registry_query = {'registry': kad_registry} if kad_registry in ('persons', 'organizations', 'assignments') else {} %}
   {% if newer_kad_review %}
-  <p>В этом задании дата акта не совпала с запросом КАД. По акту уже открыто более новое задание.</p>
+  <p>По этому акту уже открыто более новое задание.</p>
   {% else %}
   <p>{{ kad_failure_message or "Не удалось распознать судебный акт из КАД." }}</p>
   {% if kad_date_retry_notice == 'invalid_date' %}<p class="field-warning">Укажите исправленную дату акта с первой страницы PDF.</p>
@@ -155,7 +155,7 @@
   {% if kad_date_retry_available %}
   <form class="actions" method="post" action="{{ url_for('check_stored_kad_date', task_id=task.id).include_query_params(**kad_registry_query) }}">
     <label for="stored-kad-act-date">Дата с первой страницы PDF</label>
-    <input id="stored-kad-act-date" type="date" name="act_date" required>
+    <input id="stored-kad-act-date" type="date" name="act_date"{% if kad_caption_retry %} value="{{ kad_source.actDate }}"{% endif %} required>
     <button class="btn-primary" type="submit">Проверить сохранённый PDF</button>
   </form>
   {% else %}
@@ -322,7 +322,7 @@
         {% endfor %}
       </ul>
       <small>
-        {% if kad_source.selectionReason == 'employee_rechecked_stored_pdf' %}Сотрудник уточнил дату по сохранённому PDF.{% elif kad_pdf_date_check %}Сотрудник выбрал PDF для сверки даты.{% elif kad_source.selectionReason == 'employee_selected_visible_document' %}Документ выбрал сотрудник в списке найденных PDF.{% elif kad_source.selectionReason == 'unique_act_date' %}В прежнем импорте был записан автоматический выбор по дате.{% else %}В прежнем импорте был записан выбор единственного видимого PDF.{% endif %}
+        {% if kad_source.selectionReason == 'employee_rechecked_stored_pdf' %}Сотрудник запустил сверку даты по сохранённому PDF.{% elif kad_pdf_date_check %}Сотрудник выбрал PDF для сверки даты.{% elif kad_source.selectionReason == 'employee_selected_visible_document' %}Документ выбрал сотрудник в списке найденных PDF.{% elif kad_source.selectionReason == 'unique_act_date' %}В прежнем импорте был записан автоматический выбор по дате.{% else %}В прежнем импорте был записан выбор единственного видимого PDF.{% endif %}
       </small>
     </details>
   </section>

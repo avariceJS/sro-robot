@@ -18,7 +18,7 @@ from ..db.models import IntakeOperation, IntakeSource, Task, User
 from ..observability import request_id_from_scope
 from ..services import outbox, tasks
 from ..services.artifacts import read_document
-from ..services.kad_import import SOURCE_KEY, STORED_PDF_DATE_CHECK, validate_source
+from ..services.kad_import import ACT_DATE_CAPTION_UNVERIFIED, SOURCE_KEY, STORED_PDF_DATE_CHECK, validate_source
 from ..services import kad_operations
 from ..settings import settings
 from ..workers.queues import QueueUnavailable
@@ -145,7 +145,8 @@ def check_stored_kad_date(
     prior = kad_operations.stored_date_retry_source(task)
     if prior is None:
         return redirect(review_url, kad_date_retry="unavailable")
-    if act_date == prior["actDate"]:
+    same_date = act_date == prior["actDate"]
+    if same_date and task.error != ACT_DATE_CAPTION_UNVERIFIED:
         return redirect(review_url, kad_date_retry="invalid_date")
     if any(item.get("actDate") == act_date and item["url"] != prior["selectedUrl"] for item in prior["candidates"]):
         return redirect(review_url, kad_date_retry="other_document")
@@ -171,7 +172,8 @@ def check_stored_kad_date(
     if suffix != ".pdf":
         return redirect(review_url, kad_date_retry="missing_pdf")
     try:
-        result = _accept_pdf(db, user.id, key, source, content, request_id_from_scope(request.scope), stored_task=task)
+        result = _accept_pdf(db, user.id, key, source, content, request_id_from_scope(request.scope),
+                             reprocess=same_date, stored_task=task)
     except HTTPException as exc:
         db.rollback()
         return redirect(review_url, kad_date_retry="conflict" if exc.status_code == 409 else "missing_pdf")
