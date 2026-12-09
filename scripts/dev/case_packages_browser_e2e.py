@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 from datetime import timedelta
 import hashlib
+from io import BytesIO
 import json
 import os
 from pathlib import Path
@@ -54,7 +55,7 @@ from app.db.models import (
 )
 from app.services import case_packages
 from app.services import assignments
-from app.services.assignment_documents import office_date
+from app.services.assignment_documents import DOCX_MIME, _soffice, office_date
 from app.services import outbox
 from app.services import upload_transport
 from app.services import leases, tasks
@@ -363,7 +364,26 @@ def _synthetic_pdf(label: str) -> bytes:
     return bytes(result)
 
 
-def verify_court_document_package(page, base: str, user_id: int, debtor_card_id: int) -> None:
+def _synthetic_extract_docx() -> bytes:
+    output = BytesIO()
+    with ZipFile(output, "w") as archive:
+        archive.writestr("[Content_Types].xml", """<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
+</Types>""")
+        archive.writestr("_rels/.rels", """<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>
+</Relationships>""")
+        archive.writestr("word/document.xml", """<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:body>
+    <w:p><w:r><w:t>Выписка из протокола № 3 от 11.02.2026 г.</w:t></w:r></w:p>
+    <w:p><w:r><w:t>Синтетическое дело А99-321/2026</w:t></w:r></w:p>
+  </w:body>
+</w:document>""")
+    return output.getvalue()
+
+
+def verify_court_document_package(page, base: str, user_id: int, debtor_card_id: int) -> bool:
     with SessionLocal() as db:
         draft = AssignmentDraft(
             debtor_card_id=debtor_card_id, case_number="А99-321/2026",
@@ -395,17 +415,24 @@ def verify_court_document_package(page, base: str, user_id: int, debtor_card_id:
     names = ("Выписка из протокола_Кандидатура",
              "Сопроводительное письмо_КРАСНОДАР+ДАГЕСТАН+АРХАНГЕЛЬСК",
              "Информация о соответствии", "согласие")
-    originals = [_synthetic_pdf(f"Synthetic court document {index} A99-321/2026") for index in range(len(names))]
-    file_picker.set_input_files([
-        {"name": f"{name}.pdf", "mimeType": "application/pdf", "buffer": pdf}
-        for name, pdf in zip(names, originals)
-    ])
+    checked_pdfs = [_synthetic_pdf(f"Synthetic court document {index} A99-321/2026") for index in range(len(names))]
+    uploads = [{"name": f"{name}.pdf", "mimeType": "application/pdf", "buffer": pdf}
+               for name, pdf in zip(names, checked_pdfs)]
+    writer = _soffice()
+    if not writer and os.environ.get("GITHUB_ACTIONS") == "true":
+        raise RuntimeError("The GitHub verification workflow requires LibreOffice Writer for DOCX review.")
+    docx = _synthetic_extract_docx() if writer else None
+    if docx:
+        uploads[0] = {"name": f"{names[0]}.docx", "mimeType": DOCX_MIME, "buffer": docx}
+    file_picker.set_input_files(uploads)
     page.get_by_role("button", name="Загрузить выбранные файлы").click()
     expect(page.get_by_text("На сверке", exact=True)).to_have_count(4)
     page.get_by_role("link", name="Выписка из протокола").click()
     for kind in ("extract", "cover_krasnodar", "eligibility", "consent"):
         page.wait_for_url(f"**/documents/{kind}")
         expect(page.get_by_text("Страница 1 из 1", exact=True)).to_be_visible()
+        if kind == "extract" and docx:
+            expect(page.get_by_text("Текст PDF содержит номер текущего дела.", exact=False)).to_be_visible()
         if kind == "consent":
             today = office_date()
             future_signature = (today + timedelta(days=2)).isoformat()
@@ -425,12 +452,18 @@ def verify_court_document_package(page, base: str, user_id: int, debtor_card_id:
         page.get_by_role("checkbox").check()
         page.get_by_role("button", name="Подтвердить сверку").click()
         expect(page.get_by_text("Документ проверен", exact=False)).to_be_visible()
+        if kind == "extract" and docx:
+            original_url = page.get_by_role("link", name="Скачать исходный DOCX").get_attribute("href")
+            pdf_url = page.get_by_role("link", name="Скачать PDF", exact=True).get_attribute("href")
+            assert page.request.get(original_url).body() == docx
+            checked_pdfs[0] = page.request.get(pdf_url).body()
+            assert checked_pdfs[0].startswith(b"%PDF-")
         if kind != "consent":
             page.get_by_role("link", name="Сверить следующий PDF").click()
     original_link = page.get_by_role("link", name="Скачать PDF", exact=True)
     reviewed_href = original_link.get_attribute("href")
     page.get_by_label("Файл документа").set_input_files({
-        "name": "Тот же оригинал.pdf", "mimeType": "application/pdf", "buffer": originals[-1],
+        "name": "Тот же оригинал.pdf", "mimeType": "application/pdf", "buffer": checked_pdfs[-1],
     })
     page.get_by_role("button", name="Загрузить и открыть PDF").click()
     expect(page.get_by_text("Документ проверен", exact=False)).to_be_visible()
@@ -439,7 +472,7 @@ def verify_court_document_package(page, base: str, user_id: int, debtor_card_id:
         page.get_by_role("link", name="Скачать комплект ZIP").click()
     assert downloaded.value.suggested_filename == f"Дело А99-321-2026 - акт 10.02.2026 - комплект {assignment_id}.zip"
     with ZipFile(downloaded.value.path()) as archive:
-        assert [archive.read(name) for name in archive.namelist()] == originals
+        assert [archive.read(name) for name in archive.namelist()] == checked_pdfs
 
     page.goto(package_url)
     upload_requests = []
@@ -452,10 +485,7 @@ def verify_court_document_package(page, base: str, user_id: int, debtor_card_id:
 
     upload_urls = f"**/assignments/{assignment_id}/documents/*/upload"
     page.route(upload_urls, drop_upload_response)
-    file_picker.set_input_files([
-        {"name": f"{name}.pdf", "mimeType": "application/pdf", "buffer": pdf}
-        for name, pdf in zip(names[:2], originals[:2])
-    ])
+    file_picker.set_input_files(uploads[:2])
     page.locator("#court-package-type-0").select_option("extract")
     page.locator("#court-package-type-1").select_option("cover_krasnodar")
     page.get_by_role("button", name="Загрузить выбранные файлы").click()
@@ -466,6 +496,7 @@ def verify_court_document_package(page, base: str, user_id: int, debtor_card_id:
     reopen.click()
     expect(page.get_by_text("4 из 4 проверено")).to_be_visible()
     page.unroute(upload_urls, drop_upload_response)
+    return bool(docx)
 
 
 def _write_synthetic_stored_pdf(content: bytes) -> Path:
@@ -2231,7 +2262,7 @@ def main() -> int:
                 raise AssertionError("The older same-case source act was inaccessible on candidate page 2")
             with SessionLocal() as db:
                 debtor_card_id = db.get(AssignmentDraft, manual_assignment_id).debtor_card_id
-            verify_court_document_package(page, base, user_id, debtor_card_id)
+            court_document_docx_roundtrip = verify_court_document_package(page, base, user_id, debtor_card_id)
             browser.close()
 
             # Restart the owned app and recover an exact accepted upload as
@@ -2998,6 +3029,7 @@ def main() -> int:
                 "assignment_membership_visible_to_second_employee": True,
                 "assignment_backlink_preserves_unsaved_input": True,
                 "court_document_zip_and_review_survive_exact_reupload": True,
+                "court_document_docx_roundtrip": court_document_docx_roundtrip,
                 "stale_replay_rejected": True,
                 "membership_history_visible": True,
                 "membership_history_pagination": True,

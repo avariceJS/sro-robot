@@ -148,6 +148,9 @@ in a dedicated table. When that table identifies the saved case, a different
 printed order date also prevents replacement. Staff can compare the saved
 protocol item with the original during review. A scan, a case-free form or
 several case numbers requires explicit verification.
+The Ubuntu verification workflow exercises a synthetic extract from DOCX
+upload through PDF preview, original download and the final ZIP. The local
+browser drill can still exercise the PDF upload path without Writer.
 After confirmation, open the next file awaiting review directly from the
 checked PDF. The final checked document links to the complete ZIP when the
 saved package is ready.

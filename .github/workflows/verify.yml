@@ -45,6 +45,8 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install --yes ripgrep tesseract-ocr tesseract-ocr-rus poppler-utils fonts-dejavu-core
+          sudo apt-get install --yes --no-install-recommends libreoffice-writer-nogui
+          soffice --version
 
       - name: Install verification browser
         run: .venv/bin/python -m playwright install --with-deps chromium
