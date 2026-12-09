@@ -431,6 +431,103 @@ class KadImportProvenanceTests(unittest.TestCase):
                     self.assertTrue(parse_file(path, expected_kad_case=CASE_NUMBER).case_number.warning)
         raster.assert_not_called()
 
+    def test_native_decision_docket_with_a_dated_prior_proceeding_on_the_first_page(self) -> None:
+        from pathlib import Path
+
+        from sro_robot.core import ocr
+
+        source = kad_import.validate_source(source_payload(
+            actDate="2026-02-10", selectionReason=kad_import.PDF_DATE_CHECK,
+            candidates=[{"url": PDF_URL, "label": "Synthetic act", "actDate": "2026-02-12"}],
+        ))
+        caption = (
+            "Арбитражный суд Учебной области\nРЕШЕНИЕ\n"
+            f"10 февраля 2026 года     Дело № {CASE_NUMBER}\n"
+            "Резолютивная часть решения объявлена 9 февраля 2026 года.\n"
+            "Полный текст решения изготовлен 10 февраля 2026 года.\n"
+            "Арбитражный суд Учебной области в составе судьи Тестов И. И.,\n"
+            "Рассмотрел заявление о признании несостоятельным (банкротом).\n"
+        )
+        earlier_case = "А42-4321/2026"
+        earlier_date = "1 февраля 2026 года"
+        findings = "УСТАНОВИЛ:\n"
+        reference = (
+            f"Определением арбитражного суда Учебной области от {earlier_date}\n"
+            f"заявление принято к производству суда, возбуждено производство по делу {earlier_case}.\n"
+        )
+        appendix = "Стороны извещены о судебном заседании. " * 8 + "\f"
+        text = caption + findings + reference + appendix
+        path = Path("synthetic-decision-prior-proceeding.pdf")
+        with (
+            patch.object(ocr, "_pdf_page_metadata", return_value=(1, [])),
+            patch.object(ocr, "pdf_text_layer", return_value=text) as text_layer,
+            patch.object(ocr, "_load_pdf_pages") as raster,
+        ):
+            for verified in (
+                text,
+                text.replace(findings, "Обстоятельства дела:\nСуд изучил материалы.\n")
+                .replace("заявление принято", "исковое заявление принято")
+                .replace(f"{earlier_case}.", f"{earlier_case} /л.д. 10-12/."),
+            ):
+                text_layer.return_value = verified
+                card = parse_file(path, expected_kad_case=CASE_NUMBER)
+                self.assertIsNone(kad_import.check_case(source, card))
+                self.assertEqual(card.case_number.source, "kad_verified_case_caption")
+                self.assertEqual(verified[card.case_number.source_start:card.case_number.source_end], CASE_NUMBER)
+                self.assertEqual(card.case_number.source_page, 1)
+                self.assertEqual(verified[card.doc_date.source_start:card.doc_date.source_end], "10 февраля 2026")
+            self.assertTrue(parse_file(path).case_number.warning)
+            self.assertTrue(parse_file(path, expected_kad_case=earlier_case).case_number.warning)
+            for index, ambiguous in enumerate((
+                "Ниже воспроизводится решение.\n" + text,
+                "Приложение 3\n" + text,
+                text.replace(reference, "«" + reference + "»\n"),
+                text.replace(earlier_date, "10 февраля 2026 года"),
+                text.replace(earlier_date, "11 февраля 2026 года"),
+                text.replace(earlier_date, "31 февраля 2026 года"),
+                text.replace(earlier_date, "01.02/2026"),
+                text.replace(reference, f"В другом документе указано дело {earlier_case}.\n"),
+                text.replace(reference, "").replace("Рассмотрел ", reference + "Рассмотрел "),
+                text.replace(findings, ""),
+                text.replace(findings, reference + findings).replace(reference + appendix, appendix),
+                text.replace(reference, "Заявитель утверждает, что " + reference),
+                text.replace(reference, "Заявитель указал следующее:\n" + reference),
+                text.replace("заявление принято", "отказано, но сегодня по новому заявлению принято"),
+                text.replace("заявление принято", "по распоряжению от 10 февраля 2026 года заявление принято"),
+                text.replace(f"{earlier_case}.", f"{earlier_case}, по которому принято настоящее решение."),
+                text.replace(f"{earlier_case}.", f"{earlier_case} (настоящее дело)."),
+                text.replace("в составе судьи Тестов И. И.,", "в составе судьи."),
+                text.replace("Рассмотрел", "Арбитражный суд Другой области в составе судьи.\nРассмотрел"),
+                text.replace(findings, "Дата судебного акта: 11.02.2026.\n" + findings),
+                text.replace(reference, reference + "Настоящее решение принято 11 февраля 2026 года.\n"),
+                text.replace(reference, reference + "Настоящее решение принято судом 11 февраля 2026 года.\n"),
+                text.replace(reference, reference + "Настоящее решение принято: 11 февраля 2026 года.\n"),
+                text.replace(reference, reference + "Решение по настоящему делу принято 11 февраля 2026 года.\n"),
+                text.replace(reference, reference + "По настоящему делу решение принято 11 февраля 2026 года.\n"),
+                text.replace(reference, reference + "Как следует из материалов дела, датой вынесения настоящего "
+                             "решения является 11 февраля 2026 года.\n"),
+                text.replace(findings, findings + f"Дело № {earlier_case}\n"),
+                text.replace(findings, findings + "Сравнить с делом А43-1234/26.\n"),
+                text.replace(findings, findings + "Сравнить с делом А43-1234/2026.\n"),
+                text.replace(findings, findings + reference),
+                text.replace("Полный текст решения изготовлен 10 февраля 2026 года.\n", ""),
+            )):
+                with self.subTest(counterexample=index):
+                    text_layer.return_value = ambiguous
+                    rejected = parse_file(path, expected_kad_case=CASE_NUMBER)
+                    self.assertTrue(rejected.case_number.warning)
+                    with self.assertRaises(kad_import.KadDocumentMismatch):
+                        kad_import.check_case(source, rejected)
+            for printed, attached_case in (
+                ("11 февраля 2026 года", "А44-1234/2026"), ("11.02.2026", "А44-1234/2026"), ("", "А44-1234/26"),
+            ):
+                with self.subTest(attachment_date=printed, attachment_case=attached_case):
+                    with patch.object(ocr, "_pdf_page_metadata", return_value=(2, [])):
+                        text_layer.return_value = (text + "Приложение 1\nАрбитражный суд Другой области\n"
+                                                   f"{printed} Дело № {attached_case}\n" + appendix)
+                        self.assertTrue(parse_file(path, expected_kad_case=CASE_NUMBER).case_number.warning)
+        raster.assert_not_called()
+
     def test_pdf_date_check_rejects_other_first_page_dates(self) -> None:
         from sro_robot.core.extract import parse
 

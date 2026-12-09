@@ -2233,6 +2233,24 @@ _PDF_LATER_CAPTION_DATE = re.compile(
     rf"|полный[ \t]+текст[ \t]+определения|(?:решение|определение)[ \t]+(?:принято|вынесено)[ \t]+{_CAPTION_DATE})\b",
     re.I | re.M,
 )
+_PDF_PRIOR_PROCEEDINGS_DOCKET = re.compile(
+    rf"^[ \t]*определением[ \t\r\n]+арбитражного[ \t\r\n]+суда[а-яё \t\r\n–—-]{{1,120}}?"
+    rf"[ \t\r\n]+от[ \t\r\n]+(?P<issued>{_CAPTION_DATE})(?:[ \t]+(?:года|г\.))?"
+    r"(?:[ \t\r\n]+(?:исковое[ \t\r\n]+)?заявление[ \t\r\n]+"
+    r"принято[ \t\r\n]+к[ \t\r\n]+производству[ \t\r\n]+суда[ \t]*,)?"
+    r"[ \t\r\n]+возбуждено[ \t\r\n]+производство[ \t\r\n]+по[ \t\r\n]+делу[ \t\r\n]*(?:№[ \t]*)?"
+    rf"(?P<case>{CASE_NUMBER_TOKEN})\b"
+    r"(?:[ \t]*/[ \t]*л\.[ \t]*д\.[ \t]*\d{1,4}(?:[ \t]*[-–—][ \t]*\d{1,4})?[ \t]*/)?"
+    r"[ \t]*\.[ \t]*\r?$", re.I | re.M,
+)
+_PDF_PRIOR_PROCEEDINGS_SECTION = re.compile(
+    r"^[ \t]*(?:(?:суд[ \t]+)?установил[ао]?|обстоятельства[ \t]+дела)[ \t]*:[ \t]*\r?$", re.I | re.M,
+)
+_PDF_EXPLICIT_CURRENT_DECISION_DATE = re.compile(
+    r"\b(?:(?:настоящее\s+решение|решение\s+по\s+настоящему\s+делу"
+    r"|по\s+настоящему\s+делу\s+решение)\s+(?:принято|изготовлено|вынесено)\b"
+    r"|дат(?:а|ой)\s+(?:(?:вынесения|принятия|изготовления)\s+)?настоящего\s+решения\b)", re.I,
+)
 _SIP_COMPOSITION = re.compile(
     r"^[ \t]*суд[ \t]+(?:по[ \t]+)?интеллектуальным[ \t]+правам[ \t]+в[ \t]+составе\b", re.I | re.M,
 )
@@ -2627,22 +2645,71 @@ def _native_sip_court_caption(text: str, case: str) -> re.Match[str] | None:
     return courts[0]
 
 
-def _native_decision_docket_with_later_references(text: str, case: str) -> re.Match[str] | None:
+def _native_first_page_without_prior_proceedings(
+    first_page: str, title: re.Match[str], case: str, issue_value: str | None,
+) -> str | None:
+    composition = _PDF_DECISION_COMPOSITION.search(first_page, title.end(), title.end() + 550)
+    if not issue_value or not composition:
+        return None
+    hearing = re.search(r"\b(?:рассмотрев|рассмотрел[ао]?)\b", first_page[composition.end():1100], re.I)
+    if not hearing:
+        return None
+    hearing_end = composition.end() + hearing.end()
+    findings = _PDF_PRIOR_PROCEEDINGS_SECTION.search(first_page, hearing_end)
+    if (not findings or not _outside_quotes(first_page, findings.start())
+            or _PDF_EXPLICIT_CURRENT_DECISION_DATE.search(first_page, hearing_end)):
+        return None
+    reference = _PDF_PRIOR_PROCEEDINGS_DOCKET.search(first_page, findings.end())
+    if (not reference or not _outside_quotes(first_page, reference.start())
+            or validators.normalize_case_number(reference['case']) == case):
+        return None
+    before_reference = first_page[findings.end():reference.start()].strip()
+    if before_reference and not before_reference.endswith("."):
+        return None
+    printed = reference['issued']
+    dates = _date_candidates(printed)
+    if not dates or _MIXED_NUMERIC_DATE.fullmatch(printed):
+        return None
+    try:
+        issued = date(*reversed(tuple(map(int, issue_value.split('.')))))
+        earlier = date(*reversed(tuple(map(int, dates[0][0].split('.')))))
+    except ValueError:
+        return None
+    if earlier >= issued:
+        return None
+    # Keep offsets intact and remove only the historical docket from the
+    # issuer check. Evidence always comes from the original page.
+    start, end = reference.span('case')
+    return first_page[:start] + " " * (end - start) + first_page[end:]
+
+
+def _native_decision_docket_with_later_references(
+    text: str, case: str, shown_court: str | None, issue_value: str | None,
+) -> re.Match[str] | None:
     from .appointment_extract import _CASE_LINE
 
     first_page, *later_pages = text.split("\f")
     title = _DECISION_TITLE.search(first_page, 0, 550)
-    if not title or not _native_pdf_caption_docket_matches(first_page, case):
+    if not title:
         return None
     labelled = list(_CASE_LINE.finditer(first_page, title.end(), min(title.end() + 250, len(first_page))))
     if len(labelled) != 1 or validators.normalize_case_number(labelled[0]['value']) != case:
         return None
+    if not _native_pdf_caption_docket_matches(first_page, case):
+        check_text = _native_first_page_without_prior_proceedings(first_page, title, case, issue_value)
+        if not check_text or not _native_regional_issuer(check_text, case, "решение", shown_court):
+            return None
     for page in later_pages:
         caption = page[:550]
-        if not (_CAPTION_ATTACHMENT_LINE.search(caption) or _PDF_COURT_MASTHEAD.search(caption)):
+        attachment = _CAPTION_ATTACHMENT_LINE.search(caption)
+        if not (attachment or _PDF_COURT_MASTHEAD.search(caption)):
             continue
         if any(validators.normalize_case_number(match['number']) != case
-               for match in _DECISION_CASE_LINE.finditer(caption)):
+               for pattern in (_DECISION_CASE_LINE, _PDF_NUMERIC_DECISION_CASE_LINE)
+               for match in pattern.finditer(caption)):
+            return None
+        if attachment and any(validators.normalize_case_number(match['value']) != case[:-4] + case[-2:]
+                              for match in _KAD_ABBREVIATED_CASE_LABEL.finditer(caption)):
             return None
     return labelled[0]
 
@@ -2733,7 +2800,9 @@ def _retain_pdf_caption_metadata(card, variants: list[str], budget, expected_kad
             return layout_fields
         if card.case_number.warning:
             if (current_case == expected_kad_case and card.doc_type.value == "решение" and not budget.ocr_pages):
-                docket = _native_decision_docket_with_later_references(text, current_case)
+                docket = _native_decision_docket_with_later_references(
+                    text, current_case, card.court.value, date_field.value,
+                )
             if docket is None:
                 return layout_fields
         elif date_field.source == ACT_CAPTION_DATE_SOURCE:
