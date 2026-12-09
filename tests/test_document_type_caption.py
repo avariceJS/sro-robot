@@ -129,6 +129,53 @@ class DocumentTypeCaptionTests(unittest.TestCase):
         raster.assert_not_called()
 
 
+    def test_native_regional_caption_distinguishes_printed_date_from_short_announcement(self):
+        case = "А99-123/2026"
+        issuer = "Арбитражный суд Учебной области"
+        body = (
+            f"{issuer} в составе судьи Тестов И. И.,\n"
+            "рассмотрев заявление о признании несостоятельным (банкротом),\n"
+            "УСТАНОВИЛ:\nСтороны извещены о судебном заседании. " + "Материалы изучены судом. " * 8 + "\f"
+        )
+        path = Path("synthetic-native-announcement.pdf")
+        with (
+            patch.object(ocr, "_pdf_page_metadata", return_value=(1, [])),
+            patch.object(ocr, "pdf_text_layer") as text_layer,
+            patch.object(ocr, "_load_pdf_pages") as raster,
+        ):
+            for title, phrase in (("РЕШЕНИЕ", "Резолютивная часть решения принята"),
+                                  ("ОПРЕДЕЛЕНИЕ", "Резолютивная часть от")):
+                heading = f"{issuer}\n{title}\nг. Учебный      Дело № {case}\n10 февраля 2026 года\n"
+                opening = f"{phrase} 9 февраля 2026 года.\n"
+                text = heading + opening + body
+                text_layer.return_value = text
+                card = parse_file(path, expected_kad_case=case)
+                self.assertEqual((card.doc_date.value, card.doc_date.source, card.doc_date.source_page),
+                                 ("10.02.2026", "act_caption_date", 1))
+                self.assertEqual(text[card.doc_date.source_start:card.doc_date.source_end], "10 февраля 2026")
+                self.assertEqual((card.court.value, card.court.source), (issuer, "act_caption_court"))
+                for other in (
+                    text.replace("9 февраля", "11 февраля"),
+                    text.replace("9 февраля", "31 февраля"),
+                    text.replace("9 февраля 2026", "9 февраля 2025"),
+                    text.replace("10 февраля 2026", "10.02/2026").replace("9 февраля 2026", "09-02.2026"),
+                    text.replace(phrase, "Цитата прежней резолютивной части от"),
+                    text.replace(phrase, "Резолютивная часть постановления от"),
+                    "Приложение\n" + text,
+                    f"Ниже приведено {title.lower()}.\n" + text,
+                    text.replace(f"\n{title}\n", f"\nПРОЕКТ {title}\n{title}\n"),
+                    text.replace(f"\n{title}\n", f"\nПРОЕКТ\n{title}\n"),
+                    text.replace("10 февраля", "Ниже приведена резолютивная часть прежнего акта.\n10 февраля"),
+                    heading + opening + "Дата судебного акта: 11.02.2026\n" + body,
+                    heading + opening + body.replace("рассмотрев", f"{title.title()} вынесено 11 февраля 2026 года.\nрассмотрев"),
+                    heading + opening + body.replace("в составе судьи Тестов И. И.", "в составе судьи"),
+                    heading + opening + body.replace(issuer + " в составе", "Арбитражный суд Другой области в составе"),
+                ):
+                    with self.subTest(title=title, reading=other[:280]):
+                        text_layer.return_value = other
+                        self.assertNotEqual(parse_file(path, expected_kad_case=case).doc_date.source, "act_caption_date")
+        raster.assert_not_called()
+
     def test_native_sip_masthead_outranks_a_court_mentioned_in_the_act_body(self):
         case = "СИП-123/2026"
         issuer = "Суд по интеллектуальным правам"

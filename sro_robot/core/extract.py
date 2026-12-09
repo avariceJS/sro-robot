@@ -2178,6 +2178,10 @@ _CAPTION_ANNOUNCEMENT = re.compile(
     r"^[ \t]*резолютивная[ \t]+часть(?:[ \t]+(?P<act>определения|решения))?[ \t]+(?:оглашена|объявлена)[ \t]+"
     rf"(?P<announced>{_CAPTION_DATE}){_CAPTION_DATE_END}", re.I | re.M,
 )
+_CAPTION_SHORT_ANNOUNCEMENT = re.compile(
+    r"^[ \t]*резолютивная[ \t]+часть(?:[ \t]+(?P<act>определения|решения))?[ \t]+(?:от|принята)[ \t]+"
+    rf"(?P<announced>{_CAPTION_DATE}){_CAPTION_DATE_END}", re.I | re.M,
+)
 _DETERMINATION_FULL_TEXT = re.compile(
     rf"[ \t\r\n]*полный[ \t]+текст[ \t]+определения[ \t]+изготовлен[ \t]+"
     rf"(?P<issued>{_CAPTION_DATE}){_CAPTION_DATE_END}[ \t\r\n]*\Z", re.I,
@@ -2213,13 +2217,15 @@ _PDF_COURT_NAME = rf"(?P<court>(?P<sip>{_SIP_COURT_NAME})|арбитражный
 _PDF_COURT_MASTHEAD = re.compile(rf"^[ \t]*{_PDF_COURT_NAME}[ \t]*\r?$", re.I | re.M)
 _PDF_MASTHEAD_PREFIX = re.compile(r"\s*(?:\d[\d()/_.–—-]*\s*)?")
 _PDF_REPRODUCED_ACT_NOTICE = re.compile(
-    rf"^[ \t]*(?:(?:ниже|далее)[ \t]+привед[её]н[ао]?[ \t]+"
-    rf"|(?:копия|выписка|выдержка|цитата)[ \t]+(?:из[ \t]+)?){_CAPTION_ACT_NAME}\b", re.I | re.M,
+    rf"^[ \t]*проект[ \t]*[.:]?[ \t]*\r?$"
+    rf"|^[ \t]*(?:(?:ниже|далее)[ \t]+привед[её]н[ао]?[ \t]+(?:{_CAPTION_ACT_NAME}|резолютивная[ \t]+часть)"
+    rf"|(?:копия|выписка|выдержка|цитата|проект)[ \t]+(?:из[ \t]+)?{_CAPTION_ACT_NAME})\b", re.I | re.M,
 )
 _PDF_LATER_CAPTION_DATE = re.compile(
     rf"^[ \t]*(?:{_DECISION_DATE_REFERENCE.pattern}"
     r"|дата[ \t]+(?:(?:вынесения|принятия)[ \t]+)?(?:судебного[ \t]+акта|решения|определения)"
-    r"|полный[ \t]+текст[ \t]+определения)\b", re.I | re.M,
+    rf"|полный[ \t]+текст[ \t]+определения|(?:решение|определение)[ \t]+(?:принято|вынесено)[ \t]+{_CAPTION_DATE})\b",
+    re.I | re.M,
 )
 _SIP_COMPOSITION = re.compile(
     r"^[ \t]*суд[ \t]+(?:по[ \t]+)?интеллектуальным[ \t]+правам[ \t]+в[ \t]+составе\b", re.I | re.M,
@@ -2262,7 +2268,7 @@ _RETURN_ORDER_JUDGE_PREFIX = re.compile(
 
 def _printed_issue_caption(
     text: str, expected_case: str, *, abbreviated_case: bool = False,
-    standalone_decision_date: bool = False,
+    standalone_decision_date: bool = False, short_announcement: bool = False,
 ) -> tuple[str, int, int] | None:
     """Confirm a printed issue date bound to the current court act and docket."""
     from .appointment_extract import _CASE_LINE, _REPRODUCED_ORDER, _appointment_caption_dates
@@ -2328,12 +2334,15 @@ def _printed_issue_caption(
     additional_dates = [row for row in observed_dates if row != dates[0]]
     supervision_caption = False
     full = None
-    if standalone_decision_date and (not decision or additional_dates):
+    if standalone_decision_date and (not decision or (additional_dates and not short_announcement)):
+        return None
+    if short_announcement and len(additional_dates) != 1:
         return None
     if decision and not additional_dates and not standalone_decision_date:
         return None
     if additional_dates:
-        announced = list(_CAPTION_ANNOUNCEMENT.finditer(header, end))
+        announcement = _CAPTION_SHORT_ANNOUNCEMENT if short_announcement else _CAPTION_ANNOUNCEMENT
+        announced = list(announcement.finditer(header, end))
         if len(announced) != 1 or len(additional_dates) not in (1, 2):
             return None
         earlier, left, right = additional_dates[0]
@@ -2343,6 +2352,9 @@ def _printed_issue_caption(
                 or header[line_end:announced[0].start()].strip()
                 or not _outside_quotes(header, left)
                 or not _party_context_current(header, left)):
+            return None
+        if short_announcement and any(re.fullmatch(r"\d{2}[./-]\d{2}[./-]\d{4}", raw) and raw[2] != raw[5]
+                                      for raw in (header[start:end], header[left:right])):
             return None
         try:
             announced_day, issued_day = (date(*reversed(tuple(map(int, stamp.split(".")))))
@@ -2724,6 +2736,14 @@ def _retain_pdf_caption_metadata(card, variants: list[str], budget, expected_kad
                 printed_date, court = caption
         else:
             return layout_fields
+        if not printed_date and docket is None and not budget.ocr_pages and date_field.warning:
+            printed = _printed_issue_caption(text, current_case,
+                                             standalone_decision_date=card.doc_type.value == "решение",
+                                             short_announcement=True)
+            if printed and printed[0] == date_field.value:
+                court = _native_regional_issuer(text, current_case, card.doc_type.value, card.court.value)
+                if court:
+                    printed_date = printed
     else:
         if not expected_kad_case or not re.fullmatch(r"А\d{1,2}-\d{1,7}/\d{4}", expected_kad_case):
             return layout_fields
