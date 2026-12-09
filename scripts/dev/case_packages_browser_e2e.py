@@ -411,6 +411,7 @@ def verify_court_document_package(page, base: str, user_id: int, debtor_card_id:
     expect(original_link).to_have_attribute("href", reviewed_href)
     with page.expect_download() as downloaded:
         page.get_by_role("link", name="Скачать комплект ZIP").click()
+    assert downloaded.value.suggested_filename == f"Дело А99-321-2026 - акт 10.02.2026 - комплект {assignment_id}.zip"
     with ZipFile(downloaded.value.path()) as archive:
         assert [archive.read(name) for name in archive.namelist()] == originals
 

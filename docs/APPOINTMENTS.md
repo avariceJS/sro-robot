@@ -140,7 +140,9 @@ saved assignment particulars and debtor-card revision for the other forms.
 An edit outside that scope can preserve the review. Uploading the same original
 again preserves its current review and the exact PDF that was checked. When each
 required file has a current review, **Скачать комплект ZIP** downloads the separate PDFs
-with stable names. Uploaded originals and converted PDFs live in private
+with stable names. The ZIP filename includes the verified docket format, saved act
+date and draft number so packages for the same case can be distinguished. Uploaded
+originals and converted PDFs live in private
 office PostgreSQL storage, so its ordinary database backup includes them.
 Keep that storage and its backups private. The application does not send files
 to the court or create official forms from sample signatures or letterheads.

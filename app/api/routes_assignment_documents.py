@@ -144,7 +144,7 @@ def download_assignment_package(
     ):
         raise HTTPException(409, "Проверьте все документы по текущему назначению.")
     pdfs = [(label, files[kind].pdf) for kind, label in plan.items()]
-    filename = f"Комплект назначения {draft.id}.zip"
+    filename = documents.package_filename(draft)
     db.rollback()  # Release read locks before constructing and sending the download.
     with BytesIO() as data:
         with ZipFile(data, "w") as archive:

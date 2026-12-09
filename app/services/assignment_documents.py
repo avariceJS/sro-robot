@@ -72,6 +72,14 @@ def document_plan(draft: AssignmentDraft) -> dict[str, str]:
     return plan
 
 
+def package_filename(draft: AssignmentDraft) -> str:
+    docket = normalize_case_number(draft.case_number or "")
+    act_date = canonical_act_date(draft.values.get("case_date", ""))
+    if act_date and _CASE.fullmatch(docket):
+        return f"Дело {docket.replace('/', '-')} - акт {act_date} - комплект {draft.id}.zip"
+    return f"Комплект назначения {draft.id}.zip"
+
+
 def package_missing(db: Session, draft: AssignmentDraft) -> list[str]:
     values = draft.values
     missing = [label for _, label in assignments.missing_office_completion_fields(

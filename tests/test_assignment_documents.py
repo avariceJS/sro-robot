@@ -26,6 +26,14 @@ class AssignmentDocumentTests(unittest.TestCase):
         self.draft.values["workflow_mode"] = "refusal"
         self.assertEqual(list(documents.document_plan(self.draft)), ["refusal_extract", "refusal_cover"])
 
+    def test_package_filename_uses_only_a_canonical_docket_and_act_date(self):
+        self.draft.id = 7
+        self.draft.case_number = "A99-123/2026"
+        self.draft.values["case_date"] = "2026-12-01"
+        self.assertEqual(documents.package_filename(self.draft), "Дело А99-123-2026 - акт 01.12.2026 - комплект 7.zip")
+        self.draft.case_number = "../A99-123/2026"
+        self.assertEqual(documents.package_filename(self.draft), "Комплект назначения 7.zip")
+
     def test_pdf_review_tracks_saved_fields_and_consent_tracks_the_case_and_manager(self):
         extract = documents.document_scope(self.draft, "extract")
         consent = documents.document_scope(self.draft, "consent")
