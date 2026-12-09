@@ -724,6 +724,16 @@ class AssignmentDraftRouteTests(unittest.TestCase):
         self.assertEqual(response.json()["options"], [{"id": "local-7", "name": "Synthetic practitioner"}])
         search.assert_called_once_with("Synthetic")
 
+    def test_practitioner_search_distinguishes_unavailable_catalogue_from_no_match(self):
+        self.db.get.return_value = SimpleNamespace(id=6)
+        for options, status in ((None, 503), ([], 200)):
+            with self.subTest(status=status):
+                with patch("app.services.assignment_catalog.practitioner_options", return_value=options):
+                    response = self.client.get("/assignments/6/practitioner-options?q=Synthetic")
+                self.assertEqual(response.status_code, status)
+                self.assertEqual(response.json(), {"query": "Synthetic", "options": []})
+                self.assertEqual(response.headers["cache-control"], "private, no-store")
+
     def test_source_creation_submission_passes_snapshot_and_explicit_debtor_only(self):
         self.db.get.return_value = SimpleNamespace(id=41)
         with patch.object(assignments, "create_assignment_draft", return_value=SimpleNamespace(id=21)) as create:

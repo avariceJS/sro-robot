@@ -1478,7 +1478,9 @@ def assignment_practitioner_options(
         raise HTTPException(status_code=404, detail="Черновик назначения не найден")
     from ..services.assignment_catalog import practitioner_options
     query = " ".join(q.split())
-    return JSONResponse({"query": query, "options": practitioner_options(query)},
+    options = practitioner_options(query)
+    return JSONResponse({"query": query, "options": options or []},
+                        status_code=503 if options is None else 200,
                         headers={"Cache-Control": "private, no-store"})
 
 

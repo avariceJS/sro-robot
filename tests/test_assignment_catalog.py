@@ -14,7 +14,7 @@ class AssignmentCatalogTests(unittest.TestCase):
             self.assertEqual(resolve_court('A41-9999/2099', '2099-06-01'), 'Арбитражный суд Московской области')
             self.assertIsNone(resolve_court('А41-9999/2099', '31.02.2099'))
             self.assertIsNone(resolve_court('А41', '01.06.2099'))
-            self.assertEqual(practitioner_options('Пример'), [])
+            self.assertIsNone(practitioner_options('Пример'))
 
     def test_public_docket_prefixes_cover_regions_and_intellectual_property(self):
         with patch.dict(os.environ, {'SRO_ASSIGNMENT_CATALOG': ''}):
@@ -43,8 +43,10 @@ class AssignmentCatalogTests(unittest.TestCase):
             entries.chmod(0o600)
             with patch.dict(os.environ, {'SRO_ASSIGNMENT_CATALOG': str(entries)}):
                 self.assertEqual(practitioner_options('аркАДИЙ'), [resolve_practitioner('exercise-a')])
+                self.assertEqual(practitioner_options('Неизвестный управляющий'), [])
                 self.assertIsNone(resolve_practitioner('duplicate'))
                 self.assertEqual(resolve_court('А99-9999/2099', '01.06.2099'), 'Арбитражный суд Учебной области')
                 entries.chmod(0o644)
                 self.assertIsNone(resolve_practitioner('exercise-a'))
+                self.assertIsNone(practitioner_options('аркАДИЙ'))
                 self.assertIsNone(resolve_court('А99-9999/2099', '01.06.2099'))

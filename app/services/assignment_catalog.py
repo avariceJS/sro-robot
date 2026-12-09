@@ -169,10 +169,13 @@ def resolve_practitioner(reference: str) -> dict[str, str] | None:
     return _practitioners().get(reference)
 
 
-def practitioner_options(query: str) -> list[dict[str, str]]:
+def practitioner_options(query: str) -> list[dict[str, str]] | None:
     lookup = ' '.join(query.casefold().split())
     if len(lookup) < 2:
         return []
-    options = [row for key, row in _practitioners().items()
+    practitioners = _practitioners()
+    if not practitioners:
+        return None
+    options = [row for key, row in practitioners.items()
                if lookup == key.casefold() or lookup in row['name'].casefold()]
     return sorted(options, key=lambda row: (row['name'].casefold(), row['id']))[:25]

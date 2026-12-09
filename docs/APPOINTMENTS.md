@@ -185,8 +185,9 @@ The six later indices come from cases published by the corresponding courts.
 [А85](https://dnr.arbitr.ru/), [А86](https://zaporozhye.arbitr.ru/material/399406),
 [А87](https://lnr.arbitr.ru/yvedomlenie), [А88](https://kho.arbitr.ru/).
 
-The private catalogue can supply an office override. Missing practitioner
-catalogue data leaves no selectable practitioner.
+The private catalogue can supply an office override. The practitioner search
+reports an unavailable catalogue separately from a query with no matches.
+Both outcomes keep the practitioner's existing selection in the editor.
 
 ## Expert review
 
