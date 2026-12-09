@@ -378,7 +378,9 @@ def verify_court_document_package(page, base: str, user_id: int, debtor_card_id:
         assignment_id = draft.id
         db.commit()
     page.goto(f"{base}/assignments/{assignment_id}")
-    page.get_by_role("link", name="Открыть комплект").click()
+    package_link = page.get_by_role("link", name="Открыть комплект")
+    expect(package_link).to_be_in_viewport(ratio=1)
+    package_link.click()
     package_url = page.url
     expect(page.get_by_role("heading", name="Комплект для суда")).to_be_visible()
     assert page.request.get(package_url + "/download").status == 409

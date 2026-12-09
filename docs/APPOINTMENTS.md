@@ -95,8 +95,9 @@ keeps unsaved form entries. The exact original remains available to download.
    hearing and comment controls. Switching back before submitting restores
    the entries held in the form. The source hearing remains available for
    document preparation and comparison.
-6. Save the internal draft and open **Комплект для суда**. Upload the official
-   forms and review their PDFs against the assignment and original act.
+6. Save the internal draft and choose **Открыть комплект** beside the assignment
+   heading. Upload the official forms and review their PDFs against the
+   assignment and original act.
 
 An employee can also start at `/assignments/new` without an act. Only
 confirmed case and court values can carry over from the selected debtor

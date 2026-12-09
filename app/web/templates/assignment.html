@@ -4,7 +4,11 @@
 <p><a href="{{ url_for('assignments_page') }}">← Назначения</a></p>
 <div class="panel office-record">
   {% set card_source_id = draft.debtor_card.source_task_id if draft.debtor_card else none %}
-  <div class="section-heading"><h1>{{ 'Черновик заявителя' if draft.source_role == 'applicant' else 'Назначение' }} №{{ draft.id }}</h1><span class="badge badge-{{ draft.status }}">{{ statuses.get(draft.status, draft.status) }}</span></div>
+  <div class="section-heading">
+    <h1>{{ 'Черновик заявителя' if draft.source_role == 'applicant' else 'Назначение' }} №{{ draft.id }}</h1>
+    <span class="badge badge-{{ draft.status }}">{{ statuses.get(draft.status, draft.status) }}</span>
+    <a class="btn" href="{{ url_for('assignment_documents_page', assignment_id=draft.id) }}">Открыть комплект</a>
+  </div>
   <p>{% if draft.debtor_card %}Должник: <a href="{{ url_for('debtor_card_page', debtor_id=draft.debtor_card_id) }}">{{ draft.debtor_card.display_name }}</a>
     · {{ entity_kinds.get(draft.debtor_card.entity_kind, draft.debtor_card.entity_kind) }}{% else %}Должник: не выбран{% endif %}
     {% if draft.source_role == 'applicant' %}· Заявитель: <strong>{{ draft.values.get('applicant') or "не указан" }}</strong>{% endif %}
@@ -210,10 +214,7 @@
   </div>
 </div>
 <section class="panel" aria-labelledby="assignment-printing-heading">
-  <div class="section-heading">
-    <h2 id="assignment-printing-heading">Комплект для суда</h2>
-    <a class="btn" href="{{ url_for('assignment_documents_page', assignment_id=draft.id) }}">Открыть комплект</a>
-  </div>
+  <h2 id="assignment-printing-heading">Комплект для суда</h2>
   {% if printing_plan %}<ul id="assignment-printing-plan">{% for item in printing_plan %}<li data-print-form="{{ item.id }}">{{ item.label }}</li>{% endfor %}</ul>{% else %}<p>Сохраните назначение, чтобы проверить состав комплекта.</p>{% endif %}
   {% if draft.values.get('workflow_mode') != 'refusal' %}<p class="muted">К комплекту также нужно приложить действующее согласие выбранного управляющего по делу.</p>{% endif %}
 </section>
