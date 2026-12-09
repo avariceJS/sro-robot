@@ -30,6 +30,12 @@ Employees correct the fields and explicitly confirm or cancel. Confirmation
 may create or update an internal reviewed card under the
 normal duplicate and concurrency checks. OCR suggestions do not establish the
 debtor identity, authorize external actions, or replace review of the source.
+The review page returns to **Документы** through its back link. To stop working
+on a particular import, use **Отклонить…** on its row and confirm. The office
+returns to the same list. Rejected imports retain the original and audit history.
+
+In a person card, **Сохранить и выйти** saves the edits and returns to the
+registry. The back link is the navigation action.
 
 ## Appointment drafts
 

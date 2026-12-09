@@ -9,6 +9,7 @@ from contextlib import contextmanager
 import re
 from pathlib import Path
 from types import SimpleNamespace
+from urllib.parse import parse_qs, urlsplit
 from unittest.mock import MagicMock, patch
 
 from fastapi import HTTPException
@@ -1188,7 +1189,9 @@ class HTTPApplicationIntegrationTests(unittest.TestCase):
         self.assertIn('name="review_token" value="synthetic-review-token"', response.text)
         self.assertIn('id="review-form" data-unsaved-guard', response.text)
         self.assertIn('formaction="http://testserver/tasks/904/approve-internal-card"', response.text)
-        self.assertIn('href="http://testserver/debtors/intake">Выйти без сохранения</a>', response.text)
+        self.assertEqual(response.text.count('href="http://testserver/debtors/intake"'), 1)
+        self.assertIn('href="http://testserver/debtors/intake">← К документам</a>', response.text)
+        self.assertNotIn("Выйти без сохранения", response.text)
         self.assertNotIn("Подтвердить и подготовить внутреннюю карточку", response.text)
         self.assertNotIn("Заполнить форму СРО и показать скриншоты", response.text)
         self.assertNotIn("Локальная проверка без СРО", response.text)
@@ -1227,7 +1230,7 @@ class HTTPApplicationIntegrationTests(unittest.TestCase):
         self.assertNotIn("Подтвердить и перейти к следующему", response.text)
         self.assertIn('/tasks/904/approve-internal-card?registry=persons', response.text)
         self.assertIn('>Подтвердить только карточку</button>', response.text)
-        self.assertIn('href="http://testserver/debtors/intake?registry=persons&amp;intake=1&amp;status=needs_review">Выйти без сохранения</a>', response.text)
+        self.assertIn('href="http://testserver/debtors/intake?registry=persons&amp;intake=1&amp;status=needs_review">← К проверке выбранной загрузки</a>', response.text)
         self.assertIn('name="intake" value="1"', response.text)
         self.assertIn("registry=persons", response.text)
 
@@ -1381,12 +1384,56 @@ class HTTPApplicationIntegrationTests(unittest.TestCase):
         self.assertIn("Документ ожидает распознавания", response.text)
         self.assertIn("Поля появятся автоматически после распознавания.", response.text)
         self.assertIn('href="/tasks/906?registry=organizations">Обновить страницу', response.text)
-        self.assertIn('href="http://testserver/tasks/906/confirm-reject?registry=organizations"', response.text)
+        self.assertNotIn('/tasks/906/confirm-reject', response.text)
 
         self.assertEqual(recognizing_response.status_code, 200)
         self.assertNotIn('formaction="http://testserver/tasks/906/save"', recognizing_response.text)
         self.assertIn('name="last_name" id="last_name" value="Synthetic" disabled', recognizing_response.text)
         self.assertIn("Документ распознаётся", recognizing_response.text)
+
+    def test_rejection_from_documents_confirms_before_returning_to_the_filtered_list(self) -> None:
+        document = SimpleNamespace(filename="synthetic.pdf", source=IntakeSource.kad)
+        task = SimpleNamespace(id=906, document=document, status=TaskStatus.needs_review,
+                               intake_item=None, case_number="А99-1/2099")
+        working = SimpleNamespace(id=907, document=document, status=TaskStatus.recognizing,
+                                  intake_item=None, case_number="А99-2/2099")
+        rows = [dict(task=item, can_reject=item is task, status_ru="Проверка") for item in (task, working)]
+        dashboard = {"task_rows": rows, "counts": {"total": 2}, "page": 1, "pages": 1,
+                     "oldest_queued_age_seconds": None}
+        filters = "intake=5&status=needs_review&registry=organizations"
+        board_path = "/debtors/intake?" + filters
+        confirm_path = "/tasks/906/confirm-reject?from_list=1&" + filters
+        expected_filters = parse_qs(filters)
+        app.dependency_overrides[current_user] = lambda: self.user
+        try:
+            with (
+                patch("app.api.routes_tasks.bulk.bulk_task_context", return_value=dashboard),
+                patch("app.api.routes_tasks._require_task", return_value=task),
+                patch("app.api.routes_tasks.tasks.reject") as reject,
+            ):
+                board = self.client.get(board_path)
+                self.assertIn(confirm_path.replace("&", "&amp;"), board.text)
+                self.assertNotIn("/tasks/907/confirm-reject", board.text)
+                confirmation = self.client.get(confirm_path)
+                back = urlsplit(html.unescape(re.search(r'href="([^"]+)">Отмена</a>', confirmation.text)[1]))
+                post_url = html.unescape(re.search(r'<form method="post" action="([^"]+/tasks/906/reject[^"]*)"', confirmation.text)[1])
+                self.assertEqual((back.path, parse_qs(back.query)), ("/debtors/intake", expected_filters))
+                self.assertEqual(parse_qs(urlsplit(post_url).query), {**expected_filters, "from_list": ["1"]})
+                reject.assert_not_called()
+                result = self.client.post(post_url, follow_redirects=False, headers={
+                    "Origin": "http://testserver", "Content-Type": "application/x-www-form-urlencoded",
+                })
+                self.assertEqual(result.status_code, 303, result.text)
+                reject.assert_called_once()
+                target = urlsplit(result.headers["location"])
+                self.assertEqual((target.path, parse_qs(target.query)), ("/debtors/intake", {**expected_filters, "rejected": ["906"]}))
+                dashboard["task_rows"] = []
+                with patch.object(self.session, "scalar", return_value=TaskStatus.rejected):
+                    result_page = self.client.get(result.headers["location"])
+                self.assertIn("Задание №906 отклонено.", result_page.text)
+                self.assertIn('/tasks/906?intake=5&amp;registry=organizations">Открыть задание</a>', result_page.text)
+        finally:
+            app.dependency_overrides.pop(current_user, None)
 
     def test_review_page_links_an_existing_internal_card(self) -> None:
         task = SimpleNamespace(
@@ -1403,14 +1450,19 @@ class HTTPApplicationIntegrationTests(unittest.TestCase):
                 patch("app.api.routes_tasks.fields.review_fields_with_occurrence", return_value=([], None)),
                 patch("app.api.routes_tasks.tasks.status_label", return_value="Проверить"),
                 patch("app.api.routes_tasks.tasks.review_token", return_value="synthetic-review-token"),
+                patch("app.api.routes_tasks.review_assignment_context", return_value={"internal_assignment": None}) as assignment,
             ):
                 response = self.client.get("/tasks/905", follow_redirects=False)
+                assignment.return_value = {"internal_assignment": SimpleNamespace(id=89, values={})}
+                linked = self.client.get("/tasks/905", follow_redirects=False)
         finally:
             app.dependency_overrides.pop(current_user, None)
             del self.session.internal_card
         self.assertEqual(response.status_code, 200)
         self.assertIn('href="http://testserver/debtors/88"', response.text)
         self.assertNotIn("Подтвердить и подготовить внутреннюю карточку", response.text)
+        self.assertIn('href="http://testserver/assignments/89">Открыть назначение</a>', linked.text)
+        self.assertNotIn('href="http://testserver/debtors/88"', linked.text)
 
     def test_bulk_dashboard_rejects_unbounded_or_malformed_filters(self) -> None:
         app.dependency_overrides[current_user] = lambda: self.user

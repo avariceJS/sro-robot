@@ -95,7 +95,6 @@
   <p>Можно проверить заполнение формы СРО по подтверждённым данным этого документа.</p>
   <form method="post" action="{{ url_for('task_prepare_sro_form', task_id=task.id) }}">
     <button type="submit" class="btn-primary">Заполнить форму СРО</button>
-    <a class="btn" href="{{ url_for('home_page') }}">Закрыть</a>
   </form>
 </section>
 {% elif not matching_debtor %}
@@ -178,13 +177,6 @@
   {% endif %}
 </div>
 {% endif %}
-{% if internal_assignment and not internal_card %}
-<div class="panel">
-  <p>По этому заданию создано отдельное внутреннее назначение, связанное сотрудником с существующей карточкой должника.</p>
-  <a href="{{ url_for('assignment_page', assignment_id=internal_assignment.id) }}">Открыть назначение</a>{% if internal_assignment.debtor_card_id %} ·
-  <a href="{{ url_for('debtor_card_page', debtor_id=internal_assignment.debtor_card_id) }}">Открыть связанную карточку</a>{% endif %}
-</div>
-{% endif %}
 {% if task.status == TaskStatus.approved and approval_current and not internal_assignment and not previous_kad_assignment and not matching_debtor %}
 <div class="panel">
   {% if internal_card and internal_card.preparation_state == "reviewed" %}
@@ -193,8 +185,7 @@
     <button class="btn-primary" type="submit">Создать отдельный внутренний черновик назначения</button>
   </form>
   {% elif internal_card %}
-  <p>Карточка должника подготовлена, но ещё не проверена. Откройте карточку и сохраните проверенные сведения; назначение создаётся только отдельным подтверждённым действием.</p>
-  <a href="{{ url_for('debtor_card_page', debtor_id=internal_card.id) }}">Проверить внутреннюю карточку должника</a>
+  <p>Перед созданием назначения проверьте карточку должника.</p>
   {% else %}
   <p>Создание назначения — отдельное действие. Выберите вручную уже проверенную карточку должника; система не связывает карточки только по совпадению ФИО или номера дела.</p>
   <a href="{{ url_for('debtor_cards_page') }}?source_task_id={{ task.id }}">Выбрать проверенную внутреннюю карточку должника</a>
@@ -226,8 +217,6 @@
   (kad_source.get('actDate') if not kad_pdf_date_check else none) %}
 {% set verified_pdf_date = kad_source.actDate if kad_pdf_date_check and task.status in (TaskStatus.needs_review, TaskStatus.approved) else none %}
 {% endif %}
-{% set can_reject = task.status in (TaskStatus.new, TaskStatus.needs_review, TaskStatus.approved) %}
-{% set reject_registry = request.query_params.get('registry') %}
 <div class="panel office-record">
   <header class="review-header">
     <div class="review-heading">
@@ -256,16 +245,19 @@
     </div>
     <div class="review-header-actions">
       {% if task.document %}<a class="btn" href="{{ url_for('task_document', task_id=task.id) }}">Скачать оригинал</a>{% endif %}
-      {% if internal_card and internal_assignment %}
+      {% if internal_card and task.status == TaskStatus.rejected and internal_card.preparation_state == 'prepared' %}
+      <a class="btn" href="{{ url_for('debtor_card_page', debtor_id=internal_card.id) }}">Данные отклонённого документа</a>
+      {% elif internal_assignment %}
       <a class="btn" href="{{ url_for('assignment_page', assignment_id=internal_assignment.id) }}">Открыть назначение</a>
       {% elif previous_kad_assignment %}
       <a class="btn" href="{{ url_for('assignment_page', assignment_id=previous_kad_assignment) }}">Открыть назначение по предыдущей версии PDF</a>
+      {% elif internal_card %}
+      <a class="btn" href="{{ url_for('debtor_card_page', debtor_id=internal_card.id) }}">Карточка должника</a>
       {% endif %}
-      {% if kad_source or internal_card or can_reject %}
+      {% if kad_source %}
       <details id="review-document-menu" class="review-header-menu">
-        <summary class="btn">{{ 'О документе' if kad_source else 'Действия' }}</summary>
+        <summary class="btn">О документе</summary>
         <div class="review-header-menu-content">
-          {% if kad_source %}
           <div class="review-document-links">
             <a href="{{ kad_source.selectedUrl }}" target="_blank" rel="noopener noreferrer"{% if selected %} title="{{ selected.label }}"{% endif %}>PDF в КАД</a>
             <a href="{{ kad_source.cardUrl }}" target="_blank" rel="noopener noreferrer">Карточка дела в КАД</a>
@@ -299,13 +291,6 @@
               {% if kad_source.selectionReason == 'employee_rechecked_stored_pdf' %}Сотрудник запустил сверку даты по сохранённому PDF.{% elif kad_pdf_date_check %}Сотрудник выбрал PDF для сверки даты.{% elif kad_source.selectionReason == 'employee_selected_visible_document' %}Документ выбрал сотрудник в списке найденных PDF.{% elif kad_source.selectionReason == 'unique_act_date' %}В прежнем импорте был записан автоматический выбор по дате.{% else %}В прежнем импорте был записан выбор единственного видимого PDF.{% endif %}
             </small>
           </details>
-          {% endif %}
-          {% if internal_card %}
-          <a href="{{ url_for('debtor_card_page', debtor_id=internal_card.id) }}">{{ 'Данные отклонённого документа' if task.status == TaskStatus.rejected and internal_card.preparation_state == 'prepared' else 'Открыть и проверить внутреннюю карточку' }}</a>
-          {% endif %}
-          {% if can_reject %}
-          <a href="{{ url_for('task_confirm_reject', task_id=task.id).include_query_params(**({'registry': reject_registry} if reject_registry in ('persons', 'organizations', 'assignments') else {})) }}">Отклонить задание…</a>
-          {% endif %}
         </div>
       </details>
       {% endif %}
@@ -545,7 +530,6 @@
               formmethod="post">{{ "Подтвердить и открыть назначение" if internal_assignment else "Подтвердить и подготовить назначение" }}</button>
       {% if assignment_needs_act_check %}</details>{% else %}{{ confirm_review('btn-secondary') }}{% endif %}
       {% endif %}
-      <a class="btn" href="{{ review_back_url }}">Выйти без сохранения</a>
     </div>
     {% elif preview_refresh_editable %}
     <div class="actions">

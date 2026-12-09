@@ -287,6 +287,7 @@ def _dashboard_context(db: Session, request: Request) -> dict[str, object]:
         "status_filter": status or "",
         "page": page,
         "pages": pages,
+        "worklist_query": poll_filters,
         "poll_url": str(request.url_for("refresh_task_rows")) +
                     ("?" + urlencode(poll_filters) if poll_filters else ""),
         "previous_url": cursor_url("previous"),
@@ -391,6 +392,13 @@ def tasks_page(
     # from batch receipts after intake, so no unrelated task worklist is read.
     mixed_upload = request.query_params.get("registry") == "mixed"
     dashboard = {} if mixed_upload else _dashboard_context(db, request)
+    rejected_id = None if mixed_upload else _positive_dashboard_id(request.query_params.get("rejected"))
+    if rejected_id is not None and db.scalar(select(Task.status).where(Task.id == rejected_id)) == TaskStatus.rejected:
+        dashboard["rejected_task_id"] = rejected_id
+        if not any(row["task"].id == rejected_id for row in dashboard["task_rows"]):
+            dashboard["rejected_task_url"] = request.url_for("task_page", task_id=rejected_id).include_query_params(
+                **{key: value for key, value in dashboard["worklist_query"].items() if key in {"registry", "intake"}},
+            )
     retry_source = {} if mixed_upload else _kad_search_retry_source(db, request.query_params.get("retry_kad_task"))
     return templates.TemplateResponse(
         request,
@@ -1371,6 +1379,12 @@ async def task_approve(
     )
 
 
+def _rejection_worklist_query(request: Request) -> dict[str, str]:
+    _dashboard_filters(request)
+    keys = ("registry", "intake", "status", "page", "before_created_at", "before_id", "after_created_at", "after_id")
+    return {key: request.query_params[key] for key in keys if key in request.query_params}
+
+
 @router.get("/tasks/{task_id}/confirm-reject", name="task_confirm_reject")
 def task_confirm_reject(
     request: Request,
@@ -1378,15 +1392,23 @@ def task_confirm_reject(
     user: User = Depends(current_user),
     db: Session = Depends(get_session),
     registry: str | None = None,
+    from_list: bool = False,
 ):
     task = _require_task(db, task_id)
-    review_url = _review_continuation_url(db, task, [], False, registry=registry)
-    if task.status not in (TaskStatus.new, TaskStatus.needs_review, TaskStatus.approved):
-        return RedirectResponse(review_url, status_code=303)
+    query = _rejection_worklist_query(request) if from_list else None
+    if query is None:
+        back_url = _review_continuation_url(db, task, [], False, registry=registry)
+        form_query = {"registry": registry} if registry in {"persons", "organizations", "assignments"} else {}
+    else:
+        back_url = request.url_for("tasks_page").include_query_params(**query)
+        form_query = {**query, "from_list": "1"}
+    if task.status not in tasks.REJECTABLE_TASK_STATUSES:
+        return RedirectResponse(back_url, status_code=303)
     return templates.TemplateResponse(
         request,
         "confirm_reject.html",
-        {"user": user, "task": task, "review_url": review_url, "registry": registry},
+        {"user": user, "task": task, "back_url": back_url,
+         "reject_url": request.url_for("task_reject", task_id=task_id).include_query_params(**form_query)},
     )
 
 
@@ -1397,15 +1419,20 @@ def task_reject(
     user: User = Depends(current_user),
     db: Session = Depends(get_session),
     registry: str | None = None,
+    from_list: bool = False,
 ) -> RedirectResponse:
     task = _require_task(db, task_id)
-    review_url = _review_continuation_url(db, task, [], False, registry=registry)
+    query = _rejection_worklist_query(request) if from_list else None
+    if query is None:
+        result_url = _review_continuation_url(db, task, [], False, registry=registry)
+    else:
+        result_url = request.url_for("tasks_page").include_query_params(**query, rejected=task_id)
     try:
         tasks.reject(db, task, user.id, request_id=_server_request_id(request))
     except tasks.InvalidTaskTransition as exc:
         if tasks.rejected_action_replay_matches(db, task, user.id):
             db.commit()
-            return RedirectResponse(review_url, status_code=303)
+            return RedirectResponse(result_url, status_code=303)
         tasks.log_operator_action_not_applied(
             db,
             task,
@@ -1419,7 +1446,7 @@ def task_reject(
             detail="Задание уже обрабатывается или завершено",
         ) from exc
     db.commit()
-    return RedirectResponse(review_url, status_code=303)
+    return RedirectResponse(result_url, status_code=303)
 
 
 @router.post("/tasks/{task_id}/run", name="task_run")

@@ -999,6 +999,9 @@ def approve(
     db.flush()
 
 
+REJECTABLE_TASK_STATUSES = (TaskStatus.new, TaskStatus.needs_review, TaskStatus.approved)
+
+
 def reject(
     db: Session,
     task: Task,
@@ -1009,7 +1012,7 @@ def reject(
     _lock_expected_status(
         db,
         task,
-        (TaskStatus.new, TaskStatus.needs_review, TaskStatus.approved),
+        REJECTABLE_TASK_STATUSES,
     )
     from .assignments import PREPARATION_KEY, retire_unreviewed_debtor_preparation
     recognized = getattr(task, "recognized", None) or {}

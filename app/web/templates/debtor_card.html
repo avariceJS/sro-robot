@@ -51,7 +51,7 @@
       {% if source_assignment and (source_assignment.values|default({})).get('_kad_prepared') %}
       <a class="btn btn-primary" href="{{ url_for('task_page', task_id=card.source_task_id) }}">Проверить поля в задании КАД</a>
       {% elif card.entity_kind == 'person' %}
-      <button class="btn-secondary" type="submit" name="action" value="close">Закрыть</button>
+      <button class="btn-secondary" type="submit" name="action" value="close">Сохранить и выйти</button>
       {% if source_assignment and source_assignment.debtor_card_id == card.id %}
       <a class="btn btn-primary" href="{{ url_for('assignment_page', assignment_id=source_assignment.id) }}">Открыть назначение по акту</a>
       <details class="office-disclosure">
@@ -64,7 +64,7 @@
       {% set preview_label = 'Заполнить форму СРО' if source_task_approved else 'Открыть карточку СРО' if card_progress.record_url else 'Открыть результат СРО' %}
       <button class="btn-secondary" type="submit" name="action" value="preview" {% if not source_task or (recognition_only and not manual_sro_preview_enabled) %}disabled{% endif %}>{{ preview_label }}</button>
       {% else %}
-      <a class="btn" href="{{ url_for('debtor_cards_page') }}?registry=organizations">Закрыть</a><button type="submit" name="action" value="draft">Сохранить черновик</button><button class="btn-primary" type="submit" name="action" value="confirm">Подтвердить данные</button>
+      <button type="submit" name="action" value="draft">Сохранить черновик</button><button class="btn-primary" type="submit" name="action" value="confirm">Подтвердить данные</button>
       {% endif %}
     </div>
   </form>
@@ -120,7 +120,6 @@
     <form method="post" action="{{ url_for('create_assignment_draft', debtor_id=card.id) }}"><input type="hidden" name="request_key" value="{{ assignment_request_key }}">
       <button class="btn-primary" type="submit" {% if card.preparation_state != "reviewed" %}disabled{% endif %}>{% if assignments %}Создать ещё одно самостоятельное назначение{% else %}Создать внутренний черновик назначения{% endif %}</button>
     </form>
-    <a class="btn" href="{{ url_for('new_assignment_page') }}?q={{ card.display_name|urlencode }}">Импортировать карточку в новое назначение</a>
     {% endif %}
   </div>{% endif %}
 </div>

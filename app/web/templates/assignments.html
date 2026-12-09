@@ -18,7 +18,9 @@
 {% set incomplete = saved_assignment.status in ('draft', 'awaiting_information') %}
 <div class="notice info" role="status">
   <strong>{{ 'Черновик сохранён' if incomplete else 'Назначение сохранено' }}</strong>
+  {% if saved_assignment.id not in (drafts|map(attribute='id')|list) %}
   <a href="{{ url_for('assignment_page', assignment_id=saved_assignment.id) }}">{{ 'Продолжить заполнение' if incomplete else 'Открыть назначение' }}</a>
+  {% endif %}
 </div>
 {% endif %}
 <div class="panel app-worklist assignment-worklist">
@@ -59,7 +61,7 @@
       <td role="cell" class="assignment-worklist-meta">{{ draft.values.get('practitioner') or "—" }}</td>
       <td role="cell" class="assignment-worklist-meta">{{ draft.updated_at.strftime("%d.%m.%Y %H:%M") }} · {{ draft.updated_by.full_name or draft.updated_by.login }}</td>
       <td role="cell">
-        <a href="{{ url_for('assignment_page', assignment_id=draft.id) }}">Открыть</a>
+        <a href="{{ url_for('assignment_page', assignment_id=draft.id) }}">{{ 'Продолжить заполнение' if saved_assignment and saved_assignment.id == draft.id and incomplete else 'Открыть' }}</a>
         {% if source_batch_work_urls.get(draft.id) %}<br><a href="{{ source_batch_work_urls[draft.id] }}">Папка этой партии</a>{% endif %}
       </td>
     </tr>

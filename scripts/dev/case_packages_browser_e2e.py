@@ -1086,10 +1086,10 @@ def main() -> int:
                 raise AssertionError("Dirty TIFF recovery proposals were not explicitly guarded on navigation")
             page.locator('#debtor-edit-form [name="first_name"]').fill("Анна после правки первого сотрудника")
             if page.locator('#debtor-edit-form button[type="submit"]').all_text_contents() != [
-                "Закрыть", "Создать назначение", "Открыть результат СРО"
+                "Сохранить и выйти", "Создать назначение", "Открыть результат СРО"
             ]:
                 raise AssertionError("Person card must expose exactly three office actions")
-            page.get_by_role("button", name="Закрыть", exact=True).click()
+            page.get_by_role("button", name="Сохранить и выйти", exact=True).click()
             page.wait_for_url("**/debtors?registry=persons")
             page.goto(base + f"/debtors/{revision_card_id}", wait_until="networkidle")
             if page.locator('#debtor-edit-form [name="first_name"]').input_value() != "Анна после правки первого сотрудника":
@@ -1105,7 +1105,7 @@ def main() -> int:
             revision_page.locator('#debtor-edit-form [name="address"]').fill(
                 "Адрес после правки второго сотрудника"
             )
-            revision_page.get_by_role("button", name="Закрыть", exact=True).click()
+            revision_page.get_by_role("button", name="Сохранить и выйти", exact=True).click()
             revision_page.wait_for_url("**/debtors?registry=persons")
             revision_context.close()
 
@@ -1856,7 +1856,8 @@ def main() -> int:
             page.wait_for_url(f"**/assignments?saved={assignment_id}")
             saved_assignment = page.get_by_role("status").filter(has_text="Черновик сохранён")
             expect(saved_assignment).to_be_visible()
-            saved_assignment.get_by_role("link", name="Продолжить заполнение").click()
+            expect(saved_assignment.get_by_role("link")).to_have_count(0)
+            page.locator("tbody").get_by_role("link", name="Продолжить заполнение").click()
             expect(page.locator('#assignment-edit-form [name="applicant"]')).to_have_value(
                 "Первый синтетический заявитель"
             )
@@ -2990,6 +2991,36 @@ def main() -> int:
             ]
             if latest_repeat_ids != next_new_run_operation_ids:
                 raise AssertionError("An ordinary repeat did not replay the latest intentional run")
+
+            operation_id, = latest_repeat_ids
+            with SessionLocal() as db:
+                queued = db.scalars(select(Task).where(Task.intake_operation_id == operation_id)).one()
+                queued_id, queued_document_id = queued.id, queued.document_id
+            page.goto(f"{base}/debtors/intake?registry=assignments&intake={operation_id}&status=queued")
+            queued_row = page.locator("tbody tr").filter(has=page.locator(f"#task-dashboard-open-{queued_id}"))
+            reject = queued_row.get_by_role("link", name="Отклонить…", exact=True)
+            reject.click()
+            page.get_by_role("link", name="Отмена", exact=True).click()
+            expect(reject).to_be_visible()
+            with SessionLocal() as db:
+                if db.get(Task, queued_id).status != TaskStatus.new:
+                    raise AssertionError("Cancelling rejection changed a queued document")
+            reject.click()
+            page.get_by_role("button", name="Подтвердить отклонение", exact=True).click()
+            rejected_notice = page.get_by_role("status").filter(has_text=f"Задание №{queued_id} отклонено.")
+            expect(rejected_notice).to_be_visible()
+            expect(queued_row).to_have_count(0)
+            result_query = parse_qs(urlsplit(page.url).query)
+            if result_query != {"registry": ["assignments"], "intake": [str(operation_id)],
+                                "status": ["queued"], "rejected": [str(queued_id)]}:
+                raise AssertionError("Rejection lost the active document list filters")
+            rejected_notice.get_by_role("link", name="Открыть задание", exact=True).click()
+            expect(page.locator("#task-status")).to_contain_text("отклонён")
+            expect(page.get_by_role("link", name="Отклонить…", exact=True)).to_have_count(0)
+            with SessionLocal() as db:
+                rejected_task = db.get(Task, queued_id)
+                if rejected_task.status != TaskStatus.rejected or rejected_task.document_id != queued_document_id:
+                    raise AssertionError("Rejection lost the original document association")
             recovery_context.close()
             context.close()
             shared_browser.close()

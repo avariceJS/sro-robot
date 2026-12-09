@@ -128,6 +128,7 @@ def bulk_task_context(
         preparation = (task.recognized or {}).get(PREPARATION_KEY) or {}
         task_rows.append({
             "task": task, "summary": fields.summary(task), "status_ru": labels[task.id],
+            "can_reject": task.status in tasks.REJECTABLE_TASK_STATUSES,
             "internal_card_id": card_id, "internal_card_state": card_state,
             "assignment_id": assignment_id,
             "preparation_reason": preparation.get("reason", ""),

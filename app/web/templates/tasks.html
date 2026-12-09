@@ -101,6 +101,9 @@
       <a href="{{ url_for('intake_history_page').include_query_params(source='kad') }}">Мои поступления из КАД</a>
     </div>
   </div>
+  {% if rejected_task_id %}
+  <p class="worklist-note" role="status">Задание №{{ rejected_task_id }} отклонено.{% if rejected_task_url %} <a href="{{ rejected_task_url }}">Открыть задание</a>{% endif %}</p>
+  {% endif %}
   {% include "task_rows.html" %}
 </section>
 {% endif %}

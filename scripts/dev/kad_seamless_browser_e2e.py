@@ -671,6 +671,7 @@ def main() -> int:
                 expect(earlier_pdf).to_be_hidden()
                 expect(selected_pdf).to_have_attribute("href", KAD_ORIGIN + SELECTED_PDF_PATH)
                 expect(selected_pdf).to_be_visible()
+                expect(document_menu.get_by_role("link", name="Отклонить…")).to_have_count(0)
                 chronology.locator("summary").click()
                 earlier_pdf.wait_for(state="visible")
                 prod_page.keyboard.press("Escape")
@@ -1031,13 +1032,21 @@ def main() -> int:
                     candidate_id = candidate.id
 
                 fallback_page.goto(original_review_url, wait_until="domcontentloaded")
-                fallback_page.locator(".review-header-menu > summary").click()
-                fallback_page.get_by_role("link", name="Отклонить задание…").click()
+                fallback_page.get_by_role("link", name="← К документам", exact=True).click()
+                worklist_url = base_url + "/debtors/intake?registry=assignments&status=needs_review"
+                fallback_page.goto(worklist_url, wait_until="domcontentloaded")
+                task_row = fallback_page.locator("tr").filter(has=fallback_page.locator(f"#task-dashboard-open-{fallback_task_id}"))
+                reject = task_row.get_by_role("link", name="Отклонить…", exact=True)
+                reject.click()
+                fallback_page.get_by_role("link", name="Отмена", exact=True).click()
+                fallback_page.wait_for_url(worklist_url)
+                reject.click()
                 fallback_page.get_by_role("button", name="Подтвердить отклонение").click()
+                expect(fallback_page.get_by_text(f"Задание №{fallback_task_id} отклонено.")).to_be_visible()
+                fallback_page.get_by_role("link", name="Открыть задание", exact=True).click()
                 fallback_page.wait_for_url(f"**/tasks/{fallback_task_id}?registry=assignments")
                 rejected_review_url = fallback_page.url
                 expect(replace_pdf).to_be_visible()
-                fallback_page.locator(".review-header-menu > summary").click()
                 fallback_page.get_by_role("link", name="Данные отклонённого документа").click()
                 expect(fallback_page.get_by_text("Источник отклонён", exact=True)).to_be_visible()
                 expect(fallback_page.get_by_text("990000000115", exact=True)).to_be_visible()
