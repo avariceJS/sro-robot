@@ -310,6 +310,61 @@ class KadImportProvenanceTests(unittest.TestCase):
                         kad_import.check_case(source, other)
         raster.assert_not_called()
 
+    def test_native_decision_pairs_can_end_at_the_same_printed_court_composition(self) -> None:
+        from pathlib import Path
+
+        from sro_robot.core import ocr
+        from sro_robot.core.extract import parse
+
+        for case, court in ((CASE_NUMBER, "Арбитражный суд Учебной области"),
+                            ("СИП-999/2026", "Суд по интеллектуальным правам")):
+            with self.subTest(case=case):
+                heading = f"{court.upper()}\nРЕШЕНИЕ\n"
+                docket = f"10 февраля 2026 года     Дело № {case}\n"
+                pair = ("Резолютивная часть решения объявлена 9 февраля 2026 года.\n"
+                        "Полный текст решения изготовлен 10 февраля 2026 года.\n")
+                body = f"{court} в составе: судьи.\nРассмотрел заявление.\nУСТАНОВИЛ:\n"
+                trailer = "Стороны извещены о судебном заседании. " * 9 + "\f"
+                caption = heading + docket + pair + body + trailer
+                self.assertNotEqual(parse([caption]).doc_date.source, ACT_CAPTION_DATE_SOURCE)
+                with (
+                    patch.object(ocr, "_pdf_page_metadata", return_value=(1, [])),
+                    patch.object(ocr, "pdf_text_layer", return_value=caption) as text_layer,
+                    patch.object(ocr, "_load_pdf_pages") as raster,
+                ):
+                    path = Path("synthetic-composition.pdf")
+                    card = parse_file(path, expected_kad_case=case)
+                    date = card.doc_date
+                    self.assertEqual(date.value, "10.02.2026")
+                    self.assertEqual(date.source, ACT_CAPTION_DATE_SOURCE)
+                    self.assertEqual(date.source_page, 1)
+                    self.assertEqual(caption[date.source_start:date.source_end], "10 февраля 2026")
+                    self.assertGreaterEqual(date.source_start, len(heading + docket))
+                    for altered in (
+                        caption.replace("текст решения изготовлен 10", "текст решения изготовлен 11"),
+                        caption.replace("объявлена 9", "объявлена 12"),
+                        caption.replace("объявлена 9 февраля 2026", "объявлена 9 февраля 2025"),
+                        caption.replace(court.upper(), "Другой суд"),
+                        caption.replace("Рассмотрел заявление.", "«Рассмотрел заявление.»"),
+                        "Доводы апелляционной жалобы:\n" + caption,
+                        "Ниже воспроизводится решение.\n" + caption,
+                        "Ниже воспроизводится решение.\nИМЕНЕМ РОССИЙСКОЙ ФЕДЕРАЦИИ\n" + caption,
+                        caption.replace("РЕШЕНИЕ\n", "Дело № А42-4321/26\nРЕШЕНИЕ\n"),
+                        "Приложение 3\n" + caption,
+                        f"Арбитражный суд Другой области\n{caption}",
+                        caption.replace(court.upper(), f"«\n{court.upper()}\n»\nДругой суд"),
+                        caption + caption.replace("10 февраля", "11 февраля"),
+                        heading + "Суд приводит содержание приложенного судебного акта:\n" + docket + pair + body + trailer,
+                        caption.replace("Рассмотрел", "Дата акта: 11.02.2026.\nРассмотрел"),
+                        caption.replace("Рассмотрел", "Дело № А42-4321/26\nРассмотрел"),
+                        caption.replace("Рассмотрел", "Арбитражный суд Другой области в составе судьи.\nРассмотрел"),
+                    ):
+                        text_layer.return_value = altered
+                        with self.subTest(altered=altered.splitlines()[:3]):
+                            self.assertNotEqual(parse_file(path, expected_kad_case=case).doc_date.source,
+                                                ACT_CAPTION_DATE_SOURCE)
+                raster.assert_not_called()
+
     def test_pdf_date_check_rejects_other_first_page_dates(self) -> None:
         from sro_robot.core.extract import parse
 
