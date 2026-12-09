@@ -16,6 +16,22 @@ class AssignmentCatalogTests(unittest.TestCase):
             self.assertIsNone(resolve_court('А41', '01.06.2099'))
             self.assertEqual(practitioner_options('Пример'), [])
 
+    def test_public_docket_prefixes_cover_regions_and_intellectual_property(self):
+        with patch.dict(os.environ, {'SRO_ASSIGNMENT_CATALOG': ''}):
+            for prefix, court in (
+                ('А01', 'Арбитражный суд Республики Адыгея'),
+                ('А45', 'Арбитражный суд Новосибирской области'),
+                ('А56', 'Арбитражный суд города Санкт-Петербурга и Ленинградской области'),
+                ('А80', 'Арбитражный суд Чукотского автономного округа'),
+                ('А83', 'Арбитражный суд Республики Крым'),
+                ('А86', 'Арбитражный суд Запорожской области'),
+                ('А87', 'Арбитражный суд Луганской Народной Республики'),
+                ('СИП', 'Суд по интеллектуальным правам'),
+            ):
+                with self.subTest(prefix=prefix):
+                    self.assertEqual(resolve_court(f'{prefix}-9999/2099', '01.06.2099'), court)
+            self.assertIsNone(resolve_court('А30-9999/2099', '01.06.2099'))
+
     def test_explicit_reference_must_match_one_private_catalogue_record(self):
         with tempfile.TemporaryDirectory() as directory:
             entries = Path(directory) / 'catalogue.json'

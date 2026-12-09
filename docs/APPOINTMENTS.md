@@ -159,10 +159,17 @@ practitioner IDs from an approved office export. Example with synthetic values:
 }
 ```
 
-The default court map covers А05, А15, А32, А40 and А41. Other prefixes
-can be supplied by the catalogue. Court map provenance is the
-[court administration code table](https://arbitr.ru/storage/images/ins-delo.pdf)
-and the [Moscow Region court](https://asmo.arbitr.ru/). Missing practitioner
+The default court map lists 87 regional docket indices and СИП. Appendix 1
+supplies the original indices, with names checked against the current directory.
+[Approved court administration instructions, pages 302-306](https://arbitr.ru/storage/images/845FD849B6C4F6F9143D78C926D3D7E6_instr.pdf#page=302),
+[Federal court directory](https://arbitr.ru/).
+
+The six later indices come from cases published by the corresponding courts.
+[А83](https://crimea.arbitr.ru/process/duty/deposit), [А84](https://sevastopol.arbitr.ru/),
+[А85](https://dnr.arbitr.ru/), [А86](https://zaporozhye.arbitr.ru/material/399406),
+[А87](https://lnr.arbitr.ru/yvedomlenie), [А88](https://kho.arbitr.ru/).
+
+The private catalogue can supply an office override. Missing practitioner
 catalogue data leaves no selectable practitioner.
 
 ## Expert review
