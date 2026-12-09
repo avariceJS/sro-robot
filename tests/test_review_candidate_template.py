@@ -45,7 +45,7 @@ class ReviewCandidateTemplateTests(unittest.TestCase):
             "base.html": "{% block content %}{% endblock %}",
             "review.html": template_text,
         }), autoescape=True).get_template("review.html")
-        rendered = template.render(
+        context = dict(
             task=SimpleNamespace(id=1, status=TaskStatus.approved, scenario="person_card", document=None),
             fields=[{"attr": "address", "title": "Адрес", "value": ""}],
             partial_address="г. Учебный, Учебная область <пример>",
@@ -53,9 +53,14 @@ class ReviewCandidateTemplateTests(unittest.TestCase):
             url_for=lambda *_args, **_kwargs: URL("/synthetic"),
             ocr_retry_context=SimpleNamespace(incoming_run=None, outgoing_run=None),
         )
+        rendered = template.render(**context)
         self.assertIn("Фрагмент адреса в акте. г. Учебный, Учебная область &lt;пример&gt;", rendered)
         self.assertIn('name="address" id="address" value=""', rendered)
         self.assertNotIn('data-review-suggestion-copy="address"', rendered)
+        pdf = template.render(**context, document_preview_kind=".pdf", partial_address_page=2)
+        self.assertIn('data-review-source-page="2" href="/synthetic#page=2"', pdf)
+        photo = template.render(**context, document_preview_kind=".heic", partial_address_page=2)
+        self.assertNotIn("data-review-source-page", photo)
 
     def test_kad_receipt_describes_employee_choice_when_two_pdfs_share_a_date(self) -> None:
         template_text = (Path(__file__).parents[1] / "app/web/templates/review.html").read_text()

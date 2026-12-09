@@ -267,6 +267,19 @@
     const target = event.target;
     if (!(target instanceof Element)) return;
 
+    const sourcePageLink = target.closest("[data-review-source-page]");
+    if (sourcePageLink && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
+      const viewer = document.querySelector("[data-source-page-jump]");
+      const page = Number(sourcePageLink.dataset.reviewSourcePage);
+      if (viewer && (Number(viewer.dataset.sourcePageAvailable) === page ||
+          !viewer.dispatchEvent(new CustomEvent("source-page-request", { detail: page, cancelable: true })))) {
+        event.preventDefault();
+        viewer.dispatchEvent(new Event("source-page-cancel"));
+        viewer.scrollIntoView({ block: "nearest" });
+      }
+      return;
+    }
+
     const conflictButton = target.closest("[data-conflict-copy]");
     if (conflictButton) {
       const form = document.getElementById(conflictButton.dataset.form);

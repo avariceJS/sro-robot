@@ -67,30 +67,34 @@ class ReviewFieldEvidenceTests(unittest.TestCase):
             address="г. Учебный, Учебная область",
         )
         candidate["fields"]["address"]["review_only"] = True
+        candidate["fields"]["address"]["source_page"] = 1
         candidate["copyable_fields"].remove("address")
         task = SimpleNamespace(
             scenario="person_card",
             recognized={"_review_suggestions_v1": [candidate]},
             values={},
         )
-        self.assertEqual(partial_address_hint(task, *review_fields_with_occurrence(task)), "г. Учебный, Учебная область")
+        hint = {"value": "г. Учебный, Учебная область", "page": 1}
+        self.assertEqual(partial_address_hint(task, *review_fields_with_occurrence(task)), hint)
         for key, value in (("inn", "990004321007"), ("snils", "112-233-465 01")):
             task.values = {key: value}
-            self.assertEqual(partial_address_hint(task, *review_fields_with_occurrence(task)), "")
+            self.assertIsNone(partial_address_hint(task, *review_fields_with_occurrence(task)))
         task.values = {}
         candidate["fields"]["address"].pop("review_only")
-        self.assertEqual(partial_address_hint(task, *review_fields_with_occurrence(task)), "")
+        self.assertIsNone(partial_address_hint(task, *review_fields_with_occurrence(task)))
         candidate["fields"]["address"]["review_only"] = True
         task.recognized["case_number"] = {"value": "А99-123/2026", "confidence": 0.9}
         task.values = {"case_number": "А99-456/2026"}
-        self.assertEqual(partial_address_hint(task, *review_fields_with_occurrence(task)), "")
+        self.assertIsNone(partial_address_hint(task, *review_fields_with_occurrence(task)))
         task.values = {"case_number": "A99-123/2026"}
-        self.assertEqual(partial_address_hint(task, *review_fields_with_occurrence(task)), "г. Учебный, Учебная область")
+        self.assertEqual(partial_address_hint(task, *review_fields_with_occurrence(task)), hint)
+        candidate["fields"]["address"]["source_page"] = 2
+        self.assertEqual(partial_address_hint(task, *review_fields_with_occurrence(task)), {**hint, "page": None})
         task.recognized["case_number"]["warning"] = "Номер дела расходится между страницами или вариантами OCR"
-        self.assertEqual(partial_address_hint(task, *review_fields_with_occurrence(task)), "")
+        self.assertIsNone(partial_address_hint(task, *review_fields_with_occurrence(task)))
         for malformed in ("А99-123/2026", {"value": 123}):
             task.recognized["case_number"] = malformed
-            self.assertEqual(partial_address_hint(task, *review_fields_with_occurrence(task)), "")
+            self.assertIsNone(partial_address_hint(task, *review_fields_with_occurrence(task)))
 
     def test_partial_address_in_closed_person_biography_remains_visible_under_review(self) -> None:
         address = "123456, Учебная область, Учебно-Опытный район, с. Ясная Поляна"
@@ -115,7 +119,7 @@ class ReviewFieldEvidenceTests(unittest.TestCase):
         self.assertEqual(fields["snils"], "112-233-445 95")
         self.assertFalse(fields["address"])
         self.assertFalse(fields["address_kind"])
-        self.assertEqual(partial_address_hint(task, rows, occurrence), address)
+        self.assertEqual(partial_address_hint(task, rows, occurrence), {"value": address, "page": None})
         field = occurrence[1]["fields"]["address"]
         self.assertEqual(source[field["source_start"]:field["source_end"]], wrapped_address)
         self.assertIsNotNone(automatic_preparation_reason(card))
@@ -136,7 +140,7 @@ class ReviewFieldEvidenceTests(unittest.TestCase):
                 other = parse([altered])
                 task.recognized = {**card_to_fields(other), "_review_suggestions_v1": other.review_suggestions}
                 other_rows, other_occurrence = review_fields_with_occurrence(task)
-                self.assertEqual(partial_address_hint(task, other_rows, other_occurrence), "")
+                self.assertIsNone(partial_address_hint(task, other_rows, other_occurrence))
                 self.assertFalse(any(row.value for row in other_rows if row.attr in ("address", "address_kind")))
 
     def test_complete_labelled_address_from_closed_biography_is_bound_to_the_recognized_case(self) -> None:

@@ -411,27 +411,34 @@ def assert_bound_address_matches(task: Task, values: dict[str, str]) -> None:
         )
 
 
-def partial_address_hint(task: Task, rows: list[ReviewField], occurrence: tuple[int, dict] | None) -> str:
-    """Display an incomplete locality only alongside its selected identity."""
+def partial_address_hint(task: Task, rows: list[ReviewField], occurrence: tuple[int, dict] | None) -> dict | None:
+    """Display the address hint alongside its selected identity and evidenced page."""
     if occurrence is None:
-        return ""
+        return None
     shown = {row.attr: row.value for row in rows}
     if shown.get("address"):
-        return ""
+        return None
     if not matches_source_case(task, shown.get("case_number") or ""):
-        return ""
+        return None
     attributes = occurrence[1].get("fields")
     address = attributes.get("address") if isinstance(attributes, dict) else None
     if not isinstance(address, dict) or address.get("review_only") is not True:
-        return ""
+        return None
     for key in ("inn", "snils"):
         candidate = attributes.get(key)
         candidate_value = candidate.get("value") if isinstance(candidate, dict) else None
         if shown.get(key) and isinstance(candidate_value, str) and candidate_value:
             if digits(shown[key]) != digits(candidate_value):
-                return ""
+                return None
     value = address.get("value")
-    return value if isinstance(value, str) else ""
+    if not isinstance(value, str) or not value:
+        return None
+    page = address.get("source_page")
+    boxes = address.get("source_boxes")
+    if (type(page) is not int or page < 1 or not isinstance(boxes, list)
+            or not any(isinstance(box, dict) and box.get("page") == page for box in boxes)):
+        page = None
+    return {"value": value, "page": page}
 
 
 def disposition_review_requisites(task: Task, rows: list[ReviewField]) -> dict | None:

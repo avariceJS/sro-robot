@@ -1014,6 +1014,7 @@ def task_page(
     )
     kad_date_retry_available = kad_operations.stored_date_retry_source(task) is not None
     newer_kad_review = kad_operations.newer_review_for_run(db, task.id) if kad_date_retry_available else None
+    address_hint = fields.partial_address_hint(task, review_fields, selected_occurrence) or {}
     return templates.TemplateResponse(
         request,
         "review.html",
@@ -1029,7 +1030,8 @@ def task_page(
             "entity_card_fields": ENTITY_CARD_FIELDS,
             "disposition_review": disposition,
             "alternate_inn": alternate_inn,
-            "partial_address": fields.partial_address_hint(task, review_fields, selected_occurrence),
+            "partial_address": address_hint.get("value", ""),
+            "partial_address_page": address_hint.get("page"),
             "has_review_uncertainty": any(
                 getattr(field, "warning", "") or getattr(field, "uncertain", False)
                 for field in review_fields
