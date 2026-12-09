@@ -84,6 +84,26 @@ class AssignmentDocumentTests(unittest.TestCase):
         with self.assertRaisesRegex(documents.DocumentError, "не является PDF"):
             documents.prepare_document("cover.pdf", b"word", "cover", self.draft.case_number)
 
+    def test_preview_releases_the_read_transaction_before_rendering_the_versioned_pdf(self):
+        db = Mock()
+        content = b"checked synthetic PDF bytes"
+
+        def render(data, *, page_number, max_pages):
+            db.rollback.assert_called_once_with()
+            self.assertEqual((data, page_number, max_pages), (content, 2, documents.MAX_PDF_PAGES))
+            return b"synthetic raster", 3
+
+        with (
+            patch.object(routes, "_read_document_file", return_value=("extract.pdf", content, False)) as read,
+            patch.object(routes, "render_pdf_preview", side_effect=render),
+        ):
+            preview = routes.preview_assignment_document(1, "extract", 7, page=2, user=Mock(), db=db)
+        read.assert_called_once_with(db, 1, "extract", 7)
+        self.assertEqual(preview.headers["X-Document-Page"], "2")
+        self.assertEqual(preview.headers["X-Document-Page-Count"], "3")
+        self.assertEqual(preview.body, b"synthetic raster")
+        db.commit.assert_not_called()
+
     @patch.object(documents, "pdfinfo_from_path", return_value={"Pages": 1})
     @patch.object(documents, "pdf_text_layer")
     def test_exact_protocol_extract_heading_preserves_workflow_and_rejects_another_protocol(self, read_text, _pdfinfo):

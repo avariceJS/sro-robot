@@ -696,6 +696,8 @@ def task_document_preview(
         })
     if suffix.casefold() == ".pdf" and raster is True:
         from ..services.pdf_preview import render_pdf_preview
+
+        db.rollback()  # Poppler only needs the PDF bytes from the completed read.
         if not TIFF_PREVIEW_SLOTS.acquire(blocking=False):
             raise HTTPException(status_code=503, detail="Предпросмотр занят", headers={"Retry-After": "2"})
         try:

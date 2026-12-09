@@ -378,6 +378,7 @@ def preview_assignment_document(
     db: Session = Depends(get_session),
 ):
     _, contents, _ = _read_document_file(db, assignment_id, kind, version)
+    db.rollback()  # Poppler only needs the PDF bytes from the completed read.
     if not _preview_slots.acquire(blocking=False):
         raise HTTPException(503, "Предпросмотр занят. Повторите попытку.")
     try:

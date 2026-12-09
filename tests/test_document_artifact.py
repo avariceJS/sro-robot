@@ -216,6 +216,7 @@ class DocumentArtifactTests(unittest.TestCase):
                     self.assertEqual(raised.exception.status_code, 504)
                     response = task_document_preview(91, user, db, page=2, raster=True)
 
+                self.assertEqual(db.rollback.call_count, 2)
                 self.assertEqual(response.status_code, 200)
                 self.assertEqual(response.body, rendered.stdout)
                 self.assertEqual(response.headers["x-document-page"], "2")
