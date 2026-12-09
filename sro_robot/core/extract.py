@@ -2348,8 +2348,24 @@ _SIP_COMPOSITION = re.compile(
 _SIP_REASONING = re.compile(
     rf"^[ \t]*(?:{_QUOTE_MARK.pattern}[ \t]*)?(?:суд[ \t]+)?(?P<verb>рассмотрев|рассмотрел[ао]?)\b", re.I | re.M,
 )
+_HEARING_MINUTES_OFFICER = (
+    r"при\s+ведении\s+протокола\s+(?:судебного\s+)?заседания\s+"
+    r"(?:помощником\s+судьи|секретар[её]м\s+(?:судебного\s+)?заседания)"
+)
 _PDF_DECISION_COMPOSITION = re.compile(
     rf"^[ \t]*{_PDF_COURT_NAME}[ \t]+в[ \t]+составе\b", re.I | re.M,
+)
+_PDF_WRAPPED_DECISION_COMPOSITION = re.compile(
+    rf"(?:^|(?<=\f))[ \t]*{_PDF_COURT_NAME}[ \t]*\r?\n[ \t\r\n]*в[ \t]+составе\b", re.I | re.M,
+)
+_PDF_DOCKET_LINE = re.compile(
+    rf"(?:^|(?<=\f))[ \t]*(?:(?P<date>{_CAPTION_DATE})(?:[ \t]+(?:года|г\.?))?[ \t]+)?"
+    rf"(?:{_DETERMINATION_CITY}[ \t]+)?дело[ \t]+[№N][ \t]*(?P<case>"
+    + CASE_NUMBER_TOKEN.replace(r"\d{4}", r"(?:\d{4}|\d{2})")
+    + r")(?:[ \t]*-[ \t]*(?P<suffix>\d{1,3}))?[ \t]*\r?$", re.I | re.M,
+)
+_PDF_COURT_AND_DOCKET = re.compile(
+    rf"(?:^|(?<=\f))[ \t]*{_PDF_COURT_NAME}[ \t]*\r?\n[ \t\r\n]*" + _PDF_DOCKET_LINE.pattern, re.I | re.M,
 )
 _JUDICIAL_ORDER_WORDS = tuple(r"[ \t]*".join(word) for word in ("судебный", "приказ"))
 _JUDICIAL_ORDER_GENITIVE = r"\s+".join(r"[ \t]*".join(word) for word in ("судебного", "приказа"))
@@ -2414,6 +2430,7 @@ _RETURN_ORDER_JUDGE_PREFIX = re.compile(
 def _printed_issue_caption(
     text: str, expected_case: str, *, abbreviated_case: bool = False,
     standalone_decision_date: bool = False, short_announcement: bool = False,
+    require_docket_suffix: bool = False,
 ) -> tuple[str, int, int] | None:
     """Confirm a regional court's printed issue date bound to the current docket."""
     from .appointment_extract import _CASE_LINE, _REPRODUCED_ORDER, _appointment_caption_dates
@@ -2553,7 +2570,9 @@ def _printed_issue_caption(
         return None
     case_suffix = header[case.end():case_line_end]
     docket_suffix = _DECISION_DOCKET_SUFFIX if decision else _DETERMINATION_DOCKET_SUFFIX
-    has_sub_docket = additional_dates and docket_suffix.fullmatch(case_suffix)
+    has_sub_docket = (additional_dates or require_docket_suffix) and docket_suffix.fullmatch(case_suffix)
+    if require_docket_suffix and (not decision or not standalone_decision_date or not has_sub_docket):
+        return None
     if (not _DETERMINATION_DATE_SUFFIX.fullmatch(header[case_line_start:case.start()])
             or not (_DETERMINATION_DATE_SUFFIX.fullmatch(case_suffix) or has_sub_docket)):
         return None
@@ -2734,7 +2753,9 @@ def _native_sip_return_order_caption(
     return dates[0], court
 
 
-def _native_regional_issuer(text: str, case: str, act: str, shown_court: str | None) -> re.Match[str] | None:
+def _native_regional_issuer(
+    text: str, case: str, act: str, shown_court: str | None, *, wrapped_composition: bool = False,
+) -> re.Match[str] | None:
     from .appointment_extract import _CASE_LINE, _COURT_FINDINGS, _JUDGE_NAME, _REPRODUCED_ORDER, _direct_act_context
 
     if not case.startswith('А'):
@@ -2744,7 +2765,8 @@ def _native_regional_issuer(text: str, case: str, act: str, shown_court: str | N
     if not title or (act == "определение" and not title['determination']):
         return None
     mastheads = list(_PDF_COURT_MASTHEAD.finditer(first_page, 0, title.start()))
-    composition = _PDF_DECISION_COMPOSITION.search(first_page, title.end(), title.end() + 550)
+    pattern = _PDF_WRAPPED_DECISION_COMPOSITION if wrapped_composition else _PDF_DECISION_COMPOSITION
+    composition = pattern.search(first_page, title.end(), title.end() + 550)
     if len(mastheads) != 1 or not composition:
         return None
     court = mastheads[0]
@@ -2787,13 +2809,32 @@ def _native_regional_issuer(text: str, case: str, act: str, shown_court: str | N
                 or not _outside_quotes(first_page, line.start())):
             return None
         wrapped_filing = True
-    if wrapped_filing:
+    qualifier = None
+    if wrapped_composition:
+        docket_line = _PDF_DOCKET_LINE.search(first_page, title.end(), composition.start())
+        reasoning = re.compile(
+            rf"[ \t\r\n]*[,;]?[ \t\r\n]*(?:{_HEARING_MINUTES_OFFICER}[ \t\r\n]+{_JUDGE_NAME}"
+            r"[ \t\r\n]*[,;]?[ \t\r\n]*)?рассмотрев\b", re.I,
+        )
+        if (not docket_line or not docket_line['suffix']
+                or opening_end == len(first_page) or not _direct_act_context(first_page, opening_end)
+                or not reasoning.match(first_page, composition.end() + judge.end(), opening_end)
+                or _PDF_WRAPPED_DECISION_COMPOSITION.search(text, composition.end())
+                or any(line['composition'] or not line['court']
+                       for line in _PDF_ACT_COURT_LINE.finditer(text, len(first_page)))
+                or any(caption['court'].casefold().split() != issuer_key
+                       for caption in _PDF_COURT_AND_DOCKET.finditer(text, len(first_page)))):
+            return None
+        qualifier = docket_line['suffix']
+    if wrapped_filing or qualifier is not None:
         body = text[composition.end():]
+        same_case = {case, case[:-4] + case[-2:]}
         if (_PDF_LATER_CAPTION_DATE.search(body)
                 or _PDF_EXPLICIT_CURRENT_DECISION_DATE.search(body) or _PDF_CURRENT_DETERMINATION_DATE.search(body)
-                or any(_PDF_NUMERIC_DECISION_CASE_LINE.search(page)
-                       or any(row['column_date'] for row in _DECISION_CASE_LINE.finditer(page))
-                       for page in body.split("\f"))):
+                or any(row['date'] or (qualifier is not None and (
+                    validators.normalize_case_number(row['case']) not in same_case
+                    or (row['suffix'] and row['suffix'] != qualifier)
+                )) for row in _PDF_DOCKET_LINE.finditer(body))):
             return None
     return court
 
@@ -2806,9 +2847,7 @@ def _native_sip_caption_context(
     # Poppler can start a physical line inside a participant's sentence. The
     # court's reasoning follows the last named judge or hearing secretary.
     last_officer = re.search(
-        r"^[ \t]*(?::[ \t]*)?(?:(?:председательствующего[ \t–—-]+)?(?:судьи|судей)|"
-        r"при\s+ведении\s+протокола\s+(?:судебного\s+)?заседания\s+"
-        r"(?:помощником\s+судьи|секретар[её]м\s+(?:судебного\s+)?заседания))"
+        rf"^[ \t]*(?::[ \t]*)?(?:(?:председательствующего[ \t–—-]+)?(?:судьи|судей)|{_HEARING_MINUTES_OFFICER})"
         rf"[ \t\r\n–—-]+{_JUDGE_NAME}(?:[ \t]*[,;][ \t\r\n]*{_JUDGE_NAME})*"
         r"[ \t\r\n]*[,;–—-]?[ \t\r\n]*(?:суд[ \t]+)?\Z",
         text[body.end():reasoning], re.I | re.M,
@@ -3075,6 +3114,15 @@ def _retain_pdf_caption_metadata(card, variants: list[str], budget, expected_kad
             if not printed_date and (caption := _native_paired_decision_caption(
                     text, current_case, allow_numeric_case_row=not budget.ocr_pages)):
                 printed_date, court = caption
+            if (not printed_date and docket is None and not budget.ocr_pages
+                    and current_case == expected_kad_case
+                    and (candidate := _printed_issue_caption(
+                        text, current_case, standalone_decision_date=True, require_docket_suffix=True,
+                    ))
+                    and candidate[0] == date_field.value
+                    and (issuer := _native_regional_issuer(text, current_case, "решение", card.court.value,
+                                                          wrapped_composition=True))):
+                printed_date, court = candidate, issuer
         else:
             return layout_fields
         if not printed_date and docket is None and not budget.ocr_pages and date_field.warning:

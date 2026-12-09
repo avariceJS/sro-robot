@@ -313,6 +313,61 @@ class DocumentTypeCaptionTests(unittest.TestCase):
                     self.assertNotEqual(result.court.source, "act_caption_court")
         raster.assert_not_called()
 
+    def test_native_wrapped_decision_requires_the_selected_docket_and_named_court(self):
+        case = "А99-123/2026"
+        issuer = "Арбитражный суд Учебной области"
+        docket = f"г. Учебный     Дело № {case}-17"
+        composition = f"{issuer}\n\nв составе судьи Тестов И. И.,\n"
+        reading = (
+            f"{issuer}\nРЕШЕНИЕ\n{docket}\n10.02.2026 года\n"
+            + composition +
+            "рассмотрев заявление о признании несостоятельным (банкротом),\n"
+            "Установил:\nЗаявление и документы ранее поступили 15 января 2026 года.\n"
+            + "Стороны извещены о судебном заседании. " * 7 + "\f"
+        )
+        path = Path("synthetic-wrapped-decision.pdf")
+        with (
+            patch.object(ocr, "_pdf_page_metadata", return_value=(1, [])),
+            patch.object(ocr, "pdf_text_layer", return_value=reading) as text_layer,
+            patch.object(ocr, "_load_pdf_pages") as raster,
+        ):
+            card = parse_file(path, expected_kad_case=case)
+            self.assertEqual((card.case_number.value, card.doc_type.value), (case, "решение"))
+            self.assertEqual((card.doc_date.value, card.doc_date.source, card.doc_date.warning),
+                             ("10.02.2026", "act_caption_date", None))
+            self.assertEqual((card.court.value, card.court.source, card.court.warning),
+                             (issuer, "act_caption_court", None))
+            for field, printed in ((card.doc_date, "10.02.2026"), (card.court, issuer)):
+                self.assertEqual(field.source_page, 1)
+                self.assertEqual(reading[field.source_start:field.source_end], printed)
+            for expected_case in (None, "А99-124/2026"):
+                self.assertNotEqual(parse_file(path, expected_kad_case=expected_case).doc_date.source, "act_caption_date")
+            continuation = "\n" + "Продолжение документа. " * 12 + "\f"
+            text_layer.return_value = reading + f"Дело № {case}-17" + continuation
+            self.assertEqual(parse_file(path, expected_kad_case=case).doc_date.source, "act_caption_date")
+            for other in (
+                "Копия решения\n" + reading,
+                reading.replace(docket, docket + "\nДело № А42-4321/26"),
+                reading.replace(docket, docket.replace("-17", "-17-П")),
+                reading.replace(composition, composition.replace(issuer, "Арбитражный суд Другой области")),
+                reading.replace(composition, composition.replace("Тестов И. И.", "")),
+                reading.replace("рассмотрев заявление", "заявитель, рассмотрев заявление"),
+                reading.replace("Установил:", "«\nУстановил:") + "Синтетическое продолжение. " * 12 + "»\f",
+                reading.replace("Установил:", "11.02.2026 года     Дело № " + case + "-18\nУстановил:"),
+                reading.replace("Установил:", f"Дело № {case}-18\nУстановил:"),
+                reading + f"Дело № {case}-18" + continuation,
+                reading + "Дело № А42-4321/26" + continuation,
+                reading + "Судья Арбитражного суда Другой области Образцов А. А." + continuation,
+                reading + f"Арбитражный суд Другой области\nДело № {case}-17" + continuation,
+                reading + "Дата судебного акта: 11 февраля 2026 года" + continuation,
+            ):
+                with self.subTest(reading=other):
+                    text_layer.return_value = other
+                    result = parse_file(path, expected_kad_case=case)
+                    self.assertNotEqual(result.doc_date.source, "act_caption_date")
+                    self.assertNotEqual(result.court.source, "act_caption_court")
+        raster.assert_not_called()
+
     def test_native_decision_pairs_numeric_case_row_with_the_declared_full_text_date(self):
         case = "А99-123/2026"
         issuer = "Арбитражный суд Учебной области"
