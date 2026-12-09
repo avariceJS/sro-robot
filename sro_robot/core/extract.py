@@ -2384,8 +2384,14 @@ _HEARING_MINUTES_OFFICER = (
 _PDF_DECISION_COMPOSITION = re.compile(
     rf"^[ \t]*{_PDF_COURT_NAME}[ \t]+в[ \t]+составе\b", re.I | re.M,
 )
+_PDF_SINGLE_JUDGE_COMPOSITION = re.compile(
+    rf"^[ \t]*{_PDF_COURT_NAME}[ \t]+в[ \t]+лице(?=[ \t]+судьи\b)", re.I | re.M,
+)
 _PDF_WRAPPED_DECISION_COMPOSITION = re.compile(
     rf"(?:^|(?<=\f))[ \t]*{_PDF_COURT_NAME}[ \t]*\r?\n[ \t\r\n]*в[ \t]+составе\b", re.I | re.M,
+)
+_PDF_LATER_SINGLE_JUDGE_COMPOSITION = re.compile(
+    rf"(?:^|(?<=\f))[ \t]*{_PDF_COURT_NAME}[ \t\r\n]+в[ \t\r\n]+лице[ \t\r\n]+судьи\b", re.I | re.M,
 )
 _PDF_DOCKET_LINE = re.compile(
     rf"(?:^|(?<=\f))[ \t]*(?:(?P<date>{_CAPTION_DATE})(?:[ \t]+(?:года|г\.?))?[ \t]+)?"
@@ -2910,6 +2916,8 @@ def _native_regional_issuer(
     mastheads = list(_PDF_COURT_MASTHEAD.finditer(first_page, 0, title.start()))
     pattern = _PDF_WRAPPED_DECISION_COMPOSITION if wrapped_composition else _PDF_DECISION_COMPOSITION
     composition = pattern.search(first_page, title.end(), title.end() + 550)
+    if not composition and require_named_opening and not wrapped_composition:
+        composition = _PDF_SINGLE_JUDGE_COMPOSITION.search(first_page, title.end(), title.end() + 550)
     if len(mastheads) != 1 or not composition:
         return None
     court = mastheads[0]
@@ -2970,6 +2978,7 @@ def _native_regional_issuer(
                 or not (hearing := reasoning.match(first_page, composition.end() + judge.end(), opening_end))
                 or (personal_case_subtitle and not _native_personal_decision_hearing(first_page, hearing.end(), opening_end))
                 or _PDF_WRAPPED_DECISION_COMPOSITION.search(text, composition.end())
+                or (require_named_opening and _PDF_LATER_SINGLE_JUDGE_COMPOSITION.search(text, composition.end()))
                 or any(line['composition'] or not line['court']
                        or (require_named_opening and line['court'].casefold().split() != issuer_key
                            and _PDF_MASTHEAD_PREFIX.fullmatch(text[text.rfind('\f', 0, line.start()) + 1:line.start()]))
@@ -2988,7 +2997,7 @@ def _native_regional_issuer(
                 or any(row['date'] or (exact_caption and (
                     validators.normalize_case_number(row['case']) not in same_case
                     or (row['suffix'] and row['suffix'] != qualifier)
-                    or (personal_case_subtitle and _PDF_DATE_BELOW_DOCKET.match(body, row.end()))
+                    or (require_named_opening and _PDF_DATE_BELOW_DOCKET.match(body, row.end()))
                 )) for row in _PDF_DOCKET_LINE.finditer(body))):
             return None
     return court
