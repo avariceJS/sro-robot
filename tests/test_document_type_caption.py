@@ -488,6 +488,66 @@ class DocumentTypeCaptionTests(unittest.TestCase):
                     self.assertNotEqual(result.court.source, "act_caption_court")
         raster.assert_not_called()
 
+    def test_native_wrapped_decision_confirms_date_from_the_separate_short_disposition_statement(self):
+        case = "А99-123/2026"
+        issuer = "Арбитражный суд Учебной области"
+        title = f"{issuer}\nРЕШЕНИЕ\nг. Учебный      Дело № {case}\n"
+        heading = (
+            "10 февраля 2026 года\n"
+            "Решение в виде резолютивной части принято 9 февраля 2026 года.\n"
+        )
+        body = (
+            f"{issuer}\nв составе судьи Тестов И. И.,\n"
+            "рассмотрев заявление о признании несостоятельным (банкротом),\n"
+            "Установил:\nСтороны извещены о судебном заседании. "
+            + "Участники представили письменные пояснения по делу. " * 7 + "\f"
+        )
+        reading = title + heading + body
+        path = Path("synthetic-wrapped-short-disposition.pdf")
+        with (
+            patch.object(ocr, "_pdf_page_metadata", return_value=(1, [])),
+            patch.object(ocr, "pdf_text_layer", return_value=reading) as text_layer,
+            patch.object(ocr, "_load_pdf_pages") as raster,
+        ):
+            card = parse_file(path, expected_kad_case=case)
+            self.assertEqual((card.doc_date.value, card.doc_date.source, card.doc_date.warning),
+                             ("10.02.2026", "act_caption_date", None))
+            self.assertEqual((card.court.value, card.court.source), (issuer, "act_caption_court"))
+            self.assertEqual(reading[card.doc_date.source_start:card.doc_date.source_end], "10 февраля 2026")
+            self.assertEqual(card.doc_date.source_page, 1)
+            self.assertNotEqual(parse_file(path).doc_date.source, "act_caption_date")
+            self.assertNotEqual(parse([reading]).doc_date.source, "act_caption_date")
+            continuation = "\n" + "Продолжение документа. " * 12 + "\f"
+            same_line = reading.replace(issuer + "\nв составе", issuer + " в составе")
+            conflicting_disposition = "Решение в виде резолютивной части принято 11 февраля 2026 года."
+            text_layer.return_value = same_line.replace("Установил:", "Заявление принято к рассмотрению.")
+            self.assertNotEqual(parse_file(path).doc_date.source, "act_caption_date")
+            for other in (
+                "Копия решения\n" + reading,
+                title + heading.replace(" 9 февраля", " 10 февраля") + body,
+                title + heading.replace(" 9 февраля", " 11 февраля") + body,
+                title + heading.replace("Решение в виде", "Обжалуемое решение в виде") + body,
+                title + heading + body.replace("Тестов И. И.", ""),
+                title + heading + body.replace(issuer + "\nв составе", "Арбитражный суд Другой области\nв составе"),
+                reading.replace("\nРЕШЕНИЕ\n", "\nОПРЕДЕЛЕНИЕ\n"),
+                reading.replace(case, case + "-17"),
+                reading.replace("Установил:", f"{conflicting_disposition}\nУстановил:"),
+                reading.replace("Установил:\n", f"Установил:\n{conflicting_disposition}\n"),
+                reading + conflicting_disposition + continuation,
+                reading + "Дело № А42-4321/26" + continuation,
+                reading + "Дата судебного акта: 11 февраля 2026 года" + continuation,
+                same_line,
+                same_line + "Дело № А42-4321/26" + continuation,
+                same_line + "Дата судебного акта: 11 февраля 2026 года" + continuation,
+                same_line + f"Арбитражный суд Другой области\nДело № {case}" + continuation,
+            ):
+                with self.subTest(reading=other):
+                    text_layer.return_value = other
+                    result = parse_file(path, expected_kad_case=case)
+                    self.assertNotEqual(result.doc_date.source, "act_caption_date")
+                    self.assertNotEqual(result.court.source, "act_caption_court")
+        raster.assert_not_called()
+
     def test_native_decision_pairs_numeric_case_row_with_the_declared_full_text_date(self):
         case = "А99-123/2026"
         issuer = "Арбитражный суд Учебной области"

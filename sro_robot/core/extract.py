@@ -2279,6 +2279,10 @@ _CAPTION_SHORT_ANNOUNCEMENT = re.compile(
     r"^[ \t]*резолютивная[ \t]+часть(?:[ \t]+(?P<act>определения|решения))?[ \t]+(?:от|принята)[ \t]+"
     rf"(?P<announced>{_CAPTION_DATE}){_CAPTION_DATE_END}", re.I | re.M,
 )
+_CAPTION_SEPARATE_DISPOSITION = re.compile(
+    r"(?:^|(?<=\f))[ \t]*решение[ \t]+в[ \t]+виде[ \t]+резолютивной[ \t]+части[ \t]+принято[ \t]+"
+    rf"(?P<announced>{_CAPTION_DATE}){_CAPTION_DATE_END}", re.I | re.M,
+)
 _DETERMINATION_FULL_TEXT = re.compile(
     rf"[ \t\r\n]*полный[ \t]+текст[ \t]+определения[ \t]+изготовлен[ \t]+"
     rf"(?P<issued>{_CAPTION_DATE}){_CAPTION_DATE_END}[ \t\r\n]*\Z", re.I,
@@ -2443,7 +2447,7 @@ _RETURN_ORDER_JUDGE_PREFIX = re.compile(
 def _printed_issue_caption(
     text: str, expected_case: str, *, abbreviated_case: bool = False,
     standalone_decision_date: bool = False, short_announcement: bool = False,
-    require_docket_suffix: bool = False,
+    require_docket_suffix: bool = False, separate_disposition: bool = False,
 ) -> tuple[str, int, int] | None:
     """Confirm a regional court's printed issue date bound to the current docket."""
     from .appointment_extract import _CASE_LINE, _REPRODUCED_ORDER, _appointment_caption_dates
@@ -2511,27 +2515,32 @@ def _printed_issue_caption(
     additional_dates = [row for row in observed_dates if row != dates[0]]
     supervision_caption = False
     full = None
-    if standalone_decision_date and (not decision or (additional_dates and not short_announcement)):
+    has_short_announcement = short_announcement or separate_disposition
+    if standalone_decision_date and (not decision or (additional_dates and not has_short_announcement)):
         return None
-    if short_announcement and len(additional_dates) != 1:
+    if has_short_announcement and len(additional_dates) != 1:
         return None
     if decision and not additional_dates and not standalone_decision_date:
         return None
     if additional_dates:
-        announcement = _CAPTION_SHORT_ANNOUNCEMENT if short_announcement else _CAPTION_ANNOUNCEMENT
+        announcement = _CAPTION_ANNOUNCEMENT
+        if separate_disposition:
+            announcement = _CAPTION_SEPARATE_DISPOSITION
+        elif short_announcement:
+            announcement = _CAPTION_SHORT_ANNOUNCEMENT
         announced = list(announcement.finditer(header, end))
         if len(announced) != 1 or len(additional_dates) not in (1, 2):
             return None
         earlier, left, right = additional_dates[0]
-        act = announced[0]["act"]
+        act = None if separate_disposition else announced[0]["act"]
         if (announced[0].span("announced") != (left, right)
                 or (act and act.lower() != ("решения" if decision else "определения"))
                 or header[line_end:announced[0].start()].strip()
                 or not _outside_quotes(header, left)
                 or not _party_context_current(header, left)):
             return None
-        if short_announcement and any(_MIXED_NUMERIC_DATE.fullmatch(raw)
-                                      for raw in (header[start:end], header[left:right])):
+        if has_short_announcement and any(_MIXED_NUMERIC_DATE.fullmatch(raw)
+                                          for raw in (header[start:end], header[left:right])):
             return None
         try:
             announced_day, issued_day = (date(*reversed(tuple(map(int, stamp.split(".")))))
@@ -2539,6 +2548,8 @@ def _printed_issue_caption(
         except ValueError:
             return None
         if announced_day.year < int(expected_case[-4:]) or announced_day > issued_day:
+            return None
+        if separate_disposition and (announced_day == issued_day or announcement.search(text, announced[0].end())):
             return None
         if len(additional_dates) == 2:
             full = _DETERMINATION_FULL_TEXT.match(header, announced[0].end())
@@ -2584,6 +2595,8 @@ def _printed_issue_caption(
     case_suffix = header[case.end():case_line_end]
     docket_suffix = _DECISION_DOCKET_SUFFIX if decision else _DETERMINATION_DOCKET_SUFFIX
     has_sub_docket = (additional_dates or require_docket_suffix) and docket_suffix.fullmatch(case_suffix)
+    if separate_disposition and has_sub_docket:
+        return None
     if require_docket_suffix and (not decision or not standalone_decision_date or not has_sub_docket):
         return None
     if (not _DETERMINATION_DATE_SUFFIX.fullmatch(header[case_line_start:case.start()])
@@ -2847,7 +2860,7 @@ def _native_regional_issuer(
             rf"[ \t\r\n]*[,;]?[ \t\r\n]*(?:{_HEARING_MINUTES_OFFICER}[ \t\r\n]+{_JUDGE_NAME}"
             r"[ \t\r\n]*[,;]?[ \t\r\n]*)?рассмотрев\b", re.I,
         )
-        if (not docket_line or not docket_line['suffix']
+        if (not docket_line
                 or opening_end == len(first_page) or not _direct_act_context(first_page, opening_end)
                 or not reasoning.match(first_page, composition.end() + judge.end(), opening_end)
                 or _PDF_WRAPPED_DECISION_COMPOSITION.search(text, composition.end())
@@ -2857,12 +2870,12 @@ def _native_regional_issuer(
                        for caption in _PDF_COURT_AND_DOCKET.finditer(text, len(first_page)))):
             return None
         qualifier = docket_line['suffix']
-    if wrapped_filing or qualifier is not None:
+    if wrapped_filing or wrapped_composition:
         body = text[composition.end():]
         same_case = {case, case[:-4] + case[-2:]}
         if (_PDF_LATER_CAPTION_DATE.search(body)
                 or _PDF_EXPLICIT_CURRENT_DECISION_DATE.search(body) or _PDF_CURRENT_DETERMINATION_DATE.search(body)
-                or any(row['date'] or (qualifier is not None and (
+                or any(row['date'] or (wrapped_composition and (
                     validators.normalize_case_number(row['case']) not in same_case
                     or (row['suffix'] and row['suffix'] != qualifier)
                 )) for row in _PDF_DOCKET_LINE.finditer(body))):
@@ -3225,8 +3238,14 @@ def _retain_pdf_caption_metadata(card, variants: list[str], budget, expected_kad
             printed = _printed_issue_caption(text, current_case,
                                              standalone_decision_date=card.doc_type.value == "решение",
                                              short_announcement=True)
+            wrapped_disposition = (printed is None and card.doc_type.value == "решение"
+                                   and current_case == expected_kad_case)
+            if wrapped_disposition:
+                printed = _printed_issue_caption(text, current_case, standalone_decision_date=True,
+                                                 separate_disposition=True)
             if printed and printed[0] == date_field.value:
-                court = _native_regional_issuer(text, current_case, card.doc_type.value, card.court.value)
+                court = _native_regional_issuer(text, current_case, card.doc_type.value, card.court.value,
+                                               wrapped_composition=wrapped_disposition)
                 if court:
                     printed_date = printed
     else:
