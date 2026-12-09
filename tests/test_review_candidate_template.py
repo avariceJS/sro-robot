@@ -185,6 +185,10 @@ class ReviewCandidateTemplateTests(unittest.TestCase):
                  warning="Не установлена явная роль должника-физлица"),
             dict(attr="address_kind", title="Тип адреса", value="", required=False,
                  warning="Не установлена явная роль должника-физлица"),
+            dict(attr="last_name", title="Фамилия", value="Макетов", required=True,
+                 warning="Сверьте значение с оригиналом"),
+            dict(attr="first_name", title="Имя", value="Анна", required=True,
+                 warning="Кандидат OCR; проверьте по оригиналу перед подтверждением."),
         ]
         rendered = template.render(
             task=SimpleNamespace(id=1, status=TaskStatus.approved, scenario="person_card", document=None),
@@ -194,7 +198,7 @@ class ReviewCandidateTemplateTests(unittest.TestCase):
         )
 
         self.assertIn('aria-describedby="review-warning-doc_date"', rendered)
-        self.assertIn('id="review-warning-doc_date" class="field-warning" role="note"', rendered)
+        self.assertIn('id="review-warning-doc_date" class="muted" role="note"', rendered)
         self.assertIn("Распознавание даты расходится при другом масштабе. Проверьте заголовок.", rendered)
         self.assertIn("Сверьте номер дела в заголовке первой страницы.", rendered)
         self.assertIn("Сверьте полный адрес в строках с данными должника.", rendered)
@@ -204,6 +208,9 @@ class ReviewCandidateTemplateTests(unittest.TestCase):
         self.assertNotIn("PRIVATE_OCR_WARNING", rendered)
         self.assertNotIn("500100001146", rendered)
         self.assertNotIn("review-warning-court", rendered)
+        self.assertNotIn("review-warning-last_name", rendered)
+        self.assertNotIn("review-warning-first_name", rendered)
+        self.assertNotIn("Сверьте значение с оригиналом", rendered)
 
     def test_review_only_suggestions_are_escaped_and_birth_details_cannot_transfer(self) -> None:
         template = templates.env.get_template("review_suggestions.html")

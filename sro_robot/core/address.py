@@ -11,6 +11,7 @@ import re
 # Keep supported compound unit numbers literal; never backtrack to a shorter
 # number when a slash, dash, extra letter or decimal continues the source token.
 UNIT_NUMBER_PATTERN = r"\d+[а-яёa-z]?(?:[/\-]\d+[а-яёa-z]?)?(?![\w/‐‑–—−⁄∕-]|\.\d)"
+COMBINED_ADDRESS_LABEL = r"\bадрес[ \t\r\n]+регистрации[ \t\r\n]*\([ \t\r\n]*проживания[ \t\r\n]*\)[ \t\r\n]*:"
 
 REGION_RE = re.compile(r"\b(область|обл\.?|край|респ\w*|округ|АО)\b", re.I)
 CITY_RE = re.compile(r"\b(г\.|гор\.|город|пос\.|посёлок|поселок|с\.|село|д\.\s*[А-ЯЁ]|дер\.|ст\.)", re.I)

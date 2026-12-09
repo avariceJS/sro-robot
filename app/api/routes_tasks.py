@@ -1036,7 +1036,7 @@ def task_page(
                 getattr(field, "warning", "") or getattr(field, "uncertain", False)
                 for field in review_fields
             ),
-            "review_suggestions": (task.recognized or {}).get(tasks.REVIEW_SUGGESTIONS_KEY, []),
+            "review_suggestions": fields.review_suggestions(task),
             "TaskStatus": TaskStatus,
             "status_ru": tasks.status_label(db, task),
             "internal_card": internal_card,

@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Callable, Iterator, Optional
 
 from . import morph, person_attributes, validators
-from .address import STREET_RE, UNIT_NUMBER_PATTERN
+from .address import COMBINED_ADDRESS_LABEL, STREET_RE, UNIT_NUMBER_PATTERN
 from .person_attributes import (
     REGISTRATION_LABEL, detect_person_attributes, join_wrapped_administrative_words,
 )
@@ -510,6 +510,7 @@ _OTHER_ACT_TITLE = re.compile(
 _OPERATIVE_NAME = rf"{WORD}(?:[ \t]*\({WORD}\))?[ \t\r\n]+{WORD}[ \t\r\n]+{WORD}"
 _REGISTRATION_RESIDENCE_LABEL = r"\bадрес[ \t]+регистрации[ \t]*(?P<adjunct>\([ \t]*проживания[ \t]*\))(?=[ \t]*:)"
 _REGISTRATION_RESIDENCE_ADJUNCT = re.compile(_REGISTRATION_RESIDENCE_LABEL, re.I)
+_COMBINED_ADDRESS_BEFORE_VALUE = re.compile(rf"{COMBINED_ADDRESS_LABEL}[ \t\r\n]*\Z", re.I)
 _OPERATIVE_BIOGRAPHY = rf"(?:[^()\f«»\"“”]|\([ \t]*(?:ИНН|СНИЛС)[ \t]*\)|{_REGISTRATION_RESIDENCE_LABEL}){{1,500}}"
 _PARENTHESIZED_POSTAL_BIOGRAPHY = re.compile(rf"\((?P<body>{_OPERATIVE_BIOGRAPHY})\)", re.I)
 _PETITION_BIOGRAPHY = re.compile(
@@ -1142,6 +1143,8 @@ def _operative_person_candidate(text: str) -> _ApplicationCandidate | None:
             address, address_kind, address_location, address_partial = postal
         elif address_location and _OPERATIVE_POSTAL_PREFIX.match(biography, address_location[0]):
             address_partial = True
+    if address_location and _COMBINED_ADDRESS_BEFORE_VALUE.search(biography[:address_location[0]]):
+        address_kind = None
     return _ApplicationCandidate(
         **identity, anchor_kind="operative_person",
         inn=fields.inn if inn_location else None, inn_location=absolute(inn_location),
@@ -3824,8 +3827,9 @@ def _section_address_kind(section: str) -> tuple[str | None, str | None]:
 
 
 _ADDRESS_LABEL = re.compile(
-    r"\b(?:(адрес(?:а)?\s+регистрации)\b\s*:?[ \t]*|"
-    r"(адрес(?:\s+проживания)?|проживающ\w+\s+по\s+адресу)\s*:\s*)",
+    rf"(?P<combined>{COMBINED_ADDRESS_LABEL})[ \t\r\n]*|"
+    r"\b(?:(?P<registration>адрес(?:а)?\s+регистрации)\b\s*:?[ \t]*|"
+    r"(?:адрес(?:\s+проживания)?|проживающ\w+\s+по\s+адресу)\s*:\s*)",
     re.I,
 )
 _REVIEW_ADDRESS_STOP = re.compile(
@@ -3928,7 +3932,7 @@ def _scoped_address(
     label = labels[0]
     if _COMPETING_ADDRESS_LABEL.search(section, label.end()):
         return None, None, "Несколько адресов в секции должника; проверьте вручную"
-    kind = "registration" if label.group(1) else "actual"
+    kind = None if label["combined"] else "registration" if label["registration"] else "actual"
     tail = section[label.end():]
     # A phone field cannot bridge a locality-only proposal to a later house.
     # Keep the existing wrapped-unit termination checks after an owned house.
@@ -4043,7 +4047,8 @@ def _review_address_fragment(section: str) -> tuple[str | None, str | None, tupl
     if len(raw) < 3:
         return None, None, None
     left = len(tail[:end]) - len(tail[:end].lstrip(" \t,;:—-"))
-    return raw, "registration" if label.group(1) else "actual", (label.end() + left, label.end() + left + len(raw))
+    kind = None if label["combined"] else "registration" if label["registration"] else "actual"
+    return raw, kind, (label.end() + left, label.end() + left + len(raw))
 
 
 _PRACTITIONER_NAME = rf"{WORD}[ \t\r\n]+{WORD}[ \t\r\n]+{WORD}"

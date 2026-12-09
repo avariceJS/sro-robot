@@ -4,7 +4,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from app.services.fields import review_fields
+from app.services.fields import BoundAddressConflict, assert_bound_address_matches, review_fields, review_suggestions
 from app.services.tasks import REVIEW_SUGGESTIONS_KEY
 from sro_robot.core.entity_extract import isolated_review_candidates, parse_entity, review_native_company_completion
 from sro_robot.core.extract import parse, parse_file, parse_variants_for_review
@@ -40,6 +40,38 @@ def office_fields(card):
 
 
 class RoleAttributionRegressions(unittest.TestCase):
+    def test_saved_compound_address_suggestion_is_cleaned_for_review_only(self):
+        address = "г. Учебный, ул. Макетная, д. 8"
+        old_value = f"проживания): {address}"
+        fields = {
+            "last_name": {"value": "Макетова"},
+            "first_name": {"value": "Анна"},
+            "middle_name": {"value": "Петровна"},
+            "address": {"value": old_value, "confidence": 0.6, "source_boxes": [{"page": 1}],
+                        "source_excerpt": f"адрес регистрации (проживания): {address}; ИНН:"},
+            "address_kind": {"value": "registration"},
+        }
+        saved = {"kind": "application_person", "fields": fields, "copyable_fields": list(fields)}
+        task = SimpleNamespace(scenario="person_card", recognized={REVIEW_SUGGESTIONS_KEY: [saved]}, values={})
+
+        shown = {field.attr: field.value for field in review_fields(task)}
+        self.assertEqual((shown["address"], shown["address_kind"]), (address, ""))
+        proposal = review_suggestions(task)[0]
+        self.assertEqual(proposal["fields"]["address"]["source_boxes"], [])
+        self.assertNotIn("address_kind", proposal["copyable_fields"])
+        self.assertEqual(fields["address"]["value"], old_value)
+        self.assertEqual(fields["address_kind"]["value"], "registration")
+
+        fields["address"]["source_case_number"] = "А99-1234/2099"
+        task.recognized["case_number"] = {"value": "А99-1234/2099"}
+        for value in (address, old_value):
+            with self.assertRaises(BoundAddressConflict):
+                assert_bound_address_matches(task, {"address": value, "case_number": "А99-9876/2099"})
+
+        task.values = {"address": "Введённый сотрудником адрес", "address_kind": "actual"}
+        shown = {field.attr: field.value for field in review_fields(task)}
+        self.assertEqual((shown["address"], shown["address_kind"]), (task.values["address"], "actual"))
+
     def test_opening_filer_uses_literal_name_and_the_linked_caption_biography(self):
         nominative = "Примеров Иван Сергеевич"
         genitive = "Примерова Ивана Сергеевича"

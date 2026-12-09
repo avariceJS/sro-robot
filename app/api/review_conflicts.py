@@ -169,7 +169,7 @@ def _review_context(
             getattr(field, "warning", "") or getattr(field, "uncertain", False)
             for field in current_fields
         ),
-        "review_suggestions": (task.recognized or {}).get(tasks.REVIEW_SUGGESTIONS_KEY, []),
+        "review_suggestions": fields.review_suggestions(task),
         "TaskStatus": TaskStatus,
         "status_ru": tasks.status_label(db, task),
         "internal_card": db.query(DebtorCardDraft).filter_by(source_task_id=task.id).one_or_none(),

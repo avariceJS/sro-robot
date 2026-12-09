@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 import re
 from typing import TYPE_CHECKING
 
+from sro_robot.core.address import COMBINED_ADDRESS_LABEL
 from sro_robot.core.models import Field, card_from_fields, confidence_at_least
 from sro_robot.core.validators import digits, normalize_case_number, valid_inn
 from sro_robot.scenarios import Scenario, get_scenario
@@ -57,6 +58,31 @@ def card_of(task: Task):
     return scenario.card_from_values(task.values or {}, base=card)
 
 
+def review_suggestions(task: Task) -> list[dict]:
+    """Repair the old compound-label suggestion using its saved source excerpt."""
+    suggestions = []
+    for item in (task.recognized or {}).get("_review_suggestions_v1") or []:
+        if not isinstance(item, dict):
+            continue
+        fields = item.get("fields") or {}
+        address = (fields.get("address") or {}) if isinstance(fields, dict) else {}
+        value = address.get("value") if isinstance(address, dict) else None
+        excerpt = address.get("source_excerpt") if isinstance(address, dict) else None
+        if isinstance(value, str) and value and isinstance(excerpt, str):
+            label = re.search(COMBINED_ADDRESS_LABEL, excerpt, re.I)
+            clean = re.sub(r"^проживания\s*\)\s*:\s*", "", value, count=1, flags=re.I)
+            if label and clean and " ".join(excerpt[label.end():].split()).startswith(" ".join(clean.split())):
+                fields = {key: field for key, field in fields.items() if key != "address_kind"}
+                if clean != value:
+                    # The saved geometry covers the label fragment as well as the address.
+                    fields["address"] = dict(address, value=clean, source_start=None, source_end=None, source_boxes=[])
+                item = dict(item, fields=fields, copyable_fields=[
+                    attr for attr in (item.get("copyable_fields") or []) if attr != "address_kind"
+                ])
+        suggestions.append(item)
+    return suggestions
+
+
 def review_fields_with_occurrence(task: Task) -> tuple[list[ReviewField], tuple[int, dict] | None]:
     """Return displayed fields and the exact OCR occurrence selected for them."""
     scenario = scenario_of(task)
@@ -94,11 +120,8 @@ def review_fields_with_occurrence(task: Task) -> tuple[list[ReviewField], tuple[
     # supported by the most distinct OCR variants, breaking ties by confidence
     # and then by document order. Every copied field remains explicitly
     # uncertain and requires the normal employee confirmation.
-    recognized = task.recognized or {}
-    suggestions = recognized.get("_review_suggestions_v1", [])
     person_suggestions = [
-        item for item in suggestions
-        if isinstance(item, dict) and item.get("kind") == "application_person"
+        item for item in review_suggestions(task) if item.get("kind") == "application_person"
     ]
     rows_by_attr = {row.attr: row for row in rows}
     operator_values = task.values or {}
@@ -393,7 +416,8 @@ def assert_bound_address_matches(task: Task, values: dict[str, str]) -> None:
         return
     supplied = {key: values.get(key, "") for key in ("inn", "snils")}
     matches_bound_address = False
-    for suggestion in (task.recognized or {}).get("_review_suggestions_v1") or []:
+    stored = (task.recognized or {}).get("_review_suggestions_v1") or []
+    for suggestion in (*stored, *review_suggestions(task)):
         fields = suggestion.get("fields") if isinstance(suggestion, dict) else None
         evidence = fields.get("address") if isinstance(fields, dict) else None
         if not isinstance(evidence, dict) or not evidence.get("source_case_number"):
@@ -446,8 +470,8 @@ def disposition_review_requisites(task: Task, rows: list[ReviewField]) -> dict |
     if task.scenario != "person_card":
         return None
     candidates = [
-        item for item in (task.recognized or {}).get("_review_suggestions_v1", [])
-        if isinstance(item, dict) and item.get("kind") == "operative_person" and item.get("role") == "debtor"
+        item for item in review_suggestions(task)
+        if item.get("kind") == "operative_person" and item.get("role") == "debtor"
     ]
     if len(candidates) != 1:
         return None

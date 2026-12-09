@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from datetime import date
 
 from . import validators
-from .address import UNIT_NUMBER_PATTERN, closes_personal_data_parenthesis
+from .address import COMBINED_ADDRESS_LABEL, UNIT_NUMBER_PATTERN, closes_personal_data_parenthesis
 
 
 Span = tuple[int, int]
@@ -45,7 +45,8 @@ REGISTRATION_LABEL = (r"(?:(?:адрес(?:а)?|место)\s+регистрац
                       r"место\s+жительств[ао]\s+по\s+регистрации|"
                       r"зарегистрирован(?:а)?\s+по\s+адресу)")
 _LABEL = re.compile(
-    rf"\b(?P<registration>{REGISTRATION_LABEL})\s*[:—-]?\s*"
+    rf"(?P<combined>{COMBINED_ADDRESS_LABEL})[ \t\r\n]*"
+    rf"|\b(?P<registration>{REGISTRATION_LABEL})\s*[:—-]?\s*"
     r"|\b(?P<actual>место\s+(?:жительства|проживания)|адрес(?:\s+проживания)?|"
     r"прожива\w*\s*(?:по\s+адресу)?|фактическ\w*\s+адрес)\s*[:—-]\s*",
     re.I,
@@ -155,7 +156,7 @@ def _address_candidates(section: str, offset: int) -> list[tuple[str, str | None
             ending = beginning + separator.start()
         birthplace_spans.append((beginning, ending))
     anchors: list[tuple[int, str | None, int | None]] = [
-        (m.end(), "registration" if m.group("registration") else "actual", m.start())
+        (m.end(), None if m["combined"] else "registration" if m["registration"] else "actual", m.start())
         for m in labels
     ]
     # A strong address syntax also works when the address label is absent.
@@ -188,11 +189,9 @@ def _address_candidates(section: str, offset: int) -> list[tuple[str, str | None
         if street and house and street.start() < house.start() and house.start() - street.end() < 40:
             if city and city.start() < street.start() and street.start() - city.end() < 75:
                 local_start = city.start()
-            elif kind is not None or label_start is None:
-                local_start = street.start()
             else:
-                continue
-            if kind is not None:
+                local_start = street.start()
+            if label_start is not None:
                 local_start = _administrative_start(raw, local_start)
             local_end = house.end()
             while unit := _UNIT.match(raw, local_end):
@@ -222,7 +221,7 @@ def _address_candidates(section: str, offset: int) -> list[tuple[str, str | None
                 continue
             local_start = _administrative_start(raw, city.start())
             local_end, partial = compact.end("number"), False
-        elif kind is not None and city and not street and not house:
+        elif label_start is not None and city and not street and not house:
             local_start, local_end, partial = city.start(), city.end(), True
         else:
             continue
@@ -237,7 +236,7 @@ def _address_candidates(section: str, offset: int) -> list[tuple[str, str | None
             continue
         seen_spans.add(span)
         address = section[beginning:ending]
-        if kind is not None:
+        if label_start is not None:
             address = join_wrapped_administrative_words(address)
         value = re.sub(r"\s+", " ", address).strip(" ,.;:")
         if value:

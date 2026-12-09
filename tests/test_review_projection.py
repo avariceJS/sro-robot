@@ -196,12 +196,16 @@ class ProjectionTests(unittest.TestCase):
                 self.assertEqual(field['value'], ' '.join(address.split()))
                 self.assertEqual(bool(field.get('address_partial')), partial)
                 self.assertEqual(raw[field['source_start']:field['source_end']], address)
-                self.assertEqual(fields['address_kind']['value'], 'registration')
+                if label == 'адрес регистрации (проживания)':
+                    self.assertNotIn('address_kind', fields)
+                else:
+                    self.assertEqual(fields['address_kind']['value'], 'registration')
 
     def test_operative_address_keeps_field_boundaries_and_address_type(self):
         actual = 'Республика Тестовая, р-н Учебный, с. Тестовое, ул. Макетная, д. 7'
         for biography, kind in (
             (f'место проживания: {actual}', 'actual'),
+            (f'адрес проживания: {actual}', 'actual'),
             (f'место рождения: {actual}', None),
             (f'адрес регистрации матери: {actual}', None),
             ('адрес регистрации: Макетная область, г. Тестоград, ул. Учебная просит предоставить рассрочку', None),
@@ -230,7 +234,7 @@ class ProjectionTests(unittest.TestCase):
             self.assertEqual(row['source'], 'review-candidate:operative_person')
             self.assertEqual(raw[row['source_start']:row['source_end']], literal)
         self.assertEqual(fields['address']['value'], address)
-        self.assertEqual(fields['address_kind']['value'], 'registration')
+        self.assertIsNone(fields['address_kind']['value'])
         for altered in (
             raw.replace('(проживания)', '(проживания матери)'),
             raw.replace('(проживания)', '(Петровой Анны Петровны)'),

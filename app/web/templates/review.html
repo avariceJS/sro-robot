@@ -103,7 +103,7 @@
 {% endif %}
 {% endif %}
 {% if preparation_reason or has_review_uncertainty %}
-<p class="field-warning" role="status">
+<p class="{{ 'field-warning' if preparation_reason == 'possible_duplicate' else 'muted' }}" role="status">
   {% if preparation_reason == "debtor_role_uncertain" or preparation_reason == "field_role_uncertain" %}Роль должника не подтверждена автоматически. Проверьте заполненные поля по документу перед подтверждением.
   {% elif preparation_reason == "possible_duplicate" %}Возможный дубль: проверьте карточки перед подтверждением.
   {% else %}Проверьте заполненные поля по документу перед подтверждением.{% endif %}
@@ -464,8 +464,22 @@
           <div><input id="review-issuing-court" type="text" value="{{ issuing_court.value }}" readonly></div>
         </div>
         {% endif %}
+        {% set review_notices = {
+          'Распознавание даты расходится при другом масштабе; проверьте заголовок': 'Распознавание даты расходится при другом масштабе. Проверьте заголовок.',
+          'Принадлежность реквизита противоречива: он указан у назначенного управляющего': 'Реквизит также указан у управляющего. Сверьте принадлежность по оригиналу.',
+          'Номер дела расходится между страницами или вариантами OCR': 'Сверьте номер дела в заголовке первой страницы.',
+          'Дата судебного акта неоднозначна; проверьте заголовок': 'Сверьте дату судебного акта в заголовке первой страницы.'
+        } %}
         {% for f in fields %}
-        {% set warning_id = 'review-warning-' ~ f.attr if f.warning and (f.value or f.required or f.warning != 'поле не найдено') else '' %}
+        {% set notice = review_notices.get(f.warning, '') %}
+        {% if f.attr == 'address' and f.warning in ('Граница адреса должника не установлена', 'Не установлена явная роль должника-физлица') %}
+          {% set notice = 'Сверьте полный адрес в строках с данными должника.' %}
+        {% elif f.attr == 'address_kind' and f.warning == 'Не установлена явная роль должника-физлица' and not f.value %}
+          {% set notice = 'Сверьте тип адреса в данных должника. Ищите отметку о регистрации или проживании.' %}
+        {% elif not notice and f.warning and not f.value and (f.required or f.warning != 'поле не найдено') %}
+          {% set notice = 'Проверьте реквизит в оригинале.' %}
+        {% endif %}
+        {% set warning_id = 'review-warning-' ~ f.attr if notice else '' %}
         {% set company_field = task.scenario == 'entity_review' and f.attr in entity_card_fields.legal_entity %}
         {% set proprietor_field = task.scenario == 'entity_review' and f.attr in entity_card_fields.sole_proprietor %}
         <div class="review-field"{% if company_field != proprietor_field and not warning_id and not f.source_boxes and not f.required and not f.choices %} data-review-field-kind="{{ 'legal_entity' if company_field else 'sole_proprietor' }}"{% endif %}>
@@ -495,16 +509,7 @@
               {% endif %}
             </small>
             {% endif %}
-            {% if warning_id %}<small id="{{ warning_id }}" class="field-warning" role="note">
-              {% if f.warning == "Распознавание даты расходится при другом масштабе; проверьте заголовок" %}Распознавание даты расходится при другом масштабе. Проверьте заголовок.
-              {% elif f.warning == "Принадлежность реквизита противоречива: он указан у назначенного управляющего" %}Реквизит также указан у управляющего. Сверьте принадлежность по оригиналу.
-              {% elif f.warning == "Номер дела расходится между страницами или вариантами OCR" %}Сверьте номер дела в заголовке первой страницы.
-              {% elif f.warning == "Дата судебного акта неоднозначна; проверьте заголовок" %}Сверьте дату судебного акта в заголовке первой страницы.
-              {% elif f.attr == "address" and f.warning in ("Граница адреса должника не установлена", "Не установлена явная роль должника-физлица") %}Сверьте полный адрес в строках с данными должника.
-              {% elif f.attr == "address_kind" and f.warning == "Не установлена явная роль должника-физлица" %}Сверьте тип адреса в данных должника. Ищите отметку о регистрации или проживании.
-              {% elif f.value %}Сверьте значение с оригиналом.
-              {% else %}Проверьте реквизит в оригинале.{% endif %}
-            </small>{% endif %}
+            {% if warning_id %}<small id="{{ warning_id }}" class="muted" role="note">{{ notice }}</small>{% endif %}
             {% if f.attr == 'inn' and alternate_inn %}
             <div class="field-warning">
               <label for="inn-alternate-source">Найден в документе: {{ alternate_inn.value }}</label>

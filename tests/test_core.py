@@ -940,6 +940,16 @@ class ExtractionTests(unittest.TestCase):
         self.assertEqual(card.address.source, "debtor_role:v1")
         self.assertIsNone(card.address.warning)
 
+    def test_scoped_address_consumes_the_compound_label_without_guessing_a_type(self) -> None:
+        address = "123456, г. Примерск, ул. Макетная, д. 7"
+        for label, kind in (("адрес регистрации (проживания)", None),
+                            ("адрес регистрации (\nпроживания)", None),
+                            ("адрес проживания", "actual"), ("адрес регистрации", "registration")):
+            with self.subTest(label=label):
+                card = parse([f"Должник: Иванова Анна Сергеевна, ИНН 772881234508, {label}: {address}"])
+                self.assertEqual(card.address.value, address)
+                self.assertEqual(card.address_kind.value, kind)
+
     def test_scoped_address_stops_before_same_line_prose_and_keeps_room(self) -> None:
         text = (
             "Должник: Иванова Анна Сергеевна, ИНН 772881234508, "
