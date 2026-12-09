@@ -2456,6 +2456,33 @@ def _native_return_order_date(text: str, case: str) -> tuple[str, int, int] | No
     return dates[0]
 
 
+def _native_decision_docket_with_later_references(text: str, case: str) -> re.Match[str] | None:
+    from .appointment_extract import _CASE_LINE
+
+    first_page, *later_pages = text.split("\f")
+    title = _DECISION_TITLE.search(first_page, 0, 550)
+    cases = {validators.normalize_case_number(match[0])
+             for match in re.finditer(rf"\b{CASE_NUMBER_TOKEN}\b", first_page, re.I)}
+    if not title or cases != {case}:
+        return None
+    short_case_token = CASE_NUMBER_TOKEN.replace(r"\d{4}", r"\d{2}")
+    short_case = case[:-4] + case[-2:]
+    if any(validators.normalize_case_number(match[0]) != short_case
+           for match in re.finditer(rf"\b{short_case_token}\b", first_page, re.I)):
+        return None
+    labelled = list(_CASE_LINE.finditer(first_page, title.end(), min(title.end() + 250, len(first_page))))
+    if len(labelled) != 1 or validators.normalize_case_number(labelled[0]['value']) != case:
+        return None
+    for page in later_pages:
+        caption = page[:550]
+        if not (_CAPTION_ATTACHMENT_LINE.search(caption) or _PDF_COURT_MASTHEAD.search(caption)):
+            continue
+        if any(validators.normalize_case_number(match['number']) != case
+               for match in _DECISION_CASE_LINE.finditer(caption)):
+            return None
+    return labelled[0]
+
+
 def _retain_pdf_caption_metadata(card, variants: list[str], budget, expected_kad_case: str | None) -> set[str]:
     """Keep caption evidence supported by the first PDF text-layer page."""
     if len(variants) != 1 or 1 not in budget.text_layer_pages or 1 in budget.ocr_pages:
@@ -2470,28 +2497,42 @@ def _retain_pdf_caption_metadata(card, variants: list[str], budget, expected_kad
             and _decision_full_text_date(text) == (date_field.value, date_field.source_start, date_field.source_end)):
         layout_fields.add("doc_date")
     current_case = card.case_number.value
+    docket = court = None
     if current_case:
-        if (card.case_number.warning or card.doc_date.source == ACT_CAPTION_DATE_SOURCE
-                or (expected_kad_case and current_case != expected_kad_case)):
+        if expected_kad_case and current_case != expected_kad_case:
+            return layout_fields
+        if card.case_number.warning:
+            if (current_case == expected_kad_case and card.doc_type.value == "решение" and not budget.ocr_pages):
+                docket = _native_decision_docket_with_later_references(text, current_case)
+            if docket is None:
+                return layout_fields
+        elif date_field.source == ACT_CAPTION_DATE_SOURCE:
             return layout_fields
         if card.doc_type.value == "определение":
             printed_date = _native_return_order_date(text, current_case)
         elif card.doc_type.value == "решение":
-            printed_date = _printed_issue_caption(text, current_case, standalone_decision_date=True)
+            # A later foreign docket needs the matching court composition and
+            # paired dates, beyond the proof used for ordinary standalone dates.
+            printed_date = None if docket else _printed_issue_caption(text, current_case, standalone_decision_date=True)
             if not printed_date and (caption := _native_paired_decision_caption(text, current_case)):
                 printed_date, court = caption
-                card.court = Field(" ".join(court['court'].split()), 1.0, "act_caption_court")
-                _set_field_location(card.court, text, 0, *court.span('court'))
-                layout_fields.add("court")
         else:
             return layout_fields
     else:
         if not expected_kad_case or not re.fullmatch(r"А\d{1,2}-\d{1,7}/\d{4}", expected_kad_case):
             return layout_fields
         printed_date = _printed_issue_caption(text, expected_kad_case, abbreviated_case=True)
-    if not printed_date:
+    if not printed_date or (docket and printed_date[0] != date_field.value):
         return layout_fields
-    if not current_case:
+    if court:
+        card.court = Field(" ".join(court['court'].split()), 1.0, "act_caption_court")
+        _set_field_location(card.court, text, 0, *court.span('court'))
+        layout_fields.add("court")
+    if docket:
+        card.case_number = Field(current_case, 1.0, "kad_verified_case_caption")
+        _set_field_location(card.case_number, text, 0, *docket.span("value"))
+        layout_fields.add("case_number")
+    elif not current_case:
         # The caption validator accepted exactly one bounded labelled occurrence.
         case = _KAD_ABBREVIATED_CASE_LABEL.search(text, 0, 1100)
         card.case_number = Field(expected_kad_case, 1.0, "kad_abbreviated_case_caption")

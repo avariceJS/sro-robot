@@ -375,6 +375,62 @@ class KadImportProvenanceTests(unittest.TestCase):
                             self.assertNotEqual(rejected.court.source, "act_caption_court")
                 raster.assert_not_called()
 
+    def test_native_decision_docket_can_be_verified_despite_a_reference_on_a_later_page(self) -> None:
+        from pathlib import Path
+
+        from sro_robot.core import ocr
+
+        selected = kad_import.validate_source(source_payload(
+            actDate="2026-02-10", selectionReason=kad_import.PDF_DATE_CHECK,
+            candidates=[{"url": PDF_URL, "label": "Synthetic act", "actDate": "2026-02-12"}],
+        ))
+        first_page = (
+            "Арбитражный суд Учебной области\nРЕШЕНИЕ\n"
+            f"10 февраля 2026 года     Дело № {CASE_NUMBER}\n"
+            "Резолютивная часть решения объявлена 9 февраля 2026 года.\n"
+            "Полный текст решения изготовлен 10 февраля 2026 года.\n"
+            "Арбитражный суд Учебной области в составе судьи.\n"
+            "Рассмотрел заявление о признании несостоятельным (банкротом).\n"
+            "УСТАНОВИЛ:\n" + "Стороны извещены о судебном заседании. " * 8 + "\n"
+        )
+        referenced = "Ранее рассматривалось дело № А42-4321/2026.\n"
+        second_page = referenced + "Представлены документы в подтверждение обстоятельств. " * 6 + "\f"
+        text = first_page + "\f" + second_page
+        path = Path("synthetic-decision-reference.pdf")
+        with (
+            patch.object(ocr, "_pdf_page_metadata", return_value=(2, [])),
+            patch.object(ocr, "pdf_text_layer", return_value=text) as text_layer,
+            patch.object(ocr, "_load_pdf_pages") as raster,
+        ):
+            verified = parse_file(path, expected_kad_case=CASE_NUMBER)
+            self.assertIsNone(kad_import.check_case(selected, verified))
+            self.assertEqual(verified.case_number.source, "kad_verified_case_caption")
+            self.assertEqual(text[verified.case_number.source_start:verified.case_number.source_end], CASE_NUMBER)
+            self.assertEqual(verified.case_number.source_page, 1)
+            self.assertTrue(parse_file(path).case_number.warning)
+            self.assertTrue(parse_file(path, expected_kad_case="А42-4321/2026").case_number.warning)
+            text_layer.return_value = (first_page + f"\fАрбитражный суд Учебной области\nДело № {CASE_NUMBER}\n"
+                                       + second_page)
+            self.assertIsNone(kad_import.check_case(selected, parse_file(path, expected_kad_case=CASE_NUMBER)))
+            for ambiguous in (
+                first_page + referenced + "\f" + second_page,
+                first_page + "По делу № а42-4321/2026 представлен ответ.\n\f" + second_page,
+                first_page + "\fРЕШЕНИЕ\n" + second_page,
+                first_page + "\fПриложение 3\nАрбитражный суд Другой области\n"
+                "Дело № А42-4321/2026\n11 февраля 2026 года\nСудья Синтетиков А.А.\n" + second_page,
+                "Приложение 3\n" + text,
+                "Ниже воспроизводится решение.\n" + text,
+                text.replace("Арбитражный суд Учебной области в составе", "Арбитражный суд Другой области в составе"),
+                text.replace("Рассмотрел заявление", "Арбитражный суд Другой области в составе судьи.\nРассмотрел заявление"),
+                text.replace("Рассмотрел заявление", "Дата судебного акта: 11.02.2026.\nРассмотрел заявление"),
+                text.replace("УСТАНОВИЛ:\n", "УСТАНОВИЛ:\nДело № А42-4321/26\n"),
+                text.replace("Полный текст решения изготовлен 10 февраля 2026 года.\n", ""),
+            ):
+                with self.subTest(ambiguity=ambiguous[:40]):
+                    text_layer.return_value = ambiguous
+                    self.assertTrue(parse_file(path, expected_kad_case=CASE_NUMBER).case_number.warning)
+        raster.assert_not_called()
+
     def test_pdf_date_check_rejects_other_first_page_dates(self) -> None:
         from sro_robot.core.extract import parse
 
