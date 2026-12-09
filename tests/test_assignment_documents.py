@@ -14,7 +14,9 @@ class AssignmentDocumentTests(unittest.TestCase):
             case_number="А99-123/2026",
             source_task_id=7,
             debtor_card_id=5,
-            debtor_card=SimpleNamespace(version=1, preparation_state="reviewed"),
+            debtor_card=SimpleNamespace(
+                version=1, preparation_state="reviewed", entity_kind="person", display_name="Иванов Иван Иванович",
+            ),
             values={"workflow_mode": "normal", "workflow_region": "krasnodar",
                     "practitioner_reference": "staff-1", "practitioner": "Тестовый Управляющий"},
         )
@@ -158,6 +160,60 @@ class AssignmentDocumentTests(unittest.TestCase):
 
     @patch.object(documents, "pdfinfo_from_path", return_value={"Pages": 1})
     @patch.object(documents, "pdf_text_layer")
+    def test_official_extract_compares_the_debtor_in_the_current_act_table(self, read_text, _pdfinfo):
+        pdf = b"%PDF-1.6\nsynthetic formats are covered by the browser drill\n"
+        heading = "Выписка из протокола № 9 от 02.12.2026 г.\n"
+        field = "Наименование (ФИО) должника"
+        court = (
+            "Арбитражный суд, в производстве которого находится  Арбитражный суд Учебной области\n"
+            "дело о банкротстве\n"
+        )
+        docket = (
+            "Номер дела о банкротстве                A99-123/2026\n"
+            "Основание проведения процедуры выбора  Определение Арбитражного суда Учебной области от\n"
+            "кандидатуры члена Ассоциации для утверждения в  1.12.2026 г.\n"
+            "деле о банкротстве\n"
+        )
+        options = {
+            "case_date": "2026-12-01", "protocol_number": "9", "protocol_date": "02.12.2026",
+            "debtor_name": "Иванов Иван Иванович",
+        }
+        read_text.return_value = heading + f"{field}    ИВАНОВА ИВАНА ИВАНОВИЧА\n" + court + docket + "\f"
+        prepared = documents.prepare_document("extract.pdf", pdf, "extract", self.draft.case_number, **options)
+        self.assertEqual(prepared.case_check, "matched")
+        self.assertIs(prepared.pdf, pdf)
+        other = f"{field}    Иванов Пётр Иванович\n"
+        read_text.return_value = heading + other + court + docket + "\f"
+        with self.assertRaisesRegex(documents.DocumentError, "В выписке указан другой должник"):
+            documents.prepare_document("extract.pdf", pdf, "extract", self.draft.case_number, **options)
+        self.assertIs(documents.prepare_document("refusal.pdf", pdf, "refusal_extract",
+                                                 self.draft.case_number, **options).pdf, pdf)
+        for ambiguous in (
+            heading + other.replace("Иванов Пётр Иванович", "Данные не указаны") + court + docket,
+            heading + f"{field}    Иванов И. И.\n" + other + court + docket,
+            heading + other + "Сведения о другом деле приведены ниже.\n" + court + docket,
+            heading + "Приложение. Ниже приведён образец формы.\n" + other + court + docket,
+            heading + "Сведения о другом должнике приведены ниже.\n" + other + court + docket,
+            heading + "«\n" + other + court + docket + "»\n",
+            heading + other + court + docket.replace("1.12.2026", "31.11.2026"),
+            heading + other + court + docket + "\f" + heading + other.replace("Пётр", "Иван") + court + docket,
+        ):
+            read_text.return_value = ambiguous + "\f"
+            self.assertIs(documents.prepare_document("extract.pdf", pdf, "extract",
+                                                     self.draft.case_number, **options).pdf, pdf)
+        correct_table = other.replace("Пётр", "Иван") + court + docket
+        wrong_extract = heading + other + court + docket
+        for later_page in (
+            "\nВ приложении цитируется образец:\n«\n\f" + heading + correct_table + "»",
+            "\f" + heading.replace("№ 9", "№ 8") + correct_table,
+            "\f" + heading.replace("02.12.2026", "03.12.2026") + correct_table,
+        ):
+            read_text.return_value = wrong_extract + later_page + "\f"
+            with self.assertRaisesRegex(documents.DocumentError, "В выписке указан другой должник"):
+                documents.prepare_document("extract.pdf", pdf, "extract", self.draft.case_number, **options)
+
+    @patch.object(documents, "pdfinfo_from_path", return_value={"Pages": 1})
+    @patch.object(documents, "pdf_text_layer")
     def test_official_eligibility_form_compares_the_selected_practitioner(self, read_text, _pdfinfo):
         pdf = b"%PDF-1.6\nsynthetic formats are covered by the browser drill\n"
         heading = (
@@ -265,7 +321,8 @@ class AssignmentDocumentTests(unittest.TestCase):
         )
         withdrawn = SimpleNamespace(**{**vars(reviewed), "reviewed_at": None})
         user = SimpleNamespace(id=3)
-        particulars = {"protocol_number": "", "protocol_date": "", "case_date": ""}
+        particulars = {"protocol_number": "", "protocol_date": "", "case_date": "",
+                       "debtor_name": self.draft.debtor_card.display_name}
         for current, result in ((reviewed, None), (withdrawn, (self.draft.case_number, 3, particulars))):
             with self.subTest(reviewed=current.reviewed_at):
                 db = Mock()

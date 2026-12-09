@@ -266,6 +266,10 @@ def _start_upload(
     particulars = {key: str(draft.values.get(key) or "") for key in ("protocol_number", "protocol_date", "case_date")}
     if kind == "eligibility" and draft.values.get("practitioner_reference"):
         particulars["practitioner"] = str(draft.values.get("practitioner") or "")
+    elif kind == "extract":
+        debtor = draft.debtor_card
+        if debtor and debtor.entity_kind == "person" and debtor.preparation_state == "reviewed":
+            particulars["debtor_name"] = debtor.display_name
     db.rollback()
     return case_number, user_id, particulars
 

@@ -49,6 +49,14 @@ _EXTRACT_ACT_DATE = re.compile(
     r"(?P<date>[0-9]{1,2}\.[0-9]{1,2}\.[0-9]{4})[ \t]*(?:года|г\.?)?[ \t]*\.?[ \t]*\r?\n"
     r"[ \t]*деле[ \t]+о[ \t]+банкротстве[ \t]*\r?$", re.I | re.M,
 )
+_EXTRACT_DEBTOR_FIELD = re.compile(
+    r"^[ \t]*наименование[ \t]+\([ \t]*фио[ \t]*\)[ \t]+должника\b(?P<value>[^\r\n]*)", re.I | re.M,
+)
+_EXTRACT_COURT_ROW = re.compile(
+    r"[ \t\r\n]+арбитражный[ \t]+суд[ \t]*,[ \t]+в[ \t]+производстве[ \t]+которого[ \t]+находится"
+    r"[ \t]+арбитражный[ \t]+суд[^\r\n]*\r?\n"
+    r"[ \t]*дело[ \t]+о[ \t]+банкротстве(?:[ \t]{2,}[^\r\n]*)?[ \t\r\n]*\Z", re.I,
+)
 _ELIGIBILITY_HEADER = re.compile(
     r"^[ \t]*информация[ \t\r\n]+об[ \t\r\n]+арбитражном[ \t\r\n]+управляющем[ \t\r\n]+"
     r"и[ \t\r\n]+его[ \t\r\n]+соответствии[ \t\r\n]+установленным[ \t\r\n]+требованиям[ \t]*:[ \t]*\r?$",
@@ -61,8 +69,9 @@ _ELIGIBILITY_REGISTRY = re.compile(
     r"[ \t\r\n]+регистрационный[ \t]+номер[ \t]+по[ \t]+реестру[ \t]+членов[ \t]+ассоциации"
     r"[ \t]{2,}[0-9]{1,12}[ \t]*\r?$", re.I | re.M,
 )
-_ELIGIBILITY_COPY = re.compile(
-    r"^[ \t]*(?:приложение|образец|копия|(?:ниже|далее)[ \t]+(?:привед[её]н[ао]?|представлен[ао]?))\b", re.I | re.M,
+_REPRODUCED_FORM = re.compile(
+    r"^[ \t]*(?:приложение|образец|копия|(?:ниже|далее)[ \t]+(?:привед[её]н[ао]?|представлен[ао]?)"
+    r"|сведения[ \t]+о[ \t]+другом[ \t]+должнике)\b", re.I | re.M,
 )
 _PERSON_NAME_PART = r"[а-яё]+(?:-[а-яё]+)*"
 _FULL_PERSON_NAME = re.compile(rf"{_PERSON_NAME_PART}(?: {_PERSON_NAME_PART}){{2}}")
@@ -267,14 +276,17 @@ def _check_extract_protocol(heading: re.Match[str], protocol_number: str, protoc
         raise DocumentError("Другие реквизиты протокола. Выберите выписку с номером и датой из назначения.")
 
 
-def _check_extract_act_date(text: str, case_number: str, case_date: str) -> None:
+def _check_extract_act_date(text: str, case_number: str, case_date: str) -> re.Match[str] | None:
     first_page = text.split("\f", 1)[0]
     matches = list(_EXTRACT_ACT_DATE.finditer(first_page))
     if len(matches) != 1 or normalize_case_number(matches[0]['case']) != case_number:
-        return
+        return None
     printed, saved = canonical_act_date(matches[0]['date']), canonical_act_date(case_date)
-    if printed and saved and printed != saved:
+    if not printed or not saved:
+        return None
+    if printed != saved:
         raise DocumentError("Другие реквизиты судебного акта. Выберите выписку для даты акта из назначения.")
+    return matches[0]
 
 
 def _person_name_key(value: str) -> str | None:
@@ -286,12 +298,55 @@ def _person_name_key(value: str) -> str | None:
     return " ".join(parts).casefold().replace("ё", "е") if parts else None
 
 
+def _extract_debtor_name(page: str, heading: re.Match[str], case_row: re.Match[str]) -> str | None:
+    fields = list(_EXTRACT_DEBTOR_FIELD.finditer(page))
+    if len(fields) != 1:
+        return None
+    field = fields[0]
+    if (field.start() < heading.end() or field.end() >= case_row.start()
+            or _REPRODUCED_FORM.search(page, heading.end(), field.start())
+            or not re.match(r"[ \t]{2,}\S", field['value'])
+            or not _EXTRACT_COURT_ROW.fullmatch(page[field.end():case_row.start()])
+            or not _outside_quotes(page, field.start()) or not _outside_quotes(page, case_row.start())):
+        return None
+    return _person_name_key(field['value'])
+
+
+def _check_extract_debtor(
+    text: str, heading: re.Match[str], case_row: re.Match[str], debtor_name: str,
+) -> None:
+    if not (saved_name := _person_name_key(debtor_name)):
+        return
+    first_page, *later_pages = text.split("\f")
+    printed_name = _extract_debtor_name(first_page, heading, case_row)
+    if not printed_name or printed_name == saved_name:
+        return
+    case = normalize_case_number(case_row['case'])
+    act_date = canonical_act_date(case_row['date'])
+    protocol_number = int(heading['number'])
+    protocol_date = canonical_act_date(heading['date'])
+    page_start = len(first_page) + 1
+    for page in later_pages:
+        later_heading = _PROTOCOL_EXTRACT_HEADER.match(page)
+        if (later_heading and protocol_date and int(later_heading['number']) == protocol_number
+                and canonical_act_date(later_heading['date']) == protocol_date
+                and _outside_quotes(text, page_start, across_pages=True)):
+            rows = list(_EXTRACT_ACT_DATE.finditer(page))
+            if (len(rows) == 1 and normalize_case_number(rows[0]['case']) == case
+                    and canonical_act_date(rows[0]['date']) == act_date
+                    and (later_name := _extract_debtor_name(page, later_heading, rows[0]))
+                    and later_name != printed_name):
+                return
+        page_start += len(page) + 1
+    raise DocumentError("В выписке указан другой должник. Выберите выписку для должника из назначения.")
+
+
 def _check_eligibility_practitioner(text: str, practitioner: str) -> None:
     if not (saved_name := _person_name_key(practitioner)):
         return
     first_page = text.split("\f", 1)[0].replace("\u00a0", " ").replace("\u202f", " ")
     heading = _ELIGIBILITY_HEADER.search(first_page)
-    if (not heading or _ELIGIBILITY_COPY.search(first_page, 0, heading.start())
+    if (not heading or _REPRODUCED_FORM.search(first_page, 0, heading.start())
             or not _outside_quotes(first_page, heading.start())):
         return
     fields = list(_ELIGIBILITY_PRACTITIONER.finditer(first_page))
@@ -311,7 +366,8 @@ def _check_eligibility_practitioner(text: str, practitioner: str) -> None:
 
 def prepare_document(
     filename: str, content: bytes, kind: str, case_number: str, *,
-    protocol_number: str = "", protocol_date: str = "", case_date: str = "", practitioner: str = "",
+    protocol_number: str = "", protocol_date: str = "", case_date: str = "",
+    practitioner: str = "", debtor_name: str = "",
 ) -> PreparedDocument:
     filename = checked_upload_filename(filename, content, kind)
     original = content if Path(filename).suffix.casefold() == ".docx" else None
@@ -351,7 +407,9 @@ def prepare_document(
         layout = pages.replace("\u00a0", " ")
         if heading := _PROTOCOL_EXTRACT_HEADER.match(layout):
             _check_extract_protocol(heading, protocol_number, protocol_date)
-            _check_extract_act_date(layout, expected, case_date)
+            case_row = _check_extract_act_date(layout, expected, case_date)
+            if case_row and debtor_name:
+                _check_extract_debtor(layout, heading, case_row, debtor_name)
     elif kind == "eligibility" and practitioner:
         _check_eligibility_practitioner(pages, practitioner)
     return PreparedDocument(filename, original, pdf, case_check)
