@@ -926,6 +926,19 @@ def _recognize_pdf_pages(
     raise RuntimeError(f"Не удалось распознать текст в {path}")
 
 
+def _record_pdf_source_locations(path: Path, text: str, budget: OcrBudget, collector) -> None:
+    try:
+        boxes = subprocess.run(
+            ["pdftotext", "-bbox-layout", str(path), "-"],
+            capture_output=True, text=True,
+            timeout=budget.timeout(budget.pdftext_timeout_seconds, "PDF source locations"),
+        )
+        if boxes.returncode == 0:
+            collector.record_pdf_text(0, text, boxes.stdout)
+    except Exception as exc:
+        logger.warning("Optional PDF source locations unavailable error_type=%s", type(exc).__name__)
+
+
 def recognize(
     path: Path,
     dpi: int = 300,
@@ -958,16 +971,7 @@ def recognize(
         if len(embedded.strip()) > 400 and all(len(page.strip()) >= 120 for page in text_pages):
             budget.text_layer_pages.update(range(1, len(text_pages) + 1))
             if source_location_collector is not None:
-                try:
-                    boxes = subprocess.run(
-                        ["pdftotext", "-bbox-layout", str(path), "-"],
-                        capture_output=True, text=True,
-                        timeout=budget.timeout(budget.pdftext_timeout_seconds, "PDF source locations"),
-                    )
-                    if boxes.returncode == 0:
-                        source_location_collector.record_pdf_text(0, embedded, boxes.stdout)
-                except Exception as exc:
-                    logger.warning("Optional PDF source locations unavailable error_type=%s", type(exc).__name__)
+                _record_pdf_source_locations(path, embedded, budget, source_location_collector)
             return [embedded]
         scan_pages = [index for index, page in enumerate(text_pages) if len(page.strip()) < 120]
         if scan_pages:
@@ -976,7 +980,9 @@ def recognize(
         if page_count == 1:
             # A single page has no separator between pages. Preserve its known
             # boundary so literal first-page evidence can still be verified.
-            return [variant if "\f" in variant else variant + "\f" for variant in variants]
+            variants = [variant if "\f" in variant else variant + "\f" for variant in variants]
+        if source_location_collector is not None and not scan_pages and len(text_pages) == page_count:
+            _record_pdf_source_locations(path, variants[0], budget, source_location_collector)
         return variants
 
     if path.suffix.lower() in {".tif", ".tiff"}:

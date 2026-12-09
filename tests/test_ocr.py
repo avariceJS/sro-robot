@@ -14,6 +14,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 from sro_robot.core import ocr
 from sro_robot.core import native_tesseract
+from sro_robot.core.source_locations import SourceLocationCollector
 
 
 def pdfinfo_with_pages(page_count: int) -> dict[str, object]:
@@ -274,6 +275,33 @@ class OCRPathTests(unittest.TestCase):
         load_pages.assert_not_called()
         image_to_string.assert_not_called()
         native.assert_not_called()
+
+    def test_short_searchable_pdf_keeps_the_same_text_and_returns_word_locations(self) -> None:
+        path = Path("synthetic-short-text.pdf")
+        first_page = "   Заголовок\n" + "Достаточный буквенный текст страницы. " * 4
+        second_page = "   Источник\n" + "Дополнительные реквизиты для сверки. " * 4
+        embedded = first_page + "\f" + second_page + "\f"
+        boxes = (
+            '<html><page width="100" height="100">'
+            '<word xMin="10" yMin="5" xMax="35" yMax="10">Заголовок</word></page>'
+            '<page width="100" height="100">'
+            '<word xMin="15" yMin="7" xMax="40" yMax="12">Источник</word></page></html>'
+        )
+        collector = SourceLocationCollector()
+        with (
+            patch.object(ocr, "pdf_text_layer", return_value=embedded),
+            patch.object(ocr, "pdfinfo_from_path", return_value=pdfinfo_with_pages(2)),
+            patch.object(ocr.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, stdout=boxes)) as command,
+            patch.object(ocr, "_load_pdf_pages") as raster,
+        ):
+            variants = ocr.recognize(path, source_location_collector=collector)
+        self.assertEqual(variants, [first_page.strip() + "\n\f\n" + second_page.strip()])
+        self.assertEqual(command.call_args.args[0], ["pdftotext", "-bbox-layout", str(path), "-"])
+        raster.assert_not_called()
+        second_title = variants[0].index("Источник")
+        self.assertEqual(collector.boxes_for_span(0, second_title, second_title + len("Источник")), [
+            {"page": 2, "x": 0.15, "y": 0.07, "width": 0.25, "height": 0.05},
+        ])
 
     def test_mixed_pdf_ocr_recovers_a_blank_text_layer_page(self) -> None:
         cover = "synthetic searchable cover " * 28
