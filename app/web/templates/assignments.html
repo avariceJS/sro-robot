@@ -36,7 +36,8 @@
       </td>
       <td role="cell">
         {{ draft.case_number or "—" }}
-        {% if draft.values.get('outgoing_number') %}<br><small style="overflow-wrap: anywhere">Исх. {{ draft.values['outgoing_number'] }}</small>{% endif %}
+        {% if draft.values.get('case_date') %}<small class="block">Акт от {{ draft.values['case_date'] }}</small>{% endif %}
+        {% if draft.values.get('outgoing_number') %}<small class="block" style="overflow-wrap: anywhere">Исх. {{ draft.values['outgoing_number'] }}</small>{% endif %}
       </td>
       <td role="cell"><span class="badge badge-{{ draft.status }}">{{ statuses.get(draft.status, draft.status) }}</span></td>
       <td role="cell" class="assignment-worklist-meta">{{ draft.values.get('practitioner') or "—" }}</td>
