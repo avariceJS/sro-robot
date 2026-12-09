@@ -154,8 +154,13 @@
   </form>
   <section class="assignment-source panel" aria-labelledby="assignment-source-heading">
     <h2 id="assignment-source-heading">Судебный акт для сверки</h2>
+    {% set source_pages = appointment_source_pages|default({}) %}
     {% if source_values %}<details class="office-disclosure"><summary>Сведения из акта</summary><dl aria-label="Сведения исходного акта">
-      {% for name, label in [('case_number', 'Дело в акте'), ('doc_date', 'Дата акта'), ('court', 'Суд в акте'), ('hearing_date', 'Заседание в акте'), ('debtor_name', 'Должник в акте'), ('applicant', 'Заявитель в акте'), ('practitioner', 'Управляющий в акте')] %}{% if source_values.get(name) %}<dt>{{ label }}</dt><dd>{{ source_values[name] }}</dd>{% endif %}{% endfor %}
+      {% for name, label in [('case_number', 'Дело в акте'), ('doc_date', 'Дата акта'), ('court', 'Суд в акте'), ('hearing_date', 'Заседание в акте'), ('debtor_name', 'Должник в акте'), ('applicant', 'Заявитель в акте'), ('practitioner', 'Управляющий в акте')] %}{% if source_values.get(name) %}
+      <dt>{{ label }}</dt><dd>{{ source_values[name] }}{% if source_pages.get(name) %}
+        <button type="button" data-assignment-source-page="{{ source_pages[name] }}" aria-controls="assignment-source-preview" disabled
+                aria-label="{{ label }}, страница {{ source_pages[name] }}">Стр. {{ source_pages[name] }}</button>
+      {% endif %}</dd>{% endif %}{% endfor %}
     </dl></details>{% endif %}
     {% if not draft.source_task_id %}
     <p class="muted">У назначения нет явно связанного исходного задания. Документ карточки должника не используется как основание этого назначения.</p>
@@ -164,7 +169,7 @@
     {% else %}
     {% if source_documents|length > 1 %}
     <label for="assignment-source-select">Выбрать акт для сверки</label>
-    <select id="assignment-source-select" aria-controls="assignment-source-preview">
+    <select id="assignment-source-select" data-primary-source="{{ draft.source_task_id }}" aria-controls="assignment-source-preview">
       {% for item in source_documents %}<option value="{{ item.task_id }}" data-preview-url="{{ item.preview_url }}?raster=1" data-download-url="{{ item.download_url }}" {% if item.task_id == draft.source_task_id %}selected{% endif %}>{{ item.label }}</option>{% endfor %}
     </select>
     {% endif %}
@@ -173,6 +178,7 @@
     <p><a id="assignment-source-download" href="{{ initial_source.download_url }}" target="_blank" rel="noreferrer">Скачать выбранный оригинал</a></p>
     {% set tiff_preview_id = 'assignment-source-preview' %}
     {% set tiff_preview_url = initial_source.preview_url ~ '?raster=1' %}
+    {% set source_page_jump = source_pages %}
     {% include 'document_tiff_preview.html' %}
     {% endif %}
   </section>

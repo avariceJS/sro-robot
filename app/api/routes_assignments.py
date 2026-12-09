@@ -1388,6 +1388,13 @@ def _render_assignment_page(
     if draft is None:
         raise HTTPException(status_code=404, detail="Черновик назначения не найден")
     source_documents = _assignment_source_documents(db, draft.source_task_id)
+    source_values = (draft.values or {}).get("_appointment_source_values") or {}
+    source_pages = {}
+    if source_values and source_documents:
+        source = db.get(Task, draft.source_task_id)
+        document = source.document if source else None
+        if document and Path(document.stored_path).suffix.casefold() == ".pdf":
+            source_pages = assignments.appointment_source_pages(source, source_values)
     source_batch_work_url = _applicant_source_batch_work_urls(db, [draft.id]).get(draft.id)
     membership_packages = case_packages.active_case_packages_for_assignment(db, draft.id)
     (
@@ -1451,7 +1458,8 @@ def _render_assignment_page(
             "court_lookup_url": str(request.url_for("assignment_court_lookup", assignment_id=draft.id)),
             "workflow_regions": assignments.WORKFLOW_REGIONS,
             "printing_plan": assignments.assignment_printing_plan(draft.values or {}),
-            "appointment_source_values": (draft.values or {}).get("_appointment_source_values", {}),
+            "appointment_source_values": source_values,
+            "appointment_source_pages": source_pages,
             "completion_fields": completion_fields,
             "missing_completion_fields": missing_completion_fields,
         },

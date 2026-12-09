@@ -85,6 +85,9 @@ keeps unsaved form entries. The exact original remains available to download.
    In SROArbitr, the arrow beside the number opens its **Исходящие** record.
    Staff can copy the saved name from the editor for that record's **Должник**
    field. Copying is available once the assignment edits have been saved.
+   In **Сведения из акта**, a page button opens the corresponding page of the
+   linked PDF when the captured value still has matching source evidence. It
+   remains disabled while viewing a different act from the case package.
 5. Choose whether to present a candidate or record a refusal. A normal draft
    retains the hearing date and marks publication. A refusal records
    `Отказ`, marks refusal, archive and publication, and clears the saved

@@ -334,6 +334,18 @@ def appointment_source_fields(task: Task) -> dict[str, str]:
     return result
 
 
+def appointment_source_pages(task: Task, captured_values: dict[str, str]) -> dict[str, int]:
+    current_values = appointment_source_fields(task)
+    if not current_values:
+        return {}
+    fields = task.recognized[APPOINTMENT_EVIDENCE_KEY]["fields"]
+    return {
+        name: page for name, value in current_values.items()
+        if captured_values.get(name) == value
+        and type(page := fields[name].get("source_page")) is int and page > 0
+    }
+
+
 def _new_assignment_values() -> dict[str, str]:
     values = {name: "" for name, _label in ASSIGNMENT_FIELDS}
     values.update(workflow_mode="normal", publication="1", workflow_region="standard")

@@ -648,6 +648,26 @@ class AssignmentDraftServiceTests(unittest.TestCase):
         task.recognized[assignments.APPOINTMENT_EVIDENCE_KEY]["fields"]["doc_date"]["source_start"] = -1
         self.assertEqual(assignments.appointment_source_fields(task), {})
 
+    def test_source_page_locations_require_current_evidence_matching_the_captured_value(self):
+        def field(value, page):
+            return {"value": value, "source": "appointment:text", "source_variant": 0,
+                    "source_start": 1, "source_end": 10, "source_page": page}
+
+        fields = {
+            "case_number": field("А40-123/2026", True),
+            "doc_date": field("20.11.2026", 1),
+            "hearing_date": field("20.12.2026", 2),
+            "applicant": field("Примеров Иван Иванович", 2),
+        }
+        task = SimpleNamespace(case_number="А40-123/2026", values={}, recognized={
+            assignments.APPOINTMENT_EVIDENCE_KEY: {"source": "appointment-ocr:v1", "fields": fields},
+        })
+        captured = {name: field["value"] for name, field in fields.items()}
+        captured["applicant"] = "Другой Иван Иванович"
+        self.assertEqual(assignments.appointment_source_pages(task, captured), {"doc_date": 1, "hearing_date": 2})
+        task.values["case_number"] = "А40-124/2026"
+        self.assertEqual(assignments.appointment_source_pages(task, captured), {})
+
     def test_printing_plan_selects_mode_and_region_without_generating_documents(self):
         self.assertEqual([item["id"] for item in assignments.assignment_printing_plan({"workflow_region": "krasnodar"})],
                          ["extract", "cover_krasnodar", "eligibility"])

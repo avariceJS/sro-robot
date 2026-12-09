@@ -125,19 +125,39 @@ if (applicantPicker) {
 }
 
 const sourceSelect = document.getElementById("assignment-source-select");
-if (sourceSelect) {
-  const preview = document.getElementById("assignment-source-preview");
+const sourcePreview = document.getElementById("assignment-source-preview");
+if (sourcePreview) {
   const download = document.getElementById("assignment-source-download");
   const current = document.getElementById("assignment-source-current");
+  const pageButtons = document.querySelectorAll("[data-assignment-source-page]");
 
-  sourceSelect.addEventListener("change", () => {
+  function syncSourcePageButtons() {
+    const availablePage = Number(sourcePreview.dataset.sourcePageAvailable);
+    const primarySelected = !sourceSelect || sourceSelect.value === sourceSelect.dataset.primarySource;
+    for (const button of pageButtons) button.disabled = !availablePage || !primarySelected;
+  }
+  sourcePreview.addEventListener("source-page-availability", syncSourcePageButtons);
+  syncSourcePageButtons();
+
+  sourceSelect?.addEventListener("change", () => {
     const option = sourceSelect.selectedOptions[0];
-    if (!option || !preview || !download || !current) return;
-    preview.dataset.previewUrl = option.dataset.previewUrl;
-    preview.dispatchEvent(new Event("source-documentchange"));
+    if (!option || !download || !current) return;
+    sourcePreview.dataset.previewUrl = option.dataset.previewUrl;
+    sourcePreview.dispatchEvent(new Event("source-documentchange"));
     download.href = option.dataset.downloadUrl;
     current.textContent = option.textContent;
   });
+
+  for (const button of pageButtons) {
+    button.addEventListener("click", () => {
+      if (button.disabled || (sourceSelect && sourceSelect.value !== sourceSelect.dataset.primarySource)) return;
+      const page = Number(button.dataset.assignmentSourcePage);
+      const request = new CustomEvent("source-page-request", { detail: page, cancelable: true });
+      if (page === Number(sourcePreview.dataset.sourcePageAvailable) || !sourcePreview.dispatchEvent(request)) {
+        sourcePreview.scrollIntoView({ block: "nearest" });
+      }
+    });
+  }
 }
 
 const packageEvidence = document.querySelector(".assignment-package-evidence");

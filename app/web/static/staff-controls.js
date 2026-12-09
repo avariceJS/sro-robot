@@ -40,9 +40,17 @@
       image.dispatchEvent?.(new Event("source-pagechange"));
     }
 
+    function announcePageAvailability() {
+      if (sourcePageJump) {
+        viewer.dataset.sourcePageAvailable = String(!loading && pageCount > 0 ? currentPage : 0);
+        viewer.dispatchEvent(new Event("source-page-availability"));
+      }
+    }
+
     async function loadPage(page) {
       if (loading || page < 1 || (pageCount > 0 && page > pageCount)) return;
       loading = true;
+      announcePageAvailability();
       const thisRequest = ++requestId;
       const previewUrl = viewer.dataset.previewUrl;
       let candidateUrl = null;
@@ -118,6 +126,7 @@
           retryButton.disabled = false;
           previousButton.disabled = currentPage <= 1;
           nextButton.disabled = pageCount === 0 || currentPage >= pageCount;
+          announcePageAvailability();
         }
       }
     }
