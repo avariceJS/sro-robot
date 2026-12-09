@@ -1452,6 +1452,10 @@ def _render_assignment_page(
             "form_values": form_values or {},
             "form_initially_dirty": form_values is not None or bool(conflict_rows),
             "validation_message": validation_message,
+            "outgoing_confirmation_target": (
+                assignments.outgoing_reuse_confirmation(draft, form_values["case_number"], form_values)
+                if form_values is not None else None
+            ),
             "debtor_options_url": str(request.url_for("applicant_debtor_options", assignment_id=draft.id)),
             "bind_debtor_url": str(request.url_for("bind_applicant_debtor", assignment_id=draft.id)),
             "practitioner_options_url": str(request.url_for("assignment_practitioner_options", assignment_id=draft.id)),
@@ -1592,6 +1596,7 @@ async def save_assignment_draft(
             str(form.get("case_number", "")),
             values,
             status,
+            outgoing_confirmation=str(form.get("outgoing_confirmation", "")),
         )
         db.commit()
     except assignments.DraftConflict as exc:

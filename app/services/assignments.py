@@ -1437,6 +1437,22 @@ def check_assignment_debtor(
             raise DraftNotReady("Сверьте реквизиты должника в связанной карточке и исходном акте")
 
 
+def outgoing_reuse_confirmation(assignment: AssignmentDraft, case_number: str, values: dict[str, str]) -> str | None:
+    from .assignment_catalog import canonical_act_date
+
+    current = assignment.values or {}
+    number = " ".join((values.get("outgoing_number") or "").casefold().split())
+    saved_number = current.get("outgoing_number")
+    if (not number or saved_number is None or number != " ".join(str(saved_number).casefold().split())
+            or not current.get("outgoing_debtor_card_id")):
+        return None
+    previous = (normalize_case_number(assignment.case_number), canonical_act_date(current.get("case_date", "")))
+    submitted = (normalize_case_number(case_number), canonical_act_date((values.get("case_date") or "").strip()))
+    if not all(previous) or previous == submitted:
+        return None
+    return json.dumps(submitted, ensure_ascii=False) if all(submitted) else ""
+
+
 def update_assignment_draft(
     db: Session,
     assignment_id: int,
@@ -1445,6 +1461,8 @@ def update_assignment_draft(
     case_number: str,
     values: dict[str, str],
     status: str,
+    *,
+    outgoing_confirmation: str = "",
 ) -> AssignmentDraft:
     source = None
     if status == "ready_for_review":
@@ -1556,6 +1574,13 @@ def update_assignment_draft(
         raise DraftConflict("Черновик уже изменён другим сотрудником; обновите страницу")
     if unchanged:
         return assignment
+    confirmation = outgoing_reuse_confirmation(assignment, normalized_case, normalized_values)
+    if confirmation == "":
+        raise DraftNotReady("Укажите дело и дату акта либо очистите исходящий номер.")
+    if confirmation is not None and outgoing_confirmation != confirmation:
+        raise DraftNotReady(
+            "Этот исходящий номер связан с прежним актом. Сверьте его для новых данных и подтвердите в форме."
+        )
     assignment.case_number = normalized_case
     assignment.values = normalized_values
     assignment.status = status

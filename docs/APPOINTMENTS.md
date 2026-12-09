@@ -82,6 +82,9 @@ keeps unsaved form entries. The exact original remains available to download.
    outgoing number to the selected debtor card in this assignment. The editor
    shows the saved number, case, act date and debtor together. Search by this
    number in **Назначения** to reopen the assignment.
+   Keeping a saved outgoing number while changing the case or act date requires
+   confirmation for the new particulars. A newly entered number saves with the
+   current case and act details.
    In SROArbitr, the arrow beside the number opens its **Исходящие** record.
    Staff can copy the saved name from the editor for that record's **Должник**
    field. Copying is available once the assignment edits have been saved.

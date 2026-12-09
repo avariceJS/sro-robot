@@ -5,10 +5,15 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from app.services.assignment_catalog import practitioner_options, resolve_court, resolve_practitioner
+from app.services.assignment_catalog import canonical_act_date, practitioner_options, resolve_court, resolve_practitioner
 
 
 class AssignmentCatalogTests(unittest.TestCase):
+    def test_calendar_date_normalizes_existing_accepted_input_formats(self):
+        for date in ("1.12.2026", " 01.12.2026 ", "2026-12-01"):
+            self.assertEqual(canonical_act_date(date), "01.12.2026")
+        self.assertIsNone(canonical_act_date("29.02.2026"))
+
     def test_prefix_requires_valid_act_date_and_uses_supported_registry(self):
         with patch.dict(os.environ, {'SRO_ASSIGNMENT_CATALOG': ''}):
             self.assertEqual(resolve_court('A41-9999/2099', '2099-06-01'), 'Арбитражный суд Московской области')

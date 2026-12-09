@@ -125,11 +125,14 @@ def _catalogue():
 
 
 def canonical_act_date(act_date: str) -> str | None:
+    if not isinstance(act_date, str):
+        return None
+    act_date = act_date.strip()
     try:
-        if re.fullmatch(r'\d{2}\.\d{2}\.\d{4}', act_date):
+        if re.fullmatch(r'\d{1,2}\.\d{1,2}\.\d{4}', act_date):
             return datetime.strptime(act_date, '%d.%m.%Y').strftime('%d.%m.%Y')
         return date.fromisoformat(act_date).strftime('%d.%m.%Y')
-    except (TypeError, ValueError):
+    except ValueError:
         return None
 
 

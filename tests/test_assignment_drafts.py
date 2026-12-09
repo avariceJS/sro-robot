@@ -584,6 +584,41 @@ class AssignmentDraftServiceTests(unittest.TestCase):
             assignments.update_assignment_draft(self.db, 6, 13, 1, "", {"workflow_mode": "normal", "outgoing_number": "7"}, "draft")
         self.db.flush.assert_not_called()
 
+    def test_outgoing_number_requires_confirmation_for_the_specific_changed_act(self):
+        case = "А40-123/2026"
+        draft = SimpleNamespace(
+            id=6, version=2, debtor_card_id=19, case_number=case, status="draft",
+            values={"case_date": " 1.12.2026 ", "outgoing_number": 77, "outgoing_debtor_card_id": "19"},
+        )
+        self.db.scalar.return_value = draft
+        values = {"case_date": "08.12.2026", "outgoing_number": "77"}
+        earlier_confirmation = assignments.outgoing_reuse_confirmation(draft, case, values)
+        later = {**values, "case_date": "9.12.2026"}
+        with self.assertRaisesRegex(assignments.DraftNotReady, "связан с прежним актом"):
+            assignments.update_assignment_draft(
+                self.db, 6, 13, 2, case, later, "draft", outgoing_confirmation=earlier_confirmation,
+            )
+        with self.assertRaisesRegex(assignments.DraftNotReady, "Укажите дело и дату"):
+            assignments.update_assignment_draft(self.db, 6, 13, 2, case, {**values, "case_date": ""}, "draft")
+        with self.assertRaises(assignments.DraftConflict):
+            assignments.update_assignment_draft(self.db, 6, 13, 1, case, later, "draft")
+        self.db.flush.assert_not_called()
+        self.assertEqual(draft.values["case_date"], " 1.12.2026 ")
+        self.assertIsNone(assignments.outgoing_reuse_confirmation(
+            draft, "A40-123/2026", {**later, "case_date": "2026-12-01"},
+        ))
+        draft.values["outgoing_number"] = "ИСХ 77"
+        self.assertTrue(assignments.outgoing_reuse_confirmation(draft, case, {**later, "outgoing_number": "исх  77"}))
+        draft.values["outgoing_number"] = "77"
+        confirmation = assignments.outgoing_reuse_confirmation(draft, case, later)
+        assignments.update_assignment_draft(
+            self.db, 6, 13, 2, case, later, "draft", outgoing_confirmation=confirmation,
+        )
+        self.assertEqual((draft.values["case_date"], draft.values["outgoing_debtor_card_id"]), ("9.12.2026", "19"))
+        self.assertNotIn("outgoing_confirmation", draft.values)
+        assignments.update_assignment_draft(self.db, 6, 13, 2, case, later, "draft")
+        self.db.flush.assert_called_once()
+
     def test_protocol_validation_allows_partial_but_rejects_invalid_values(self):
         for values in ({"protocol_item_number": "0"}, {"protocol_item_number": "1.2"}, {"protocol_date": "31.02.2026"}):
             with self.subTest(values=values):
