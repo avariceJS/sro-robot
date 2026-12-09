@@ -2209,10 +2209,22 @@ _DECISION_DATE_REFERENCE = re.compile(
     r"|в\s+полном\s+объ[её]ме\s+изготовлено))\b", re.I,
 )
 _SIP_COURT_NAME = r"суд[ \t]+по[ \t]+интеллектуальным[ \t]+правам"
-_PDF_DECISION_COURT = rf"(?P<court>(?P<sip>{_SIP_COURT_NAME})|арбитражный[ \t]+суд[ \t]+[а-яё][а-яё \t-]{{1,100}}?)"
-_PDF_DECISION_MASTHEAD = re.compile(rf"^[ \t]*{_PDF_DECISION_COURT}[ \t]*\r?$", re.I | re.M)
+_PDF_COURT_NAME = rf"(?P<court>(?P<sip>{_SIP_COURT_NAME})|арбитражный[ \t]+суд[ \t]+[а-яё][а-яё \t-]{{1,100}}?)"
+_PDF_COURT_MASTHEAD = re.compile(rf"^[ \t]*{_PDF_COURT_NAME}[ \t]*\r?$", re.I | re.M)
 _PDF_DECISION_COMPOSITION = re.compile(
-    rf"^[ \t]*{_PDF_DECISION_COURT}[ \t]+в[ \t]+составе\b", re.I | re.M,
+    rf"^[ \t]*{_PDF_COURT_NAME}[ \t]+в[ \t]+составе\b", re.I | re.M,
+)
+_RETURN_ORDER_CAPTION = re.compile(
+    r"[ \t\r\n]*о[ \t]+возвращении[ \t]+(?:искового[ \t]+)?заявления[ \t]*\r?\n"
+    r"(?:[ \t]*\r?\n)*"
+    rf"[ \t]*(?-i:{_DETERMINATION_CITY})[ \t]+№[ \t]*(?P<case>{CASE_NUMBER_TOKEN})"
+    r"(?:[ \t]*-\d{1,3}[ \t]*-\d{1,3}|[ \t]*\r?\n[ \t]*\d{1,3}[ \t]*-[ \t]*\d{1,3})?"
+    rf"[ \t]*\r?\n(?:[ \t]*\r?\n)*[ \t]*(?P<date>{_CAPTION_DATE}){_CAPTION_DATE_END}",
+    re.I,
+)
+_RETURN_ORDER_JUDGE_PREFIX = re.compile(
+    rf"[ \t\r\n]*(?:судья|{_PDF_COURT_NAME}[ \t\r\n]+в[ \t]+(?:составе|лице)[ \t]+судьи)\b",
+    re.I,
 )
 
 
@@ -2380,7 +2392,7 @@ def _native_paired_decision_caption(text: str, case: str) -> tuple[tuple[str, in
     if any(_REPRODUCED_ORDER.search(masthead, 0, line.end()) for line in re.finditer(r"\n", masthead)):
         return None
     body = _PDF_DECISION_COMPOSITION.search(text, title.end(), page_end)
-    courts = list(_PDF_DECISION_MASTHEAD.finditer(masthead))
+    courts = list(_PDF_COURT_MASTHEAD.finditer(masthead))
     if (not body or bool(body['sip']) != case.startswith('СИП-') or len(courts) != 1
             or body['court'].casefold().split() != courts[0]['court'].casefold().split()
             or not _outside_quotes(text, courts[0].start())):
@@ -2401,6 +2413,49 @@ def _native_paired_decision_caption(text: str, case: str) -> tuple[tuple[str, in
     return (issue, courts[0]) if issue else None
 
 
+def _native_return_order_date(text: str, case: str) -> tuple[str, int, int] | None:
+    """Verify the issue date when a return order labels the full docket only with №."""
+    from .appointment_extract import _JUDGE_NAME, _REPRODUCED_ORDER, _direct_act_context
+
+    page_end = _page_window_end(text, 0, min(len(text), 1100))
+    title = _OTHER_ACT_TITLE.search(text, 0, min(page_end, 550))
+    if (not title or not title['determination'] or _DECISION_TITLE.search(text)
+            or _OTHER_ACT_TITLE.search(text, title.end()) or _CAPTION_ATTACHMENT_LINE.search(text, 0, title.start())):
+        return None
+    caption = _RETURN_ORDER_CAPTION.match(text, title.end(), page_end)
+    if not caption or not case.startswith('А') or validators.normalize_case_number(caption['case']) != case:
+        return None
+    masthead = text[:title.start()]
+    courts = list(_PDF_COURT_MASTHEAD.finditer(masthead))
+    judge = _RETURN_ORDER_JUDGE_PREFIX.match(text, caption.end(), page_end)
+    if (len(courts) != 1 or courts[0]['sip'] or not _outside_quotes(text, courts[0].start())
+            or any(_REPRODUCED_ORDER.search(masthead, 0, line.end()) for line in re.finditer(r"\n", masthead))
+            or not judge or (judge['court'] and judge['court'].casefold().split() != courts[0]['court'].casefold().split())):
+        return None
+    name = re.compile(rf"[ \t\r\n]+{_JUDGE_NAME}").match(text, judge.end(), page_end)
+    if not name:
+        return None
+    opening = text[name.end():page_end]
+    reasoning = re.search(r"\b(?:рассмотрев|рассмотрел[ао]?|ознакомившись|изучив|установил[ао]?)\b", opening, re.I)
+    if not reasoning:
+        return None
+    header_end = name.end() + reasoning.start()
+    if (not _direct_act_context(text, header_end) or _COPIED_ACT_INTRO.search(text, 0, header_end)
+            or _RETURN_ORDER_JUDGE_PREFIX.search(text, name.end(), header_end)):
+        return None
+    header = text[:header_end]
+    short_case_token = CASE_NUMBER_TOKEN.replace(r"\d{4}", r"\d{2}")
+    dates = _date_candidates(header)
+    if (len(dates) != 1 or dates[0][1:] != caption.span('date') or dates[0][0][-4:] < case[-4:]
+            or _case_candidates(header) != {case} or re.search(rf"\b{short_case_token}\b", header, re.I)):
+        return None
+    try:
+        date(*reversed(tuple(map(int, dates[0][0].split('.')))))
+    except ValueError:
+        return None
+    return dates[0]
+
+
 def _retain_pdf_caption_metadata(card, variants: list[str], budget, expected_kad_case: str | None) -> set[str]:
     """Keep caption evidence supported by the first PDF text-layer page."""
     if len(variants) != 1 or 1 not in budget.text_layer_pages or 1 in budget.ocr_pages:
@@ -2416,16 +2471,20 @@ def _retain_pdf_caption_metadata(card, variants: list[str], budget, expected_kad
         layout_fields.add("doc_date")
     current_case = card.case_number.value
     if current_case:
-        if (card.doc_type.value != "решение" or card.case_number.warning
-                or card.doc_date.source == ACT_CAPTION_DATE_SOURCE
+        if (card.case_number.warning or card.doc_date.source == ACT_CAPTION_DATE_SOURCE
                 or (expected_kad_case and current_case != expected_kad_case)):
             return layout_fields
-        printed_date = _printed_issue_caption(text, current_case, standalone_decision_date=True)
-        if not printed_date and (caption := _native_paired_decision_caption(text, current_case)):
-            printed_date, court = caption
-            card.court = Field(" ".join(court['court'].split()), 1.0, "act_caption_court")
-            _set_field_location(card.court, text, 0, *court.span('court'))
-            layout_fields.add("court")
+        if card.doc_type.value == "определение":
+            printed_date = _native_return_order_date(text, current_case)
+        elif card.doc_type.value == "решение":
+            printed_date = _printed_issue_caption(text, current_case, standalone_decision_date=True)
+            if not printed_date and (caption := _native_paired_decision_caption(text, current_case)):
+                printed_date, court = caption
+                card.court = Field(" ".join(court['court'].split()), 1.0, "act_caption_court")
+                _set_field_location(card.court, text, 0, *court.span('court'))
+                layout_fields.add("court")
+        else:
+            return layout_fields
     else:
         if not expected_kad_case or not re.fullmatch(r"А\d{1,2}-\d{1,7}/\d{4}", expected_kad_case):
             return layout_fields

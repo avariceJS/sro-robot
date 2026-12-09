@@ -404,6 +404,59 @@ class KadImportProvenanceTests(unittest.TestCase):
             with self.assertRaises(kad_import.KadDocumentMismatch):
                 kad_import.check_case(source, card)
 
+    def test_return_order_date_is_bound_to_the_numbered_pdf_caption(self) -> None:
+        from pathlib import Path
+
+        from sro_robot.core import ocr
+
+        source = source_payload(
+            actDate="2026-02-10", selectionReason=kad_import.PDF_DATE_CHECK,
+            candidates=[{"url": PDF_URL, "label": "Synthetic court act", "actDate": "2026-02-12"}],
+        )
+        title = "Арбитражный суд Учебной области\nОПРЕДЕЛЕНИЕ\nо возвращении искового заявления\n\n"
+        docket = f"г. Учебный                       № {CASE_NUMBER}"
+        body = ("10 февраля 2026 года\n\nСудья Тестов И.И.\n"
+                "УСТАНОВИЛ:\n" + "В суд поступило заявление. " * 12 + "\f")
+        path = Path("synthetic-return-order.pdf")
+        with (
+            patch.object(ocr, "_pdf_page_metadata", return_value=(1, [])),
+            patch.object(ocr, "pdf_text_layer") as text_layer,
+            patch.object(ocr, "_load_pdf_pages") as raster,
+        ):
+            for suffix in ("", "-12-34", "\n               12-34"):
+                with self.subTest(suffix=suffix):
+                    caption = title + docket + suffix + "\n\n" + body
+                    text_layer.return_value = caption
+                    card = parse_file(path, expected_kad_case=CASE_NUMBER)
+                    self.assertIsNone(kad_import.check_case(source, card))
+                    self.assertEqual(caption[card.doc_date.source_start:card.doc_date.source_end], "10 февраля 2026")
+                    self.assertIsNone(card.appointment_evidence)
+            for index, changed in enumerate((
+                caption.replace("10 февраля", "31 февраля"),
+                caption.replace("10 февраля 2026", "10 февраля 2025"),
+                caption.replace("Учебный", "Письмо из города Учебного"),
+                caption.replace("№ ", "Номер протокола "),
+                caption.replace("Судья Тестов И.И.", "Арбитражный суд Другой области в составе судьи."),
+                caption.replace("Судья Тестов И.И.", "Судья Арбитражного суда Другой области Тестов И.И."),
+                caption.replace("Судья Тестов И.И.", "Судья не назначен."),
+                caption.replace("Судья Тестов И.И.", "Ожидается ответ сотрудника."),
+                caption.replace("УСТАНОВИЛ:", "Дата судебного акта: 11.02.2026.\nУСТАНОВИЛ:"),
+                caption.replace("УСТАНОВИЛ:", "Дело № А42-4321/26.\nУСТАНОВИЛ:"),
+                caption.replace("УСТАНОВИЛ:", "Арбитражный суд Другой области в составе судьи.\nУСТАНОВИЛ:"),
+                caption.replace("УСТАНОВИЛ:", "Арбитражный суд Другой области в лице судьи Синтетикова А.А.\nУСТАНОВИЛ:"),
+                "Ниже воспроизводится определение.\nИМЕНЕМ РОССИЙСКОЙ ФЕДЕРАЦИИ\n" + caption,
+                "Приложение 3\n" + caption,
+                "А41-4321/26\n" + caption,
+                caption + caption,
+            )):
+                text_layer.return_value = changed
+                with self.subTest(counterexample=index), self.assertRaises(kad_import.KadDocumentMismatch):
+                    kad_import.check_case(source, parse_file(path, expected_kad_case=CASE_NUMBER))
+            special_case = "СИП-999/2026"
+            text_layer.return_value = caption.replace(CASE_NUMBER, special_case)
+            self.assertNotEqual(parse_file(path, expected_kad_case=special_case).doc_date.source, ACT_CAPTION_DATE_SOURCE)
+        raster.assert_not_called()
+
     def test_pdf_date_check_verifies_the_printed_decision_date_before_the_announcement(self) -> None:
         from sro_robot.core.extract import parse
 
