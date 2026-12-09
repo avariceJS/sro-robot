@@ -74,9 +74,9 @@
         <input type="hidden" name="version" value="{{ version }}">
         <input type="hidden" name="scope" value="{{ scope }}">
         {% if kind == 'consent' %}
-        <p><label for="consent-signed">Дата подписания</label><br><input type="date" id="consent-signed" name="signed_on" required></p>
-        <p><label for="consent-expires">Действует по, если срок указан</label><br><input type="date" id="consent-expires" name="valid_through"></p>
-        <p><label><input type="checkbox" name="checked" value="1" required> Подтверждаю, что это действующее подписанное согласие выбранного управляющего по этому делу.</label></p>
+        <p><label for="consent-signed">Дата подписания</label><br><input type="date" id="consent-signed" name="signed_on" value="{{ consent_retry.get('signed_on', '') }}" required></p>
+        <p><label for="consent-expires">Действует по, если срок указан</label><br><input type="date" id="consent-expires" name="valid_through" value="{{ consent_retry.get('valid_through', '') }}"></p>
+        <p><label><input type="checkbox" name="checked" value="1" required{% if consent_retry %} checked{% endif %}> Подтверждаю, что это действующее подписанное согласие выбранного управляющего по этому делу.</label></p>
         {% else %}
         <p><label><input type="checkbox" name="checked" value="1" required> Сверены форма, реквизиты и читаемость PDF.</label></p>
         {% endif %}

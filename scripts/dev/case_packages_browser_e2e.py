@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+from datetime import timedelta
 import hashlib
 import json
 import os
@@ -406,7 +407,21 @@ def verify_court_document_package(page, base: str, user_id: int, debtor_card_id:
         page.wait_for_url(f"**/documents/{kind}")
         expect(page.get_by_text("Страница 1 из 1", exact=True)).to_be_visible()
         if kind == "consent":
-            page.get_by_label("Дата подписания").fill(office_date().isoformat())
+            today = office_date()
+            future_signature = (today + timedelta(days=2)).isoformat()
+            expiry = (today + timedelta(days=30)).isoformat()
+            page.get_by_label("Дата подписания").fill(future_signature)
+            page.get_by_label("Действует по, если срок указан").fill(expiry)
+            page.get_by_role("checkbox").check()
+            with page.expect_navigation() as failure:
+                page.get_by_role("button", name="Подтвердить сверку").click()
+            assert failure.value.status == 422
+            expect(page.get_by_role("alert")).to_contain_text("согласие, действующее на сегодня")
+            expect(page.get_by_label("Дата подписания")).to_have_value(future_signature)
+            expect(page.get_by_label("Действует по, если срок указан")).to_have_value(expiry)
+            expect(page.get_by_role("checkbox")).to_be_checked()
+            assert page.request.get(package_url + "/download").status == 409
+            page.get_by_label("Дата подписания").fill(today.isoformat())
         page.get_by_role("checkbox").check()
         page.get_by_role("button", name="Подтвердить сверку").click()
         expect(page.get_by_text("Документ проверен", exact=False)).to_be_visible()

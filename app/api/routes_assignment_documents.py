@@ -160,7 +160,7 @@ def download_assignment_package(
 
 def _detail(
     request: Request, user: User, db: Session, assignment_id: int, kind: str,
-    *, error: str = "", status_code: int = 200,
+    *, error: str = "", status_code: int = 200, consent_retry: dict[str, str] | None = None,
 ):
     draft = _require_assignment(db, assignment_id)
     plan = documents.document_plan(draft)
@@ -186,6 +186,7 @@ def _detail(
         "version": _version(file), "scope": documents.document_scope(draft, kind),
         "state": state, "missing": missing, "error": error,
         "next_kind": next_kind, "package_ready": ready,
+        "consent_retry": consent_retry or {},
     }, status_code=status_code)
 
 
@@ -321,7 +322,10 @@ def review_assignment_document(
             try:
                 file.signed_on, file.valid_through = documents.consent_dates(signed_on, valid_through, today)
             except documents.DocumentError as exc:
-                return _detail(request, user, db, assignment_id, kind, error=str(exc), status_code=422)
+                return _detail(
+                    request, user, db, assignment_id, kind, error=str(exc), status_code=422,
+                    consent_retry={"signed_on": signed_on, "valid_through": valid_through},
+                )
         file.reviewed_by_id = user.id
         file.reviewed_at = datetime.now(timezone.utc)
     else:
