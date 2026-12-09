@@ -6,7 +6,7 @@ import csv
 import math
 import re
 import xml.etree.ElementTree as ET
-from collections.abc import Sequence
+from collections.abc import Collection
 from dataclasses import dataclass
 from io import StringIO
 from operator import itemgetter
@@ -220,7 +220,7 @@ class SourceLocationCollector:
                 return []
         return self.boxes_for_span(variant, start, end)
 
-    def bind_card(self, card: Any, *, layout_fields: Sequence[str] = (), layout_text: str = "") -> None:
+    def bind_card(self, card: Any, *, layout_fields: Collection[str] = (), layout_text: str = "") -> None:
         for attr, value in vars(card).items():
             if hasattr(value, "source_start") and hasattr(value, "source_end"):
                 start, end = value.source_start, value.source_end

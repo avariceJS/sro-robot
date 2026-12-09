@@ -2401,42 +2401,48 @@ def _native_paired_decision_caption(text: str, case: str) -> tuple[tuple[str, in
     return (issue, courts[0]) if issue else None
 
 
-def _retain_pdf_caption_metadata(card, variants: list[str], budget, expected_kad_case: str | None) -> list[str]:
+def _retain_pdf_caption_metadata(card, variants: list[str], budget, expected_kad_case: str | None) -> set[str]:
     """Keep caption evidence supported by the first PDF text-layer page."""
     if len(variants) != 1 or 1 not in budget.text_layer_pages or 1 in budget.ocr_pages:
-        return []
+        return set()
     text = variants[0]
     if "\f" not in text:
-        return []
-    layout_fields = []
+        return set()
+    layout_fields = set()
+    date_field = card.doc_date
+    # The person parser can retain the original layout for a decision's explicit full-text date.
+    if (isinstance(card, DebtorCard) and card.doc_type.value == "решение"
+            and _decision_full_text_date(text) == (date_field.value, date_field.source_start, date_field.source_end)):
+        layout_fields.add("doc_date")
     current_case = card.case_number.value
     if current_case:
         if (card.doc_type.value != "решение" or card.case_number.warning
                 or card.doc_date.source == ACT_CAPTION_DATE_SOURCE
                 or (expected_kad_case and current_case != expected_kad_case)):
-            return []
+            return layout_fields
         printed_date = _printed_issue_caption(text, current_case, standalone_decision_date=True)
         if not printed_date and (caption := _native_paired_decision_caption(text, current_case)):
             printed_date, court = caption
             card.court = Field(" ".join(court['court'].split()), 1.0, "act_caption_court")
             _set_field_location(card.court, text, 0, *court.span('court'))
-            layout_fields.append("court")
+            layout_fields.add("court")
     else:
         if not expected_kad_case or not re.fullmatch(r"А\d{1,2}-\d{1,7}/\d{4}", expected_kad_case):
-            return []
+            return layout_fields
         printed_date = _printed_issue_caption(text, expected_kad_case, abbreviated_case=True)
     if not printed_date:
-        return []
+        return layout_fields
     if not current_case:
         # The caption validator accepted exactly one bounded labelled occurrence.
         case = _KAD_ABBREVIATED_CASE_LABEL.search(text, 0, 1100)
         card.case_number = Field(expected_kad_case, 1.0, "kad_abbreviated_case_caption")
         _set_field_location(card.case_number, text, 0, *case.span("value"))
-        layout_fields.append("case_number")
+        layout_fields.add("case_number")
     value, start, end = printed_date
     card.doc_date = Field(value, 1.0, ACT_CAPTION_DATE_SOURCE)
     _set_field_location(card.doc_date, text, 0, start, end)
-    return [*layout_fields, "doc_date"]
+    layout_fields.add("doc_date")
+    return layout_fields
 
 
 def _metadata_warnings(card: DebtorCard, variants: list[str], *, date_variants: list[str] | None = None) -> None:
@@ -3803,7 +3809,7 @@ def parse_file(
 
     def finish(card):
         original_card = card
-        layout_fields = []
+        layout_fields = set()
         card.appointment_evidence = appointment
         if office_photo:
             from .office_photo import recover_office_photo

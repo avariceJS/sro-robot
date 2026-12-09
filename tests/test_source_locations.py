@@ -61,6 +61,32 @@ class SourceLocationTests(unittest.TestCase):
             f"{court} в составе судьи.", "Рассмотрел заявление.", "УСТАНОВИЛ:",
             "В другом споре решение вынес Арбитражный суд Учебной области.",
         )
+        card, text = self._native_layout_card(lines)
+        for field, literal, count, y in ((card.court, court, 4, .1),
+                                         (card.doc_date, "10 февраля 2026", 3, .5)):
+            self.assertEqual(text[field.source_start:field.source_end], literal)
+            self.assertEqual(len(field.source_boxes), count)
+            self.assertEqual({box["y"] for box in field.source_boxes}, {y})
+
+    def test_existing_full_text_decision_date_uses_original_layout_for_boxes(self):
+        court = "Арбитражный суд Учебной области"
+        lines = (
+            " " * 24 + court, "РЕШЕНИЕ",
+            "10 февраля 2026 года              Дело № А99-999/2026",
+            "Резолютивная часть решения объявлена 9 февраля 2026 года.",
+            "Полный текст решения изготовлен 10 февраля 2026 года.",
+            f"{court} в составе судьи.", "Рассмотрев заявление.", "УСТАНОВИЛ:",
+            "Должник: Тестов Иван Иванович (ИНН 990000000041).",
+        )
+        card, text = self._native_layout_card(lines)
+        date = card.doc_date
+        self.assertEqual((date.value, date.source), ("10.02.2026", "act_caption_date"))
+        self.assertNotEqual(card.court.source, "act_caption_court")
+        self.assertEqual(text[date.source_start:date.source_end], "10 февраля 2026")
+        self.assertEqual(len(date.source_boxes), 3)
+        self.assertEqual({box["y"] for box in date.source_boxes}, {.5})
+
+    def _native_layout_card(self, lines):
         text = "\n".join(lines) + "\n\f"
         words = []
         for line_index, line in enumerate(lines, start=1):
@@ -76,12 +102,7 @@ class SourceLocationTests(unittest.TestCase):
             return [text]
 
         with patch("sro_robot.core.ocr.recognize", side_effect=recognize):
-            card = parse_file("synthetic-composition.pdf")
-        for field, literal, count, y in ((card.court, court, 4, .1),
-                                         (card.doc_date, "10 февраля 2026", 3, .5)):
-            self.assertEqual(text[field.source_start:field.source_end], literal)
-            self.assertEqual(len(field.source_boxes), count)
-            self.assertEqual({box["y"] for box in field.source_boxes}, {y})
+            return parse_file("synthetic-composition.pdf"), text
 
     def test_rotated_ocr_boxes_map_back_to_decoded_photo(self):
         tsv = "level\tleft\ttop\twidth\theight\tconf\ttext\n5\t70\t10\t20\t20\t96\tДело\n"
