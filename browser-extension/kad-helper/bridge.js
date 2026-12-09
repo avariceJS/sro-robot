@@ -25,7 +25,7 @@
     return url.origin;
   }
   async function get(key) { return (await api.storage.session.get(key))[key]; }
-  async function cleanup(serviceTab, binding, keepTab = false) {
+  async function cleanup(serviceTab, binding) {
     controllers.get(binding.tabId)?.abort();
     await globalThis.SroKadWithLock(binding.tabId, async () => {
       buffers.delete(binding.tabId);
@@ -33,7 +33,7 @@
       acquisitions.delete(binding.tabId);
       await api.storage.session.remove([serviceKey(serviceTab), kadKey(binding.tabId)]);
     });
-    if (!keepTab) await api.tabs.remove(binding.tabId).catch(() => {});
+    await api.tabs.remove(binding.tabId).catch(() => {});
   }
   async function receive(message, sender) {
     const origin = serviceURL(sender.url, message.type);
@@ -65,13 +65,18 @@
       if (verifyPrintedDate && !actDate) throw new Error('invalid_act_date');
       const employee = message.employee;
       if (employee !== undefined && (typeof employee !== 'string' || !/^[1-9]\d{0,18}$/.test(employee))) throw new Error('invalid_service');
-      const tab = await api.tabs.create({url: 'about:blank', active: false});
+      const tab = await api.tabs.create({url: 'about:blank', active: false, windowId: sender.tab.windowId});
       binding = {requestId, tabId: tab.id, origin, ...(employee ? {employee} : {})};
       const job = {requestId, caseNumber, actDate, phase: 'prepared', startedAt: Date.now(),
                    ...(verifyPrintedDate ? {verifyPrintedDate} : {}),
                    bridge: {serviceTab: sender.tab.id, origin}};
-      await api.storage.session.set({[key]: binding, [kadKey(tab.id)]: job});
-      await api.tabs.update(tab.id, {url: P.launchURL(caseNumber, requestId, actDate)});
+      try {
+        await api.storage.session.set({[key]: binding, [kadKey(tab.id)]: job});
+        await api.tabs.update(tab.id, {url: P.launchURL(caseNumber, requestId, actDate)});
+      } catch (error) {
+        await cleanup(sender.tab.id, binding);
+        throw error;
+      }
       return {phase: 'searching'};
     }
     if (!binding || binding.origin !== origin || binding.requestId !== message.requestId) throw new Error('invalid_binding');
@@ -94,7 +99,7 @@
     }
     if (message.type === 'bridge-finish') {
       // The service has an acknowledged task, or explicitly stopped after error.
-      await cleanup(sender.tab.id, binding, message.keepTab === true);
+      await cleanup(sender.tab.id, binding);
       return {ok: true};
     }
     if (message.type === 'bridge-select') {

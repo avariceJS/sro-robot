@@ -19,6 +19,7 @@ async function harness({
   permissionsGranted = true,
   browserAvailable = true,
   userAgent = '',
+  navigationFails = false,
 } = {}) {
   const stored = new Map();
   const tabs = new Map();
@@ -55,6 +56,7 @@ async function harness({
         return {...tab};
       },
       async update(id, values) {
+        if (navigationFails) throw new Error('navigation_failed');
         const tab = tabs.get(id);
         if (!tab) throw new Error('missing_tab');
         Object.assign(tab, values);
@@ -91,7 +93,7 @@ async function harness({
 }
 
 const serviceSender = (tabId = 1, url = 'http://localhost:8000/') => ({
-  tab: {id: tabId}, url,
+  tab: {id: tabId, windowId: 7}, url,
 });
 
 async function started(h, {serviceTab = 1, serviceUrl = 'http://localhost:8000/'} = {}) {
@@ -359,6 +361,8 @@ test('finish clears only its service binding, buffered body, and own KAD tab', a
   const h = await harness({captureImpl: async () => new Uint8Array(PDF_BYTES)});
   const binding = await started(h);
   const second = await started(h, {serviceTab: 2, serviceUrl: 'http://127.0.0.1:8000/'});
+  assert.equal(h.tabs.get(binding.tabId).windowId, serviceSender().tab.windowId);
+  assert.equal(h.tabs.get(binding.tabId).active, false);
   h.stored.set(`kad:${binding.tabId}`, eligibleJob({...binding, serviceTab: 1}));
   const ready = await h.bridge.acquire(h.stored.get(`kad:${binding.tabId}`), binding.tabId);
   h.stored.set(`kad:${binding.tabId}`, ready);
@@ -371,6 +375,16 @@ test('finish clears only its service binding, buffered body, and own KAD tab', a
   assert.equal(h.stored.has('service:2'), true);
   assert.equal(h.tabs.has(second.tabId), true);
   await assert.rejects(h.bridge.receive({type: 'bridge-status', requestId: RUN}, serviceSender()), /invalid_binding/);
+});
+
+test('a failed navigation removes the temporary tab and its run binding', async () => {
+  const h = await harness({navigationFails: true});
+  await assert.rejects(
+    h.bridge.receive({type: 'bridge-start', requestId: RUN, caseNumber: CASE}, serviceSender()),
+    /navigation_failed/,
+  );
+  assert.equal(h.tabs.size, 0);
+  assert.equal(h.stored.size, 0);
 });
 
 test('service origin change invalidates status binding and an owner tab close removes its paired KAD tab', async () => {
@@ -479,11 +493,11 @@ for (const finishMode of ['bridge-finish', 'service-tab removal']) {
 }
 
 
-test('failed run cleanup can retain the card while removing its binding and bytes', async () => {
+test('failed run cleanup closes its KAD tab even if an older page asks to keep it', async () => {
   const h = await harness();
   const binding = await started(h);
   await h.bridge.receive({type: 'bridge-finish', requestId: RUN, keepTab: true}, serviceSender());
-  assert.ok(h.tabs.has(binding.tabId));
+  assert.equal(h.tabs.has(binding.tabId), false);
   assert.equal(h.stored.has('service:1'), false);
   assert.equal(h.stored.has(`kad:${binding.tabId}`), false);
 });

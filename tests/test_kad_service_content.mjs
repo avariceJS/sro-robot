@@ -468,7 +468,9 @@ test('changing the search after results stops before any selection or local impo
   cancel.listeners.click();
   await select.listeners.click();
   await firstSearch;
-  assert.equal(h.messages.filter(message => message.type === 'bridge-finish').length, 1);
+  assert.deepEqual(h.messages.filter(message => message.type === 'bridge-finish'), [
+    {type: 'bridge-finish', requestId: RUN},
+  ]);
   assert.equal(h.messages.some(message => /bridge-(select|importing)/.test(message.type)), false);
   assert.equal(h.choices.children.length, 0);
   assert.equal(h.requests.length, 0);
@@ -539,7 +541,7 @@ test('a requested act date with no visible match stops without importing or star
   assert.equal(h.requests.filter(request => request.url === '/kad-helper/import').length, 0);
   assert.equal(h.messages.filter(message => message.type === 'bridge-start').length, 1);
   assert.equal(h.messages.filter(message => message.type === 'bridge-select').length, 0);
-  assert.equal(h.messages.find(message => message.type === 'bridge-finish').keepTab, true);
+  assert.equal(h.messages.find(message => message.type === 'bridge-finish').keepTab, undefined);
   assert.equal(h.session.has(STORAGE_KEY), false);
 });
 
@@ -603,7 +605,7 @@ test('an empty visible PDF inventory stops promptly without claiming the case ha
   assert.equal(h.requests.filter(request => request.url === '/kad-helper/import').length, 0);
   assert.equal(h.messages.filter(message => message.type === 'bridge-start').length, 1);
   assert.equal(h.messages.filter(message => message.type === 'bridge-select').length, 0);
-  assert.equal(h.messages.find(message => message.type === 'bridge-finish').keepTab, true);
+  assert.equal(h.messages.find(message => message.type === 'bridge-finish').keepTab, undefined);
   assert.equal(h.session.has(STORAGE_KEY), false);
 });
 
@@ -618,11 +620,11 @@ test('a closed KAD tab reports a terminal failure without posting a local import
   assert.equal(h.requests.filter(request => request.url === '/kad-helper/import').length, 0);
   assert.equal(h.messages.filter(message => message.type === 'bridge-importing').length, 0);
   assert.equal(h.messages.filter(message => message.type === 'bridge-finish').length, 1);
-  assert.equal(h.messages.find(message => message.type === 'bridge-finish').keepTab, true);
+  assert.equal(h.messages.find(message => message.type === 'bridge-finish').keepTab, undefined);
   assert.equal(h.session.has(STORAGE_KEY), false);
 });
 
-test('capture failure before import clears the pending run and retains the KAD card tab', async () => {
+test('capture failure before import clears the pending run and requests tab cleanup', async () => {
   const h = await harness({bridgeStatus: {phase: 'stopped', reason: 'Synthetic capture failure'}});
 
   await h.submit();
@@ -632,5 +634,5 @@ test('capture failure before import clears the pending run and retains the KAD c
   assert.equal(h.requests.filter(request => request.url === '/kad-helper/import').length, 0);
   const finish = h.messages.find(message => message.type === 'bridge-finish');
   assert.ok(finish);
-  assert.equal(finish.keepTab, true);
+  assert.equal(finish.keepTab, undefined);
 });

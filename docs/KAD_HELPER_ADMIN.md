@@ -9,7 +9,7 @@ authorize the production release separately.
 
 ## Before rollout
 
-1. Confirm the exact `0.3.0` store candidate has passed the publisher's review
+1. Confirm the exact candidate version has passed the publisher's review
    and that the listing displays the approved Russian copy and privacy policy.
 2. Record the store-assigned extension ID, official listing URL, package hash,
    reviewed version, and approval date in the change record. Chrome and Edge have
@@ -70,6 +70,11 @@ policy reference](https://learn.microsoft.com/en-us/deployedge/microsoft-edge-po
 documents supported update URL behavior and managed installation.
 
 ## User-facing behavior and support
+
+An office search creates an inactive KAD tab in the same browser window.
+The office keeps focus and displays the act choices. The helper closes its tab
+when the run ends or staff cancel it. A stopped search offers a separate manual
+KAD link. An uncertain transfer stays available for receipt reconciliation.
 
 The browser displays its own debugger-access notice when Chrome or Edge reads a
 PDF response. This notice is expected by the current design; cancelling it stops

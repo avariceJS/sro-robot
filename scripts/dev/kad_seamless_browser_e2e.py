@@ -276,7 +276,7 @@ def inspect_package(directory: Path, *, legacy: bool = False) -> dict[str, objec
         # real page's update-required branch without substituting a fake bridge.
         manifest["version"] = "0.2.12"
         manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    if manifest.get("version") != ("0.2.12" if legacy else "0.3.0"):
+    if manifest.get("version") != ("0.2.12" if legacy else "0.3.1"):
         raise AssertionError("Packaged helper version did not match the expected production pin")
     if manifest.get("host_permissions") != ["https://kad.arbitr.ru/*", OFFICE_ORIGIN + "/*"]:
         raise AssertionError("Store package includes a host other than canonical office and KAD origins")
@@ -521,7 +521,10 @@ def main() -> int:
             date_input.evaluate(paste_date, "10.02.2026")
             if date_input.input_value() != ACT_DATE or not date_input.evaluate("(input) => input.validity.valid"):
                 raise AssertionError("A pasted court date should become the exact helper request date")
-            submit.click()
+            manual_search = prod_page.get_by_role("link", name="Открыть КАД вручную", exact=True)
+            expect(manual_search).to_be_hidden()
+            with prod_context.expect_page() as opened_kad:
+                submit.click()
             candidates = prod_page.locator("#kad-candidate-choices")
             selected_row = candidates.locator("article.kad-candidate-choice").filter(has_text=SELECTED_LABEL)
             earlier_row = candidates.locator("article.kad-candidate-choice").filter(has_text="Ранее опубликованный акт.pdf")
@@ -544,6 +547,17 @@ def main() -> int:
                 )
                 print(json.dumps(diagnostic, ensure_ascii=False, indent=2))
                 raise
+            service_worker = prod_context.service_workers[0]
+            if not service_worker.evaluate(
+                """async ({officeOrigin, kadOrigin}) => {
+                  const tabs = await chrome.tabs.query({});
+                  const office = tabs.find(tab => tab.url?.startsWith(officeOrigin + '/'));
+                  const kad = tabs.find(tab => tab.url?.startsWith(kadOrigin + '/'));
+                  return office?.active === true && kad?.active === false && office.windowId === kad.windowId;
+                }""",
+                {"officeOrigin": OFFICE_ORIGIN, "kadOrigin": KAD_ORIGIN},
+            ):
+                raise AssertionError("KAD took focus or opened outside the office window")
             candidate_buttons = candidates.locator("article button")
             if candidate_buttons.count() != 2:
                 raise AssertionError("Expected both visible synthetic chronology documents")
@@ -610,6 +624,9 @@ def main() -> int:
                 diagnostic["screenshot"] = str(failure_screenshot)
                 print(json.dumps(diagnostic, ensure_ascii=False, indent=2))
                 raise
+            if not opened_kad.value.is_closed():
+                raise AssertionError("Successful import left its temporary KAD tab open")
+            results["kad_tab_after_import"] = "background tab in the office window, closed after receipt"
             task_id = int(urlsplit(prod_page.url).path.rsplit("/", 1)[1])
             with SessionLocal() as db:
                 task = db.get(Task, task_id)
@@ -900,7 +917,7 @@ def main() -> int:
                 wait_for_status(prod_page, "Помощник подключён и совместим")
                 case_input.fill(fallback_case)
                 date_input.fill(ACT_DATE)
-                with prod_context.expect_page():
+                with prod_context.expect_page() as gateway_tab:
                     submit.click()
                 prod_context.add_cookies([{"name": "session", "value": other_cookie, "url": OFFICE_ORIGIN}])
                 prod_page.goto(OFFICE_ORIGIN + "/debtors/intake?registry=assignments", wait_until="domcontentloaded")
@@ -933,6 +950,10 @@ def main() -> int:
                     raise AssertionError("Search recovery before PDF transfer found an unexpected intake")
                 wait_for_status(prod_page, "КАД временно недоступен. Повторная загрузка страницы не помогла", timeout_ms=30000)
                 prod_page.locator('#kad-browser-search button[type="submit"]:enabled').wait_for()
+                expect(manual_search).to_be_visible()
+                expect(manual_search).to_have_attribute("href", KAD_ORIGIN + "/")
+                if not gateway_tab.value.is_closed():
+                    raise AssertionError("Stopped search left its temporary KAD tab open")
                 if gateway_loads != 3 or fixture_counts["pdf"] != 2:
                     raise AssertionError("Gateway failure did not stop after the bounded reloads")
                 if case_input.input_value() != fallback_case or date_input.input_value() != ACT_DATE:
@@ -1032,7 +1053,8 @@ def main() -> int:
                     candidate_id = candidate.id
 
                 fallback_page.goto(original_review_url, wait_until="domcontentloaded")
-                fallback_page.get_by_role("link", name="← К документам", exact=True).click()
+                fallback_page.get_by_role("link", name="← К проверке выбранной загрузки", exact=True).click()
+                fallback_page.wait_for_url("**/debtors/intake?**status=needs_review**")
                 worklist_url = base_url + "/debtors/intake?registry=assignments&status=needs_review"
                 fallback_page.goto(worklist_url, wait_until="domcontentloaded")
                 task_row = fallback_page.locator("tr").filter(has=fallback_page.locator(f"#task-dashboard-open-{fallback_task_id}"))

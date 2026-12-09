@@ -15,6 +15,7 @@
   const connectionStatus = document.querySelector('#kad-helper-connection-status');
   const choices = document.querySelector('#kad-candidate-choices');
   const newSearchTab = document.querySelector('#kad-new-search-tab');
+  const manualSearch = document.querySelector('#kad-manual-search');
   if (!form) {
     if (!connectionStatus) return;
     const checkConnection = () => api.runtime.sendMessage({type: 'bridge-capabilities'}).then(result => {
@@ -159,7 +160,7 @@
         save();
         return;
       }
-      if (active.requestId) await send('bridge-finish', active.requestId, {keepTab: true});
+      if (active.requestId) await send('bridge-finish', active.requestId);
     } catch {
       throw new Error(cancelUnconfirmed);
     }
@@ -324,6 +325,7 @@
     event.preventDefault(); event.stopImmediatePropagation();
     if (busy) return;
     busy = true;
+    if (manualSearch) manualSearch.hidden = true;
     delete status.dataset.quiet;
     const caseNumber = form.elements.case_number.value;
     const actDate = form.elements.act_date?.value || null;
@@ -379,15 +381,10 @@
           status.textContent = 'Выберите судебный акт ниже.';
           showCandidateChoices(result);
           if (!(result.candidates || []).length) {
-            await send('bridge-finish', pending.requestId, {keepTab: true});
-            pending = null; save();
-            throw new Error('В раскрытой хронологии не видно PDF. Полнота списка не подтверждена; ничего не импортировано. Проверьте страницу КАД и при необходимости запустите новый поиск.');
+            throw new Error('В раскрытой хронологии не видно PDF. Полнота списка не подтверждена.');
           }
           if (result.requestedDate && result.verifyPrintedDate !== true &&
               !(result.candidates || []).some(item => item.actDate === result.requestedDate)) {
-            await send('bridge-finish', pending.requestId, {keepTab: true});
-            pending = null; save();
-            if (form.elements.kad_reprocess) form.elements.kad_reprocess.disabled = false;
             offerPrintedDate = form.dataset.kadVerifyPdfDate === '1' && actDate === result.requestedDate &&
               (caseNumber.trim().toUpperCase().replace(/^A/, 'А') === result.caseNumber);
             const dates = nearbyActDates(result.candidates, result.requestedDate);
@@ -433,7 +430,7 @@
           return;
         }
         if (response.status === 409 && detail?.code === 'kad_source_conflict') {
-          await send('bridge-finish', pending.requestId, {keepTab: true}).catch(() => {});
+          await send('bridge-finish', pending.requestId).catch(() => {});
           pending = null;
           save();
           if (form.elements.kad_reprocess) form.elements.kad_reprocess.disabled = false;
@@ -453,8 +450,9 @@
         // Keep the same run and bytes; a later explicit click resolves/replays only local intake.
         try { const known = await receipt(keyFor(pending.requestId)); if (known) await complete(known); } catch { /* uncertain receipt stays pending */ }
       } else if (pending && !pending.cancelRequested) {
-        await send('bridge-finish', pending.requestId, {keepTab: true}).catch(() => {});
+        await send('bridge-finish', pending.requestId).catch(() => {});
         pending = null; save();
+        if (manualSearch) manualSearch.hidden = false;
         if (form.elements.kad_reprocess) form.elements.kad_reprocess.disabled = false;
       }
     } finally {

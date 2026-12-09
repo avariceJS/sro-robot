@@ -31,7 +31,7 @@ Do not add private profiles, credentials, office documents, or local test data.
 ## Product and data disclosures
 
 Store listing text must describe the actual workflow. The helper searches a
-case in the employee's ordinary KAD browser tab, displays the visible act titles
+case in a temporary background KAD tab in the office window, displays the visible act titles
 and chronology dates, and waits for the employee to choose a PDF, including when
 only one candidate is visible. It transfers only that selected document to the
 authenticated office service over HTTPS. The office service stores it for source
