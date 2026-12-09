@@ -238,6 +238,45 @@ class DocumentTypeCaptionTests(unittest.TestCase):
                         self.assertNotEqual(parse_file(path, expected_kad_case=case).court.source, "act_caption_court")
         raster.assert_not_called()
 
+    def test_native_decision_pairs_numeric_case_row_with_the_declared_full_text_date(self):
+        case = "А99-123/2026"
+        issuer = "Арбитражный суд Учебной области"
+        text = (
+            f"{issuer}\nРЕШЕНИЕ\n10.02.2026    Дело № {case}\n"
+            "Резолютивная часть решения объявлена 9 февраля 2026 года.\n"
+            "Полный текст решения изготовлен 10 февраля 2026 года.\n"
+            f"{issuer} в составе судьи Тестов И. И.,\n"
+            "Рассмотрев заявление взыскателя, суд установил.\n"
+            + "Стороны извещены о судебном заседании. " * 7 + "\f"
+        )
+        path = Path("synthetic-native-numeric-case.pdf")
+        self.assertNotEqual(parse(text).doc_date.source, "act_caption_date")
+        with (
+            patch.object(ocr, "_pdf_page_metadata", return_value=(1, [])),
+            patch.object(ocr, "pdf_text_layer", return_value=text) as text_layer,
+            patch.object(ocr, "_load_pdf_pages") as raster,
+        ):
+            date_field = parse_file(path, expected_kad_case=case).doc_date
+            self.assertEqual((date_field.value, date_field.source, date_field.source_page),
+                             ("10.02.2026", "act_caption_date", 1))
+            self.assertEqual(text[date_field.source_start:date_field.source_end], "10 февраля 2026")
+            self.assertIn("Полный текст решения изготовлен", date_field.source_excerpt)
+            for other in (
+                text.replace("10.02.2026", "11.02.2026"),
+                text.replace("10.02.2026", "10.02/2026"),
+                text.replace("9 февраля 2026 года", "09.02/2026"),
+                text.replace("10 февраля 2026 года", "10-02.2026"),
+                text.replace("9 февраля", "11 февраля"),
+                text.replace(f"Дело № {case}", "Дело № А42-4321/2026"),
+                text.replace("в составе судьи Тестов И. И.", "в составе судьи"),
+                text.replace("Рассмотрев", "Приложение\nРассмотрев"),
+                text.replace("РЕШЕНИЕ\n", "ПРОЕКТ\nРЕШЕНИЕ\n", 1),
+            ):
+                with self.subTest(reading=other[:280]):
+                    text_layer.return_value = other
+                    self.assertNotEqual(parse_file(path, expected_kad_case=case).doc_date.source, "act_caption_date")
+        raster.assert_not_called()
+
 
 if __name__ == '__main__':
     unittest.main()
