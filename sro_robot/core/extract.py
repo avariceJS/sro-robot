@@ -2365,8 +2365,8 @@ def _printed_issue_caption(
 ACT_CAPTION_DATE_SOURCE = "act_caption_date"
 
 
-def _native_paired_decision_date(text: str, case: str) -> tuple[str, int, int] | None:
-    """Use the court composition to close a paired-date caption in a text-layer PDF."""
+def _native_paired_decision_caption(text: str, case: str) -> tuple[tuple[str, int, int], re.Match[str]] | None:
+    """Return the issue date and matching court masthead of a native PDF decision."""
     from .appointment_extract import _REPRODUCED_ORDER, _direct_act_context
 
     page_end = _page_window_end(text, 0, min(len(text), 1100))
@@ -2397,38 +2397,46 @@ def _native_paired_decision_date(text: str, case: str) -> tuple[str, int, int] |
                    for stamp, start, _ in _date_candidates(text) if title.end() <= start < reasoning)
             or re.search(rf"\b{short_case_token}\b", text[:reasoning], re.I)):
         return None
-    return _decision_full_text_date(text, case, composition_start=body.start())
+    issue = _decision_full_text_date(text, case, composition_start=body.start())
+    return (issue, courts[0]) if issue else None
 
 
-def _retain_pdf_caption_metadata(card, variants: list[str], budget, expected_kad_case: str | None) -> None:
+def _retain_pdf_caption_metadata(card, variants: list[str], budget, expected_kad_case: str | None) -> list[str]:
     """Keep caption evidence supported by the first PDF text-layer page."""
     if len(variants) != 1 or 1 not in budget.text_layer_pages or 1 in budget.ocr_pages:
-        return
+        return []
     text = variants[0]
     if "\f" not in text:
-        return
+        return []
+    layout_fields = []
     current_case = card.case_number.value
     if current_case:
         if (card.doc_type.value != "решение" or card.case_number.warning
                 or card.doc_date.source == ACT_CAPTION_DATE_SOURCE
                 or (expected_kad_case and current_case != expected_kad_case)):
-            return
-        printed_date = (_printed_issue_caption(text, current_case, standalone_decision_date=True)
-                        or _native_paired_decision_date(text, current_case))
+            return []
+        printed_date = _printed_issue_caption(text, current_case, standalone_decision_date=True)
+        if not printed_date and (caption := _native_paired_decision_caption(text, current_case)):
+            printed_date, court = caption
+            card.court = Field(" ".join(court['court'].split()), 1.0, "act_caption_court")
+            _set_field_location(card.court, text, 0, *court.span('court'))
+            layout_fields.append("court")
     else:
         if not expected_kad_case or not re.fullmatch(r"А\d{1,2}-\d{1,7}/\d{4}", expected_kad_case):
-            return
+            return []
         printed_date = _printed_issue_caption(text, expected_kad_case, abbreviated_case=True)
     if not printed_date:
-        return
+        return []
     if not current_case:
         # The caption validator accepted exactly one bounded labelled occurrence.
         case = _KAD_ABBREVIATED_CASE_LABEL.search(text, 0, 1100)
         card.case_number = Field(expected_kad_case, 1.0, "kad_abbreviated_case_caption")
         _set_field_location(card.case_number, text, 0, *case.span("value"))
+        layout_fields.append("case_number")
     value, start, end = printed_date
     card.doc_date = Field(value, 1.0, ACT_CAPTION_DATE_SOURCE)
     _set_field_location(card.doc_date, text, 0, start, end)
+    return [*layout_fields, "doc_date"]
 
 
 def _metadata_warnings(card: DebtorCard, variants: list[str], *, date_variants: list[str] | None = None) -> None:
@@ -3795,6 +3803,7 @@ def parse_file(
 
     def finish(card):
         original_card = card
+        layout_fields = []
         card.appointment_evidence = appointment
         if office_photo:
             from .office_photo import recover_office_photo
@@ -3808,7 +3817,7 @@ def parse_file(
         if path.suffix.lower() == ".pdf":
             if isinstance(card, DebtorCard):
                 _retain_pdf_disposition(card, variants)
-            _retain_pdf_caption_metadata(card, variants, budget, expected_kad_case)
+            layout_fields = _retain_pdf_caption_metadata(card, variants, budget, expected_kad_case)
             date_field = card.doc_date
             if (len(variants) == 1 and card.doc_type.value == "решение"
                     and not card.case_number.warning and 1 in budget.text_layer_pages and not budget.ocr_pages
@@ -3821,7 +3830,7 @@ def parse_file(
                         (not appointment or appointment_preserves_fields(appointment["fields"], projected["fields"]))):
                     card.appointment_evidence = projected
         if locations is not None and card is original_card:
-            locations.bind_card(card)
+            locations.bind_card(card, layout_fields=layout_fields, layout_text=variants[0] if layout_fields else "")
         _retain_ocr_review_gate(card, budget)
         return card
 

@@ -51,6 +51,38 @@ class SourceLocationTests(unittest.TestCase):
         }])
         self.assertEqual(collector.boxes_for_span(1, 0, 9), [])
 
+    def test_native_decision_highlights_keep_the_masthead_and_declared_issue_date(self):
+        court = "Суд по интеллектуальным правам"
+        lines = (
+            " " * 24 + court, "РЕШЕНИЕ",
+            "10 февраля 2026 года              Дело № СИП-999/2026",
+            "Резолютивная часть решения объявлена 9 февраля 2026 года.",
+            "Полный текст решения изготовлен 10 февраля 2026 года.",
+            f"{court} в составе судьи.", "Рассмотрел заявление.", "УСТАНОВИЛ:",
+            "В другом споре решение вынес Арбитражный суд Учебной области.",
+        )
+        text = "\n".join(lines) + "\n\f"
+        words = []
+        for line_index, line in enumerate(lines, start=1):
+            y = line_index * 10
+            for column, word in enumerate(line.split(), start=1):
+                x = column * 10
+                words.append(f'<word xMin="{x}" yMin="{y}" xMax="{x + 5}" yMax="{y + 3}">{word}</word>')
+        xml = '<page width="100" height="100">' + ''.join(words) + '</page>'
+
+        def recognize(_path, **options):
+            options["budget"].text_layer_pages.add(1)
+            options["source_location_collector"].record_pdf_text(0, text, f"<html>{xml}</html>")
+            return [text]
+
+        with patch("sro_robot.core.ocr.recognize", side_effect=recognize):
+            card = parse_file("synthetic-composition.pdf")
+        for field, literal, count, y in ((card.court, court, 4, .1),
+                                         (card.doc_date, "10 февраля 2026", 3, .5)):
+            self.assertEqual(text[field.source_start:field.source_end], literal)
+            self.assertEqual(len(field.source_boxes), count)
+            self.assertEqual({box["y"] for box in field.source_boxes}, {y})
+
     def test_rotated_ocr_boxes_map_back_to_decoded_photo(self):
         tsv = "level\tleft\ttop\twidth\theight\tconf\ttext\n5\t70\t10\t20\t20\t96\tДело\n"
         for rotation, expected in (

@@ -324,9 +324,12 @@ class KadImportProvenanceTests(unittest.TestCase):
                 pair = ("Резолютивная часть решения объявлена 9 февраля 2026 года.\n"
                         "Полный текст решения изготовлен 10 февраля 2026 года.\n")
                 body = f"{court} в составе: судьи.\nРассмотрел заявление.\nУСТАНОВИЛ:\n"
-                trailer = "Стороны извещены о судебном заседании. " * 9 + "\f"
+                trailer = ("Ранее дело рассмотрел Арбитражный суд Другой области.\n"
+                           + "Стороны извещены о судебном заседании. " * 9 + "\f")
                 caption = heading + docket + pair + body + trailer
-                self.assertNotEqual(parse([caption]).doc_date.source, ACT_CAPTION_DATE_SOURCE)
+                plain = parse([caption])
+                self.assertNotEqual(plain.doc_date.source, ACT_CAPTION_DATE_SOURCE)
+                self.assertNotEqual(plain.court.source, "act_caption_court")
                 with (
                     patch.object(ocr, "_pdf_page_metadata", return_value=(1, [])),
                     patch.object(ocr, "pdf_text_layer", return_value=caption) as text_layer,
@@ -340,6 +343,12 @@ class KadImportProvenanceTests(unittest.TestCase):
                     self.assertEqual(date.source_page, 1)
                     self.assertEqual(caption[date.source_start:date.source_end], "10 февраля 2026")
                     self.assertGreaterEqual(date.source_start, len(heading + docket))
+                    issuer = card.court
+                    self.assertEqual(issuer.source, "act_caption_court")
+                    self.assertEqual(issuer.source_page, 1)
+                    self.assertIsNone(issuer.warning)
+                    self.assertEqual(issuer.value, court.upper())
+                    self.assertEqual(caption[issuer.source_start:issuer.source_end], issuer.value)
                     for altered in (
                         caption.replace("текст решения изготовлен 10", "текст решения изготовлен 11"),
                         caption.replace("объявлена 9", "объявлена 12"),
@@ -361,8 +370,9 @@ class KadImportProvenanceTests(unittest.TestCase):
                     ):
                         text_layer.return_value = altered
                         with self.subTest(altered=altered.splitlines()[:3]):
-                            self.assertNotEqual(parse_file(path, expected_kad_case=case).doc_date.source,
-                                                ACT_CAPTION_DATE_SOURCE)
+                            rejected = parse_file(path, expected_kad_case=case)
+                            self.assertNotEqual(rejected.doc_date.source, ACT_CAPTION_DATE_SOURCE)
+                            self.assertNotEqual(rejected.court.source, "act_caption_court")
                 raster.assert_not_called()
 
     def test_pdf_date_check_rejects_other_first_page_dates(self) -> None:

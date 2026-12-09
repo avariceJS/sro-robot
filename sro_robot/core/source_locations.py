@@ -1,4 +1,4 @@
-"""Bind Tesseract word geometry to parser source spans for raster inputs."""
+"""Bind parser source spans to OCR and PDF word geometry."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ import csv
 import math
 import re
 import xml.etree.ElementTree as ET
+from collections.abc import Sequence
 from dataclasses import dataclass
 from io import StringIO
 from operator import itemgetter
@@ -219,11 +220,16 @@ class SourceLocationCollector:
                 return []
         return self.boxes_for_span(variant, start, end)
 
-    def bind_card(self, card: Any) -> None:
+    def bind_card(self, card: Any, *, layout_fields: Sequence[str] = (), layout_text: str = "") -> None:
         for attr, value in vars(card).items():
             if hasattr(value, "source_start") and hasattr(value, "source_end"):
+                start, end = value.source_start, value.source_end
+                if attr in layout_fields and start is not None and end is not None:
+                    # The stored field keeps its original Poppler layout span.
+                    # Word coordinates use the same text with spacing collapsed.
+                    start, end = len(_clean(layout_text[:start])), len(_clean(layout_text[:end]))
                 value.source_boxes = self.boxes_for_field(
-                    attr, getattr(value, "source_variant", None), value.source_start, value.source_end,
+                    attr, getattr(value, "source_variant", None), start, end,
                 )
         for suggestion in getattr(card, "review_suggestions", ()):
             for attr, field in suggestion.get("fields", {}).items():
