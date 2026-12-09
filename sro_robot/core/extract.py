@@ -2211,6 +2211,12 @@ _DECISION_DATE_REFERENCE = re.compile(
 _SIP_COURT_NAME = r"суд[ \t]+по[ \t]+интеллектуальным[ \t]+правам"
 _PDF_COURT_NAME = rf"(?P<court>(?P<sip>{_SIP_COURT_NAME})|арбитражный[ \t]+суд[ \t]+[а-яё][а-яё \t-]{{1,100}}?)"
 _PDF_COURT_MASTHEAD = re.compile(rf"^[ \t]*{_PDF_COURT_NAME}[ \t]*\r?$", re.I | re.M)
+_SIP_COMPOSITION = re.compile(
+    r"^[ \t]*суд[ \t]+(?:по[ \t]+)?интеллектуальным[ \t]+правам[ \t]+в[ \t]+составе\b", re.I | re.M,
+)
+_SIP_REASONING = re.compile(
+    rf"^[ \t]*(?:{_QUOTE_MARK.pattern}[ \t]*)?(?:суд[ \t]+)?(?P<verb>рассмотрев|рассмотрел[ао]?)\b", re.I | re.M,
+)
 _PDF_DECISION_COMPOSITION = re.compile(
     rf"^[ \t]*{_PDF_COURT_NAME}[ \t]+в[ \t]+составе\b", re.I | re.M,
 )
@@ -2220,7 +2226,7 @@ _JUDICIAL_ORDER_COPY = re.compile(
     r"|(?:воспроизводится|приложен(?:\s+к\s+материалам\s+дела)?)\s+судебный\s+приказ)\b", re.I,
 )
 _JUDICIAL_ORDER_RESULT = re.compile(r"^[ \t]*взыскать\b", re.I | re.M)
-_JUDICIAL_ORDER_COURT_LINE = re.compile(
+_PDF_ACT_COURT_LINE = re.compile(
     rf"^[ \t]*(?:судья[ \t]+арбитражного[ \t]+суда\b|{_PDF_COURT_NAME}"
     r"(?:(?P<composition>[ \t]+в[ \t]+(?:составе|лице[ \t]+судьи))\b|[ \t]*\r?$))", re.I | re.M,
 )
@@ -2405,23 +2411,34 @@ def _native_paired_decision_caption(text: str, case: str) -> tuple[tuple[str, in
     masthead = text[:title.start()]
     if any(_REPRODUCED_ORDER.search(masthead, 0, line.end()) for line in re.finditer(r"\n", masthead)):
         return None
+    sip = case.startswith('СИП-')
     body = _PDF_DECISION_COMPOSITION.search(text, title.end(), page_end)
+    sip_alias = not body and sip
+    if sip_alias:
+        body = _SIP_COMPOSITION.search(text, title.end(), page_end)
     courts = list(_PDF_COURT_MASTHEAD.finditer(masthead))
-    if (not body or bool(body['sip']) != case.startswith('СИП-') or len(courts) != 1
-            or body['court'].casefold().split() != courts[0]['court'].casefold().split()
+    if (not body or len(courts) != 1 or bool(courts[0]['sip']) != sip
+            or (not sip_alias and body['court'].casefold().split() != courts[0]['court'].casefold().split())
             or not _outside_quotes(text, courts[0].start())):
         return None
-    hearing = re.search(r"\b(?:рассмотрев|рассмотрел[ао]?)\b", text[body.end():page_end], re.I)
-    if not hearing:
-        return None
-    reasoning = body.end() + hearing.start()
+    if sip_alias:
+        hearing = _SIP_REASONING.search(text, body.end(), page_end)
+        if not hearing:
+            return None
+        reasoning = hearing.start('verb')
+    else:
+        hearing = re.search(r"\b(?:рассмотрев|рассмотрел[ао]?)\b", text[body.end():page_end], re.I)
+        if not hearing:
+            return None
+        reasoning = body.end() + hearing.start()
     short_case_token = CASE_NUMBER_TOKEN.replace(r"\d{4}", r"\d{2}")
     if (not _direct_act_context(text, reasoning) or _COPIED_ACT_INTRO.search(text, 0, reasoning)
             or _PDF_DECISION_COMPOSITION.search(text, body.end(), reasoning)
             or _DECISION_DATE_REFERENCE.search(text, body.end(), reasoning)
             or any(body.end() <= start < reasoning or stamp[-4:] < case[-4:]
                    for stamp, start, _ in _date_candidates(text) if title.end() <= start < reasoning)
-            or re.search(rf"\b{short_case_token}\b", text[:reasoning], re.I)):
+            or re.search(rf"\b{short_case_token}\b", text[:reasoning], re.I)
+            or (sip_alias and not _native_sip_caption_context(text, case, title, body, reasoning))):
         return None
     issue = _decision_full_text_date(text, case, composition_start=body.start())
     return (issue, courts[0]) if issue else None
@@ -2479,6 +2496,59 @@ def _native_pdf_caption_docket_matches(text: str, case: str) -> bool:
                                    for match in re.finditer(rf"\b{short_case_token}\b", text, re.I))
 
 
+def _native_sip_caption_context(
+    text: str, case: str, title: re.Match[str], body: re.Match[str], reasoning: int,
+) -> bool:
+    from .appointment_extract import _JUDGE_NAME, _REPRODUCED_ORDER, _direct_act_context
+
+    # Poppler can start a physical line inside a participant's sentence. The
+    # court's reasoning follows the last named judge or hearing secretary.
+    last_officer = re.search(
+        r"^[ \t]*(?::[ \t]*)?(?:(?:председательствующего[ \t–—-]+)?(?:судьи|судей)|"
+        r"при\s+ведении\s+протокола\s+(?:судебного\s+)?заседания\s+"
+        r"(?:помощником\s+судьи|секретар[её]м\s+(?:судебного\s+)?заседания))"
+        rf"[ \t\r\n–—-]+{_JUDGE_NAME}(?:[ \t]*[,;][ \t\r\n]*{_JUDGE_NAME})*"
+        r"[ \t\r\n]*[,;–—-]?[ \t\r\n]*(?:суд[ \t]+)?\Z",
+        text[body.end():reasoning], re.I | re.M,
+    )
+    return (last_officer is not None and _direct_act_context(text, reasoning)
+            and _native_pdf_caption_docket_matches(text[:reasoning], case)
+            and not _CAPTION_ATTACHMENT_LINE.search(text, 0, reasoning)
+            and not _COPIED_ACT_INTRO.search(text, 0, reasoning)
+            and not any(_REPRODUCED_ORDER.search(text, 0, line.end())
+                        for line in re.finditer(r"\n", text[:reasoning]))
+            and not _PDF_ACT_COURT_LINE.search(text, title.end(), body.start())
+            and not _PDF_ACT_COURT_LINE.search(text, body.end(), reasoning)
+            and not _SIP_COMPOSITION.search(text, body.end(), reasoning))
+
+
+def _native_sip_court_caption(text: str, case: str) -> re.Match[str] | None:
+    from .appointment_extract import _CASE_LINE
+
+    first_page = text.split("\f", 1)[0]
+    title = _OTHER_ACT_TITLE.search(first_page, 0, 550)
+    if (not title or not title['determination'] or _OTHER_ACT_TITLE.search(first_page, title.end())
+            or _DECISION_TITLE.search(first_page)):
+        return None
+    body = _SIP_COMPOSITION.search(first_page, title.end(), min(len(first_page), title.end() + 550))
+    if not body:
+        return None
+    hearing = _SIP_REASONING.search(first_page, body.end(), 1100)
+    if not hearing or not _native_sip_caption_context(first_page, case, title, body, hearing.start('verb')):
+        return None
+    header = first_page[:body.start()]
+    courts = list(_PDF_COURT_MASTHEAD.finditer(header))
+    if len(courts) != 1 or not courts[0]['sip'] or courts[0].start() >= title.start():
+        return None
+    dockets = list(_CASE_LINE.finditer(header, title.end()))
+    if (len(dockets) != 1 or validators.normalize_case_number(dockets[0]['value']) != case
+            or not all(_outside_quotes(header, position) for position in (
+                courts[0].start(), title.start(), dockets[0].start(), len(header),
+            )) or not _party_context_current(header, title.start())):
+        return None
+    return courts[0]
+
+
 def _native_decision_docket_with_later_references(text: str, case: str) -> re.Match[str] | None:
     from .appointment_extract import _CASE_LINE
 
@@ -2533,7 +2603,7 @@ def _native_judicial_order_caption(text: str, case: str) -> tuple[re.Match[str],
             )) or not _outside_quotes(first_page, order.start())
             or not _party_context_current(first_page, order.start())
             or any(line['composition'] or (line['court'] or '').casefold().split() != court
-                   for line in _JUDICIAL_ORDER_COURT_LINE.finditer(opening, body.end()))):
+                   for line in _PDF_ACT_COURT_LINE.finditer(opening, body.end()))):
         return None
     return title, header, opening
 
@@ -2556,6 +2626,12 @@ def _retain_pdf_caption_metadata(card, variants: list[str], budget, expected_kad
     if current_case:
         if expected_kad_case and current_case != expected_kad_case:
             return layout_fields
+        if (current_case.startswith('СИП-') and not card.case_number.warning
+                and ' '.join((card.court.value or '').casefold().split()) != 'суд по интеллектуальным правам'
+                and (sip_court := _native_sip_court_caption(text, current_case))):
+            card.court = Field(" ".join(sip_court['court'].split()), 1.0, "act_caption_court")
+            _set_field_location(card.court, text, 0, *sip_court.span('court'))
+            layout_fields.add("court")
         if not card.case_number.warning and (order := _native_judicial_order_caption(text, current_case)):
             from .appointment_extract import _appointment_caption_dates
 

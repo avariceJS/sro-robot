@@ -1,8 +1,11 @@
 """Synthetic typed captions outrank body mentions without losing provenance."""
 
 import unittest
+from pathlib import Path
+from unittest.mock import patch
 
-from sro_robot.core.extract import DOC_TYPES, _locate_doc_type, find_doc_type, parse
+from sro_robot.core import ocr
+from sro_robot.core.extract import DOC_TYPES, _locate_doc_type, find_doc_type, parse, parse_file
 
 
 class DocumentTypeCaptionTests(unittest.TestCase):
@@ -74,6 +77,69 @@ class DocumentTypeCaptionTests(unittest.TestCase):
         prefix = 'Заявление стороны.\n' + ' ' * (1500 - len('Заявление стороны.\n') - len('РЕШЕНИЕ'))
         text = prefix + 'РЕШЕНИЕ суда процитировано далее.'
         self.assertEqual(find_doc_type(text), 'заявление')
+
+
+    def test_native_sip_masthead_outranks_a_court_mentioned_in_the_act_body(self):
+        case = "СИП-123/2026"
+        issuer = "Суд по интеллектуальным правам"
+        heading = f"{issuer}\nОПРЕДЕЛЕНИЕ\nДело № {case}\n10 февраля 2026 года\n"
+        decision = (
+            f"{issuer}\nРЕШЕНИЕ\n10 февраля 2026 года     Дело № {case}\n"
+            "Резолютивная часть решения оглашена 9 февраля 2026 года.\n"
+            "Полный текст решения изготовлен 10 февраля 2026 года.\n"
+        )
+        composition = "Суд интеллектуальным правам в составе судьи Тестов И. И.\n"
+        body = (
+            "Рассмотрев заявление, суд установил.\n"
+            "Ранее по другому вопросу решение вынес Арбитражный суд Учебной области.\n"
+            + "Стороны извещены о судебном заседании. " * 7 + "\f"
+        )
+        path = Path("synthetic-sip-order.pdf")
+        with (
+            patch.object(ocr, "_pdf_page_metadata", return_value=(1, [])),
+            patch.object(ocr, "pdf_text_layer") as text_layer,
+            patch.object(ocr, "_load_pdf_pages") as raster,
+        ):
+            for caption, act in ((heading, "определение"), (decision, "решение")):
+                reading = caption + composition + body
+                text_layer.return_value = reading
+                card = parse_file(path, expected_kad_case=case)
+                self.assertEqual(card.court.value, issuer)
+                self.assertEqual(card.court.source, "act_caption_court")
+                self.assertEqual(reading[card.court.source_start:card.court.source_end], issuer)
+                self.assertEqual(card.court.source_page, 1)
+                if act == "решение":
+                    self.assertEqual((card.doc_date.value, card.doc_date.source), ("10.02.2026", "act_caption_date"))
+                for other in (
+                    "Приложение 2\n" + reading,
+                    "Приведена копия определения\n" + reading,
+                    f"Ниже воспроизводится {act}.\n" + reading,
+                    caption + composition.replace("Суд интеллектуальным правам", "Арбитражный суд Другой области") + body,
+                    caption + "Дело № А42-4321/26\n" + composition + body,
+                    caption + "Арбитражный суд Другой области в составе судьи.\n" + composition + body,
+                    caption.replace(issuer, "«\n" + issuer + "\n»") + composition + body,
+                    caption + composition + "Дело № а42-4321/2026\n" + body,
+                    caption + composition + "Дело № А42-4321/26\n" + body,
+                    caption + composition + "Арбитражный суд Другой области в лице судьи.\n" + body,
+                    caption + composition + composition + body,
+                    caption + composition + "Приложение 3\n" + body,
+                    caption + composition + '«Рассмотрел заявление.»\n' + body,
+                    caption + composition + "Заявитель рассмотрел документы.\nПриложение 3\n" + body,
+                    caption + composition + "Заявитель рассмотрел документы.\n"
+                    "Арбитражный суд Другой области в составе судьи.\n" + body,
+                    caption + composition + "Как следует из письма, заявитель\nрассмотрел документы.\n"
+                    "Приложение 3\n" + body,
+                    caption + composition + "Как следует из письма, заявитель\nрассмотрел документы.\n"
+                    "Арбитражный суд Другой области в составе судьи.\n" + body,
+                    caption + composition + "Как следует из письма, заявитель Петров А. А.\nрассмотрел документы.\n"
+                    "Приложение 3\n" + body,
+                    caption + composition + "Представитель заявителя Петров А. А.\nрассмотрел документы.\n"
+                    "Арбитражный суд Другой области в составе судьи.\n" + body,
+                ):
+                    with self.subTest(act=act, reading=other[:300]):
+                        text_layer.return_value = other
+                        self.assertNotEqual(parse_file(path, expected_kad_case=case).court.source, "act_caption_court")
+        raster.assert_not_called()
 
 
 if __name__ == '__main__':
