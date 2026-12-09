@@ -128,8 +128,8 @@ class SourceLocationCollector:
             pw, ph = float(page.attrib["width"]), float(page.attrib["height"])
             if not (math.isfinite(pw) and math.isfinite(ph) and pw > 0 and ph > 0):
                 raise ValueError("Invalid PDF dimensions")
-            # bbox-layout groups words by text flow; -layout interleaves those
-            # flows by physical line. Restore physical reading order first.
+            # Poppler can group words by text flow; -layout interleaves flows
+            # by physical line. Restore physical reading order first.
             positioned = [
                 (float(node.attrib["xMin"]), float(node.attrib["yMin"]), float(node.attrib["yMax"]), node)
                 for node in page.iterfind(".//{*}word")

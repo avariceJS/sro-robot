@@ -929,7 +929,7 @@ def _recognize_pdf_pages(
 def _record_pdf_source_locations(path: Path, text: str, budget: OcrBudget, collector) -> None:
     try:
         boxes = subprocess.run(
-            ["pdftotext", "-bbox-layout", str(path), "-"],
+            ["pdftotext", "-bbox", str(path), "-"],
             capture_output=True, text=True,
             timeout=budget.timeout(budget.pdftext_timeout_seconds, "PDF source locations"),
         )

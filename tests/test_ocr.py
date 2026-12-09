@@ -296,7 +296,7 @@ class OCRPathTests(unittest.TestCase):
         ):
             variants = ocr.recognize(path, source_location_collector=collector)
         self.assertEqual(variants, [first_page.strip() + "\n\f\n" + second_page.strip()])
-        self.assertEqual(command.call_args.args[0], ["pdftotext", "-bbox-layout", str(path), "-"])
+        self.assertEqual(command.call_args.args[0], ["pdftotext", "-bbox", str(path), "-"])
         raster.assert_not_called()
         second_title = variants[0].index("Источник")
         self.assertEqual(collector.boxes_for_span(0, second_title, second_title + len("Источник")), [
