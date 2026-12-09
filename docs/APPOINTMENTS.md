@@ -138,7 +138,8 @@ The source file remains available for inspection.
 Review applies to the saved case and practitioner for consent, and to the
 saved assignment particulars and debtor-card revision for the other forms.
 An edit outside that scope can preserve the review. Uploading the same original
-again preserves its current review and the exact PDF that was checked. When each
+again preserves its current review and the exact PDF that was checked, even
+when the converter is temporarily unavailable. When each
 required file has a current review, **Скачать комплект ZIP** downloads the separate PDFs
 with stable names. The ZIP filename includes the verified docket format, saved act
 date and draft number so packages for the same case can be distinguished. Uploaded

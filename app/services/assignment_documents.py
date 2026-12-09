@@ -211,7 +211,7 @@ def _convert_docx(work: Path, content: bytes) -> Path:
     return output
 
 
-def prepare_document(filename: str, content: bytes, kind: str, case_number: str) -> PreparedDocument:
+def checked_upload_filename(filename: str, content: bytes, kind: str) -> str:
     filename = re.split(r"[/\\]", filename)[-1].strip()
     suffix = Path(filename).suffix.casefold()
     if not filename or len(filename) > 255 or any(ord(char) < 32 for char in filename):
@@ -221,7 +221,12 @@ def prepare_document(filename: str, content: bytes, kind: str, case_number: str)
                             else "Загрузите официальный файл DOCX или PDF.")
     if not 0 < len(content) <= MAX_FILE_BYTES:
         raise DocumentError("Размер файла должен быть от 1 байта до 10 МБ.")
-    original = content if suffix == ".docx" else None
+    return filename
+
+
+def prepare_document(filename: str, content: bytes, kind: str, case_number: str) -> PreparedDocument:
+    filename = checked_upload_filename(filename, content, kind)
+    original = content if Path(filename).suffix.casefold() == ".docx" else None
     with TemporaryDirectory(prefix="sro-court-document-") as directory:
         work = Path(directory)
         if original is None:

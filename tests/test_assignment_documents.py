@@ -135,6 +135,29 @@ class AssignmentDocumentTests(unittest.TestCase):
         db.commit.assert_not_called()
         self.assertEqual((saved.version, saved.pdf), (2, b"reviewed-pdf"))
 
+    def test_repeat_word_upload_rechecks_the_current_file_under_lock_before_skipping_conversion(self):
+        scope = documents.document_scope(self.draft, "extract")
+        reviewed = SimpleNamespace(
+            scope_digest=scope, original_docx=b"reviewed-word", version=2,
+            reviewed_at=self.today, valid_through=None,
+        )
+        withdrawn = SimpleNamespace(**{**vars(reviewed), "reviewed_at": None})
+        user = SimpleNamespace(id=3)
+        for current, result in ((reviewed, None), (withdrawn, (self.draft.case_number, 3))):
+            with self.subTest(reviewed=current.reviewed_at):
+                db = Mock()
+                with (
+                    patch.object(routes, "_require_assignment", return_value=self.draft) as require_assignment,
+                    patch.object(routes, "_require_current") as require_current,
+                    patch.object(routes, "_file", side_effect=[reviewed, current]),
+                ):
+                    started = routes._start_upload(db, user, 1, "extract", scope, "2",
+                                                   "copy.docx", b"reviewed-word")
+                self.assertEqual(started, result)
+                require_assignment.assert_called_with(db, 1, lock=True)
+                require_current.assert_called_with(db, self.draft, "extract", scope, "2", current)
+                db.commit.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -211,11 +211,14 @@ async def upload_assignment_document(
                 _detail, request, user, db, assignment_id, kind,
                 error="Выберите файл для загрузки.", status_code=422,
             )
-        case_number, user_id = await run_in_threadpool(
-            _start_upload, db, user, assignment_id, kind, scope, version,
-        )
         try:
             content = await upload.read(documents.MAX_FILE_BYTES + 1)
+            start = await run_in_threadpool(
+                _start_upload, db, user, assignment_id, kind, scope, version, upload.filename, content,
+            )
+            if start is None:
+                return _detail_redirect(request, assignment_id, kind)
+            case_number, user_id = start
             prepared = await run_in_threadpool(
                 documents.prepare_document, upload.filename, content, kind, case_number,
             )
@@ -228,10 +231,30 @@ async def upload_assignment_document(
     return _detail_redirect(request, assignment_id, kind)
 
 
-def _start_upload(db, user, assignment_id, kind, scope, version) -> tuple[str, int]:
+def _same_reviewed_upload(draft, kind, file, content: bytes, *, docx: bool) -> bool:
+    if file is None or documents.document_state(draft, kind, file, documents.office_date()) != "reviewed":
+        return False
+    if docx:
+        return file.original_docx == content
+    return file.original_docx is None and file.pdf == content
+
+
+def _start_upload(db, user, assignment_id, kind, scope, version, filename, content) -> tuple[str, int] | None:
     draft = _require_assignment(db, assignment_id)
-    _require_current(db, draft, kind, scope, version, _file(db, assignment_id, kind))
-    case_number, user_id = draft.case_number, user.id
+    file = _file(db, assignment_id, kind)
+    _require_current(db, draft, kind, scope, version, file)
+    filename = documents.checked_upload_filename(filename, content, kind)
+    user_id = user.id
+    if documents.document_state(draft, kind, file, documents.office_date()) == "reviewed":
+        db.rollback()
+        draft = _require_assignment(db, assignment_id, lock=True)
+        file = _file(db, assignment_id, kind)
+        _require_current(db, draft, kind, scope, version, file)
+        docx = Path(filename).suffix.casefold() == ".docx"
+        if _same_reviewed_upload(draft, kind, file, content, docx=docx):
+            db.rollback()
+            return None
+    case_number = draft.case_number
     db.rollback()
     return case_number, user_id
 
@@ -240,9 +263,8 @@ def _save_upload(db, user_id, assignment_id, kind, scope, version, prepared: doc
     draft = _require_assignment(db, assignment_id, lock=True)
     file = _file(db, assignment_id, kind)
     _require_current(db, draft, kind, scope, version, file)
-    if (file is not None and documents.document_state(draft, kind, file, documents.office_date()) == "reviewed"
-            and file.original_docx == prepared.original_docx
-            and (prepared.original_docx is not None or file.pdf == prepared.pdf)):
+    original = prepared.original_docx if prepared.original_docx is not None else prepared.pdf
+    if _same_reviewed_upload(draft, kind, file, original, docx=prepared.original_docx is not None):
         db.rollback()
         return
     if file is None:
