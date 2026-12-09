@@ -264,9 +264,9 @@ def _start_upload(
             return None
     case_number = draft.case_number
     particulars = {key: str(draft.values.get(key) or "") for key in ("protocol_number", "protocol_date", "case_date")}
-    if kind == "eligibility" and draft.values.get("practitioner_reference"):
+    if kind in {"eligibility", "extract"} and draft.values.get("practitioner_reference"):
         particulars["practitioner"] = str(draft.values.get("practitioner") or "")
-    elif kind == "extract":
+    if kind == "extract":
         debtor = draft.debtor_card
         if debtor and debtor.entity_kind == "person" and debtor.preparation_state == "reviewed":
             particulars["debtor_name"] = debtor.display_name

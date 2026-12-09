@@ -214,6 +214,65 @@ class AssignmentDocumentTests(unittest.TestCase):
 
     @patch.object(documents, "pdfinfo_from_path", return_value={"Pages": 1})
     @patch.object(documents, "pdf_text_layer")
+    def test_official_extract_compares_the_chosen_candidate_in_the_current_act_table(self, read_text, _pdfinfo):
+        pdf = b"%PDF-1.6\nsynthetic formats are covered by the browser drill\n"
+        heading = "Выписка из протокола № 9 от 02.12.2026 г.\n"
+        debtor = (
+            "Наименование (ФИО) должника    Тестов Иван Иванович\n"
+            "Арбитражный суд, в производстве которого находится  Арбитражный суд Учебной области\n"
+            "дело о банкротстве\n"
+        )
+        docket = (
+            "Номер дела о банкротстве                A99-123/2026\n"
+            "Основание проведения процедуры выбора  Определение Арбитражного суда Учебной области от\n"
+            "кандидатуры члена Ассоциации для утверждения в  1.12.2026 г.\n"
+            "деле о банкротстве\n"
+        )
+        field = (
+            "ФИО члена Ассоциации, в отношении которого по\n"
+            "результатам проведенной процедуры выбора\n"
+            "комитетом принято решение о представлении его    Иванов Иван Иванович\n"
+            "кандидатуры в целях утверждения в деле о\n"
+            "банкротстве\n"
+        )
+        options = {
+            "case_date": "2026-12-01", "protocol_number": "9", "protocol_date": "02.12.2026",
+            "practitioner": "Иванов Иван Иванович",
+        }
+        source = heading + debtor + docket + field
+        read_text.return_value = source + "\f"
+        self.assertIs(documents.prepare_document(
+            "extract.pdf", pdf, "extract", self.draft.case_number, **options,
+        ).pdf, pdf)
+        wrong_name = source.replace("Иванов Иван Иванович", "Иванов Пётр Иванович")
+        for separate_table in (
+            "",
+            "\f" + heading.replace("№ 9", "№ 8") + docket + field,
+            "\f" + heading + debtor.replace("Тестов Иван", "Тестов Пётр") + docket + field,
+        ):
+            read_text.return_value = wrong_name + separate_table + "\f"
+            with self.assertRaisesRegex(documents.DocumentError, "В выписке указан другой арбитражный управляющий"):
+                documents.prepare_document("extract.pdf", pdf, "extract", self.draft.case_number, **options)
+            self.assertIs(documents.prepare_document(
+                "refusal.pdf", pdf, "refusal_extract", self.draft.case_number, **options,
+            ).pdf, pdf)
+        for ambiguous in (
+            wrong_name.replace("Иванов Пётр Иванович", "Имя не указано"),
+            wrong_name + "ФИО члена Ассоциации    И. И. Иванов\n",
+            wrong_name.replace(docket, docket + "Далее приведён образец формы.\n"),
+            wrong_name.replace(docket, docket + "Сведения о другом деле приведены ниже.\n"),
+            wrong_name.replace(docket, docket + "Дата судебного заседания    15.12.2026\n"
+                               "В другой процедуре выбрали следующую кандидатуру.\n"),
+            wrong_name.replace(docket, docket + "«\n") + "»\n",
+            wrong_name + "\f" + source,
+        ):
+            read_text.return_value = ambiguous + "\f"
+            self.assertIs(documents.prepare_document(
+                "extract.pdf", pdf, "extract", self.draft.case_number, **options,
+            ).pdf, pdf)
+
+    @patch.object(documents, "pdfinfo_from_path", return_value={"Pages": 1})
+    @patch.object(documents, "pdf_text_layer")
     def test_official_eligibility_form_compares_the_selected_practitioner(self, read_text, _pdfinfo):
         pdf = b"%PDF-1.6\nsynthetic formats are covered by the browser drill\n"
         heading = (
@@ -322,7 +381,7 @@ class AssignmentDocumentTests(unittest.TestCase):
         withdrawn = SimpleNamespace(**{**vars(reviewed), "reviewed_at": None})
         user = SimpleNamespace(id=3)
         particulars = {"protocol_number": "", "protocol_date": "", "case_date": "",
-                       "debtor_name": self.draft.debtor_card.display_name}
+                       "debtor_name": self.draft.debtor_card.display_name, "practitioner": self.draft.values["practitioner"]}
         for current, result in ((reviewed, None), (withdrawn, (self.draft.case_number, 3, particulars))):
             with self.subTest(reviewed=current.reviewed_at):
                 db = Mock()

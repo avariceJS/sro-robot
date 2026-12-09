@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from hashlib import sha256
@@ -56,6 +57,27 @@ _EXTRACT_COURT_ROW = re.compile(
     r"[ \t\r\n]+арбитражный[ \t]+суд[ \t]*,[ \t]+в[ \t]+производстве[ \t]+которого[ \t]+находится"
     r"[ \t]+арбитражный[ \t]+суд[^\r\n]*\r?\n"
     r"[ \t]*дело[ \t]+о[ \t]+банкротстве(?:[ \t]{2,}[^\r\n]*)?[ \t\r\n]*\Z", re.I,
+)
+_EXTRACT_PRACTITIONER_LABEL = re.compile(
+    r"^[ \t]*фио[ \t]+члена[ \t]+ассоциации\b", re.I | re.M,
+)
+_EXTRACT_PRACTITIONER_FIELD = re.compile(
+    r"[ \t]*,[ \t]+в[ \t]+отношении[ \t]+которого[ \t]+по[ \t]*\r?\n"
+    r"[ \t]*результатам[ \t]+провед[её]нной[ \t]+процедуры[ \t]+выбора[ \t]*\r?\n"
+    r"[ \t]*комитетом[ \t]+принято[ \t]+решение[ \t]+о[ \t]+представлении[ \t]+его"
+    r"[ \t]{2,}(?P<value>[^\r\n]*)\r?\n"
+    r"[ \t]*кандидатуры[ \t]+в[ \t]+целях[ \t]+утверждения[ \t]+в[ \t]+деле[ \t]+о[ \t]*\r?\n"
+    r"[ \t]*банкротстве[ \t]*\r?$", re.I | re.M,
+)
+_EXTRACT_CANDIDATE_CONTEXT = re.compile(
+    r"[ \t\r\n]*дата[ \t]+судебного[ \t]+заседания"
+    r"(?:[ \t]{2,}[0-9]{1,2}\.[0-9]{1,2}\.[0-9]{4}(?:[ \t]+г\.?)?[ \t\r\n]*"
+    r"|,[ \t]+к[ \t]+которой[ \t]+необходимо[^\f]*\n[ \t]*порядок[ \t]+информирования"
+    r"[ \t]+членов[ \t]+ассоциации[^\f]*\n[ \t]*критерии[ \t]*,[ \t]+в[ \t]+соответствии[^\f]*)", re.I,
+)
+_EXTRACT_OTHER_SCOPE = re.compile(
+    r"\b(?:друг(?:ом|ого|ому)[ \t]+(?:деле|дела|делу|должнике)"
+    r"|(?:другой|отдельной|иной)[ \t]+процедур[еы])\b", re.I,
 )
 _ELIGIBILITY_HEADER = re.compile(
     r"^[ \t]*информация[ \t\r\n]+об[ \t\r\n]+арбитражном[ \t\r\n]+управляющем[ \t\r\n]+"
@@ -312,17 +334,37 @@ def _extract_debtor_name(page: str, heading: re.Match[str], case_row: re.Match[s
     return _person_name_key(field['value'])
 
 
-def _check_extract_debtor(
-    text: str, heading: re.Match[str], case_row: re.Match[str], debtor_name: str,
+def _extract_practitioner_name(page: str, heading: re.Match[str], case_row: re.Match[str]) -> str | None:
+    labels = list(_EXTRACT_PRACTITIONER_LABEL.finditer(page))
+    if len(labels) != 1:
+        return None
+    label = labels[0]
+    if (label.start() <= case_row.end() or _REPRODUCED_FORM.search(page, heading.end(), label.start())
+            or not _outside_quotes(page, case_row.start()) or not _outside_quotes(page, label.start())):
+        return None
+    context = page[case_row.end():label.start()]
+    if context.strip() and (
+        not _EXTRACT_CANDIDATE_CONTEXT.fullmatch(context) or _EXTRACT_OTHER_SCOPE.search(context)
+    ):
+        return None
+    field = _EXTRACT_PRACTITIONER_FIELD.match(page, label.end())
+    return _person_name_key(field['value']) if field else None
+
+
+def _check_extract_person(
+    text: str, heading: re.Match[str], case_row: re.Match[str], selected_name: str,
+    read_field: Callable[[str, re.Match[str], re.Match[str]], str | None], message: str, *,
+    compare_debtors: bool = False,
 ) -> None:
-    if not (saved_name := _person_name_key(debtor_name)):
+    if not (saved_name := _person_name_key(selected_name)):
         return
     first_page, *later_pages = text.split("\f")
-    printed_name = _extract_debtor_name(first_page, heading, case_row)
+    printed_name = read_field(first_page, heading, case_row)
     if not printed_name or printed_name == saved_name:
         return
     case = normalize_case_number(case_row['case'])
     act_date = canonical_act_date(case_row['date'])
+    first_debtor = _extract_debtor_name(first_page, heading, case_row) if compare_debtors else None
     protocol_number = int(heading['number'])
     protocol_date = canonical_act_date(heading['date'])
     page_start = len(first_page) + 1
@@ -334,11 +376,13 @@ def _check_extract_debtor(
             rows = list(_EXTRACT_ACT_DATE.finditer(page))
             if (len(rows) == 1 and normalize_case_number(rows[0]['case']) == case
                     and canonical_act_date(rows[0]['date']) == act_date
-                    and (later_name := _extract_debtor_name(page, later_heading, rows[0]))
+                    and (later_name := read_field(page, later_heading, rows[0]))
                     and later_name != printed_name):
-                return
+                later_debtor = _extract_debtor_name(page, later_heading, rows[0]) if first_debtor else None
+                if not later_debtor or later_debtor == first_debtor:
+                    return
         page_start += len(page) + 1
-    raise DocumentError("В выписке указан другой должник. Выберите выписку для должника из назначения.")
+    raise DocumentError(message)
 
 
 def _check_eligibility_practitioner(text: str, practitioner: str) -> None:
@@ -409,7 +453,16 @@ def prepare_document(
             _check_extract_protocol(heading, protocol_number, protocol_date)
             case_row = _check_extract_act_date(layout, expected, case_date)
             if case_row and debtor_name:
-                _check_extract_debtor(layout, heading, case_row, debtor_name)
+                _check_extract_person(
+                    layout, heading, case_row, debtor_name, _extract_debtor_name,
+                    "В выписке указан другой должник. Выберите выписку для должника из назначения.",
+                )
+            if case_row and practitioner:
+                _check_extract_person(
+                    layout, heading, case_row, practitioner, _extract_practitioner_name,
+                    "В выписке указан другой арбитражный управляющий. Выберите выписку для управляющего из назначения.",
+                    compare_debtors=True,
+                )
     elif kind == "eligibility" and practitioner:
         _check_eligibility_practitioner(pages, practitioner)
     return PreparedDocument(filename, original, pdf, case_check)
