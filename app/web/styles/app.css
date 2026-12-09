@@ -18,6 +18,12 @@
   --shadow-card: 0 1px 3px rgb(16 24 40 / 8%);
 }
 
+/* Flowbite's custom checkbox needs a border and a defined accent without its theme. */
+input[type="checkbox"] {
+  --color-brand: var(--color-sro-brand);
+  @apply rounded-sm border border-slate-500;
+}
+
   .skip-link {
     @apply sr-only fixed left-3 top-3 z-50 rounded-lg bg-white px-4 py-3 font-semibold text-sro-ink shadow-card focus:not-sr-only focus:outline-none focus:ring-2 focus:ring-sro-brand;
   }
