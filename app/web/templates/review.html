@@ -452,6 +452,18 @@
     {% if review_intake_query %}<input type="hidden" name="intake" value="{{ review_intake_query }}">{% endif %}
     {% if ocr_review_operation_id %}<input type="hidden" name="ocr_review_operation" value="{{ ocr_review_operation_id }}">{% endif %}
     <div class="review-field-list">
+        {% set issuing_court = (task.recognized or {}).get('court') or {} %}
+        {% if task.scenario == 'person_card' and document_preview_kind == '.pdf' and issuing_court.source == 'act_caption_court' and issuing_court.value and not issuing_court.warning %}
+        <div class="review-field">
+          <div class="review-field-label">
+            <label for="review-issuing-court">Суд в акте</label>
+            {% if issuing_court.source_boxes %}
+            <span class="field-source-marker" data-field-source-marker="review-issuing-court" data-field-source-title="Суд в акте" data-source-boxes="{{ issuing_court.source_boxes|tojson|forceescape }}" data-source-value="{{ issuing_court.value|forceescape }}" aria-hidden="true"></span>
+            {% endif %}
+          </div>
+          <div><input id="review-issuing-court" type="text" value="{{ issuing_court.value }}" readonly></div>
+        </div>
+        {% endif %}
         {% for f in fields %}
         {% set warning_id = 'review-warning-' ~ f.attr if f.warning and (f.value or f.required or f.warning != 'поле не найдено') else '' %}
         {% set company_field = task.scenario == 'entity_review' and f.attr in entity_card_fields.legal_entity %}

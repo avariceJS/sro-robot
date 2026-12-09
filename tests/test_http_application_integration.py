@@ -1234,9 +1234,12 @@ class HTTPApplicationIntegrationTests(unittest.TestCase):
             id=904, status=TaskStatus.needs_review, scenario="person_card",
             preview_mode="live_session", intake_item_id=None, intake_operation_id=None,
             dry_run=True, error="", screenshots=[], browser_decision="", values={},
-            recognized={"case_number": {"value": "А99-123/2099", "confidence": 0.8,
-                "source_boxes": [{"page": 1, "x": 0.1, "y": 0.2,
-                                  "width": 0.3, "height": 0.04}]}},
+            recognized={
+                "case_number": {"value": "А99-123/2099", "confidence": 0.8,
+                    "source_boxes": [{"page": 1, "x": 0.1, "y": 0.2, "width": 0.3, "height": 0.04}]},
+                "court": {"value": "Арбитражный суд Учебной области", "source": "act_caption_court", "confidence": 1.0,
+                    "source_boxes": [{"page": 1, "x": 0.2, "y": 0.05, "width": 0.4, "height": 0.04}]},
+            },
             document=SimpleNamespace(filename="synthetic.png", stored_path="/synthetic.png"),
         )
         app.dependency_overrides[current_user] = lambda: self.user
@@ -1253,6 +1256,7 @@ class HTTPApplicationIntegrationTests(unittest.TestCase):
                     digest = sha256((Path("app/web/static") / asset).read_bytes()).hexdigest()[:16]
                     self.assertIn(f"/static/{asset}?v={digest}", response.text)
                 self.assertIn('data-field-source-marker="case_number"', response.text)
+                self.assertNotIn('id="review-issuing-court"', response.text)
                 self.assertIn('data-source-toggle role="switch" aria-checked="true"', response.text)
                 self.assertLess(response.text.index('data-image-rotate="90"'), response.text.index("data-source-toggle"))
                 self.assertNotIn("Показать на документе", response.text)
@@ -1265,9 +1269,15 @@ class HTTPApplicationIntegrationTests(unittest.TestCase):
                 task.document.stored_path = "/synthetic.pdf"
                 pdf = self.client.get("/tasks/904")
                 self.assertIn('data-field-source-marker="case_number"', pdf.text)
+                self.assertIn('data-field-source-marker="review-issuing-court"', pdf.text)
+                court_input = re.search(r'<input[^>]*id="review-issuing-court"[^>]*>', pdf.text).group(0)
+                self.assertIn('value="Арбитражный суд Учебной области" readonly', court_input)
+                self.assertNotIn('name=', court_input)
                 self.assertIn('data-source-toggle', pdf.text)
                 self.assertIn('data-tiff-preview', pdf.text)
                 self.assertIn('?raster=1', pdf.text)
+                task.recognized["court"]["source"] = "ocr"
+                self.assertNotIn('id="review-issuing-court"', self.client.get("/tasks/904").text)
         finally:
             app.dependency_overrides.pop(current_user, None)
 
