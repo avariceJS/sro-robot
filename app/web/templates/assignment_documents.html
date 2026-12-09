@@ -9,6 +9,7 @@
   }
   .court-package-upload input[type="file"] { max-width: 100%; }
   .court-package-upload__files p { overflow-wrap: anywhere; }
+  .court-package-context, #court-package-summary details { overflow-wrap: anywhere; }
   .court-package-upload__files label { display: block; }
   .court-package-upload__files select { margin-top: .25rem; }
 </style>
@@ -18,7 +19,12 @@
 <div class="page-heading">
   <div>
     <h1>Комплект для суда</h1>
-    <p>{{ 'Отказ' if draft.values.get('workflow_mode') == 'refusal' else 'Представление кандидатуры' }}{% if draft.case_number %} · {{ draft.case_number }}{% endif %}</p>
+    <p class="court-package-context">
+      {{ 'Отказ' if draft.values.get('workflow_mode') == 'refusal' else 'Представление кандидатуры' }}
+      {% if draft.case_number %}· {{ draft.case_number }}{% endif %}
+      {% if draft.values.get('case_date') %}· Акт от {{ draft.values.case_date }}{% endif %}
+      {% if draft.values.get('outgoing_number') %}· Исх. {{ draft.values.outgoing_number }}{% endif %}
+    </p>
   </div>
   {% if not missing and reviewed_count == rows|length %}
   <a class="btn btn-primary" id="court-package-download" href="{{ url_for('download_assignment_package', assignment_id=draft.id) }}">Скачать комплект ZIP</a>
