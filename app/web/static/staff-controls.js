@@ -173,17 +173,23 @@
 
   function hasUnsavedChanges(form) {
     return Array.from(form.elements || []).some((control) => {
-      if (!("value" in control)) return false;
+      if (!("value" in control) || control.readOnly) return false;
       if (control.tagName === "BUTTON" || ["submit", "button", "reset"].includes(control.type)) return false;
       if (control.type === "checkbox" || control.type === "radio") {
         return control.checked !== control.defaultChecked;
       }
       if (control.tagName === "SELECT") {
-        return Array.from(control.options || []).some(
-          (option) => option.selected !== option.defaultSelected,
-        );
+        const options = Array.from(control.options);
+        if (control.multiple) return options.some(option => option.selected !== option.defaultSelected);
+        // A dropdown can select its first enabled option without a selected attribute.
+        const defaultOption = options.findLast(option => option.defaultSelected)
+          ?? (control.size <= 1 ? options.find(option => !option.disabled && !option.closest("optgroup[disabled]")) : undefined);
+        return options.some(option => option.selected !== (option === defaultOption));
       }
-      return String(control.value) !== String(control.defaultValue ?? "");
+      const defaultValue = String(control.defaultValue ?? "");
+      const initialValue = ["text", "search", "tel", "password"].includes(control.type)
+        ? defaultValue.replace(/[\r\n]/g, "") : defaultValue;
+      return String(control.value) !== initialValue;
     });
   }
 

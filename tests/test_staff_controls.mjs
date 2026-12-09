@@ -412,10 +412,15 @@ test("preview zoom percentage follows plus, minus, reset and limits while preser
   assert.equal(stage.style.transform, "scale(1) rotate(90deg)");
 });
 
-test("card action buttons do not create a false unsaved-change prompt", async () => {
+test("the browser's initial field values and card actions do not count as edits", async () => {
   let beforeUnload;
-  const field = { tagName: "INPUT", type: "text", value: "Synthetic", defaultValue: "Synthetic" };
-  const form = { elements: [field, ...["close", "assignment", "preview"].map(value => ({ tagName: "BUTTON", type: "submit", value }))], addEventListener() {} };
+  const field = { tagName: "INPUT", type: "text", value: "Synthetic act", defaultValue: "Synthetic\n act" };
+  const addressKind = {
+    tagName: "SELECT", type: "select-one", size: 0, value: "",
+    options: [true, false].map(selected => ({ selected, defaultSelected: false, closest: () => null })),
+  };
+  const actions = ["close", "assignment", "preview"].map(value => ({ tagName: "BUTTON", type: "submit", value }));
+  const form = { elements: [field, addressKind, ...actions], addEventListener() {} };
   const document = {
     addEventListener() {},
     getElementById() { return null; },
@@ -426,6 +431,17 @@ test("card action buttons do not create a false unsaved-change prompt", async ()
   const unchanged = { prevented: false, preventDefault() { this.prevented = true; } };
   beforeUnload(unchanged);
   assert.equal(unchanged.prevented, false);
+
+  addressKind.value = "postal";
+  addressKind.options[0].selected = false;
+  addressKind.options[1].selected = true;
+  const selected = { prevented: false, preventDefault() { this.prevented = true; } };
+  beforeUnload(selected);
+  assert.equal(selected.prevented, true);
+
+  addressKind.value = "";
+  addressKind.options[0].selected = true;
+  addressKind.options[1].selected = false;
   field.value = "Edited";
   const edited = { prevented: false, preventDefault() { this.prevented = true; } };
   beforeUnload(edited);
