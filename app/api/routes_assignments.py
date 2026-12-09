@@ -1190,6 +1190,8 @@ def assignments_page(
     source_batch_work_urls = _applicant_source_batch_work_urls(
         db, [draft.id for draft in drafts if draft.source_role == "applicant"]
     )
+    saved_id = _positive_int(request.query_params.get("saved", ""))
+    saved_assignment = db.get(AssignmentDraft, saved_id) if saved_id is not None else None
     return templates.TemplateResponse(
         request,
         "assignments.html",
@@ -1197,7 +1199,7 @@ def assignments_page(
          "selected_status": status, "query": query, "exact_outgoing": exact_outgoing,
          "search_max_length": assignments.MAX_FIELD_CHARACTERS, "total": total,
          "page": page, "pages": pages, "previous_url": previous_url, "next_url": next_url,
-         "source_batch_work_urls": source_batch_work_urls},
+         "source_batch_work_urls": source_batch_work_urls, "saved_assignment": saved_assignment},
     )
 
 
@@ -1596,7 +1598,8 @@ async def save_assignment_draft(
         raise HTTPException(status_code=422, detail="Обновите страницу и повторите сохранение") from exc
     values = {name: str(form.get(name, "") or "") for name, _label in assignments.ASSIGNMENT_FIELDS}
     form_status = str(form.get("status", "draft"))
-    status = "ready_for_review" if form.get("finish") == "1" else form_status
+    finish = form.get("finish") == "1"
+    status = "ready_for_review" if finish else form_status
     try:
         assignments.update_assignment_draft(
             db,
@@ -1637,4 +1640,5 @@ async def save_assignment_draft(
         )
         response.headers["Cache-Control"] = "private, no-store"
         return response
-    return RedirectResponse(f"/assignments/{assignment_id}?saved=1", status_code=303)
+    target = f"/assignments/{assignment_id}?saved=1" if finish else f"/assignments?saved={assignment_id}"
+    return RedirectResponse(target, status_code=303)

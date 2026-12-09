@@ -464,6 +464,7 @@ def main() -> int:
             page.locator("#kad-case-number").fill(CASE)
             page.locator("#kad-browser-search").evaluate("form => form.requestSubmit()")
             wait_for_status(page, "не подключён")
+            expect(page.locator("#kad-helper-setup")).to_be_visible()
             if page.get_by_role("button", name="Проверить приём PDF", exact=True).is_visible():
                 raise AssertionError("Receipt recovery should stay hidden until a PDF was sent")
             page.set_viewport_size({"width": 1440, "height": 1000})
@@ -490,6 +491,7 @@ def main() -> int:
             prod_page.on("console", record_console)
             prod_page.goto(OFFICE_ORIGIN + "/debtors/intake", wait_until="domcontentloaded")
             status = wait_for_status(prod_page, "Помощник подключён и совместим", timeout_ms=20000)
+            expect(prod_page.locator("#kad-helper-setup")).to_be_hidden()
             prod_page.set_viewport_size({"width": 1440, "height": 1000})
             assert_no_overflow(prod_page, 1440)
             desktop_screenshot = evidence / "intake-connected-desktop.png"
@@ -931,10 +933,8 @@ def main() -> int:
                 results["unavailable_kad"] = "same pending search after office reload, two KAD reloads, query retained, no PDF"
                 results["search_owner"] = "switching staff in the same office tab keeps the original query and run with its owner"
                 prod_page.set_viewport_size({"width": 390, "height": 844})
-                prod_page.get_by_role("link", name="Загрузить PDF с компьютера").click()
-                prod_page.wait_for_function(
-                    "() => document.activeElement?.id === 'document-files' && !location.hash"
-                )
+                prod_page.locator("#kad-manual-upload").click()
+                expect(prod_page.locator("#document-files")).to_be_visible()
                 assert_no_overflow(prod_page, 390)
                 screenshot = evidence / "manual-fallback-mobile.png"
                 prod_page.screenshot(path=str(screenshot))
@@ -964,7 +964,7 @@ def main() -> int:
                 fallback_page.goto(base_url + "/debtors/intake?registry=assignments", wait_until="domcontentloaded")
                 fallback_page.locator("#kad-case-number").fill(fallback_case.replace("А", "A"))
                 fallback_page.locator("#kad-act-date").fill("2026-02-11")
-                fallback_page.get_by_role("link", name="Загрузить PDF с компьютера").click()
+                fallback_page.locator("#kad-manual-upload").click()
                 fallback_page.locator("#document-files").set_input_files(fallback_pdf)
                 fallback_page.locator("#document-upload-form").get_by_role("button", name="Загрузить", exact=True).click()
                 manual_open = fallback_page.locator("#document-upload-status").get_by_role("link", name="Открыть документ", exact=True)
@@ -1084,13 +1084,14 @@ def main() -> int:
                 fallback_page.goto(base_url + "/debtors/intake?registry=assignments", wait_until="domcontentloaded")
                 fallback_page.locator("#kad-case-number").fill(fallback_case)
                 fallback_page.locator("#kad-act-date").fill("2026-02-11")
-                fallback_page.get_by_role("link", name="Загрузить PDF с компьютера").click()
+                fallback_page.locator("#kad-manual-upload").click()
                 fallback_page.locator("#document-files").set_input_files(corrected_pdf)
                 fallback_page.locator("#document-upload-form button[type=submit]").click()
                 manual_open.click(timeout=30000)
                 fallback_page.wait_for_url(re.compile(rf"/tasks/{corrected_task_id}\?intake=\d+&registry=assignments$"))
                 expect(comparison).to_contain_text("Реквизиты в полях совпадают с запросом.")
                 fallback_page.goto(base_url + "/debtors/intake", wait_until="domcontentloaded")
+                fallback_page.locator("#kad-manual-upload").click()
                 fallback_page.locator("#document-files").set_input_files({
                     "name": "synthetic-act-received-again.pdf", "mimeType": "application/pdf", "buffer": pdf,
                 })

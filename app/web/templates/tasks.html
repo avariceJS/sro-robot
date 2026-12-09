@@ -37,28 +37,22 @@
         <summary>Параметры поиска<span class="kad-reprocess-active"> · повторный разбор</span></summary>
         <label><input type="checkbox" name="kad_reprocess"> Повторно обработать тот же PDF</label>
       </details>
-      <a href="{{ url_for('kad_helper_page') }}">Настроить помощник</a>
-      <a id="kad-manual-upload" data-employee="{{ user.id }}" href="#document-upload">Загрузить PDF с компьютера</a>
+      <a id="kad-helper-setup" href="{{ url_for('kad_helper_page') }}">Настроить помощник</a>
     </div>
   </form>
   <div id="kad-candidate-choices" aria-live="polite"></div>
   <script src="{{ url_for('static', path='kad-helper-launch.js') }}?v={{ review_asset_versions['kad-helper-launch.js'] }}" defer></script>
   <script src="{{ url_for('static', path='kad-helper-status.js') }}?v={{ review_asset_versions['kad-helper-status.js'] }}" defer></script>
 </section>
-<section class="panel app-worklist intake-worklist" aria-labelledby="intake-title">
-  <div class="section-heading">
-    <h2 id="intake-title">Документы</h2>
-    <div class="intake-links">
-      <a href="{{ url_for('case_packages_page') }}">Папки дел</a>
-      <a href="{{ url_for('intake_history_page').include_query_params(source='kad') }}">Мои поступления из КАД</a>
-    </div>
-  </div>
-  {% include "task_rows.html" %}
-</section>
 {% endif %}
 
+{% if mixed_upload %}
 <div class="panel upload-panel" id="document-upload">
-  <h2>{{ 'Выбор файлов' if mixed_upload else 'Загрузить судебный документ' }}</h2>
+  <h2>Выбор файлов</h2>
+{% else %}
+<details class="panel upload-panel office-disclosure" id="document-upload"{% if request.query_params.get('resume_batch') or request.query_params.get('retry_kad_upload') %} open{% endif %}>
+  <summary id="kad-manual-upload" data-employee="{{ user.id }}">Загрузить PDF с компьютера</summary>
+{% endif %}
   {% if mixed_upload and not recognition_only %}<p class="muted">Загрузка запускает распознавание и подготовку: для поддерживаемых типов система создаст пустую техническую карточку СРО, заполнит фотографиями и закроет форму. «Сохранить в СРО» сотрудник нажмёт отдельно после проверки.</p>{% else %}<p class="muted">До {{ upload_max_batch_files }} PDF и фотографий за загрузку.</p>{% endif %}
   <form id="document-upload-form" method="post" action="{{ url_for('upload_documents') }}" enctype="multipart/form-data"
         data-mixed-batch="true"
@@ -95,6 +89,20 @@
   </details>
   <script src="{{ url_for('static', path='upload-batch.js') }}?v={{ review_asset_versions['upload-batch.js'] }}" defer></script>
   <script src="{{ url_for('static', path='mixed-batches.js') }}" defer></script>
+{% if mixed_upload %}
 </div>
+{% else %}
+</details>
+<section class="panel app-worklist intake-worklist" aria-labelledby="intake-title">
+  <div class="section-heading">
+    <h2 id="intake-title">Документы</h2>
+    <div class="intake-links">
+      <a href="{{ url_for('case_packages_page') }}">Папки дел</a>
+      <a href="{{ url_for('intake_history_page').include_query_params(source='kad') }}">Мои поступления из КАД</a>
+    </div>
+  </div>
+  {% include "task_rows.html" %}
+</section>
+{% endif %}
 
 {% endblock %}

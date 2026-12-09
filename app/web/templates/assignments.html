@@ -11,9 +11,16 @@
   <h1>Назначения</h1>
   <div class="actions">
     <a class="btn btn-primary" href="/debtors/intake?registry=assignments#kad-search">Найти дело в КАД</a>
-    <a class="btn" href="{{ url_for('new_assignment_page') }}">Создать назначение</a>
+    <a class="btn" href="{{ url_for('new_assignment_page') }}">Создать из карточки должника</a>
   </div>
 </section>
+{% if saved_assignment %}
+{% set incomplete = saved_assignment.status in ('draft', 'awaiting_information') %}
+<div class="notice info" role="status">
+  <strong>{{ 'Черновик сохранён' if incomplete else 'Назначение сохранено' }}</strong>
+  <a href="{{ url_for('assignment_page', assignment_id=saved_assignment.id) }}">{{ 'Продолжить заполнение' if incomplete else 'Открыть назначение' }}</a>
+</div>
+{% endif %}
 <div class="panel app-worklist assignment-worklist">
   <div class="section-heading"><span class="muted">Всего {{ total }}</span></div>
   <form method="get" action="{{ url_for('assignments_page') }}" class="filters app-filters">

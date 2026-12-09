@@ -1780,6 +1780,39 @@ class AssignmentDraftRouteTests(unittest.TestCase):
         self.db.add.assert_not_called()
         self.db.commit.assert_not_called()
 
+    def test_saving_an_incomplete_assignment_returns_to_the_worklist(self):
+        with patch.object(assignments, "update_assignment_draft") as update:
+            response = self.client.post("/assignments/5", data={
+                "version": "1", "status": "awaiting_information", "comments": "Нужны сведения",
+            }, follow_redirects=False)
+
+        self.assertEqual(response.status_code, 303)
+        self.assertEqual(response.headers["location"], "/assignments?saved=5")
+        args = update.call_args.args
+        self.assertEqual((args[1], args[4], args[6]), (5, "", "awaiting_information"))
+        self.assertEqual(args[5]["comments"], "Нужны сведения")
+        self.db.commit.assert_called_once()
+
+    def test_assignment_worklist_confirms_save_with_direct_resume_link(self):
+        self.db.get.return_value = SimpleNamespace(id=5, status="awaiting_information")
+
+        response = self.client.get("/assignments?saved=5")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("Черновик сохранён", response.text)
+        self.assertRegex(response.text, r'href="[^"]*/assignments/5">Продолжить заполнение</a>')
+
+    def test_empty_assignment_chooser_offers_a_way_to_get_the_first_card(self):
+        response = self.client.get("/assignments/new")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertRegex(response.text, r'/debtors/intake\?registry=assignments">Найти дело в КАД')
+        self.assertRegex(response.text, r'/debtors/new">Добавить карточку вручную')
+
+        filtered = self.client.get("/assignments/new?q=missing")
+        self.assertIn("Показать все карточки", filtered.text)
+        self.assertNotIn("Проверенных карточек пока нет", filtered.text)
+
     def test_invalid_assignment_save_keeps_submitted_values_for_correction(self):
         draft = SimpleNamespace(
             id=5, debtor_card_id=9, source_task_id=None, case_number="А40-1/2026",

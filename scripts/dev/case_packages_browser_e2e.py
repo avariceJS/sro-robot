@@ -847,6 +847,9 @@ def main() -> int:
             evidence_paths.append(tiff_path)
             write_synthetic_multipage_tiff(tiff_path)
             page.goto(base + "/debtors/intake", wait_until="networkidle")
+            expect(page.locator("#kad-helper-setup")).to_be_visible()
+            expect(page.locator("#document-files")).to_be_hidden()
+            page.locator("#kad-manual-upload").click()
             page.locator("#document-files").set_input_files(str(tiff_path))
             page.get_by_role("button", name="Загрузить").click()
             results_link = page.locator(
@@ -1849,8 +1852,14 @@ def main() -> int:
             page.locator('#assignment-edit-form [name="applicant"]').fill(
                 "Первый синтетический заявитель"
             )
-            page.get_by_role("button", name="Сохранить назначение").click()
-            page.wait_for_url(f"**/assignments/{assignment_id}?saved=1")
+            page.locator("#assignment-save").click()
+            page.wait_for_url(f"**/assignments?saved={assignment_id}")
+            saved_assignment = page.get_by_role("status").filter(has_text="Черновик сохранён")
+            expect(saved_assignment).to_be_visible()
+            saved_assignment.get_by_role("link", name="Продолжить заполнение").click()
+            expect(page.locator('#assignment-edit-form [name="applicant"]')).to_have_value(
+                "Первый синтетический заявитель"
+            )
 
             assignment_revision_context = browser.new_context()
             assignment_revision_context.route("**/*", allow_loopback)
@@ -1862,8 +1871,8 @@ def main() -> int:
             assignment_revision_page.locator('#assignment-edit-form [name="comments"]').fill(
                 "Второй синтетический комментарий\nВторая строка комментария"
             )
-            assignment_revision_page.get_by_role("button", name="Сохранить назначение").click()
-            assignment_revision_page.wait_for_url(f"**/assignments/{assignment_id}?saved=1")
+            assignment_revision_page.locator("#assignment-save").click()
+            assignment_revision_page.wait_for_url(f"**/assignments?saved={assignment_id}")
             assignment_revision_context.close()
 
             page.goto(base + f"/assignments/{assignment_id}", wait_until="domcontentloaded")
@@ -2468,6 +2477,7 @@ def main() -> int:
                 allow_loopback(route)
 
             page.goto(base + "/debtors/intake", wait_until="networkidle")
+            page.locator("#kad-manual-upload").click()
             page.locator("#document-upload-form").evaluate(
                 "form => { form.dataset.filesPerRequest = '1'; }"
             )
@@ -2744,6 +2754,7 @@ def main() -> int:
             expect(page.locator("a[data-operation-id]")).to_have_count(0)
             expect(page.get_by_text("В этой партии пока нет принятых частей", exact=False)).to_be_visible()
             page.goto(base + "/debtors/intake", wait_until="networkidle")
+            page.locator("#kad-manual-upload").click()
             older_batches = page.locator("#upload-batch-recovery").get_by_role(
                 "button", name="Старее →", include_hidden=True
             )

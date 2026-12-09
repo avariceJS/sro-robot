@@ -977,6 +977,7 @@ class HTTPApplicationIntegrationTests(unittest.TestCase):
         self.assertEqual(len(keys), 1)
         self.assertTrue(all(re.fullmatch(r"[0-9a-f]{48}", key) for key in keys))
         self.assertIn('id="kad-browser-search"', response.text)
+        self.assertNotIn('id="task-dashboard-filter-all"', response.text)
         html_ids = re.findall(r'\bid="([^"]+)"', response.text)
         self.assertEqual(len(html_ids), len(set(html_ids)))
         self.assertIn('<form id="document-upload-form"', response.text)
@@ -1027,7 +1028,8 @@ class HTTPApplicationIntegrationTests(unittest.TestCase):
         form = r'<form id="document-upload-form"[^>]+data-recognition-only="{}"'
         self.assertRegex(ordinary.text, form.format("true"))
         self.assertRegex(mixed.text, form.format("false"))
-        self.assertIn('href="#document-upload">Загрузить PDF с компьютера</a>', ordinary.text)
+        self.assertRegex(ordinary.text, r'<summary id="kad-manual-upload"[^>]*>Загрузить PDF с компьютера</summary>')
+        self.assertLess(ordinary.text.index('id="kad-manual-upload"'), ordinary.text.index('id="task-dashboard"'))
 
     def test_failed_kad_task_can_restore_its_verified_search_criteria(self) -> None:
         card = "11111111-2222-4333-8444-555555555555"

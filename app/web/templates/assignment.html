@@ -35,6 +35,8 @@
   {% set source_values = appointment_source_values|default({}) %}
   {% set mode = form_values.get('workflow_mode', draft.values.get('workflow_mode', 'normal')) or 'normal' %}
   {% set region = form_values.get('workflow_region', draft.values.get('workflow_region', 'standard')) or 'standard' %}
+  {% set edit_status = form_values.get('status', draft.status) %}
+  {% set can_finish = draft.values.get('_office_handoff') and draft.status != 'ready_for_review' %}
   {% if completion_fields %}
   {% set required_controls = {'case_number': 'assignment-case-number', 'case_date': 'assignment-case-date', 'arbitration_court': 'assignment-court', 'outgoing_number': 'assignment-outgoing-number', 'protocol_number': 'assignment-protocol-number', 'protocol_item_number': 'assignment-protocol-item', 'protocol_date': 'assignment-protocol-date', 'practitioner_reference': 'assignment-practitioner-query'} %}
   <div id="assignment-missing-notice" class="notice info" aria-labelledby="assignment-missing-heading"{% if not missing_completion_fields %} hidden{% endif %}>
@@ -143,19 +145,15 @@
     </details>
     <p data-normal-workflow-section><label for="assignment-comments">Комментарий</label><textarea id="assignment-comments" name="comments" rows="2" maxlength="2000">{{ form_values.get('comments', draft.values.get('comments', '')) }}</textarea></p>
     <p><label for="assignment-region">Регион документов</label><select id="assignment-region" name="workflow_region">{% for value, label in (workflow_regions|default({'standard': 'Основной', 'dagestan': 'Дагестан', 'krasnodar': 'Краснодарский край', 'arkhangelsk': 'Архангельская область'})).items() %}<option value="{{ value }}" {% if region == value %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></p>
-    <p><label>Состояние внутренней работы<br><select name="status">{% for value, label in statuses.items() %}<option value="{{ value }}" {% if form_values.get('status', draft.status) == value %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></label><br><small>Статус не изменяет запись в СРОАрбитр.</small></p>
+    <p><label for="assignment-status">Статус назначения</label><select id="assignment-status" name="status">{% for value, label in statuses.items() %}<option value="{{ value }}" {% if edit_status == value %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></p>
     <details class="office-disclosure"><summary>Дополнительные сведения назначения</summary>
       {% for name, label in fields %}{% if name not in ['case_date', 'arbitration_court', 'next_hearing', 'applicant', 'practitioner', 'practitioner_reference', 'outgoing_number', 'protocol_number', 'protocol_item_number', 'protocol_date', 'workflow_mode', 'publication', 'archive', 'refusal', 'comments', 'workflow_region'] %}<p><label>{{ label }}<br><textarea name="{{ name }}" rows="2" maxlength="2000">{{ form_values.get(name, draft.values.get(name, '')) }}</textarea></label></p>{% endif %}{% endfor %}
     </details>
     {% if not draft.values.get('_kad_prepared') %}
     <div class="form-actions">
-      <a class="btn" href="{{ url_for('assignments_page') }}">Закрыть</a>
-      {% if draft.values.get('_office_handoff') and draft.status != 'ready_for_review' %}
-      <button type="submit">Сохранить назначение</button>
-      <button class="btn-primary" type="submit" name="finish" value="1">Завершить назначение</button>
-      {% else %}
-      <button class="btn-primary" type="submit">Сохранить назначение</button>
-      {% endif %}
+      <a class="btn" href="{{ url_for('assignments_page') }}">К назначениям</a>
+      <button id="assignment-save" type="submit"{% if not can_finish %} class="btn-primary"{% endif %}>{{ 'Сохранить и выйти' if edit_status == 'ready_for_review' else 'Сохранить черновик' }}</button>
+      {% if can_finish %}<button class="btn-primary" type="submit" name="finish" value="1">Завершить назначение</button>{% endif %}
     </div>
     {% endif %}
   </form>

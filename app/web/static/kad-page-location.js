@@ -6,7 +6,9 @@
     // Preserve registry/filter query and history state without navigating or losing edits.
     history.replaceState(history.state, '', location.pathname + location.search);
     const scroll = () => {
-      document.getElementById(target)?.scrollIntoView();
+      const section = document.getElementById(target);
+      if (target === 'document-upload' && section?.tagName === 'DETAILS') section.open = true;
+      section?.scrollIntoView();
       if (target === 'document-upload') document.getElementById('document-files')?.focus({preventScroll: true});
     };
     if (document.readyState === 'loading') {

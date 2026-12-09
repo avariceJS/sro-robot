@@ -6,6 +6,12 @@
   const localHelp = 'Помощник не подключён к локальному адресу. Для этого стенда нужна локальная сборка помощника.';
   const button = form.querySelector('button[type="submit"]');
   const status = document.querySelector('#kad-browser-status');
+  const setup = document.querySelector('#kad-helper-setup');
+  if (status && setup) {
+    const showSetup = () => { setup.hidden = status.dataset.state === 'ready'; };
+    showSetup();
+    new MutationObserver(showSetup).observe(status, {attributes: true, attributeFilter: ['data-state']});
+  }
   const recovery = document.querySelector('#kad-receipt-recovery');
   if (status && recovery) {
     const check = recovery.querySelector('button');

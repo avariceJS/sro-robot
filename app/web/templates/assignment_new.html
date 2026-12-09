@@ -2,32 +2,44 @@
 {% block title %}Создать назначение — СРО-робот{% endblock %}
 {% block content %}
 <p><a href="{{ url_for('assignments_page') }}">← Назначения</a></p>
-<section class="page-heading"><div><p class="eyebrow">Новое внутреннее назначение</p><h1>Выберите карточку должника</h1><p>Назначение будет отдельным объектом и сохранит связь с выбранной проверенной карточкой.</p></div></section>
+<section class="page-heading"><h1>Выберите карточку должника</h1></section>
 <div class="panel">
-  <p class="muted">Найдено карточек: {{ total }} · показывается {{ cards|length }} за раз · новые подтверждённые карточки сверху.</p>
   {% if source_task_id|default(none) %}
   <div class="notice info"><strong>Акт по делу {{ appointment_source_values.get('case_number') }}</strong>
     <span>{{ appointment_source_values.get('doc_date') }}{% if appointment_source_values.get('debtor_name') %} · Должник в акте: {{ appointment_source_values.get('debtor_name') }}{% if uncertain_debtor_name %} · Сверьте написание ФИО в именительном падеже.{% endif %}{% endif %}</span>
     {% if appointment_source_values.get('hearing_date') %}<span>Следующее заседание {{ appointment_source_values.get('hearing_date') }}</span>{% endif %}
     {% if filing_actor_for_review %}<span>В заявлении указано ФИО: {{ filing_actor_for_review }}. Сверьте по акту, является ли этот человек должником.</span>{% endif %}</div>
   {% else %}
-  <div class="notice info"><strong>Импорт сведений из карточки</strong><span>Номер дела и суд переносятся из подтверждённых данных. Арбитражный управляющий выбирается отдельно.</span></div>
+  {% if cards %}<p class="muted">Подтверждённые номер дела и суд перенесутся в черновик. Арбитражный управляющий выбирается отдельно.</p>{% endif %}
   {% endif %}
   <form method="get" action="{{ url_for('new_assignment_page') }}" class="filters app-filters">
     {% if source_task_id|default(none) %}<input type="hidden" name="task_id" value="{{ source_task_id }}">{% endif %}
     <label>Карточка должника<input type="search" name="q" value="{{ query }}" maxlength="120" placeholder="ФИО, наименование, ИНН, ОГРН/ОГРНИП, КПП или дело" autofocus></label>
     <button type="submit">Найти карточку</button>
-    {% if source_task_id|default(none) and query %}<a href="{{ url_for('new_assignment_page').include_query_params(task_id=source_task_id, q='') }}">Показать все карточки</a>{% endif %}
+    {% if query %}<a href="{{ url_for('new_assignment_page').include_query_params(task_id=source_task_id, q='') if source_task_id|default(none) else url_for('new_assignment_page') }}">Показать все карточки</a>{% endif %}
   </form>
   {% if cards %}<div class="table-wrap"><table><thead><tr><th>Должник</th><th>ИНН</th><th>Номер дела</th><th>Суд</th><th></th></tr></thead><tbody>
     {% for card in cards %}{% set preview = assignment_prefill_previews[card.id] %}<tr><td><a class="primary-link" href="{{ url_for('debtor_card_page', debtor_id=card.id) }}">{{ card.display_name }}</a></td><td>{{ card.inn or "—" }}</td>
       {% for name in ('case_number', 'court') %}{% set item = preview[name] %}<td>{% if item.state == 'confirmed' %}{{ item.value }}{% elif item.state == 'review' %}<span class="field-warning">Не перенесётся: проверьте в карточке</span>{% else %}—{% endif %}</td>{% endfor %}
       <td><form method="post" action="{{ url_for('create_assignment_from_card') }}"><input type="hidden" name="debtor_id" value="{{ card.id }}"><input type="hidden" name="request_key" value="{{ assignment_request_keys[card.id] }}">{% if source_task_id|default(none) %}<input type="hidden" name="source_task_id" value="{{ source_task_id }}"><input type="hidden" name="source_review_token" value="{{ source_review_token }}">{% endif %}<button class="btn-primary" type="submit">{% if source_task_id|default(none) %}Связать должника и открыть назначение{% else %}Импортировать данные и создать{% endif %}</button></form></td></tr>{% endfor %}
-  </tbody></table></div>{% else %}<p class="empty-state">Нет подтверждённых карточек по этому запросу. Для назначения нужна проверенная внутренняя карточка должника.</p><a class="btn" href="{{ url_for('debtor_cards_page') }}">Перейти к карточкам</a>{% endif %}
-  {% if total %}<nav class="pagination" aria-label="Страницы карточек">
+  </tbody></table></div>
+  {% elif query %}<p class="empty-state">По этому запросу нет проверенных карточек.</p>
+  {% else %}
+  <p class="empty-state">Проверенных карточек пока нет. Создайте карточку должника и подтвердите её данные, чтобы открыть черновик назначения.</p>
+  <div class="form-actions">
+    {% if source_task_id|default(none) %}
+    <a class="btn btn-primary" href="{{ url_for('task_page', task_id=source_task_id) }}">Вернуться к сверке акта</a>
+    {% else %}
+    <a class="btn btn-primary" href="{{ url_for('debtor_intake_page').include_query_params(registry='assignments') }}">Найти дело в КАД</a>
+    <a class="btn" href="{{ url_for('new_debtor_card_page') }}">Добавить карточку вручную</a>
+    {% endif %}
+  </div>
+  {% endif %}
+  {% if pages > 1 %}<nav class="pagination" aria-label="Страницы карточек">
     {% if previous_url %}<a class="btn" rel="prev" href="{{ previous_url }}">← Предыдущие</a>{% endif %}
     <span aria-current="page">Страница {{ page }} из {{ pages }}</span>
     {% if next_url %}<a class="btn" rel="next" href="{{ next_url }}">Следующие →</a>{% endif %}
+    <span class="muted">Всего карточек: {{ total }}</span>
   </nav>{% endif %}
 </div>
 {% endblock %}

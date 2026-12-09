@@ -702,13 +702,13 @@ def main() -> int:
                             "awaiting_information"
                         )
                         assignment_form.get_by_role(
-                            "button", name="Сохранить назначение"
+                            "button", name="Сохранить черновик"
                         ).click()
                         entity_page.wait_for_url(
-                            f"**/assignments/{assignment_id}?saved=1"
+                            f"**/assignments?saved={assignment_id}"
                         )
-                        entity_page.goto(f"{base}/assignments", wait_until="networkidle")
-                        assignment_link = entity_page.locator(f'a[href$="/assignments/{assignment_id}"]')
+                        expect(entity_page.get_by_role("status").filter(has_text="Черновик сохранён")).to_be_visible()
+                        assignment_link = entity_page.locator(f'tbody a[href$="/assignments/{assignment_id}"]')
                         assignment_row = entity_page.locator("tbody tr").filter(
                             has=assignment_link
                         )

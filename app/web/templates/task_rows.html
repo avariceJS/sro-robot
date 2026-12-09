@@ -8,6 +8,7 @@
   <p class="worklist-note" role="status">Пакет загрузки · операций: {{ operation_ids|length }}</p>
   {% endif %}
 
+  {% if counts.total or status_filter %}
   {% set filter_url = url_for('tasks_page').include_query_params(registry=request.query_params.get('registry', 'persons')) %}
   {% if intake_query %}{% set filter_url = filter_url.include_query_params(intake=intake_query) %}{% endif %}
   <nav class="task-status-filters" aria-label="Фильтр статуса заданий">
@@ -18,6 +19,7 @@
     {% endif %}
     {% endfor %}
   </nav>
+  {% endif %}
   {% if counts.assignment_drafts %}<p class="muted worklist-note">Черновики назначений · {{ counts.assignment_drafts }}</p>{% endif %}
   {% if oldest_queued_age_seconds is not none %}
   <p class="muted worklist-note" role="status">Самое старое задание ожидает обработки

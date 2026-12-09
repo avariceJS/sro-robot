@@ -4,8 +4,9 @@
 
 The authenticated home page opens KAD act search at `/debtors/intake`. Staff
 enter a docket and act date, choose the official PDF, and compare the extracted
-fields with the original. Manual file upload and upload history are available
-below the document queue. The workspace links to both debtor registries,
+fields with the original. **Загрузить PDF с компьютера** opens the upload form
+directly below search. Helper setup is available when the helper needs attention.
+The workspace links to both debtor registries,
 appointments and mixed upload. Person cards and organization/IP cards are separate
 internal records. Appointment drafts are separate records: debtor-linked drafts
 reference a selected reviewed card, while applicant-role source drafts can await explicit
@@ -35,8 +36,10 @@ debtor identity, authorize external actions, or replace review of the source.
 In the OCR review, **Подтвердить и подготовить назначение** confirms the
 debtor card and immediately opens the assignment linked to that card and act.
 The assignment waits for office data and can be resumed from the assignment
-list. See [Internal appointment preparation](APPOINTMENTS.md) for the required
-fields and completion action.
+list. **Сохранить черновик** saves partial data and returns to **Назначения**,
+where **Продолжить заполнение** reopens the saved record. **Завершить
+назначение** validates the required data and leaves the completed form open
+for review and court package preparation. See [Internal appointment preparation](APPOINTMENTS.md).
 
 Open **Комплект для суда** on the saved assignment to attach the official
 forms, review them as PDFs and download the checked package. Normal

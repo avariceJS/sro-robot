@@ -477,6 +477,15 @@ if (workflowMode) {
   applyMode();
 }
 
+const assignmentSave = document.getElementById("assignment-save");
+const assignmentStatus = document.getElementById("assignment-status");
+if (assignmentSave && assignmentStatus) {
+  assignmentStatus.addEventListener("change", () => {
+    assignmentSave.textContent = assignmentStatus.value === "ready_for_review"
+      ? "Сохранить и выйти" : "Сохранить черновик";
+  });
+}
+
 const missingNotice = document.getElementById("assignment-missing-notice");
 if (missingNotice) {
   const form = document.getElementById("assignment-edit-form");
