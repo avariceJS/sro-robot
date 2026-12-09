@@ -111,6 +111,7 @@ def assignment_documents_page(
     today = documents.office_date()
     rows = [(kind, label, documents.document_state(draft, kind, files.get(kind), today))
             for kind, label in plan.items()]
+    consent = files.get("consent")
     missing = documents.package_missing(db, draft)
     upload_slots = [{
         "kind": kind, "label": label, "scope": documents.document_scope(draft, kind),
@@ -125,6 +126,7 @@ def assignment_documents_page(
     return templates.TemplateResponse(request, "assignment_documents.html", {
         "user": user, "draft": draft, "rows": rows, "missing": missing,
         "upload_slots": upload_slots,
+        "consent_valid_through": consent.valid_through if consent else None,
         "reviewed_count": sum(state == "reviewed" for _, _, state in rows),
     })
 

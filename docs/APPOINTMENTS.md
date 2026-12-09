@@ -144,7 +144,8 @@ for the saved case and selected practitioner, enter its signature date and
 record the last valid day when the document specifies one. The review records
 the employee and verification time. An expired or unchecked consent blocks
 the full download. Staff can remove their confirmation if consent is withdrawn.
-The source file remains available for inspection.
+The package lists the last valid day for a checked current consent when staff
+recorded one, including after expiry. The source file remains available for inspection.
 
 Review applies to the saved case and practitioner for consent, and to the
 saved assignment particulars and debtor-card revision for the other forms.

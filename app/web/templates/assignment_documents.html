@@ -46,7 +46,14 @@
     {% for kind, label, state in rows %}
     <li>
       <a href="{{ url_for('assignment_document_page', assignment_id=draft.id, kind=kind) }}">{{ label }}</a>
-      <span class="muted">{{ states[state] }}</span>
+      <span class="muted">
+        {{ states[state] }}
+        {% if kind == 'consent' and consent_valid_through and state in ['reviewed', 'expired'] %}
+          · {% if state == 'reviewed' %}действует по {% endif %}
+          <time datetime="{{ consent_valid_through.isoformat() }}">{{ consent_valid_through.strftime('%d.%m.%Y') }}</time>
+          {% if state == 'reviewed' %}включительно{% endif %}
+        {% endif %}
+      </span>
     </li>
     {% endfor %}
   </ul>
