@@ -513,6 +513,72 @@ class KadImportProvenanceTests(unittest.TestCase):
             self.assertNotEqual(parse_file(path, expected_kad_case=special_case).doc_date.source, ACT_CAPTION_DATE_SOURCE)
         raster.assert_not_called()
 
+    def test_native_judicial_order_uses_its_own_title_and_printed_date(self) -> None:
+        from pathlib import Path
+
+        from sro_robot.core import ocr
+
+        selected = kad_import.validate_source(source_payload(
+            actDate="2026-02-10", selectionReason=kad_import.PDF_DATE_CHECK,
+            candidates=[{"url": PDF_URL, "label": "Synthetic judicial order", "actDate": "2026-02-12"}],
+        ))
+        heading = "Арбитражный суд Учебной области\nИменем Российской Федерации\n"
+        title = "СУДЕБНЫЙ ПРИКАЗ"
+        particulars = f"\nг. Учебный                    Дело № {CASE_NUMBER}\n10 февраля 2026 года\n"
+        body = ("Арбитражный суд Учебной области в составе судьи.\n"
+                "Рассмотрев заявление взыскателя о выдаче судебного приказа.\n"
+                "Взыскать с должника задолженность по договору.\n\f")
+        text = heading + title + particulars + body
+        path = Path("synthetic-judicial-order.pdf")
+        with (
+            patch.object(ocr, "_pdf_page_metadata", return_value=(1, [])),
+            patch.object(ocr, "pdf_text_layer", return_value=text) as text_layer,
+            patch.object(ocr, "_load_pdf_pages") as raster,
+        ):
+            verified = parse_file(path, expected_kad_case=CASE_NUMBER)
+            self.assertIsNone(kad_import.check_case(selected, verified))
+            self.assertEqual(verified.doc_type.value, "судебный приказ")
+            self.assertEqual(text[verified.doc_type.source_start:verified.doc_type.source_end], title)
+            self.assertEqual(text[verified.doc_date.source_start:verified.doc_date.source_end], "10 февраля 2026")
+            self.assertIsNone(verified.appointment_evidence)
+            text_layer.return_value = text.replace("Взыскать", "Арбитражный суд Учебной области\nПРИКАЗАЛ:\nВзыскать")
+            self.assertIsNone(kad_import.check_case(selected, parse_file(path, expected_kad_case=CASE_NUMBER)))
+            for other in (
+                heading + "«\n" + title + particulars + "»\n" + body,
+                heading + "Приложение 3\n" + title + particulars + body,
+                "Ниже воспроизводится судебный приказ.\n" + text,
+                "Приложен судебный приказ.\n" + text,
+                heading + title + particulars + body.replace("Учебной", "Другой"),
+                text.replace("Рассмотрев заявление", "Арбитражный суд Другой области в составе судьи.\nРассмотрев заявление"),
+                text.replace("Взыскать с должника", "«\nВзыскать с должника").replace("договору.", "договору.»"),
+                text.replace("10 февраля", "Дело № а42-4321/2026\n10 февраля"),
+                text.replace("10 февраля", "Дело № А42-4321/26\n10 февраля"),
+                *(text.replace("Взыскать", insertion + "\nВзыскать") for insertion in (
+                    "Дело № а42-4321/2026", "Дело № А42-4321/26", "Арбитражный суд Другой области",
+                    "Арбитражный суд Другой области в лице судьи Синтетикова А.А.",
+                    "Приложение 3", "Ниже воспроизводится судебный приказ.",
+                    "Судья Арбитражного суда Другой области Синтетиков А.А.",
+                    "Взыскатель просит суд", "Взыскатель просит:", "Ранее по этому делу постановлено:",
+                )),
+            ):
+                with self.subTest(other=other[:50]):
+                    text_layer.return_value = other
+                    unverified = parse_file(path, expected_kad_case=CASE_NUMBER)
+                    self.assertNotEqual(unverified.doc_type.value, "судебный приказ")
+                    with self.assertRaises(kad_import.KadDocumentMismatch):
+                        kad_import.check_case(selected, unverified)
+            for ambiguous_date in (
+                text.replace("10 февраля 2026 года", "31 февраля 2026 года"),
+                text.replace("Рассмотрев", "Дата судебного акта: 11.02.2026\nРассмотрев"),
+                text.replace("Взыскать", "Дата судебного приказа: 11.02.2026\nВзыскать"),
+                text.replace("Взыскать", "Дата вынесения судебного приказа: 11.02.2026\nВзыскать"),
+            ):
+                text_layer.return_value = ambiguous_date
+                unverified = parse_file(path, expected_kad_case=CASE_NUMBER)
+                self.assertEqual(unverified.doc_type.value, "судебный приказ")
+                self.assertNotEqual(unverified.doc_date.source, ACT_CAPTION_DATE_SOURCE)
+        raster.assert_not_called()
+
     def test_pdf_date_check_verifies_the_printed_decision_date_before_the_announcement(self) -> None:
         from sro_robot.core.extract import parse
 

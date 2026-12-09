@@ -2214,6 +2214,20 @@ _PDF_COURT_MASTHEAD = re.compile(rf"^[ \t]*{_PDF_COURT_NAME}[ \t]*\r?$", re.I | 
 _PDF_DECISION_COMPOSITION = re.compile(
     rf"^[ \t]*{_PDF_COURT_NAME}[ \t]+в[ \t]+составе\b", re.I | re.M,
 )
+_JUDICIAL_ORDER_TITLE = re.compile(r"^[ \t]*(?P<title>судебный[ \t]+приказ)[ \t]*\r?$", re.I | re.M)
+_JUDICIAL_ORDER_COPY = re.compile(
+    r"\b(?:(?:копия|текст|выдержка|цитата)\s+(?:из\s+)?судебного\s+приказа"
+    r"|(?:воспроизводится|приложен(?:\s+к\s+материалам\s+дела)?)\s+судебный\s+приказ)\b", re.I,
+)
+_JUDICIAL_ORDER_RESULT = re.compile(r"^[ \t]*взыскать\b", re.I | re.M)
+_JUDICIAL_ORDER_COURT_LINE = re.compile(
+    rf"^[ \t]*(?:судья[ \t]+арбитражного[ \t]+суда\b|{_PDF_COURT_NAME}"
+    r"(?:(?P<composition>[ \t]+в[ \t]+(?:составе|лице[ \t]+судьи))\b|[ \t]*\r?$))", re.I | re.M,
+)
+_JUDICIAL_ORDER_LATER_ISSUE_DATE = re.compile(
+    rf"\bдата\s+(?:(?:вынесения|принятия)\s+)?судебного\s+(?:акта|приказа)"
+    rf"\s*[:—-]?\s*{_CAPTION_DATE}", re.I,
+)
 _RETURN_ORDER_CAPTION = re.compile(
     r"[ \t\r\n]*о[ \t]+возвращении[ \t]+(?:искового[ \t]+)?заявления[ \t]*\r?\n"
     r"(?:[ \t]*\r?\n)*"
@@ -2456,19 +2470,21 @@ def _native_return_order_date(text: str, case: str) -> tuple[str, int, int] | No
     return dates[0]
 
 
+def _native_pdf_caption_docket_matches(text: str, case: str) -> bool:
+    cases = {validators.normalize_case_number(match[0])
+             for match in re.finditer(rf"\b{CASE_NUMBER_TOKEN}\b", text, re.I)}
+    short_case_token = CASE_NUMBER_TOKEN.replace(r"\d{4}", r"\d{2}")
+    short_case = case[:-4] + case[-2:]
+    return cases == {case} and all(validators.normalize_case_number(match[0]) == short_case
+                                   for match in re.finditer(rf"\b{short_case_token}\b", text, re.I))
+
+
 def _native_decision_docket_with_later_references(text: str, case: str) -> re.Match[str] | None:
     from .appointment_extract import _CASE_LINE
 
     first_page, *later_pages = text.split("\f")
     title = _DECISION_TITLE.search(first_page, 0, 550)
-    cases = {validators.normalize_case_number(match[0])
-             for match in re.finditer(rf"\b{CASE_NUMBER_TOKEN}\b", first_page, re.I)}
-    if not title or cases != {case}:
-        return None
-    short_case_token = CASE_NUMBER_TOKEN.replace(r"\d{4}", r"\d{2}")
-    short_case = case[:-4] + case[-2:]
-    if any(validators.normalize_case_number(match[0]) != short_case
-           for match in re.finditer(rf"\b{short_case_token}\b", first_page, re.I)):
+    if not title or not _native_pdf_caption_docket_matches(first_page, case):
         return None
     labelled = list(_CASE_LINE.finditer(first_page, title.end(), min(title.end() + 250, len(first_page))))
     if len(labelled) != 1 or validators.normalize_case_number(labelled[0]['value']) != case:
@@ -2481,6 +2497,45 @@ def _native_decision_docket_with_later_references(text: str, case: str) -> re.Ma
                for match in _DECISION_CASE_LINE.finditer(caption)):
             return None
     return labelled[0]
+
+
+def _native_judicial_order_caption(text: str, case: str) -> tuple[re.Match[str], str, str] | None:
+    from .appointment_extract import _CASE_LINE
+
+    title_limit = _page_window_end(text, 0, 550)
+    title = _JUDICIAL_ORDER_TITLE.search(text, 0, title_limit)
+    if not title or (title.end() == title_limit and not text.startswith(("\n", "\r\n", "\f"), title_limit)):
+        return None
+    first_page = text.split("\f", 1)[0]
+    if _JUDICIAL_ORDER_TITLE.search(first_page, title.end()) or _DOC_TYPE_CAPTION.search(first_page):
+        return None
+    courts = list(_PDF_COURT_MASTHEAD.finditer(first_page, 0, title.start()))
+    body = _PDF_DECISION_COMPOSITION.search(first_page, title.end(), min(len(first_page), title.end() + 550))
+    if not body or len(courts) != 1:
+        return None
+    court = body['court'].casefold().split()
+    if court != courts[0]['court'].casefold().split():
+        return None
+    header = first_page[:body.start()]
+    dockets = list(_CASE_LINE.finditer(header, title.end()))
+    order = _JUDICIAL_ORDER_RESULT.search(first_page, body.end())
+    if not order:
+        return None
+    opening = first_page[:order.start()]
+    if (len(dockets) != 1 or not _native_pdf_caption_docket_matches(opening, case)
+            or bool(body['sip']) != case.startswith('СИП-')
+            or not all(_outside_quotes(header, position) for position in (
+                courts[0].start(), title.start(), dockets[0].start(), len(header),
+            ))
+            or not _party_context_current(header, title.start())
+            or any(pattern.search(opening) for pattern in (
+                _CAPTION_ATTACHMENT_LINE, _CAPTION_REPORT, _COPIED_ACT_INTRO, _JUDICIAL_ORDER_COPY,
+            )) or not _outside_quotes(first_page, order.start())
+            or not _party_context_current(first_page, order.start())
+            or any(line['composition'] or (line['court'] or '').casefold().split() != court
+                   for line in _JUDICIAL_ORDER_COURT_LINE.finditer(opening, body.end()))):
+        return None
+    return title, header, opening
 
 
 def _retain_pdf_caption_metadata(card, variants: list[str], budget, expected_kad_case: str | None) -> set[str]:
@@ -2500,6 +2555,23 @@ def _retain_pdf_caption_metadata(card, variants: list[str], budget, expected_kad
     docket = court = None
     if current_case:
         if expected_kad_case and current_case != expected_kad_case:
+            return layout_fields
+        if not card.case_number.warning and (order := _native_judicial_order_caption(text, current_case)):
+            from .appointment_extract import _appointment_caption_dates
+
+            title, header, opening = order
+            card.doc_type = Field("судебный приказ", 1.0, "act_caption_type")
+            _set_field_location(card.doc_type, text, 0, *title.span("title"))
+            layout_fields.add("doc_type")
+            dates = [item for item in _date_candidates(header) if item[1] >= title.end()]
+            if (len(dates) == 1 and dates == list(_appointment_caption_dates(header, title))
+                    and dates[0][0] == date_field.value and dates[0][0][-4:] >= current_case[-4:]
+                    and _outside_quotes(header, dates[0][1])
+                    and not _JUDICIAL_ORDER_LATER_ISSUE_DATE.search(opening, len(header))):
+                value, start, end = dates[0]
+                card.doc_date = Field(value, 1.0, ACT_CAPTION_DATE_SOURCE)
+                _set_field_location(card.doc_date, text, 0, start, end)
+                layout_fields.add("doc_date")
             return layout_fields
         if card.case_number.warning:
             if (current_case == expected_kad_case and card.doc_type.value == "решение" and not budget.ocr_pages):
