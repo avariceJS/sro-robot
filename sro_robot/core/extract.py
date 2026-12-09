@@ -2326,7 +2326,7 @@ _PDF_LATER_CAPTION_DATE = re.compile(
     re.I | re.M,
 )
 _PDF_CURRENT_DETERMINATION_DATE = re.compile(
-    r"\b(?:(?:настоящее\s+определение|определение\s+по\s+настоящему\s+делу)"
+    r"\b(?:(?:настоящее\s+определение|определение\s+по\s+настоящему\s+делу|по\s+настоящему\s+делу\s+определение)"
     r"\s+(?:принято|вынесено|изготовлено)"
     r"|дат(?:а|ой)\s+(?:(?:вынесения|принятия|изготовления)\s+)?настоящего\s+определения)\b",
     re.I,
@@ -2417,16 +2417,22 @@ _RETURN_ORDER_CAPTION = re.compile(
     rf"[ \t]*\r?\n(?:[ \t]*\r?\n)*[ \t]*(?P<date>{_CAPTION_DATE}){_CAPTION_DATE_END}",
     re.I,
 )
-_SIP_RETURN_ORDER_DOCKET = (
+_SIP_DATED_DOCKET = (
     rf"[ \t]*(?P<date>{_CAPTION_DATE})[ \t]+(?:года|г\.)[ \t]+"
     rf"дело[ \t]+№[ \t]*(?P<case>{CASE_NUMBER_TOKEN})[ \t]*\r?$"
 )
 _SIP_RETURN_ORDER_CAPTION = re.compile(
     _RETURN_ORDER_SUBTITLE +
     rf"[ \t\r\n]*(?:(?:г\.|город)[ \t]+)?(?-i:{_CAPTION_PLACE_NAME})[ \t]*\r?\n"
-    rf"[ \t\r\n]*{_SIP_RETURN_ORDER_DOCKET}\n", re.I | re.M,
+    rf"[ \t\r\n]*{_SIP_DATED_DOCKET}\n", re.I | re.M,
 )
-_SIP_RETURN_ORDER_LATER_DOCKET = re.compile(r"(?:^|(?<=\f))" + _SIP_RETURN_ORDER_DOCKET, re.I | re.M)
+_SIP_RETURN_ORDER_LATER_DOCKET = re.compile(r"(?:^|(?<=\f))" + _SIP_DATED_DOCKET, re.I | re.M)
+_SIP_TERMINATION_CAPTION = re.compile(
+    r"[ \t\r\n]*о[ \t]+прекращении[ \t]+производства[ \t]+по[ \t]+делу[ \t]*\r?\n"
+    r"[ \t]*в[ \t]+связи[ \t]+с[ \t]+принятием[ \t]+отказа[ \t]+от[ \t]+иска[ \t]*\r?\n"
+    rf"[ \t\r\n]*(?:(?:г\.|город)[ \t]+)?(?-i:{_CAPTION_PLACE_NAME})[ \t]*\r?\n"
+    rf"[ \t\r\n]*{_SIP_DATED_DOCKET}\n", re.I | re.M,
+)
 _SIP_JUDGE_PREFIX = r"судья[ \t]+суда[ \t]+по[ \t]+интеллектуальным[ \t]+правам"
 _RETURN_ORDER_JUDGE_PREFIX = re.compile(
     rf"[ \t\r\n]*(?:судья|{_PDF_COURT_NAME}[ \t\r\n]+в[ \t]+(?:составе|лице)[ \t]+судьи)\b",
@@ -2888,8 +2894,13 @@ def _native_sip_caption_context(
             and not _SIP_COMPOSITION.search(text, body.end(), reasoning))
 
 
-def _native_sip_court_caption(text: str, case: str) -> re.Match[str] | None:
-    from .appointment_extract import _CASE_LINE
+def _judge_name_key(name: str) -> tuple[str, ...]:
+    parts = tuple(re.findall(r"[а-яё-]+", name.casefold().replace("ё", "е")))
+    return (parts[-1], *parts[:2]) if len(parts) == 3 and all(len(part) == 1 for part in parts[:2]) else parts
+
+
+def _native_sip_court_caption(text: str, case: str, *, named_panel: bool = False) -> re.Match[str] | None:
+    from .appointment_extract import _CASE_LINE, _COURT_FINDINGS, _JUDGE_NAME, _direct_act_context
 
     first_page = text.split("\f", 1)[0]
     title = _OTHER_ACT_TITLE.search(first_page, 0, 550)
@@ -2899,7 +2910,37 @@ def _native_sip_court_caption(text: str, case: str) -> re.Match[str] | None:
     body = _SIP_COMPOSITION.search(first_page, title.end(), min(len(first_page), title.end() + 550))
     if not body:
         return None
-    hearing = _SIP_REASONING.search(first_page, body.end(), 1100)
+    if named_panel:
+        inline = re.compile(
+            rf"^[ \t]*{_HEARING_MINUTES_OFFICER}[ \t\r\n]+(?P<clerk>{_JUDGE_NAME})"
+            r"[ \t]+(?P<verb>рассмотрев|рассмотрел[ао]?)\b", re.I | re.M,
+        )
+        panel = re.compile(
+            rf"[ \t\r\n:]*председательствующего[ \t–—-]+судьи[ \t\r\n]+(?P<chair>{_JUDGE_NAME})[ \t]*,"
+            rf"[ \t\r\n]+судей[ \t–—-]+(?P<first>{_JUDGE_NAME})[ \t]*,[ \t\r\n]+"
+            rf"(?P<second>{_JUDGE_NAME})[ \t\r\n,;]*", re.I,
+        )
+        hearing = inline.search(first_page, body.end(), 1100)
+        if (not hearing or not (composition := panel.fullmatch(first_page, body.end(), hearing.start()))
+                or not (findings := _COURT_FINDINGS.search(first_page, hearing.end()))
+                or not _direct_act_context(first_page, findings.start())):
+            return None
+        judges = {_judge_name_key(composition[role]) for role in ("chair", "first", "second")}
+        named_judges = re.compile(
+            rf"(?:^|(?<=\f))[ \t]*{_SIP_JUDGE_PREFIX}[ \t\r\n]+(?P<name>{_JUDGE_NAME})", re.I | re.M,
+        )
+        if (len(judges) != 3 or _judge_name_key(hearing['clerk']) in judges
+                or _OTHER_ACT_TITLE.search(text, title.end()) or _DECISION_TITLE.search(text, title.end())
+                or _SIP_COMPOSITION.search(text, body.end())
+                or _PDF_WRAPPED_DECISION_COMPOSITION.search(text, body.end())
+                or any(line['composition'] or not line['sip']
+                       for line in _PDF_ACT_COURT_LINE.finditer(text, hearing.end()))
+                or any(_judge_name_key(line['name']) not in judges
+                       for line in named_judges.finditer(text, hearing.end()))
+                or any(not row['sip'] for row in _PDF_COURT_AND_DOCKET.finditer(text, hearing.end()))):
+            return None
+    else:
+        hearing = _SIP_REASONING.search(first_page, body.end(), 1100)
     if not hearing or not _native_sip_caption_context(first_page, case, title, body, hearing.start('verb')):
         return None
     header = first_page[:body.start()]
@@ -2913,6 +2954,35 @@ def _native_sip_court_caption(text: str, case: str) -> re.Match[str] | None:
             )) or not _party_context_current(header, title.start())):
         return None
     return courts[0]
+
+
+def _native_sip_termination_caption(
+    text: str, case: str, shown_date: str | None,
+) -> tuple[tuple[str, int, int], re.Match[str]] | None:
+    """Confirm the separate dated docket of a panel order accepting withdrawal."""
+    page_end = _page_window_end(text, 0, min(len(text), 1100))
+    title = _OTHER_ACT_TITLE.search(text, 0, min(page_end, 550))
+    if not title or not title['determination']:
+        return None
+    caption = _SIP_TERMINATION_CAPTION.match(text, title.end(), page_end)
+    if (not caption or validators.normalize_case_number(caption['case']) != case
+            or not (court := _native_sip_court_caption(text, case, named_panel=True))
+            or not _PDF_MASTHEAD_PREFIX.fullmatch(text[:court.start()])
+            or _PDF_REPRODUCED_ACT_NOTICE.search(text, 0, caption.end())
+            or not _native_pdf_caption_docket_matches(text, case)
+            or _PDF_LATER_CAPTION_DATE.search(text, caption.end())
+            or _PDF_CURRENT_DETERMINATION_DATE.search(text, caption.end())
+            or any(row['date'] for row in _PDF_DOCKET_LINE.finditer(text, caption.end()))):
+        return None
+    dates = _date_candidates(text[:caption.end()])
+    if (len(dates) != 1 or dates[0][1:] != caption.span('date') or dates[0][0] != shown_date
+            or dates[0][0][-4:] < case[-4:] or _MIXED_NUMERIC_DATE.fullmatch(caption['date'])):
+        return None
+    try:
+        date(*reversed(tuple(map(int, dates[0][0].split('.')))))
+    except ValueError:
+        return None
+    return dates[0], court
 
 
 def _native_first_page_without_prior_proceedings(
@@ -3128,7 +3198,8 @@ def _retain_pdf_caption_metadata(card, variants: list[str], budget, expected_kad
             return layout_fields
         if card.doc_type.value == "определение":
             if current_case.startswith('СИП-') and not budget.ocr_pages:
-                caption = _native_sip_return_order_caption(text, current_case, date_field.value)
+                caption = (_native_sip_return_order_caption(text, current_case, date_field.value)
+                           or _native_sip_termination_caption(text, current_case, date_field.value))
                 printed_date, court = caption if caption else (None, None)
             else:
                 printed_date = _native_return_order_date(text, current_case)
