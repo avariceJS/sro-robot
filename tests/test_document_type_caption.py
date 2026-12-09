@@ -238,6 +238,68 @@ class DocumentTypeCaptionTests(unittest.TestCase):
                         self.assertNotEqual(parse_file(path, expected_kad_case=case).court.source, "act_caption_court")
         raster.assert_not_called()
 
+    def test_native_sip_return_order_confirms_date_from_the_current_docket_row(self):
+        case = "СИП-999/2026"
+        issuer = "Суд по интеллектуальным правам"
+        title = "ОПРЕДЕЛЕНИЕ\nо возвращении искового заявления\nМосква\n"
+        row = f"10 февраля 2026 года     Дело № {case}\n"
+        officer = "Судья Суда по интеллектуальным правам Тестов И. И.,\n"
+        reasoning = (
+            "рассмотрев вопрос о возвращении искового заявления,\n"
+            "Установил:\nЗаявитель ранее обращался в Арбитражный суд Учебной области.\n"
+            "Исследованы доказательства и письменные пояснения по текущему делу.\n"
+            "Определил:\nВозвратить исковое заявление.\n"
+        )
+        heading = issuer + "\n" + title
+        reading = heading + row + officer + reasoning + "\f"
+        path = Path("synthetic-sip-return-order.pdf")
+        with (
+            patch.object(ocr, "_pdf_page_metadata", return_value=(1, [])),
+            patch.object(ocr, "pdf_text_layer", return_value=reading) as text_layer,
+            patch.object(ocr, "_load_pdf_pages") as raster,
+        ):
+            card = parse_file(path)
+            self.assertEqual((card.case_number.value, card.doc_type.value), (case, "определение"))
+            self.assertEqual((card.doc_date.value, card.doc_date.source, card.doc_date.warning),
+                             ("10.02.2026", "act_caption_date", None))
+            self.assertEqual((card.court.value, card.court.source, card.court.warning),
+                             (issuer, "act_caption_court", None))
+            for field, printed in ((card.doc_date, "10 февраля 2026"), (card.court, issuer)):
+                self.assertEqual(field.source_page, 1)
+                self.assertEqual(reading[field.source_start:field.source_end], printed)
+            following_page = "Синтетическое продолжение. " * 12
+            for other in (
+                "Копия определения\n" + reading,
+                "Приложение\n" + reading,
+                "«\n" + reading.replace("\f", "\n»\f"),
+                reading.replace("Москва\n", "Москва\n1 февраля 2026 года\n"),
+                reading.replace("10 февраля", "30 февраля"),
+                reading.replace("10 февраля 2026", "10 февраля 2025"),
+                reading.replace("Судья Суда по интеллектуальным правам", "Судья Арбитражного суда Учебной области"),
+                reading.replace("Тестов И. И.", ""),
+                reading.replace("рассмотрев вопрос", "заявитель, рассмотрев вопрос"),
+                reading.replace("рассмотрев вопрос", "«рассмотрев вопрос"),
+                reading.replace(issuer + "\n", issuer + "\nАрбитражный суд Учебной области в составе судьи.\n"),
+                reading.replace("Установил:", "Судья Арбитражного суда Учебной области Другов А. А.,\nУстановил:"),
+                reading.replace("Установил:", "Судья Суда по интеллектуальным правам Другов А. А.,\nУстановил:"),
+                reading.replace("Установил:", "Копия определения\nУстановил:"),
+                reading.replace("Установил:", "Приложение\nУстановил:"),
+                reading.replace("Установил:", row.replace("10 февраля", "11 февраля") + "Установил:"),
+                reading.replace("Определил:", "Судья Арбитражного суда Учебной области Другов А. А.\nОпределил:"),
+                reading.replace("Определил:", "Судья Суда по интеллектуальным правам Другов А. А.\nОпределил:"),
+                reading.replace("Установил:", "Установил: Настоящее определение вынесено 11 февраля 2026 года."),
+                reading + "Дело № А42-4321/26\n" + following_page + "\f",
+                reading + "Дата судебного акта: 11 февраля 2026 года\n" + following_page + "\f",
+                reading + "Настоящее определение вынесено 11 февраля 2026 года.\n" + following_page + "\f",
+                reading + "Определение вынесено судом 11 февраля 2026 года.\n" + following_page + "\f",
+            ):
+                with self.subTest(reading=other):
+                    text_layer.return_value = other
+                    result = parse_file(path)
+                    self.assertNotEqual(result.doc_date.source, "act_caption_date")
+                    self.assertNotEqual(result.court.source, "act_caption_court")
+        raster.assert_not_called()
+
     def test_native_decision_pairs_numeric_case_row_with_the_declared_full_text_date(self):
         case = "А99-123/2026"
         issuer = "Арбитражный суд Учебной области"

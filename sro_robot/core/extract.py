@@ -2312,10 +2312,17 @@ _PDF_REPRODUCED_ACT_NOTICE = re.compile(
     rf"|(?:копия|выписка|выдержка|цитата|проект)[ \t]+(?:из[ \t]+)?{_CAPTION_ACT_NAME})\b", re.I | re.M,
 )
 _PDF_LATER_CAPTION_DATE = re.compile(
-    rf"^[ \t]*(?:{_DECISION_DATE_REFERENCE.pattern}"
+    rf"(?:^|(?<=\f))[ \t]*(?:{_DECISION_DATE_REFERENCE.pattern}"
     r"|дата[ \t]+(?:(?:вынесения|принятия)[ \t]+)?(?:судебного[ \t]+акта|решения|определения)"
-    rf"|полный[ \t]+текст[ \t]+определения|(?:решение|определение)[ \t]+(?:принято|вынесено)[ \t]+{_CAPTION_DATE})\b",
+    rf"|полный[ \t]+текст[ \t]+определения|(?:решение|определение)[ \t]+(?:принято|вынесено)"
+    rf"[ \t]+(?:судом[ \t]+)?{_CAPTION_DATE})\b",
     re.I | re.M,
+)
+_PDF_CURRENT_DETERMINATION_DATE = re.compile(
+    r"\b(?:(?:настоящее\s+определение|определение\s+по\s+настоящему\s+делу)"
+    r"\s+(?:принято|вынесено|изготовлено)"
+    r"|дат(?:а|ой)\s+(?:(?:вынесения|принятия|изготовления)\s+)?настоящего\s+определения)\b",
+    re.I,
 )
 _PDF_PRIOR_PROCEEDINGS_DOCKET = re.compile(
     rf"^[ \t]*определением[ \t\r\n]+арбитражного[ \t\r\n]+суда[а-яё \t\r\n–—-]{{1,120}}?"
@@ -2371,21 +2378,33 @@ _DECISION_DISPOSITION_RESULT = re.compile(
     r"|(?P<verb>признать|удовлетворить|отказать|взыскать))\b", re.I | re.S,
 )
 _PDF_ACT_COURT_LINE = re.compile(
-    rf"^[ \t]*(?:судья[ \t]+арбитражного[ \t]+суда\b|{_PDF_COURT_NAME}"
+    rf"(?:^|(?<=\f))[ \t]*(?:судья[ \t]+арбитражного[ \t]+суда\b|{_PDF_COURT_NAME}"
     r"(?:(?P<composition>[ \t]+в[ \t]+(?:составе|лице[ \t]+судьи))\b|[ \t]*\r?$))", re.I | re.M,
 )
 _JUDICIAL_ORDER_LATER_ISSUE_DATE = re.compile(
     rf"\bдата\s+(?:(?:вынесения|принятия)\s+)?судебного\s+(?:акта|приказа)"
     rf"\s*[:—-]?\s*{_CAPTION_DATE}", re.I,
 )
+_RETURN_ORDER_SUBTITLE = r"[ \t\r\n]*о[ \t]+возвращении[ \t]+(?:искового[ \t]+)?заявления[ \t]*\r?\n"
 _RETURN_ORDER_CAPTION = re.compile(
-    r"[ \t\r\n]*о[ \t]+возвращении[ \t]+(?:искового[ \t]+)?заявления[ \t]*\r?\n"
+    _RETURN_ORDER_SUBTITLE +
     r"(?:[ \t]*\r?\n)*"
     rf"[ \t]*(?-i:{_DETERMINATION_CITY})[ \t]+№[ \t]*(?P<case>{CASE_NUMBER_TOKEN})"
     r"(?:[ \t]*-\d{1,3}[ \t]*-\d{1,3}|[ \t]*\r?\n[ \t]*\d{1,3}[ \t]*-[ \t]*\d{1,3})?"
     rf"[ \t]*\r?\n(?:[ \t]*\r?\n)*[ \t]*(?P<date>{_CAPTION_DATE}){_CAPTION_DATE_END}",
     re.I,
 )
+_SIP_RETURN_ORDER_DOCKET = (
+    rf"[ \t]*(?P<date>{_CAPTION_DATE})[ \t]+(?:года|г\.)[ \t]+"
+    rf"дело[ \t]+№[ \t]*(?P<case>{CASE_NUMBER_TOKEN})[ \t]*\r?$"
+)
+_SIP_RETURN_ORDER_CAPTION = re.compile(
+    _RETURN_ORDER_SUBTITLE +
+    rf"[ \t\r\n]*(?:(?:г\.|город)[ \t]+)?(?-i:{_CAPTION_PLACE_NAME})[ \t]*\r?\n"
+    rf"[ \t\r\n]*{_SIP_RETURN_ORDER_DOCKET}\n", re.I | re.M,
+)
+_SIP_RETURN_ORDER_LATER_DOCKET = re.compile(r"(?:^|(?<=\f))" + _SIP_RETURN_ORDER_DOCKET, re.I | re.M)
+_SIP_JUDGE_PREFIX = r"судья[ \t]+суда[ \t]+по[ \t]+интеллектуальным[ \t]+правам"
 _RETURN_ORDER_JUDGE_PREFIX = re.compile(
     rf"[ \t\r\n]*(?:судья|{_PDF_COURT_NAME}[ \t\r\n]+в[ \t]+(?:составе|лице)[ \t]+судьи)\b",
     re.I,
@@ -2396,9 +2415,11 @@ def _printed_issue_caption(
     text: str, expected_case: str, *, abbreviated_case: bool = False,
     standalone_decision_date: bool = False, short_announcement: bool = False,
 ) -> tuple[str, int, int] | None:
-    """Confirm a printed issue date bound to the current court act and docket."""
+    """Confirm a regional court's printed issue date bound to the current docket."""
     from .appointment_extract import _CASE_LINE, _REPRODUCED_ORDER, _appointment_caption_dates
 
+    if expected_case.startswith('СИП-'):
+        return None
     page_end = _page_window_end(text, 0, min(len(text), 1100))
     decision = _DECISION_TITLE.search(text, 0, min(page_end, 550))
     determination = _OTHER_ACT_TITLE.search(text, 0, min(page_end, 550))
@@ -2652,6 +2673,65 @@ def _native_pdf_caption_docket_matches(text: str, case: str, *, allow_missing: b
         validators.normalize_case_number(match[0]) == short_case
         for match in re.finditer(rf"\b{short_case_token}\b", text, re.I)
     )
+
+
+def _native_sip_return_order_caption(
+    text: str, case: str, shown_date: str | None,
+) -> tuple[tuple[str, int, int], re.Match[str]] | None:
+    """Confirm the date on the docket row of a single-judge SIP return order."""
+    from .appointment_extract import _COURT_FINDINGS, _JUDGE_NAME, _direct_act_context
+
+    page_end = _page_window_end(text, 0, min(len(text), 1100))
+    title = _OTHER_ACT_TITLE.search(text, 0, min(page_end, 550))
+    if (not title or not title['determination'] or _DECISION_TITLE.search(text)
+            or _OTHER_ACT_TITLE.search(text, title.end())):
+        return None
+    caption = _SIP_RETURN_ORDER_CAPTION.match(text, title.end(), page_end)
+    if not caption or validators.normalize_case_number(caption['case']) != case:
+        return None
+    officer = re.compile(
+        rf"[ \t\r\n]*{_SIP_JUDGE_PREFIX}"
+        rf"[ \t\r\n]+(?P<name>{_JUDGE_NAME})[ \t]*,[ \t\r\n]*(?:рассмотрев|ознакомившись|изучив)\b", re.I,
+    ).match(text, caption.end(), page_end)
+    if not officer:
+        return None
+    findings = _COURT_FINDINGS.search(text, officer.end(), page_end)
+    if not findings:
+        return None
+    header_end = findings.start()
+    mastheads = list(_PDF_COURT_MASTHEAD.finditer(text, 0, title.start()))
+    if len(mastheads) != 1 or not mastheads[0]['sip']:
+        return None
+    court = mastheads[0]
+    dates = _date_candidates(text[:header_end])
+    named_judges = re.compile(
+        rf"(?:^|(?<=\f))[ \t]*{_SIP_JUDGE_PREFIX}[ \t\r\n]+(?P<name>{_JUDGE_NAME})", re.I | re.M,
+    )
+    own_judge = re.sub(r"[ \t]+", "", officer['name']).casefold()
+    if (not _PDF_MASTHEAD_PREFIX.fullmatch(text[:court.start()])
+            or not _direct_act_context(text, header_end)
+            or _PDF_ACT_COURT_LINE.search(text, court.end(), title.start())
+            or any(line['composition'] or not line['sip']
+                   for line in _PDF_ACT_COURT_LINE.finditer(text, officer.end()))
+            or any(re.sub(r"[ \t]+", "", judge['name']).casefold() != own_judge
+                   for judge in named_judges.finditer(text, officer.end()))
+            or re.compile(r"^[ \t]*приложение[ \t]*\r?$", re.I | re.M).search(text, officer.end(), header_end)
+            or _CAPTION_ATTACHMENT_LINE.search(text, 0, header_end)
+            or _PDF_REPRODUCED_ACT_NOTICE.search(text, 0, header_end)
+            or _COPIED_ACT_INTRO.search(text, 0, header_end)
+            or _PDF_LATER_CAPTION_DATE.search(text, officer.end())
+            or _PDF_CURRENT_DETERMINATION_DATE.search(text, officer.end())
+            or _SIP_RETURN_ORDER_LATER_DOCKET.search(text, officer.end())
+            or not _native_pdf_caption_docket_matches(text, case)
+            or len(dates) != 1 or dates[0][1:] != caption.span('date')
+            or dates[0][0] != shown_date or dates[0][0][-4:] < case[-4:]
+            or _MIXED_NUMERIC_DATE.fullmatch(caption['date'])):
+        return None
+    try:
+        date(*reversed(tuple(map(int, dates[0][0].split('.')))))
+    except ValueError:
+        return None
+    return dates[0], court
 
 
 def _native_regional_issuer(text: str, case: str, act: str, shown_court: str | None) -> re.Match[str] | None:
@@ -2961,7 +3041,11 @@ def _retain_pdf_caption_metadata(card, variants: list[str], budget, expected_kad
         elif date_field.source == ACT_CAPTION_DATE_SOURCE:
             return layout_fields
         if card.doc_type.value == "определение":
-            printed_date = _native_return_order_date(text, current_case)
+            if current_case.startswith('СИП-') and not budget.ocr_pages:
+                caption = _native_sip_return_order_caption(text, current_case, date_field.value)
+                printed_date, court = caption if caption else (None, None)
+            else:
+                printed_date = _native_return_order_date(text, current_case)
         elif card.doc_type.value == "решение":
             # A later foreign docket needs the matching court composition and
             # paired dates, beyond the proof used for ordinary standalone dates.
