@@ -1370,6 +1370,23 @@ class AssignmentDraftRouteTests(unittest.TestCase):
         self.assertIn("outgoing_number", parameters)
         self.assertIn("%Синтетический управляющий%", parameters)
 
+    def test_exact_outgoing_search_matches_the_saved_number_instead_of_other_fields(self):
+        outgoing = "А" * 120 + r"ТЕСТ%_\123"
+        response = self.client.get("/assignments", params={"q": f"  {outgoing}  ", "exact_outgoing": "1"})
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn('name="exact_outgoing" value="1" checked', response.text)
+        compiled = self.db.scalar.call_args.args[0].compile()
+        self.assertIn("btrim", str(compiled).lower())
+        self.assertNotIn("like", str(compiled).lower())
+        self.assertEqual(set(compiled.params.values()), {"outgoing_number", outgoing})
+
+        self.db.reset_mock()
+        overlong = "А" * (assignments.MAX_FIELD_CHARACTERS + 1)
+        response = self.client.get("/assignments", params={"q": overlong, "exact_outgoing": "1"})
+        self.assertEqual(response.status_code, 422)
+        self.db.scalar.assert_not_called()
+
     def test_worklist_search_treats_like_metacharacters_as_literal_text(self):
         query = r"A%_\B"
         expected = r"%A\%\_\\B%"

@@ -1,5 +1,11 @@
 {% extends "base.html" %}
 {% block title %}Назначения — СРО-робот{% endblock %}
+{% block head %}
+<style>
+  .assignment-worklist .outgoing-lookup { display: inline-flex; align-items: center; gap: .45rem; margin-top: .55rem; }
+  .assignment-worklist .outgoing-lookup input { display: inline-block; width: auto; margin: 0; padding: 0; }
+</style>
+{% endblock %}
 {% block content %}
 <section class="page-heading app-page-heading">
   <h1>Назначения</h1>
@@ -11,10 +17,13 @@
 <div class="panel app-worklist assignment-worklist">
   <div class="section-heading"><span class="muted">Всего {{ total }}</span></div>
   <form method="get" action="{{ url_for('assignments_page') }}" class="filters app-filters">
-    <label>Поиск назначения <input type="search" name="q" value="{{ query }}" maxlength="120" placeholder="По исходящему номеру, делу, должнику, управляющему, ИНН или ОГРН/ОГРНИП"></label>
+    <div>
+      <label>Поиск назначения <input type="search" name="q" value="{{ query }}" maxlength="{{ search_max_length }}" placeholder="По исходящему номеру, делу, должнику, управляющему, ИНН или ОГРН/ОГРНИП"></label>
+      <label class="outgoing-lookup"><input type="checkbox" name="exact_outgoing" value="1"{% if exact_outgoing %} checked{% endif %}> Точный исходящий номер</label>
+    </div>
     <label>Статус <select name="status"><option value="">Все</option>{% for value, label in statuses.items() %}<option value="{{ value }}" {% if selected_status == value %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
     <button type="submit">Найти</button>
-    {% if query or selected_status %}<a href="{{ url_for('assignments_page') }}">Сбросить</a>{% endif %}
+    {% if query or selected_status or exact_outgoing %}<a href="{{ url_for('assignments_page') }}">Сбросить</a>{% endif %}
   </form>
 {% if drafts %}<div class="table-wrap app-table-wrap"><table role="table">
   <thead role="rowgroup">

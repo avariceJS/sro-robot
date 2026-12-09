@@ -1158,14 +1158,21 @@ def assignments_page(
     db: Session = Depends(get_session),
 ):
     status = request.query_params.get("status", "").strip()
-    query = request.query_params.get("q", "").strip()[:120]
+    query = request.query_params.get("q", "").strip()
+    exact_outgoing = request.query_params.get("exact_outgoing") == "1"
+    if exact_outgoing and len(query) > assignments.MAX_FIELD_CHARACTERS:
+        raise HTTPException(422, "Введите исходящий номер целиком в пределах допустимой длины.")
+    query = query[:assignments.MAX_FIELD_CHARACTERS]
     statement = select(AssignmentDraft).options(
         joinedload(AssignmentDraft.debtor_card),
         joinedload(AssignmentDraft.updated_by),
     )
     if status in assignments.ASSIGNMENT_STATUSES:
         statement = statement.where(AssignmentDraft.status == status)
-    if query:
+    if query and exact_outgoing:
+        outgoing_number = AssignmentDraft.values["outgoing_number"].astext
+        statement = statement.where(func.lower(func.btrim(outgoing_number)) == func.lower(query))
+    elif query:
         pattern = _literal_contains_pattern(query)
         statement = statement.outerjoin(AssignmentDraft.debtor_card).where(
             or_(AssignmentDraft.case_number.ilike(pattern, escape="\\"),
@@ -1175,6 +1182,8 @@ def assignments_page(
                 *_debtor_identity_search_predicates(pattern))
         )
     filters = {key: value for key, value in {"q": query, "status": status}.items() if value}
+    if exact_outgoing:
+        filters["exact_outgoing"] = "1"
     drafts, total, page, pages, previous_url, next_url = _worklist_page(
         request, db, statement, AssignmentDraft, "/assignments", filters,
     )
@@ -1185,7 +1194,8 @@ def assignments_page(
         request,
         "assignments.html",
         {"user": user, "drafts": drafts, "statuses": assignments.ASSIGNMENT_STATUSES,
-         "selected_status": status, "query": query, "total": total,
+         "selected_status": status, "query": query, "exact_outgoing": exact_outgoing,
+         "search_max_length": assignments.MAX_FIELD_CHARACTERS, "total": total,
          "page": page, "pages": pages, "previous_url": previous_url, "next_url": next_url,
          "source_batch_work_urls": source_batch_work_urls},
     )

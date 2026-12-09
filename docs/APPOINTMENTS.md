@@ -110,6 +110,10 @@ stale edits.
 
 Publication, archive and refusal are internal values.
 
+The assignment list can filter by **Точный исходящий номер**. If several
+assignments carry that number, the saved case and act date identify the intended
+record. The status filter and page links also apply to that lookup.
+
 ## Court package
 
 For an appointment, the package expects the protocol extract, the cover letter
