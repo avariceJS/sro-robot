@@ -2165,7 +2165,7 @@ def _decision_subtitle_date(text, title, caption_limit, expected_case):
 
 def _decision_full_text_date(
     text: str, expected_case: str | None = None, *, composition_start: int | None = None,
-    numeric_case_row: re.Match[str] | None = None, separate_production: bool = False,
+    numeric_case_row: re.Match[str] | None = None, separate_production: bool = False, printed_city: bool = False,
 ) -> tuple[str, int, int] | None:
     """Read exact decision-caption statements across formatting-only blanks."""
     title = _DECISION_TITLE.search(text, 0, 650)
@@ -2196,17 +2196,28 @@ def _decision_full_text_date(
             return None
         caption_end = case.end() + hearing.start()
     else:
-        if ((not case['column_date'] and not separate_production)
+        if ((not case['column_date'] and not (separate_production or printed_city))
                 or not case.end() <= composition_start <= caption_limit):
             return None
         caption_end = composition_start
-    pair = _DECISION_DATE_PAIR.match(text, case.end(), caption_end)
+    pair_start = case.end()
+    if printed_city:
+        locality = re.compile(rf"(?:[ \t]*\r?\n)*[ \t]*{_FULL_CITY}[ \t]+").match(text, pair_start, caption_end)
+        docket_prefix = text[case.start():case.start('number')]
+        if (not locality or case['column_date'] or composition_start is None
+                or text[title.end():case.start()].strip()
+                or not re.fullmatch(r"[ \t]*дело[ \t]+[№N][ \t]*", docket_prefix, re.I)):
+            return None
+        pair_start = locality.end()
+    pair = _DECISION_DATE_PAIR.match(text, pair_start, caption_end)
     if (not pair or (not pair['decision'] and not pair['printed'])
             or len(_case_candidates(text[title.end():caption_end])) != 1
             or bool(pair['prepared']) != separate_production
             or (separate_production and (composition_start is None or case['column_date'] or not pair['printed']))):
         return None
-    if (numeric_case_row or separate_production) and any(
+    if printed_city and (not pair['printed'] or not pair['decision'] or pair['adopted']):
+        return None
+    if (numeric_case_row or separate_production or printed_city) and any(
         _MIXED_NUMERIC_DATE.fullmatch(pair[name] or "") for name in ("printed", "announced", "full")
     ):
         return None
@@ -2670,7 +2681,7 @@ ACT_CAPTION_DATE_SOURCE = "act_caption_date"
 
 
 def _native_paired_decision_caption(
-    text: str, case: str, *, native_text_only: bool = False,
+    text: str, case: str, *, native_text_only: bool = False, shown_kad_date: str | None = None,
 ) -> tuple[tuple[str, int, int], re.Match[str]] | None:
     """Return the issue date and matching court masthead of a native PDF decision."""
     from .appointment_extract import _REPRODUCED_ORDER, _direct_act_context
@@ -2737,6 +2748,11 @@ def _native_paired_decision_caption(
                 and not any(caption['court'].casefold().split() != issuer_key
                             for caption in _PDF_COURT_AND_DOCKET.finditer(text, page_end))):
             issue = prepared
+        if (not issue and shown_kad_date and not numeric_row
+                and (city_issue := _decision_full_text_date(text, case, composition_start=body.start(), printed_city=True))
+                and city_issue[0] == shown_kad_date
+                and _native_regional_issuer(text, case, "решение", issuer, require_named_opening=True)):
+            issue = city_issue
     return (issue, courts[0]) if issue else None
 
 
@@ -3340,8 +3356,9 @@ def _retain_pdf_caption_metadata(card, variants: list[str], budget, expected_kad
             # A later foreign docket needs the matching court composition and
             # paired dates, beyond the proof used for ordinary standalone dates.
             printed_date = None if docket else _printed_issue_caption(text, current_case, standalone_decision_date=True)
+            shown_kad_date = date_field.value if current_case == expected_kad_case and not docket else None
             if not printed_date and (caption := _native_paired_decision_caption(
-                    text, current_case, native_text_only=not budget.ocr_pages)):
+                    text, current_case, native_text_only=not budget.ocr_pages, shown_kad_date=shown_kad_date)):
                 printed_date, court = caption
             if not printed_date and docket is None and not budget.ocr_pages and current_case == expected_kad_case:
                 candidate = _printed_issue_caption(text, current_case, standalone_decision_date=True,
