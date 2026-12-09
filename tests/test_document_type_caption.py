@@ -548,6 +548,71 @@ class DocumentTypeCaptionTests(unittest.TestCase):
                     self.assertNotEqual(result.court.source, "act_caption_court")
         raster.assert_not_called()
 
+    def test_native_selected_decision_confirms_issue_date_with_the_full_locality_label(self):
+        case = "А99-123/2026"
+        issuer = "Арбитражный суд Учебной области"
+        date_text = "10 февраля 2026"
+        title = f"{issuer}\nРЕШЕНИЕ\n"
+        standalone_case = f"Дело № {case}\nгород Учебный    {date_text} года\n"
+        standalone_city = f"город Учебный\n{date_text} года    Дело № {case}\n"
+        body = (
+            f"{issuer} в составе судьи Тестов И. И.,\n"
+            "при ведении протокола судебного заседания секретарем Тестовой А. А.,\n"
+            "Рассмотрев заявление о признании несостоятельным (банкротом),\n"
+            "УСТАНОВИЛ:\nСтороны извещены о судебном заседании. "
+            + "Участники представили письменные пояснения по делу. " * 7 + "\f"
+        )
+        reading = title + standalone_case + body
+        path = Path("synthetic-native-full-city.pdf")
+        with (
+            patch.object(ocr, "_pdf_page_metadata", return_value=(2, [])),
+            patch.object(ocr, "pdf_text_layer", return_value=reading) as text_layer,
+            patch.object(ocr, "_load_pdf_pages") as raster,
+        ):
+            for caption in (standalone_case, standalone_city):
+                with self.subTest(caption=caption):
+                    opening = body if caption == standalone_case else body.replace("УСТАНОВИЛ:", "У С Т А Н О В И Л:")
+                    native = title + caption + opening
+                    text_layer.return_value = native
+                    card = parse_file(path, expected_kad_case=case)
+                    self.assertEqual((card.doc_date.value, card.doc_date.source, card.doc_date.warning),
+                                     ("10.02.2026", "act_caption_date", None))
+                    self.assertEqual((card.court.value, card.court.source), (issuer, "act_caption_court"))
+                    self.assertEqual(native[card.doc_date.source_start:card.doc_date.source_end], date_text)
+                    self.assertEqual(card.doc_date.source_page, 1)
+                    self.assertNotEqual(parse_file(path).doc_date.source, "act_caption_date")
+                    wrong_kad = parse_file(path, expected_kad_case="А42-111/2026")
+                    self.assertNotEqual(wrong_kad.doc_date.source, "act_caption_date")
+            self.assertNotEqual(parse([reading]).doc_date.source, "act_caption_date")
+            continuation = "\n" + "Продолжение документа. " * 12 + "\f"
+            for other in (
+                "Копия решения\n" + reading,
+                reading.replace("город Учебный", "Адрес должника: город Учебный"),
+                reading.replace("город Учебный    ", "город Учебный\n"),
+                title + standalone_city.replace(" года    Дело", " года\nДело") + body,
+                title + f"город Учебный\nДело № {case}\n{date_text} года\n" + body,
+                reading.replace(date_text, "30 февраля 2026"),
+                reading.replace(date_text, "10.02-2026"),
+                reading.replace(case, case + "-17"),
+                reading.replace("УСТАНОВИЛ:", "Заявление принято к рассмотрению."),
+                reading.replace("Рассмотрев заявление", "По словам заявителя рассматривалось заявление"),
+                title + standalone_case + body.replace(issuer + " в составе", "Арбитражный суд Другой области в составе"),
+                reading + "город Другой    11 февраля 2026 года" + continuation,
+                reading + "город Другой\n11 февраля 2026 года" + continuation,
+                reading + "город Другой\n\n11 февраля 2026 года" + continuation,
+                reading + f"{issuer}\nДело № {case}\nг. Учебный    11 февраля 2026 года" + continuation,
+                reading + "Решение в виде резолютивной части принято 11 февраля 2026 года." + continuation,
+                reading + "Дело № А42-4321/26" + continuation,
+                reading + "Дата судебного акта: 11 февраля 2026 года" + continuation,
+                reading + "Арбитражный суд Другой области" + continuation,
+            ):
+                with self.subTest(reading=other):
+                    text_layer.return_value = other
+                    result = parse_file(path, expected_kad_case=case)
+                    self.assertNotEqual(result.doc_date.source, "act_caption_date")
+                    self.assertNotEqual(result.court.source, "act_caption_court")
+        raster.assert_not_called()
+
     def test_native_decision_pairs_numeric_case_row_with_the_declared_full_text_date(self):
         case = "А99-123/2026"
         issuer = "Арбитражный суд Учебной области"
