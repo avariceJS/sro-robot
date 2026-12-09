@@ -513,6 +513,20 @@ _REGISTRATION_RESIDENCE_ADJUNCT = re.compile(_REGISTRATION_RESIDENCE_LABEL, re.I
 _COMBINED_ADDRESS_BEFORE_VALUE = re.compile(rf"{COMBINED_ADDRESS_LABEL}[ \t\r\n]*\Z", re.I)
 _OPERATIVE_BIOGRAPHY = rf"(?:[^()\f«»\"“”]|\([ \t]*(?:ИНН|СНИЛС)[ \t]*\)|{_REGISTRATION_RESIDENCE_LABEL}){{1,500}}"
 _PARENTHESIZED_POSTAL_BIOGRAPHY = re.compile(rf"\((?P<body>{_OPERATIVE_BIOGRAPHY})\)", re.I)
+_ATTACHED_PERSONAL_BIOGRAPHY = re.compile(rf"[ \t\r\n]*{_PARENTHESIZED_POSTAL_BIOGRAPHY.pattern}", re.I)
+_FINANCIAL_REPORT_SUBJECT = re.compile(
+    r"\b(?:ознакомившись\s+с\s+отч[её]том|рассмотрев\s+отч[её]т)"
+    r"\s+финансового\s+управляющего\s+"
+    rf"(?P<name>{_OPERATIVE_NAME})\s*\((?P<bio>{_OPERATIVE_BIOGRAPHY})\)\s+"
+    rf"(?P<manager>{_OPERATIVE_NAME})\s+о\s+результатах\s+(?:процедуры\s+)?"
+    r"реализации\s+имущества\s+граждан(?:ина|ки)\b",
+    re.I,
+)
+_BANKRUPTCY_FINDING_SUBJECT = re.compile(
+    rf"(?P<name>{_OPERATIVE_NAME})\s+признан[а]?\s+несостоятельн(?:ым|ой)"
+    r"\s*\(\s*банкротом\s*\)",
+    re.I,
+)
 _PETITION_BIOGRAPHY = re.compile(
     rf"\bзаявлени[ея][ \t]+(?:граждан(?:ина|ки)[ \t]+)?"
     rf"(?P<name>{WORD}[ \t]+{WORD}[ \t]+{WORD})[ \t]*"
@@ -1441,6 +1455,63 @@ def _continued_proceeding_person(text: str) -> _ApplicationCandidate | None:
     )
 
 
+def _financial_report_subject(text: str, case: str | None) -> _ApplicationCandidate | None:
+    """Keep the debtor's enclosed fields separate from the report author's name."""
+    if not case:
+        return None
+    front_end = _page_window_end(text, 0, min(len(text), 3000))
+    finding = _HISTORY_COURT_FINDING.search(text, 0, front_end)
+    if not finding:
+        return None
+    reports = list(_FINANCIAL_REPORT_SUBJECT.finditer(text, 0, finding.start()))
+    if len(reports) != 1:
+        return None
+    report = reports[0]
+    title = _address_caption_title(text, report.start(), case)
+    if (not title or title.re is not _OTHER_ACT_TITLE or not title["determination"] or report.start() <= title.end()
+            or not _outside_quotes(text, report.start())
+            or not _court_finding_precedes(text, finding.end())
+            or _CAPTION_REPORT.search(text, 0, report.start())
+            or _case_candidates(text) != {case}):
+        return None
+    parts = NAME_TRIPLE.fullmatch(report["name"])
+    name = morph.person_triplet(parts.groups()) if parts else None
+    if not name or _role_identity_key(report["manager"]) == tuple(part.casefold() for part in name):
+        return None
+    # The grammar of "financial manager of X" alone does not establish X's
+    # role. Require the court's own finding naming the same person in this act.
+    next_heading = _ADDRESS_CAPTION_END.search(text, finding.end(), front_end)
+    earlier = list(_BANKRUPTCY_FINDING_SUBJECT.finditer(
+        text, finding.end(), next_heading.start() if next_heading else front_end,
+    ))
+    if (len(earlier) != 1 or _role_identity_key(earlier[0]["name"]) != tuple(part.casefold() for part in name)
+            or not _outside_quotes(text, earlier[0].start()) or not _party_context_current(text, earlier[0].start())):
+        return None
+    start, end = report.span("bio")
+    biography = report["bio"]
+    if (_FOREIGN_BIOGRAPHY_PERSON.search(biography) or _PDF_FOREIGN_PETITION_DATA.search(biography)
+            or any(_PATRONYMIC_SHAPE.fullmatch(match[3]) for match in NAME_TRIPLE.finditer(biography))):
+        return None
+    fields = detect_person_attributes(text, start, end)
+    if (not fields.inn_location or not fields.snils_location
+            or not _OPERATIVE_INN_LABEL.search(biography, 0, fields.inn_location[0] - start)
+            or not _OPERATIVE_SNILS_LABEL.search(biography, 0, fields.snils_location[0] - start)):
+        return None
+    address_kind = fields.address_kind
+    if address_kind == "actual" and not any(
+        label["residence"] and start + label.end() == fields.address_location[0]
+        for label in _OPERATIVE_ADDRESS_LABEL.finditer(biography)
+    ):
+        address_kind = None
+    return _ApplicationCandidate(
+        name=" ".join(parts.groups()), name_location=report.span("name"),
+        role_location=earlier[0].span(), anchor_kind="financial_report", normalized_name=name,
+        inn=fields.inn, snils=fields.snils, inn_location=fields.inn_location, snils_location=fields.snils_location,
+        address=fields.address, address_kind=address_kind, address_location=fields.address_location,
+        address_partial=fields.address_partial, address_display_only=fields.address_partial,
+    )
+
+
 def _application_candidates(
     text: str, *, confirmed_case: str | None = None,
 ) -> tuple[list[_ApplicationCandidate], bool]:
@@ -1520,8 +1591,14 @@ def _identifier_block_person_candidates(text: str) -> tuple[list[_ApplicationCan
     # A second name can have a damaged patronymic and still delimit the first
     # person's fields, even though it cannot itself become a candidate.
     name_spans = tuple(boundary_name_spans | {match.span() for match in parenthetical})
+    biographies = [
+        match.span("body") for _, name_end in triples
+        if (match := _ATTACHED_PERSONAL_BIOGRAPHY.match(text, name_end, scan_end))
+    ]
 
     def same_person_block(name_start: int, name_end: int, identifier: re.Match[str]) -> bool:
+        if any(start <= identifier.start() < end <= name_start for start, end in biographies):
+            return False
         between_start = min(name_end, identifier.end())
         between_end = max(name_start, identifier.start())
         if between_start >= between_end:
@@ -4191,6 +4268,12 @@ def _collect_application_candidate(
     for index, text in enumerate(variants[:5]):
         variant_candidates, truncated = _application_candidates(text, confirmed_case=confirmed_case)
         if not role_evidence[index].fio:
+            if report := _financial_report_subject(text, confirmed_case):
+                variant_candidates = [
+                    candidate for candidate in variant_candidates
+                    if candidate.name_location != report.name_location
+                ]
+                variant_candidates.insert(0, report)
             if opening := _opening_filer_review_candidate(text, confirmed_case):
                 # The matched biography owns this exact occurrence of the INN.
                 # Prefer its address limits over duplicate suggestions from the same spans.

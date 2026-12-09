@@ -277,6 +277,53 @@ class ReviewFieldEvidenceTests(unittest.TestCase):
                 rejected = parse_file(filename, appointment_caption=True)
                 self.assertFalse(any(item["kind"] == "operative_person" for item in rejected.review_suggestions))
 
+    def test_manager_report_keeps_the_debtors_enclosed_requisites_with_the_debtor(self) -> None:
+        address = "123456, г. Учебный, ул. Макетная, д. 7, кв. 42"
+        debtor = "Иванова Анна Петровна"
+        declined = "Ивановой Анны Петровны"
+        manager = "Макетова Ивана Петровича"
+        inn, snils = "990000000041", "112-233-445 95"
+        caption = "Арбитражный суд Учебной области\nОПРЕДЕЛЕНИЕ\nДело № А99-123/2099\n"
+        report = (
+            f"ознакомившись с отчётом финансового управляющего {declined}\n"
+            f"(дата рождения: 01.01.1980, место рождения: г. Учебный, "
+            f"адрес регистрации (проживания): {address}, ИНН {inn}, СНИЛС {snils}) {manager}\n"
+            "о результатах процедуры реализации имущества гражданина,\n"
+        )
+        finding = f"УСТАНОВИЛ:\nРешением суда {debtor} признана несостоятельной (банкротом)."
+        source = caption + report + finding + "\f"
+        card = parse([source])
+        self.assertIsNotNone(automatic_preparation_reason(card))
+        self.assertIsNone(card.inn.value)
+        task = SimpleNamespace(
+            scenario="person_card", values={},
+            recognized={**card_to_fields(card), "_review_suggestions_v1": card.review_suggestions},
+        )
+        rows, occurrence = review_fields_with_occurrence(task)
+        self.assertIsNotNone(occurrence)
+        self.assertEqual(occurrence[1]["fields"]["fio"]["value"], declined)
+        fields = {row.attr: row for row in rows}
+        self.assertEqual(fields["last_name"].value, "Иванова")
+        for key, value in (("inn", inn), ("snils", snils), ("address", address)):
+            self.assertEqual(fields[key].value, value)
+            self.assertEqual(fields[key].source_page, 1)
+            self.assertEqual(source[fields[key].source_start:fields[key].source_end], value)
+        self.assertEqual(fields["address_kind"].value, "")
+
+        for changed in (
+            caption + report + finding.replace(debtor, "Петрова Анна Ивановна"),
+            caption + report + finding.replace(f"{debtor} признана", f"«{debtor} признана") + "»",
+            caption + report + finding + "\fДело № А99-124/2099",
+            caption + report + "УСТАНОВИЛ:\nИзучены обстоятельства дела.",
+        ):
+            with self.subTest(changed=changed):
+                result = parse([changed])
+                self.assertFalse(any(
+                    field.get("value") == inn
+                    for suggestion in result.review_suggestions
+                    for field in suggestion["fields"].values()
+                ))
+
     def test_same_fio_split_blocks_copy_one_coherent_occurrence(self) -> None:
         first = self.person_suggestion(
             variant=0, start=10, confidence=0.8,
