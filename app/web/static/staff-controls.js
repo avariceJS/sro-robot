@@ -269,9 +269,17 @@
     image.replaceWith(notice);
   }, true);
 
+  const documentMenu = document.getElementById("review-document-menu");
+  documentMenu?.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape" || !documentMenu.open) return;
+    documentMenu.open = false;
+    documentMenu.querySelector("summary").focus();
+  });
+
   document.addEventListener("click", (event) => {
     const target = event.target;
     if (!(target instanceof Element)) return;
+    if (documentMenu?.open && !documentMenu.contains(target)) documentMenu.open = false;
 
     const sourcePageLink = target.closest("[data-review-source-page]");
     if (sourcePageLink && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {

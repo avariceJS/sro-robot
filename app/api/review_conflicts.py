@@ -165,10 +165,6 @@ def _review_context(
         ),
         "fields": current_fields,
         "entity_card_fields": ENTITY_CARD_FIELDS,
-        "has_review_uncertainty": any(
-            getattr(field, "warning", "") or getattr(field, "uncertain", False)
-            for field in current_fields
-        ),
         "review_suggestions": fields.review_suggestions(task),
         "TaskStatus": TaskStatus,
         "status_ru": tasks.status_label(db, task),

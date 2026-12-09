@@ -1314,7 +1314,7 @@ class HTTPApplicationIntegrationTests(unittest.TestCase):
         self.assertNotIn("страница документа 2", response.text)
         self.assertNotIn("символы 80–95", response.text)
 
-    def test_review_page_summarizes_uncertain_entity_fields_once(self) -> None:
+    def test_review_page_keeps_uncertain_entity_fields_without_a_generic_banner(self) -> None:
         task = SimpleNamespace(
             id=907, status=TaskStatus.needs_review, scenario="entity_review", dry_run=True,
             preview_mode="live_session", intake_item_id=None, intake_operation_id=None,
@@ -1340,7 +1340,8 @@ class HTTPApplicationIntegrationTests(unittest.TestCase):
             app.dependency_overrides.pop(current_user, None)
 
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.text.count("Проверьте заполненные поля по документу перед подтверждением."), 1)
+        self.assertIn('value="Суд-пример"', response.text)
+        self.assertNotIn("Проверьте заполненные поля по документу перед подтверждением.", response.text)
         self.assertNotIn("Варианты OCR расходятся", response.text)
         self.assertNotIn("Источник: вариант OCR", response.text)
 

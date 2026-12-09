@@ -96,14 +96,15 @@ class ReviewCandidateTemplateTests(unittest.TestCase):
             approval_current=True,
         )
         rendered = template.render(**context)
-        self.assertIn('id="kad-source-label">Акт из КАД</strong> · А99-1234/2099', rendered)
+        self.assertIn('Дело А99-1234/2099</span>', rendered)
+        self.assertRegex(rendered, r'(?s)<details id="review-document-menu"[^>]*>.*<summary class="btn">О документе</summary>.*<details id="kad-source-chronology"')
         self.assertIn("Документ выбрал сотрудник в списке найденных PDF.", rendered)
         self.assertIn("КАД вернул другую версию файла. Создан повторный OCR-запуск №2.", rendered)
         self.assertIn("Основан на задании", rendered)
         self.assertIn("Открыть назначение по предыдущей версии PDF", rendered)
         self.assertNotIn("Выбрать проверенную карточку для назначения", rendered)
         self.assertNotIn("Подтвердить и подготовить назначение", rendered)
-        self.assertIn('<p class="mb-2"><a href="https://example.test/second.pdf"', rendered)
+        self.assertRegex(rendered, r'<a href="https://example.test/second\.pdf"[^>]*>PDF в КАД</a>')
         self.assertNotIn("единственный PDF", rendered)
         context["task"].status = TaskStatus.approved
         approved = template.render(**context)
@@ -134,8 +135,8 @@ class ReviewCandidateTemplateTests(unittest.TestCase):
         context["task"].status = TaskStatus.needs_review
         verified_date_check = template.render(**context)
         self.assertIn("Дата на первой странице совпала с запросом — 08.07.2099.", verified_date_check)
-        self.assertIn("Акт из КАД</strong> · А99-1234/2099", verified_date_check)
-        self.assertIn("· в хронологии 07.07.2099", verified_date_check)
+        self.assertIn("Дело А99-1234/2099</span>", verified_date_check)
+        self.assertIn("Акт от 08.07.2099", verified_date_check)
 
     def test_restored_review_keeps_the_existing_kad_assignment_action(self) -> None:
         docket = "А99-1234/2099"

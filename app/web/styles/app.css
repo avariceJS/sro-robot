@@ -68,6 +68,30 @@ input[type="checkbox"] {
   .office-record { @apply p-4 sm:p-5; box-shadow: none; }
   .office-record > .section-heading { @apply flex-wrap; }
   .office-record h1 { @apply text-2xl tracking-tight; }
+  .review-header { @apply mb-4 flex flex-wrap items-start justify-between gap-3 border-b border-slate-200 pb-4; }
+  .review-heading { @apply min-w-0 flex-1; }
+  .review-title { @apply flex flex-wrap items-center gap-x-3 gap-y-1; }
+  .review-title h1 { margin: 0; }
+  .review-title .badge { @apply rounded-md bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-700; }
+  .review-header-meta { @apply mt-1.5 mb-0 flex flex-wrap gap-x-4 gap-y-1 text-sm text-slate-600; overflow-wrap: anywhere; }
+  .review-header-actions { @apply relative flex max-w-full flex-wrap items-center gap-2 text-sm; }
+  .review-header-actions .btn { @apply rounded-md px-3 py-1.5 font-medium text-slate-700 hover:bg-slate-50; }
+  .review-header-menu > summary { display: list-item; list-style-position: inside; }
+  .review-header-menu-content {
+    @apply absolute end-0 z-10 grid gap-2 overflow-auto rounded-lg border border-slate-200 bg-white p-3 shadow-lg;
+    top: calc(100% + .4rem);
+    width: min(28rem, calc(100vw - 3.75rem));
+    max-height: min(60vh, 26rem);
+    overflow-wrap: anywhere;
+  }
+  .review-header-menu-content p { margin: 0; }
+  .review-document-links { @apply flex flex-wrap gap-x-4 gap-y-1; }
+  .review-chronology-list { @apply m-0 list-none space-y-2 py-2 pl-0; }
+  .review-chronology-list small, .review-header-menu-content details > small { display: block; }
+  @media (max-width: 760px) {
+    .review-heading, .review-header-actions { flex-basis: 100%; }
+    .review-title h1 { @apply text-xl; }
+  }
   .office-fields, .review-fields { @apply text-sm; }
   .office-fields label, .review-field-label { @apply font-medium text-slate-700; }
   .office-fields > p > label, .office-fields section > label, .office-fields .office-form-wide > label { @apply block; }

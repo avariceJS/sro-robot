@@ -661,14 +661,20 @@ def main() -> int:
                 else:
                     raise TimeoutError("The browser-selected PDF did not reach the local OCR worker")
                 prod_page.reload(wait_until="domcontentloaded")
-                prod_page.get_by_role("link", name="Открыть назначение по этому документу").wait_for()
+                prod_page.get_by_role("link", name="Открыть назначение", exact=True).wait_for()
+                document_menu = prod_page.locator(".review-header-menu")
                 chronology = prod_page.locator("#kad-source-chronology")
                 earlier_pdf = chronology.get_by_role("link", name="Ранее опубликованный акт.pdf")
-                if earlier_pdf.is_visible() or not prod_page.get_by_role("link", name=SELECTED_LABEL).first.is_visible():
-                    raise AssertionError("Review should expose the selected source and collapse the full chronology")
+                selected_pdf = document_menu.get_by_role("link", name="PDF в КАД", exact=True)
+                expect(selected_pdf).to_be_hidden()
+                document_menu.locator(":scope > summary").click()
+                expect(earlier_pdf).to_be_hidden()
+                expect(selected_pdf).to_have_attribute("href", KAD_ORIGIN + SELECTED_PDF_PATH)
+                expect(selected_pdf).to_be_visible()
                 chronology.locator("summary").click()
                 earlier_pdf.wait_for(state="visible")
-                chronology.locator("summary").click()
+                prod_page.keyboard.press("Escape")
+                expect(selected_pdf).to_be_hidden()
                 if prod_page.get_by_text("СНИЛС доступен для проверки", exact=False).is_visible():
                     raise AssertionError("Local OCR review should not show instructions for a foreign form")
                 prod_page.locator("#source-image").scroll_into_view_if_needed()
@@ -1025,11 +1031,13 @@ def main() -> int:
                     candidate_id = candidate.id
 
                 fallback_page.goto(original_review_url, wait_until="domcontentloaded")
+                fallback_page.locator(".review-header-menu > summary").click()
                 fallback_page.get_by_role("link", name="Отклонить задание…").click()
                 fallback_page.get_by_role("button", name="Подтвердить отклонение").click()
                 fallback_page.wait_for_url(f"**/tasks/{fallback_task_id}?registry=assignments")
                 rejected_review_url = fallback_page.url
                 expect(replace_pdf).to_be_visible()
+                fallback_page.locator(".review-header-menu > summary").click()
                 fallback_page.get_by_role("link", name="Данные отклонённого документа").click()
                 expect(fallback_page.get_by_text("Источник отклонён", exact=True)).to_be_visible()
                 expect(fallback_page.get_by_text("990000000115", exact=True)).to_be_visible()
@@ -1041,7 +1049,7 @@ def main() -> int:
                 fallback_page.goto(base_url + "/debtors?registry=persons&status=prepared", wait_until="domcontentloaded")
                 expect(fallback_page.locator(f'a[href$="/debtors/{candidate_id}"]')).to_have_count(0)
                 fallback_page.goto(rejected_review_url, wait_until="domcontentloaded")
-                expect(fallback_page.get_by_role("link", name="Скачать исходный документ")).to_be_visible()
+                expect(fallback_page.get_by_role("link", name="Скачать оригинал")).to_be_visible()
                 replace_pdf.click()
                 fallback_page.wait_for_url("**/debtors/intake?registry=assignments")
                 expect(fallback_page.locator("#kad-case-number")).to_have_value(fallback_case)

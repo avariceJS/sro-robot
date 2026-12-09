@@ -216,7 +216,7 @@ def main() -> int:
         expect(failed_viewer.locator("[data-tiff-page-notice]")).to_contain_text("Оригинал можно скачать выше")
         expect(failed_viewer.locator("[data-tiff-page-image]")).to_be_hidden()
         expect(failed_viewer.get_by_role("button", name="Повторить просмотр")).to_be_hidden()
-        source_download = page.get_by_role("link", name="Скачать исходный документ")
+        source_download = page.get_by_role("link", name="Скачать оригинал")
         download_url = urljoin(base + "/", source_download.get_attribute("href") or "")
         download_response = page.request.get(download_url)
         original_downloaded = download_response.body()
@@ -280,7 +280,7 @@ def main() -> int:
         page.wait_for_url("**/tasks/*")
         prepared_card_source_task_id = int(urlsplit(page.url).path.rsplit("/", 1)[1])
         with page.expect_download() as download_info:
-            page.get_by_role("link", name="Скачать исходный документ").click()
+            page.get_by_role("link", name="Скачать оригинал").click()
         download_path = args.screenshot_dir / "source-download.pdf"
         download_info.value.save_as(str(download_path))
         downloaded_hash = hashlib.sha256(download_path.read_bytes()).hexdigest()
@@ -590,7 +590,7 @@ def main() -> int:
                     row = by_name[f"{case['name']}.pdf"]
                     entity_page.goto(f"{base}/tasks/{row.id}", wait_until="domcontentloaded")
                     entity_page.locator('#source-image[data-loaded-page="1"]').wait_for()
-                    entity_download = entity_page.get_by_role("link", name="Скачать исходный документ")
+                    entity_download = entity_page.get_by_role("link", name="Скачать оригинал")
                     source_response = entity_page.request.get(urljoin(entity_page.url, entity_download.get_attribute("href")))
                     if source_response.status != 200 or source_response.body() != (entity_dir / row.document.filename).read_bytes():
                         raise AssertionError("Entity review did not retain its authenticated original")
@@ -771,7 +771,7 @@ def main() -> int:
                         assignment_waiting_state_saved = True
                         entity_page.goto(f"{base}/tasks/{row.id}", wait_until="domcontentloaded")
                         recovery_link = entity_page.get_by_role(
-                            "link", name="Открыть назначение по этому документу", exact=True
+                            "link", name="Открыть назначение", exact=True
                         )
                         if recovery_link.count() != 1:
                             raise AssertionError("Task page hid the existing assignment recovery link")

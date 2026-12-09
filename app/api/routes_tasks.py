@@ -1032,10 +1032,6 @@ def task_page(
             "alternate_inn": alternate_inn,
             "partial_address": address_hint.get("value", ""),
             "partial_address_page": address_hint.get("page"),
-            "has_review_uncertainty": any(
-                getattr(field, "warning", "") or getattr(field, "uncertain", False)
-                for field in review_fields
-            ),
             "review_suggestions": fields.review_suggestions(task),
             "TaskStatus": TaskStatus,
             "status_ru": tasks.status_label(db, task),
