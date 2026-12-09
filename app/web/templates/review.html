@@ -410,6 +410,7 @@
       {% if document_preview_kind == '.pdf' %}
       {% set tiff_preview_url = url_for('task_document_preview', task_id=task.id) ~ '?raster=1' %}
       {% set image_preview_src = '' %}
+      {% set source_page_jump = true %}
       {% include 'document_tiff_preview.html' %}
       {% elif document_preview_kind in ['.tif', '.tiff'] %}
       {% set tiff_preview_url = url_for('task_document_preview', task_id=task.id) %}

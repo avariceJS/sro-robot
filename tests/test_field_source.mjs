@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import vm from "node:vm";
 import test from "node:test";
 
-function harness({ field = "inn", boxes = [{ page: 1, x: .1, y: .2, width: .3, height: .04 }] } = {}) {
+function harness({ field = "inn", boxes = [{ page: 1, x: .1, y: .2, width: .3, height: .04 }], pageJump = false } = {}) {
   const screenOffset = { x: 0, y: 0 };
   class SvgElement {
     constructor(tag) { this.tagName = tag; this.attributes = {}; this.children = []; this.style = {}; this.dataset = {}; this.classes = new Set(); this.classList = { toggle: (name, enabled) => enabled ? this.classes.add(name) : this.classes.delete(name) }; }
@@ -24,10 +24,25 @@ function harness({ field = "inn", boxes = [{ page: 1, x: .1, y: .2, width: .3, h
   const workspace = { children: [], append(node) { this.children.push(node); }, getBoundingClientRect() { return { left: 0, top: 0, width: 1000, height: 1000 }; }, addEventListener() {} };
   const stage = { style: {}, children: [], closest() { return workspace; }, addEventListener() {}, append(node) { this.children.push(node); }, };
   const viewport = { clientWidth: 600, clientHeight: 900, addEventListener() {}, getBoundingClientRect() { return { left: 0, top: 0, right: 600, bottom: 900 }; } };
+  const pageViewer = {
+    requestedPage: null,
+    addEventListener(name, callback) { listeners[name] = callback; },
+    dispatchEvent(event) {
+      assert.equal(event.type, "source-page-request");
+      this.requestedPage = event.detail;
+      event.preventDefault();
+      return false;
+    },
+    scrollIntoView() {},
+  };
   const imgListeners = {};
   const image = { naturalWidth: 1200, naturalHeight: 2000, clientWidth: 540, clientHeight: 900, style: {}, dataset: {}, isConnected: true,
     addEventListener(n, fn) { imgListeners[n] = fn; },
-    closest(sel) { return sel === "[data-source-image-stage]" ? stage : sel === ".image-preview-viewport" ? viewport : null; },
+    closest(sel) {
+      if (sel === "[data-source-image-stage]") return stage;
+      if (sel === ".image-preview-viewport") return viewport;
+      return sel === "[data-source-page-jump]" && pageJump ? pageViewer : null;
+    },
     getBoundingClientRect() { return { left: 20, top: 30, width: 540, height: 900 }; } };
   const notice = { textContent: "", hidden: true };
   const label = { style: {}, addEventListener(n, fn) { this.listeners ||= {}; this.listeners[n] = fn; }, getBoundingClientRect() { return { left: 700, top: 90, width: 70, height: 22 }; } };
@@ -40,7 +55,7 @@ function harness({ field = "inn", boxes = [{ page: 1, x: .1, y: .2, width: .3, h
   const document = { querySelector(sel) { return sel === "[data-source-toggle]" ? toggle : null; }, getElementById(id) { return id === "source-image" ? image : id === field ? input : null; },
     querySelectorAll(sel) { return sel === "[data-field-source-marker]" ? [marker] : []; },
     createElementNS(_ns, tag) { return new SvgElement(tag); }, };
-  return { toggle, image, imgListeners, stage, workspace, marker, label, input, notice, screenOffset, windowEvents: {}, source: readFile(new URL("../app/web/static/field-source.js", import.meta.url), "utf8"), document, listeners };
+  return { toggle, image, imgListeners, stage, workspace, marker, label, input, notice, pageViewer, screenOffset, windowEvents: {}, source: readFile(new URL("../app/web/static/field-source.js", import.meta.url), "utf8"), document, listeners };
 }
 
 test("mapped source boxes and arrows appear automatically without source image labels", async () => {
@@ -98,6 +113,29 @@ test("invalid and non-first-page geometry is withheld", async () => {
   let intercepted = false;
   h.label.listeners.click({ preventDefault() { intercepted = true; } });
   assert.equal(intercepted, false, "a label without a source on the visible page retains input focus behavior");
+});
+
+test("clicking a PDF field opens its source page and pins the mark after decoding", async () => {
+  const h = harness({ pageJump: true, boxes: [{ page: 2, x: .1, y: .1, width: .2, height: .03 }] });
+  vm.runInNewContext(await h.source, { document: h.document, CustomEvent, window: { addEventListener() {} } });
+  let intercepted = false;
+  h.label.listeners.mouseenter();
+  assert.equal(h.pageViewer.requestedPage, null);
+  h.label.listeners.click({ preventDefault() { intercepted = true; } });
+  assert.equal(intercepted, true);
+  assert.equal(h.pageViewer.requestedPage, 2);
+  assert.equal(h.stage.children.at(-1).children.length, 0);
+  h.image.dataset.loadedPage = "2";
+  h.imgListeners["source-pagechange"]();
+  assert.equal(h.stage.children.at(-1).children[0].classes.has("is-active"), true);
+  assert.equal(h.workspace.children.at(-1).querySelectorAll(".source-pointer-hit")[0].attributes["aria-pressed"], "true");
+  h.image.dataset.loadedPage = "1";
+  h.imgListeners["source-pagechange"]();
+  h.label.listeners.click({ preventDefault() {} });
+  h.listeners["source-page-cancel"]();
+  h.image.dataset.loadedPage = "2";
+  h.imgListeners["source-pagechange"]();
+  assert.equal(h.stage.children.at(-1).children[0].classes.has("is-active"), false);
 });
 
 test("tall images retain fit sizing and failed previews remove pointers", async () => {

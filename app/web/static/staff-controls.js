@@ -33,6 +33,7 @@
     let requestId = 0;
     let objectUrl = null;
     let failedPage = null;
+    const sourcePageJump = viewer.dataset.sourcePageJump !== undefined;
 
     function announcePageChange(page) {
       image.dataset.loadedPage = String(page);
@@ -109,6 +110,7 @@
         notice.hidden = false;
         failedPage = canRetry ? page : null;
         retryButton.hidden = !canRetry;
+        if (sourcePageJump && !canRetry) viewer.dispatchEvent(new Event("source-page-cancel"));
       } finally {
         if (candidateUrl) URL.revokeObjectURL(candidateUrl);
         if (thisRequest === requestId) {
@@ -120,8 +122,20 @@
       }
     }
 
-    previousButton.addEventListener("click", () => loadPage(currentPage - 1));
-    nextButton.addEventListener("click", () => loadPage(currentPage + 1));
+    function navigatePage(page) {
+      if (sourcePageJump) viewer.dispatchEvent(new Event("source-page-cancel"));
+      loadPage(page);
+    }
+    previousButton.addEventListener("click", () => navigatePage(currentPage - 1));
+    nextButton.addEventListener("click", () => navigatePage(currentPage + 1));
+    if (sourcePageJump) {
+      viewer.addEventListener("source-page-request", (event) => {
+        const page = event.detail;
+        if (loading || !Number.isInteger(page) || page < 1 || page > pageCount || page === currentPage) return;
+        event.preventDefault();
+        loadPage(page);
+      });
+    }
     retryButton.addEventListener("click", () => {
       if (failedPage !== null) loadPage(failedPage);
     });

@@ -5,6 +5,7 @@
   if (!image || !stage) return;
   const viewport = image.closest(".image-preview-viewport");
   const workspace = stage.closest(".review-workspace");
+  const pageViewer = image.closest("[data-source-page-jump]");
   const visibilityToggle = document.querySelector("[data-source-toggle]");
   let enabled = true;
   const fields = [];
@@ -12,15 +13,17 @@
   let pointers = null;
   let hovered = null;
   let pinned = null;
+  let pendingPin = null;
   let unavailable = false;
   let loadedPage = Number(image.dataset.loadedPage || 1);
   const palette = ["#2457a7", "#a13e83", "#16805d", "#b45c12", "#6741a5", "#087e8b"];
 
-  function boxesFor(marker) {
+  function boxesFor(marker, page = loadedPage) {
     if (image.dataset.photoSpread === "1") return [];
     try {
       const boxes = JSON.parse(marker.dataset.sourceBoxes || "[]");
-      return Array.isArray(boxes) ? boxes.filter((box) => Number(box.page) === loadedPage
+      return Array.isArray(boxes) ? boxes.filter((box) => Number.isInteger(Number(box.page)) && Number(box.page) > 0
+        && (page === null || Number(box.page) === page)
         && [box.x, box.y, box.width, box.height].every((v) => Number.isFinite(Number(v)) && Number(v) >= 0 && Number(v) <= 1)
         && Number(box.width) > 0 && Number(box.height) > 0
         && Number(box.x) + Number(box.width) <= 1.001 && Number(box.y) + Number(box.height) <= 1.001) : [];
@@ -168,13 +171,25 @@
     const group = marker.parentElement;
     const label = group?.querySelector("label");
     const notice = group?.querySelector("[data-field-source-notice]");
-    const item = { marker, input, label, notice, stale: false }; fields.push(item);
+    const sourcePages = pageViewer && new Set(boxesFor(marker, null).map((box) => Number(box.page)));
+    const sourcePage = sourcePages?.size === 1 ? sourcePages.values().next().value : null;
+    const item = { marker, input, label, notice, sourcePage, stale: false }; fields.push(item);
     marker.dataset.sourceIndex = String(fields.length - 1);
     input.addEventListener("focus", () => setHover(item)); input.addEventListener("blur", () => { hovered = null; setActive(); });
     input.addEventListener("mouseenter", () => setHover(item)); input.addEventListener("mouseleave", () => { hovered = null; setActive(); });
     label?.addEventListener("mouseenter", () => setHover(item)); label?.addEventListener("mouseleave", () => { hovered = null; setActive(); });
     label?.addEventListener("click", (event) => {
-      if (togglePin(item)) event.preventDefault();
+      if (togglePin(item)) {
+        pendingPin = null;
+        event.preventDefault();
+      } else if (enabled && !item.stale && !unavailable && sourcePage && sourcePage !== loadedPage && pageViewer) {
+        const request = new CustomEvent("source-page-request", { detail: sourcePage, cancelable: true });
+        if (!pageViewer.dispatchEvent(request)) {
+          pendingPin = item;
+          event.preventDefault();
+          pageViewer.scrollIntoView({ block: "nearest" });
+        }
+      }
     });
     if (label) label.style.cursor = "pointer";
     input.addEventListener("input", () => {
@@ -192,13 +207,16 @@
     enabled = !enabled;
     visibilityToggle.setAttribute("aria-checked", String(enabled));
     hovered = null;
+    pendingPin = null;
     for (const item of fields) if (item.label) item.label.style.cursor = enabled ? "pointer" : "";
     render();
   });
+  pageViewer?.addEventListener("source-page-cancel", () => { pendingPin = null; });
   image.addEventListener("source-pagechange", () => {
     loadedPage = Number(image.dataset.loadedPage || 0);
     hovered = null;
-    pinned = null;
+    pinned = pendingPin?.sourcePage === loadedPage && !pendingPin.stale ? pendingPin : null;
+    pendingPin = null;
     render();
   });
   image.addEventListener("load", () => { unavailable = false; for (const item of fields) { if (item.previewError) { item.previewError = false; report(item, item.stale ? "Значение изменено вручную. Источник для него не размечен." : ""); } } syncLayout(); });

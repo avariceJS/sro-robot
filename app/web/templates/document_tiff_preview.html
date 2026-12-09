@@ -1,4 +1,4 @@
-<div{% if tiff_preview_id is defined %} id="{{ tiff_preview_id }}"{% endif %} class="tiff-preview" data-tiff-preview data-preview-url="{{ tiff_preview_url }}"{% if tiff_preview_lazy|default(false) %} data-preview-on-visible{% endif %}>
+<div{% if tiff_preview_id is defined %} id="{{ tiff_preview_id }}"{% endif %} class="tiff-preview" data-tiff-preview data-preview-url="{{ tiff_preview_url }}"{% if tiff_preview_lazy|default(false) %} data-preview-on-visible{% endif %}{% if source_page_jump|default(false) %} data-source-page-jump{% endif %}>
   <div class="tiff-page-tools" role="group" aria-label="Страницы документа">
     <button type="button" data-tiff-page-step="-1" aria-label="Предыдущая" title="Предыдущая страница" disabled>{{ '←' if tiff_preview_id is defined else 'Предыдущая' }}</button>
     <span data-tiff-page-label role="status" aria-live="polite" tabindex="-1">Загрузка страницы…</span>
