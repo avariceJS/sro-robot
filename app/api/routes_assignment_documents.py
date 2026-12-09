@@ -224,10 +224,9 @@ async def upload_assignment_document(
             )
             if start is None:
                 return _detail_redirect(request, assignment_id, kind)
-            case_number, user_id, protocol_number, protocol_date, case_date = start
+            case_number, user_id, particulars = start
             prepared = await run_in_threadpool(
-                documents.prepare_document, upload.filename, content, kind, case_number,
-                protocol_number=protocol_number, protocol_date=protocol_date, case_date=case_date,
+                documents.prepare_document, upload.filename, content, kind, case_number, **particulars,
             )
         except documents.DocumentError as exc:
             status = 503 if isinstance(exc, documents.DocumentUnavailable) else 422
@@ -248,7 +247,7 @@ def _same_reviewed_upload(draft, kind, file, content: bytes, *, docx: bool) -> b
 
 def _start_upload(
     db, user, assignment_id, kind, scope, version, filename, content,
-) -> tuple[str, int, str, str, str] | None:
+) -> tuple[str, int, dict[str, str]] | None:
     draft = _require_assignment(db, assignment_id)
     file = _file(db, assignment_id, kind)
     _require_current(db, draft, kind, scope, version, file)
@@ -264,11 +263,11 @@ def _start_upload(
             db.rollback()
             return None
     case_number = draft.case_number
-    protocol_number = str(draft.values.get("protocol_number") or "")
-    protocol_date = str(draft.values.get("protocol_date") or "")
-    case_date = str(draft.values.get("case_date") or "")
+    particulars = {key: str(draft.values.get(key) or "") for key in ("protocol_number", "protocol_date", "case_date")}
+    if kind == "eligibility" and draft.values.get("practitioner_reference"):
+        particulars["practitioner"] = str(draft.values.get("practitioner") or "")
     db.rollback()
-    return case_number, user_id, protocol_number, protocol_date, case_date
+    return case_number, user_id, particulars
 
 
 def _save_upload(db, user_id, assignment_id, kind, scope, version, prepared: documents.PreparedDocument) -> None:

@@ -156,6 +156,56 @@ class AssignmentDocumentTests(unittest.TestCase):
             self.assertIs(documents.prepare_document(
                 "extract.pdf", pdf, "extract", self.draft.case_number, **options).pdf, pdf)
 
+    @patch.object(documents, "pdfinfo_from_path", return_value={"Pages": 1})
+    @patch.object(documents, "pdf_text_layer")
+    def test_official_eligibility_form_compares_the_selected_practitioner(self, read_text, _pdfinfo):
+        pdf = b"%PDF-1.6\nsynthetic formats are covered by the browser drill\n"
+        heading = (
+            "Информация об арбитражном управляющем и его соответствии установленным\n"
+            "требованиям:\n\n"
+        )
+        field = "ФИО арбитражного управляющего"
+        register = "\nРегистрационный номер по реестру членов Ассоциации    1234\n"
+        selected = "Печёра Иван Иванович"
+        text = f"{heading}{field}    ПЕЧЕРА ИВАН ИВАНОВИЧ{register}"
+        read_text.return_value = text
+        prepared = documents.prepare_document(
+            "eligibility.pdf", pdf, "eligibility", self.draft.case_number, practitioner=selected,
+        )
+        self.assertIs(prepared.pdf, pdf)
+        self.assertEqual(prepared.case_check, "manual")
+        read_text.return_value = f"{heading}{field}    ИВАНОВА ИВАНА ИВАНОВИЧА{register}"
+        self.assertEqual(documents.prepare_document(
+            "eligibility.pdf", pdf, "eligibility", self.draft.case_number, practitioner="Иванов Иван Иванович",
+        ).case_check, "manual")
+        for case_line in ("", "Дело № А99-123/2026\n"):
+            read_text.return_value = text.replace("ИВАНОВИЧ", "ПЕТРОВИЧ") + case_line
+            with self.assertRaisesRegex(documents.DocumentError, "другой арбитражный управляющий"):
+                documents.prepare_document(
+                    "eligibility.pdf", pdf, "eligibility", self.draft.case_number, practitioner=selected,
+                )
+            for kind, practitioner in (("cover", selected), ("eligibility", "")):
+                self.assertIs(documents.prepare_document(
+                    "form.pdf", pdf, kind, self.draft.case_number, practitioner=practitioner,
+                ).pdf, pdf)
+        wrong_name = text.replace("ИВАНОВИЧ", "ПЕТРОВИЧ")
+        for ambiguous in (
+            text.replace("ПЕЧЕРА ИВАН ИВАНОВИЧ", "Печера И. П."),
+            text.replace("ПЕЧЕРА ИВАН ИВАНОВИЧ", "ДАННЫЕ НЕ УКАЗАНЫ"),
+            text.replace("ПЕЧЕРА ИВАН ИВАНОВИЧ", "Фамилия Имя Отчество"),
+            wrong_name + f"{field}    Печера И. П.\n",
+            wrong_name.replace(heading, "Сведения о документе\n"),
+            wrong_name.replace(register, "\nРегистрационный номер отсутствует\n"),
+            wrong_name.replace(heading, heading + "Сведения из приложения\n"),
+            "Приложение. Ниже приведён образец формы.\n" + wrong_name,
+            "«\n" + wrong_name + "»\n",
+            "Сопроводительное письмо\n\f" + wrong_name,
+        ):
+            read_text.return_value = ambiguous
+            self.assertEqual(documents.prepare_document(
+                "eligibility.pdf", pdf, "eligibility", self.draft.case_number, practitioner=selected,
+            ).case_check, "manual")
+
     def test_only_the_same_currently_reviewed_file_keeps_its_confirmation(self):
         scope = documents.document_scope(self.draft, "consent")
         reviewed_at = datetime(2026, 12, 9, tzinfo=timezone.utc)
@@ -215,7 +265,8 @@ class AssignmentDocumentTests(unittest.TestCase):
         )
         withdrawn = SimpleNamespace(**{**vars(reviewed), "reviewed_at": None})
         user = SimpleNamespace(id=3)
-        for current, result in ((reviewed, None), (withdrawn, (self.draft.case_number, 3, "", "", ""))):
+        particulars = {"protocol_number": "", "protocol_date": "", "case_date": ""}
+        for current, result in ((reviewed, None), (withdrawn, (self.draft.case_number, 3, particulars))):
             with self.subTest(reviewed=current.reviewed_at):
                 db = Mock()
                 with (

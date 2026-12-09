@@ -21,7 +21,8 @@ from pdf2image import pdfinfo_from_path
 from pdf2image.exceptions import PDFInfoNotInstalledError, PDFPageCountError, PDFPopplerTimeoutError
 from sqlalchemy.orm import Session
 
-from sro_robot.core.extract import CASE_NUMBER_TOKEN
+from sro_robot.core.extract import CASE_NUMBER_TOKEN, _outside_quotes
+from sro_robot.core.morph import person_triplet
 from sro_robot.core.ocr import OcrProcessingTimeout, pdf_text_layer
 from sro_robot.core.validators import normalize_case_number
 
@@ -48,6 +49,23 @@ _EXTRACT_ACT_DATE = re.compile(
     r"(?P<date>[0-9]{1,2}\.[0-9]{1,2}\.[0-9]{4})[ \t]*(?:года|г\.?)?[ \t]*\.?[ \t]*\r?\n"
     r"[ \t]*деле[ \t]+о[ \t]+банкротстве[ \t]*\r?$", re.I | re.M,
 )
+_ELIGIBILITY_HEADER = re.compile(
+    r"^[ \t]*информация[ \t\r\n]+об[ \t\r\n]+арбитражном[ \t\r\n]+управляющем[ \t\r\n]+"
+    r"и[ \t\r\n]+его[ \t\r\n]+соответствии[ \t\r\n]+установленным[ \t\r\n]+требованиям[ \t]*:[ \t]*\r?$",
+    re.I | re.M,
+)
+_ELIGIBILITY_PRACTITIONER = re.compile(
+    r"^[ \t]*фио[ \t]+арбитражного[ \t]+управляющего\b(?P<value>[^\r\n]*)", re.I | re.M,
+)
+_ELIGIBILITY_REGISTRY = re.compile(
+    r"[ \t\r\n]+регистрационный[ \t]+номер[ \t]+по[ \t]+реестру[ \t]+членов[ \t]+ассоциации"
+    r"[ \t]{2,}[0-9]{1,12}[ \t]*\r?$", re.I | re.M,
+)
+_ELIGIBILITY_COPY = re.compile(
+    r"^[ \t]*(?:приложение|образец|копия|(?:ниже|далее)[ \t]+(?:привед[её]н[ао]?|представлен[ао]?))\b", re.I | re.M,
+)
+_PERSON_NAME_PART = r"[а-яё]+(?:-[а-яё]+)*"
+_FULL_PERSON_NAME = re.compile(rf"{_PERSON_NAME_PART}(?: {_PERSON_NAME_PART}){{2}}")
 _MOSCOW = ZoneInfo("Europe/Moscow")
 _DOCUMENT_FIELDS = (
     "case_date", "arbitration_court", "next_hearing", "applicant", "practitioner",
@@ -259,9 +277,41 @@ def _check_extract_act_date(text: str, case_number: str, case_date: str) -> None
         raise DocumentError("Другие реквизиты судебного акта. Выберите выписку для даты акта из назначения.")
 
 
+def _person_name_key(value: str) -> str | None:
+    name = " ".join(value.casefold().replace("ё", "е").split())
+    if not _FULL_PERSON_NAME.fullmatch(name):
+        return None
+    family, given, patronymic = name.split()
+    parts = person_triplet((family, given, patronymic), allow_literal_surname=True)
+    return " ".join(parts).casefold().replace("ё", "е") if parts else None
+
+
+def _check_eligibility_practitioner(text: str, practitioner: str) -> None:
+    if not (saved_name := _person_name_key(practitioner)):
+        return
+    first_page = text.split("\f", 1)[0].replace("\u00a0", " ").replace("\u202f", " ")
+    heading = _ELIGIBILITY_HEADER.search(first_page)
+    if (not heading or _ELIGIBILITY_COPY.search(first_page, 0, heading.start())
+            or not _outside_quotes(first_page, heading.start())):
+        return
+    fields = list(_ELIGIBILITY_PRACTITIONER.finditer(first_page))
+    if len(fields) != 1:
+        return
+    field = fields[0]
+    if (field.start() < heading.end() or first_page[heading.end():field.start()].strip()
+            or not re.match(r"[ \t]{2,}\S", field['value'])
+            or not _ELIGIBILITY_REGISTRY.match(first_page, field.end())
+            or not _outside_quotes(first_page, field.start())):
+        return
+    if (printed_name := _person_name_key(field['value'])) and printed_name != saved_name:
+        raise DocumentError(
+            "В документе указан другой арбитражный управляющий. Выберите сведения для управляющего из назначения."
+        )
+
+
 def prepare_document(
     filename: str, content: bytes, kind: str, case_number: str, *,
-    protocol_number: str = "", protocol_date: str = "", case_date: str = "",
+    protocol_number: str = "", protocol_date: str = "", case_date: str = "", practitioner: str = "",
 ) -> PreparedDocument:
     filename = checked_upload_filename(filename, content, kind)
     original = content if Path(filename).suffix.casefold() == ".docx" else None
@@ -302,4 +352,6 @@ def prepare_document(
         if heading := _PROTOCOL_EXTRACT_HEADER.match(layout):
             _check_extract_protocol(heading, protocol_number, protocol_date)
             _check_extract_act_date(layout, expected, case_date)
+    elif kind == "eligibility" and practitioner:
+        _check_eligibility_practitioner(pages, practitioner)
     return PreparedDocument(filename, original, pdf, case_check)
