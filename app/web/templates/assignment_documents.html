@@ -45,6 +45,15 @@
     {% endfor %}
   </ul>
   <p class="muted">Загрузите формы из СРОАрбитр{% if draft.values.get('workflow_mode') != 'refusal' %} и подписанное согласие управляющего{% endif %}. После сверки всех файлов появится скачивание комплекта PDF.</p>
+  <details class="office-disclosure">
+    <summary>Где взять формы в СРОАрбитре</summary>
+    {% if draft.values.get('workflow_mode') == 'refusal' %}
+    <p>В разделе «Печать документов» карточки назначения выберите «Выписка из протокола_ОТКАЗ» и «Сопроводительное письмо_ОТКАЗ».</p>
+    {% else %}
+    <p>В разделе «Печать документов» карточки назначения выберите выписку для кандидатуры. Для письма выберите {% if draft.values.get('workflow_region') in ['krasnodar', 'dagestan', 'arkhangelsk'] %}«Сопроводительное письмо_КРАСНОДАР+ДАГЕСТАН+АРХАНГЕЛЬСК»{% else %}«Сопроводительное письмо_Кандидатура»{% endif %}.</p>
+    <p>Проверьте «Информацию о соответствии» в карточке исходящего. Её открывает стрелка у номера. В карточке сверьте должника.</p>
+    {% endif %}
+  </details>
 </section>
 {% if upload_slots %}
 <section class="panel court-package-upload" id="court-package-upload" hidden

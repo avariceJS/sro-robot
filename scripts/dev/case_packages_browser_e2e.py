@@ -382,9 +382,18 @@ def verify_court_document_package(page, base: str, user_id: int, debtor_card_id:
     package_url = page.url
     expect(page.get_by_role("heading", name="Комплект для суда")).to_be_visible()
     assert page.request.get(package_url + "/download").status == 409
-    names = ("выписка из протокола", "сопроводительное письмо", "информация о соответствии", "согласие")
+    file_picker = page.locator("#court-package-files")
+    file_picker.set_input_files({
+        "name": "Выписка из протокола_ОТКАЗ.pdf", "mimeType": "application/pdf",
+        "buffer": _synthetic_pdf("Refusal extract A99-321/2026"),
+    })
+    expect(page.locator("#court-package-type-0")).to_have_value("")
+    expect(page.get_by_role("button", name="Загрузить выбранные файлы")).to_be_disabled()
+    names = ("Выписка из протокола_Кандидатура",
+             "Сопроводительное письмо_КРАСНОДАР+ДАГЕСТАН+АРХАНГЕЛЬСК",
+             "Информация о соответствии", "согласие")
     originals = [_synthetic_pdf(f"Synthetic court document {index} A99-321/2026") for index in range(len(names))]
-    page.locator("#court-package-files").set_input_files([
+    file_picker.set_input_files([
         {"name": f"{name}.pdf", "mimeType": "application/pdf", "buffer": pdf}
         for name, pdf in zip(names, originals)
     ])

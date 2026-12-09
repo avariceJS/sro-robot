@@ -24,20 +24,35 @@ if (packageUpload) {
   const status = form.querySelector("[data-upload-status]");
   const reload = form.querySelector("[data-upload-reload]");
   const submit = form.querySelector('button[type="submit"]');
+  const refusalPackage = slots.some((slot) => slot.kind === "refusal_extract");
+  const cover = slots.find((slot) => slot.kind.startsWith("cover") || slot.kind === "refusal_cover");
+  const regionalCoverNames = {
+    cover_dagestan: "дагестан",
+    cover_krasnodar: "краснодар",
+    cover_arkhangelsk: "архангельск",
+  };
   let entries = [];
 
   function suggestSlot(filename) {
-    const name = filename.toLowerCase().replace(/[_-]+/g, " ");
+    const words = filename.toLowerCase().split(/[^\p{L}\p{N}]+/u);
+    const name = words.join(" ");
+    const candidacy = words.includes("кандидатура");
+    if (words.includes("отказался") || (refusalPackage ? candidacy : words.includes("отказ"))) return "";
     if (name.includes("выписка из протокола")) {
-      return (slots.find((slot) => ["extract", "refusal_extract"].includes(slot.kind)))?.kind;
+      return refusalPackage ? "refusal_extract" : "extract";
     }
     if (name.includes("сопроводительное")) {
-      return (slots.find((slot) => slot.kind.startsWith("cover") || slot.kind === "refusal_cover"))?.kind;
+      const namedRegions = Object.entries(regionalCoverNames)
+        .filter(([, label]) => words.some((word) => word.startsWith(label)))
+        .map(([kind]) => kind);
+      if (namedRegions.length && !namedRegions.includes(cover?.kind)) return "";
+      if (!namedRegions.length && candidacy && regionalCoverNames[cover?.kind]) return "";
+      return cover?.kind;
     }
     if (name.includes("информация о соответствии") || name.includes("сведения о соответствии")) {
       return "eligibility";
     }
-    return /(?:^|\s)согласие(?:[\s.]|$)/u.test(name) ? "consent" : "";
+    return words.includes("согласие") ? "consent" : "";
   }
 
   function checkChoices() {

@@ -113,10 +113,16 @@ for the selected region (standard, Dagestan, Krasnodar or Arkhangelsk), the
 practitioner eligibility statement and the signed consent for this case. A
 refusal has its own extract and letter. Staff obtain the official forms in
 SROArbitr and supply the consent through their approved office channel.
+The saved SROArbitr assignment's **Печать документов** menu distinguishes
+candidate and refusal forms and lists one shared cover for Krasnodar, Dagestan
+and Arkhangelsk. The arrow for the outgoing reference opens a different
+document card. The inspected example was an outgoing **Информация о соответствии**
+record and displayed the debtor. The office package shows these lookup steps.
 
 Upload forms as PDF or DOCX up to 10 MiB each. Staff can select several files
 from the package page and confirm the form for each. Recognizable export names
-suggest a form. Each accepted upload survives an error in another file.
+suggest a form when the named workflow and region agree with the saved draft.
+Each accepted upload survives an error in another file.
 The office converts DOCX on the application host with LibreOffice Writer and
 retains both versions. Use
 `SRO_SOFFICE` to select an installed executable, or let the app find
