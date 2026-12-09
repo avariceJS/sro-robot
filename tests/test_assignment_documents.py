@@ -103,6 +103,39 @@ class AssignmentDocumentTests(unittest.TestCase):
                 self.assertIs(documents.prepare_document("extract.pdf", pdf, "extract",
                                                          self.draft.case_number, **data).pdf, pdf)
 
+    @patch.object(documents, "pdfinfo_from_path", return_value={"Pages": 1})
+    @patch.object(documents, "pdf_text_layer")
+    def test_official_extract_compares_the_order_date_in_its_case_table(self, read_text, _pdfinfo):
+        pdf = b"%PDF-1.6\nsynthetic formats are covered by the browser drill\n"
+        heading = "Выписка из протокола № 9 от 02.12.2026 г.\n"
+        table = (
+            "Номер дела о банкротстве                A99-123/2026\n"
+            "Основание проведения процедуры выбора  Определение Арбитражного суда Учебной области от\n"
+            "кандидатуры члена Ассоциации для утверждения в  1.12.2026 г.\n"
+            "деле о банкротстве\n"
+        )
+        hearing = "Дата судебного заседания     15.12.2026 г.\n"
+        options = {"case_date": "2026-12-01", "protocol_number": "9", "protocol_date": "02.12.2026"}
+        read_text.return_value = heading + table + hearing + "\f"
+        result = documents.prepare_document("extract.pdf", pdf, "extract", self.draft.case_number, **options)
+        self.assertIs(result.pdf, pdf)
+        wrong_act = table.replace("1.12.2026", "8.12.2026")
+        read_text.return_value = heading + wrong_act + hearing + "\f"
+        with self.assertRaisesRegex(documents.DocumentError, "Другие реквизиты судебного акта"):
+            documents.prepare_document("extract.pdf", pdf, "extract", self.draft.case_number, **options)
+        self.assertIs(documents.prepare_document(
+            "refusal.pdf", pdf, "refusal_extract", self.draft.case_number, **options).pdf, pdf)
+        for ambiguous in (
+            "Сведения о другом документе:\n" + heading + wrong_act,
+            heading + table + wrong_act,
+            heading + wrong_act.replace("8.12.2026", "31.11.2026"),
+            heading + wrong_act.replace("A99-123/2026", "A99-125/2026") + "Упоминается А99-123/2026\n",
+            heading + hearing + "\f" + wrong_act,
+        ):
+            read_text.return_value = ambiguous + "\f"
+            self.assertIs(documents.prepare_document(
+                "extract.pdf", pdf, "extract", self.draft.case_number, **options).pdf, pdf)
+
     def test_only_the_same_currently_reviewed_file_keeps_its_confirmation(self):
         scope = documents.document_scope(self.draft, "consent")
         reviewed_at = datetime(2026, 12, 9, tzinfo=timezone.utc)
@@ -162,7 +195,7 @@ class AssignmentDocumentTests(unittest.TestCase):
         )
         withdrawn = SimpleNamespace(**{**vars(reviewed), "reviewed_at": None})
         user = SimpleNamespace(id=3)
-        for current, result in ((reviewed, None), (withdrawn, (self.draft.case_number, 3, "", ""))):
+        for current, result in ((reviewed, None), (withdrawn, (self.draft.case_number, 3, "", "", ""))):
             with self.subTest(reviewed=current.reviewed_at):
                 db = Mock()
                 with (

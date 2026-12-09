@@ -40,6 +40,14 @@ _PROTOCOL_EXTRACT_HEADER = re.compile(
     r"[ \t]+от[ \t]+(?P<date>[0-9]{1,2}\.[0-9]{1,2}\.[0-9]{4})"
     r"[ \t]*(?:года|г\.?)?\.?[ \t]*(?=\r?\n|\f|\Z)", re.I,
 )
+_EXTRACT_ACT_DATE = re.compile(
+    rf"^[ \t]*номер[ \t]+дела[ \t]+о[ \t]+банкротстве[ \t]{{2,}}(?P<case>{CASE_NUMBER_TOKEN})[ \t]*\r?\n"
+    r"[ \t]*основание[ \t]+проведения[ \t]+процедуры[ \t]+выбора[ \t]{2,}"
+    r"определение[ \t]+арбитражного[ \t]+суда[ \t]+[а-яё][а-яё \t–—-]{1,120}[ \t]+от[ \t]*\r?\n"
+    r"[ \t]*кандидатуры[ \t]+члена[ \t]+ассоциации[ \t]+для[ \t]+утверждения[ \t]+в[ \t]{2,}"
+    r"(?P<date>[0-9]{1,2}\.[0-9]{1,2}\.[0-9]{4})[ \t]*(?:года|г\.?)?[ \t]*\.?[ \t]*\r?\n"
+    r"[ \t]*деле[ \t]+о[ \t]+банкротстве[ \t]*\r?$", re.I | re.M,
+)
 _MOSCOW = ZoneInfo("Europe/Moscow")
 _DOCUMENT_FIELDS = (
     "case_date", "arbitration_court", "next_hearing", "applicant", "practitioner",
@@ -229,9 +237,8 @@ def checked_upload_filename(filename: str, content: bytes, kind: str) -> str:
     return filename
 
 
-def _check_extract_protocol(text: str, protocol_number: str, protocol_date: str) -> None:
-    heading = _PROTOCOL_EXTRACT_HEADER.match(text.replace("\u00a0", " "))
-    if not heading or not re.fullmatch(r"[0-9]{1,12}", protocol_number):
+def _check_extract_protocol(heading: re.Match[str], protocol_number: str, protocol_date: str) -> None:
+    if not re.fullmatch(r"[0-9]{1,12}", protocol_number):
         return
     try:
         printed_on = datetime.strptime(heading['date'], "%d.%m.%Y").date()
@@ -242,8 +249,19 @@ def _check_extract_protocol(text: str, protocol_number: str, protocol_date: str)
         raise DocumentError("Другие реквизиты протокола. Выберите выписку с номером и датой из назначения.")
 
 
+def _check_extract_act_date(text: str, case_number: str, case_date: str) -> None:
+    first_page = text.split("\f", 1)[0]
+    matches = list(_EXTRACT_ACT_DATE.finditer(first_page))
+    if len(matches) != 1 or normalize_case_number(matches[0]['case']) != case_number:
+        return
+    printed, saved = canonical_act_date(matches[0]['date']), canonical_act_date(case_date)
+    if printed and saved and printed != saved:
+        raise DocumentError("Другие реквизиты судебного акта. Выберите выписку для даты акта из назначения.")
+
+
 def prepare_document(
-    filename: str, content: bytes, kind: str, case_number: str, *, protocol_number: str = "", protocol_date: str = "",
+    filename: str, content: bytes, kind: str, case_number: str, *,
+    protocol_number: str = "", protocol_date: str = "", case_date: str = "",
 ) -> PreparedDocument:
     filename = checked_upload_filename(filename, content, kind)
     original = content if Path(filename).suffix.casefold() == ".docx" else None
@@ -280,5 +298,8 @@ def prepare_document(
     else:
         case_check = "manual"
     if kind == "extract":
-        _check_extract_protocol(pages, protocol_number, protocol_date)
+        layout = pages.replace("\u00a0", " ")
+        if heading := _PROTOCOL_EXTRACT_HEADER.match(layout):
+            _check_extract_protocol(heading, protocol_number, protocol_date)
+            _check_extract_act_date(layout, expected, case_date)
     return PreparedDocument(filename, original, pdf, case_check)

@@ -139,9 +139,11 @@ each rendered page, especially after converting Word. The browser shows the
 saved particulars beside the PDF. An identifiable foreign case in the PDF
 prevents replacement. A candidacy extract opening with a numbered and dated
 protocol heading also prevents replacement when its protocol differs from the
-saved draft. Staff can compare the saved protocol item with the original during
-review. A scan, a case-free form or several case numbers requires explicit
-verification.
+saved draft. The supplied candidacy extract format identifies the court order
+in a dedicated table. When that table identifies the saved case, a different
+printed order date also prevents replacement. Staff can compare the saved
+protocol item with the original during review. A scan, a case-free form or
+several case numbers requires explicit verification.
 After confirmation, open the next file awaiting review directly from the
 checked PDF. The final checked document links to the complete ZIP when the
 saved package is ready.
