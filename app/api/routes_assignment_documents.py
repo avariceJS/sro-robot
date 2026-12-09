@@ -10,9 +10,9 @@ from zipfile import ZipFile
 from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request
 from fastapi.responses import RedirectResponse, Response
 from pdf2image.exceptions import PDFInfoNotInstalledError, PDFPageCountError
-from sqlalchemy import select
+from sqlalchemy import func, literal, select
 from sqlalchemy.exc import SQLAlchemyError
-from sqlalchemy.orm import Session, joinedload, undefer
+from sqlalchemy.orm import Session, joinedload
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import UploadFile
 
@@ -145,13 +145,16 @@ def download_assignment_package(
         documents.document_state(draft, kind, files.get(kind), today) != "reviewed" for kind in plan
     ):
         raise HTTPException(409, "Проверьте все документы по текущему назначению.")
-    pdfs = [(label, files[kind].pdf) for kind, label in plan.items()]
+    pdfs = dict(db.execute(select(AssignmentDocument.kind, AssignmentDocument.pdf).where(
+        AssignmentDocument.assignment_id == assignment_id,
+        AssignmentDocument.kind.in_(plan),
+    )).tuples().all())
     filename = documents.package_filename(draft)
     db.rollback()  # Release read locks before constructing and sending the download.
     with BytesIO() as data:
         with ZipFile(data, "w") as archive:
-            for index, (label, pdf) in enumerate(pdfs, start=1):
-                archive.writestr(f"{index:02d} {label}.pdf", pdf)
+            for index, (kind, label) in enumerate(plan.items(), start=1):
+                archive.writestr(f"{index:02d} {label}.pdf", pdfs[kind])
         return _attachment(data.getvalue(), "application/zip", filename)
 
 
@@ -322,17 +325,22 @@ def review_assignment_document(
     return _detail_redirect(request, assignment_id, kind)
 
 
-def _require_file(db: Session, assignment_id: int, kind: str, version: int) -> AssignmentDocument:
+def _read_document_file(
+    db: Session, assignment_id: int, kind: str, version: int, *, original: bool = False,
+) -> tuple[str, bytes, bool]:
     draft = _require_assignment(db, assignment_id)
     _document_label(draft, kind)
-    file = db.scalar(select(AssignmentDocument).where(
-        AssignmentDocument.assignment_id == assignment_id,
-        AssignmentDocument.kind == kind,
-        AssignmentDocument.version == version,
-    ).options(undefer(AssignmentDocument.pdf), undefer(AssignmentDocument.original_docx)))
+    document = AssignmentDocument
+    contents = func.coalesce(document.original_docx, document.pdf) if original else document.pdf
+    is_docx = document.original_docx.is_not(None) if original else literal(False)
+    file = db.execute(select(document.filename, contents.label("contents"), is_docx.label("is_docx")).where(
+        document.assignment_id == assignment_id,
+        document.kind == kind,
+        document.version == version,
+    )).one_or_none()
     if file is None:
         raise HTTPException(404, "Откройте актуальную версию файла.")
-    return file
+    return file.filename, file.contents, file.is_docx
 
 
 @router.get("/{kind}/file/{version}", name="download_assignment_document")
@@ -344,10 +352,10 @@ def download_assignment_document(
     user: User = Depends(current_user),
     db: Session = Depends(get_session),
 ):
-    file = _require_file(db, assignment_id, kind, version)
-    if original and file.original_docx is not None:
-        return _attachment(file.original_docx, documents.DOCX_MIME, file.filename)
-    return _attachment(file.pdf, "application/pdf", Path(file.filename).with_suffix(".pdf").name)
+    filename, contents, is_docx = _read_document_file(db, assignment_id, kind, version, original=original)
+    if is_docx:
+        return _attachment(contents, documents.DOCX_MIME, filename)
+    return _attachment(contents, "application/pdf", Path(filename).with_suffix(".pdf").name)
 
 
 @router.get("/{kind}/preview/{version}", name="preview_assignment_document")
@@ -359,11 +367,11 @@ def preview_assignment_document(
     user: User = Depends(current_user),
     db: Session = Depends(get_session),
 ):
-    file = _require_file(db, assignment_id, kind, version)
+    _, contents, _ = _read_document_file(db, assignment_id, kind, version)
     if not _preview_slots.acquire(blocking=False):
         raise HTTPException(503, "Предпросмотр занят. Повторите попытку.")
     try:
-        preview, count = render_pdf_preview(file.pdf, page_number=page, max_pages=documents.MAX_PDF_PAGES)
+        preview, count = render_pdf_preview(contents, page_number=page, max_pages=documents.MAX_PDF_PAGES)
     except IndexError:
         raise HTTPException(416, "Страница не найдена.") from None
     except TimeoutError:
