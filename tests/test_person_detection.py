@@ -7,8 +7,11 @@ match must remain a review suggestion and must never populate debtor fields.
 from __future__ import annotations
 
 import unittest
+from pathlib import Path
+from unittest.mock import patch
 
-from sro_robot.core.extract import parse
+from sro_robot.core import ocr
+from sro_robot.core.extract import parse, parse_file
 
 
 INN12 = "772881234508"  # checksum-valid synthetic personal INN
@@ -23,6 +26,70 @@ def suggestions(text: str) -> list[dict]:
 
 
 class GenericPersonDetectionTests(unittest.TestCase):
+    def test_native_kad_hint_keeps_registration_separate_from_place_of_stay(self) -> None:
+        case = "А41-12345/2025"
+        address = "г. Учебный, ул. Садовая, д. 4, кв. 6"
+        stay = "г. Примерный, ул. Полевая, д. 8"
+        name = "Тестов Иван Иванович"
+        first_page = (
+            "Арбитражный суд Учебной области\nОПРЕДЕЛЕНИЕ\n"
+            f"Дело № {case}\n10 февраля 2026 года\n"
+            "Арбитражный суд Учебной области в составе судьи Тестов И. И.\n"
+            "Рассмотрев материалы о порядке исполнения судебного акта,\n"
+            "УСТАНОВИЛ: заявление принято к рассмотрению.\n\f"
+        )
+        biography = (
+            "Сведения о гражданине приведены в материалах дела.\n"
+            f"{name} (дата рождения: 15.01.1980, место рождения: г. Учебный,\n"
+            f"адрес регистрации: {address},\n"
+            f"регистрация по месту пребывания: {stay},\n"
+            f"ИНН {INN12}, СНИЛС {SNILS}).\n"
+            "Участники извещены о рассмотрении материалов.\n\f"
+        )
+        path = Path("synthetic-stay-registration.pdf")
+        with (
+            patch.object(ocr, "_pdf_page_metadata", return_value=(2, [])),
+            patch.object(ocr, "pdf_text_layer", return_value=first_page + biography) as reading,
+            patch.object(ocr, "_load_pdf_pages") as raster,
+        ):
+            card = parse_file(path, expected_kad_case=case)
+            self.assertIsNone(card.address.value)
+            person, = card.review_suggestions
+            self.assertNotIn("address", person["copyable_fields"])
+            hint = person["fields"]["address"]
+            self.assertTrue(hint["review_only"])
+            self.assertEqual(hint["value"], address)
+            self.assertEqual(hint["source_page"], 2)
+            self.assertEqual(card.raw_text[hint["source_start"]:hint["source_end"]], address)
+            self.assertEqual(person["fields"]["address_kind"]["value"], "registration")
+            for changed in (
+                biography.replace("регистрация по месту пребывания", "адрес регистрации"),
+                biography.replace(stay, "Сидоров Петр Сергеевич, " + stay),
+                biography.replace(f", СНИЛС {SNILS}", ""),
+                biography.replace(name, "«" + name).replace(").", ").»"),
+                biography.replace("адрес регистрации:", "‘Его слова, адрес регистрации:")
+                .replace(f"{stay},", f"{stay}’,"),
+                biography.replace(f"{stay},", f"{stay}, постоянный адрес принадлежит брату,"),
+                "Дело № А42-4321/26\n" + biography,
+                "дело № а42-4321/2026\n" + biography,
+                biography.rstrip("\f") + biography.replace(name, "Сидоров Петр Сергеевич")
+                .replace("ул. Садовая", "ул. Городская"),
+                biography.rstrip("\f") + biography.replace(name, "Сидоров Петр Сергеевич")
+                .replace(INN12, "123456789012").replace(SNILS, SNILS.replace("-", "‑").replace(" ", " ")),
+            ):
+                reading.return_value = first_page + changed
+                rejected = parse_file(path, expected_kad_case=case)
+                self.assertFalse(any(item["fields"].get("address", {}).get("review_only")
+                                     for item in rejected.review_suggestions))
+            reading.return_value = first_page + biography
+            self.assertNotIn("address", parse_file(path).review_suggestions[0]["fields"])
+            reading.return_value = first_page.rstrip("\f") + biography + biography
+            repeated = parse_file(path, expected_kad_case=case)
+            self.assertTrue(any(item["fields"].get("address", {}).get("value") == address
+                                and item["fields"]["address"]["review_only"]
+                                for item in repeated.review_suggestions))
+        raster.assert_not_called()
+
     def test_arbitrary_prose_finds_inflected_name_and_unlabeled_identifiers(self) -> None:
         text = (
             "В синтетическом описании упомянута гражданка Ивановой Анны Сергеевны; "

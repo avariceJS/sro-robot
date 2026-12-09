@@ -654,6 +654,14 @@ _OPERATIVE_ROOM = re.compile(rf"\s*,\s*комн(?:ата)?\.?\s*№?\s*{UNIT_NUM
 _DETACHED_HOUSE_LETTER = re.compile(r"[ \t]+[А-ЯЁA-Z](?=[ \t]*(?:[,;]|\Z))")
 _OPERATIVE_LITERA = re.compile(r"\s*,?\s*лит(?:ера|\.)\s*[А-ЯЁа-яёA-Za-z](?!\w)", re.I)
 _TEMPORARY_REGISTRATION = re.compile(r"адрес\s+регистрации\s+по\s+месту\s+пребывания\s*:", re.I)
+_REGISTRATION_AND_STAY_BIOGRAPHY = re.compile(
+    r"\s*дата\s+рождения\s*:\s*\d{2}\.\d{2}\.\d{4}\s*[,;]"
+    r"\s*место\s+рождения\s*:\s*[^,;:\f]{2,100}\s*[,;]"
+    r"\s*(?P<registration>адрес\s+регистрации\s*:\s*[^;\f]+?)\s*[,;]"
+    r"\s*регистрация\s+по\s+месту\s+пребывания\s*:\s*(?P<stay>[^;\f]+?)\s*[,;]"
+    r"\s*ИНН\s*[:№]?\s*(?P<inn>\d{12})\s*[,;]"
+    r"\s*СНИЛС\s*[:№]?\s*(?P<snils>\d{3}[-\s]+\d{3}[-\s]+\d{3}[-\s]+\d{2})\s*", re.I,
+)
 
 
 def _operative_postal_address(
@@ -850,6 +858,82 @@ def _prefer_candidate_postal_address(postal: tuple[str, str, tuple[int, int], bo
         # inside the same postal component. It stays review-only.
         return partial and bool(re.search(rf"(?:^|, ){re.escape(existing)}(?=[ ,]|$)", address))
     return partial or address == existing or address.endswith(", " + existing)
+
+
+def _biography_identifier_is_bound(
+    text: str, offset: int, field: dict, biography: re.Match[str], field_name: str, repetitions: int,
+) -> bool:
+    value = validators.digits(field["value"])
+    source_start, source_end = field["source_start"], field["source_end"]
+    start, end = biography.span(field_name)
+    if not (offset + start <= source_start < source_end <= offset + end
+            and validators.digits(text[source_start:source_end]) == value):
+        return False
+    printed = r"(?:[^\S\f]|[-\u2010-\u2015\u2212])*".join(value)
+    return len(re.findall(rf"(?<!\d){printed}(?!\d)", text)) == repetitions
+
+
+def _registration_biography_repetitions(text: str, start: int, end: int, case: str) -> int:
+    literal = r"[ \t\r\n]+".join(re.escape(token) for token in text[start:end].split())
+    repetitions = 0
+    selected = False
+    for match in re.finditer(rf"(?<!\w){literal}(?!\w)", text, re.I):
+        page_start = text.rfind("\f", 0, match.start()) + 1
+        page_end = _page_window_end(text, match.start(), len(text))
+        if (not _outside_quotes(text, match.start(), across_pages=True)
+                or not _native_pdf_caption_docket_matches(text[page_start:page_end], case, allow_missing=True)):
+            return 0
+        repetitions += 1
+        selected |= match.start() == start
+    return repetitions if selected else 0
+
+
+def _retain_native_registration_address_hint(card: DebtorCard, case: str, text_pages: set[int]) -> None:
+    """Keep the explicitly labeled registration address in one PDF biography for staff review."""
+    text = card.raw_text
+    for suggestion in card.review_suggestions:
+        fields = suggestion["fields"]
+        if (suggestion["kind"] != "application_person" or "address" in fields
+                or not {"fio", "inn", "snils"}.issubset(fields)):
+            continue
+        name = fields["fio"]
+        start, end = name["source_start"], name["source_end"]
+        if " ".join(text[start:end].split()) != " ".join(name["value"].split()):
+            continue
+        tail = text[end:]
+        opening = end + len(tail) - len(tail.lstrip(" \t\r\n"))
+        biography = _PARENTHESIZED_POSTAL_BIOGRAPHY.match(text, opening)
+        if not biography:
+            continue
+        body = biography["body"]
+        typed = _REGISTRATION_AND_STAY_BIOGRAPHY.fullmatch(body)
+        if (not typed or _QUOTE_MARK.search(body) or ROLE_BOUNDARY.search(body) or _FOREIGN_BIOGRAPHY_PERSON.search(body)
+                or any(_PATRONYMIC_SHAPE.fullmatch(match[3]) for match in NAME_TRIPLE.finditer(body))):
+            continue
+        page = _source_page_at(text, start)
+        repetitions = _registration_biography_repetitions(text, start, biography.end(), case)
+        if page not in text_pages or not repetitions:
+            continue
+        offset = biography.start("body")
+        if not all(
+            _biography_identifier_is_bound(text, offset, fields[key], typed, key, repetitions)
+            for key in ("inn", "snils")
+        ):
+            continue
+        address = _operative_postal_address(typed["registration"])
+        stay = _operative_postal_address("адрес регистрации: " + typed["stay"])
+        if not address or address[3] or not stay or stay[3]:
+            continue
+        value, kind, (first, last), _ = address
+        start = offset + typed.start("registration")
+        first, last = start + first, start + last
+        hint = {
+            "value": value, "confidence": name["confidence"], "review_only": True, "source_variant": 0,
+            "source_start": first, "source_end": last, "source_page": page,
+            "source_excerpt": text[max(0, first - 45):last + 45][:180],
+        }
+        fields["address"] = hint
+        fields["address_kind"] = {**hint, "value": kind}
 
 
 def _is_postal_jurisdiction(text: str, span: tuple[int, int], words: re.Match[str]) -> bool:
@@ -2541,13 +2625,15 @@ def _native_return_order_date(text: str, case: str) -> tuple[str, int, int] | No
     return dates[0]
 
 
-def _native_pdf_caption_docket_matches(text: str, case: str) -> bool:
+def _native_pdf_caption_docket_matches(text: str, case: str, *, allow_missing: bool = False) -> bool:
     cases = {validators.normalize_case_number(match[0])
              for match in re.finditer(rf"\b{CASE_NUMBER_TOKEN}\b", text, re.I)}
     short_case_token = CASE_NUMBER_TOKEN.replace(r"\d{4}", r"\d{2}")
     short_case = case[:-4] + case[-2:]
-    return cases == {case} and all(validators.normalize_case_number(match[0]) == short_case
-                                   for match in re.finditer(rf"\b{short_case_token}\b", text, re.I))
+    return (cases == {case} or (allow_missing and not cases)) and all(
+        validators.normalize_case_number(match[0]) == short_case
+        for match in re.finditer(rf"\b{short_case_token}\b", text, re.I)
+    )
 
 
 def _native_regional_issuer(text: str, case: str, act: str, shown_court: str | None) -> re.Match[str] | None:
@@ -4237,6 +4323,10 @@ def parse_file(
             if isinstance(card, DebtorCard):
                 _retain_pdf_disposition(card, variants)
             layout_fields = _retain_pdf_caption_metadata(card, variants, budget, expected_kad_case)
+            if (isinstance(card, DebtorCard) and len(variants) == 1 and not budget.ocr_pages
+                    and expected_kad_case and card.case_number.value == expected_kad_case
+                    and not card.case_number.warning):
+                _retain_native_registration_address_hint(card, expected_kad_case, budget.text_layer_pages)
             if (isinstance(card, DebtorCard) and card.doc_type.source == "act_caption_type" and not budget.ocr_pages
                     and not card.review_suggestions and not card.applicant_evidence and not appointment
                     and not any(getattr(card, name).value for name in (
