@@ -35,6 +35,11 @@ MAX_DOCX_EXPANDED_BYTES = 64 * 1024 * 1024
 DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 _DOCX_MAIN = DOCX_MIME + ".main+xml"
 _CASE = re.compile(rf"\b{CASE_NUMBER_TOKEN}\b", re.I)
+_PROTOCOL_EXTRACT_HEADER = re.compile(
+    r"[ \t\r\n]*выписка[ \t]+из[ \t]+протокола[ \t]+№[ \t]*(?P<number>[0-9]{1,12})"
+    r"[ \t]+от[ \t]+(?P<date>[0-9]{1,2}\.[0-9]{1,2}\.[0-9]{4})"
+    r"[ \t]*(?:года|г\.?)?\.?[ \t]*(?=\r?\n|\f|\Z)", re.I,
+)
 _MOSCOW = ZoneInfo("Europe/Moscow")
 _DOCUMENT_FIELDS = (
     "case_date", "arbitration_court", "next_hearing", "applicant", "practitioner",
@@ -224,7 +229,22 @@ def checked_upload_filename(filename: str, content: bytes, kind: str) -> str:
     return filename
 
 
-def prepare_document(filename: str, content: bytes, kind: str, case_number: str) -> PreparedDocument:
+def _check_extract_protocol(text: str, protocol_number: str, protocol_date: str) -> None:
+    heading = _PROTOCOL_EXTRACT_HEADER.match(text.replace("\u00a0", " "))
+    if not heading or not re.fullmatch(r"[0-9]{1,12}", protocol_number):
+        return
+    try:
+        printed_on = datetime.strptime(heading['date'], "%d.%m.%Y").date()
+        saved_on = datetime.strptime(protocol_date, "%d.%m.%Y").date()
+    except ValueError:
+        return
+    if int(heading['number']) != int(protocol_number) or printed_on != saved_on:
+        raise DocumentError("Другие реквизиты протокола. Выберите выписку с номером и датой из назначения.")
+
+
+def prepare_document(
+    filename: str, content: bytes, kind: str, case_number: str, *, protocol_number: str = "", protocol_date: str = "",
+) -> PreparedDocument:
     filename = checked_upload_filename(filename, content, kind)
     original = content if Path(filename).suffix.casefold() == ".docx" else None
     with TemporaryDirectory(prefix="sro-court-document-") as directory:
@@ -259,4 +279,6 @@ def prepare_document(filename: str, content: bytes, kind: str, case_number: str)
         raise DocumentError("В тексте указан другой номер дела. Выберите документ для текущего дела.")
     else:
         case_check = "manual"
+    if kind == "extract":
+        _check_extract_protocol(pages, protocol_number, protocol_date)
     return PreparedDocument(filename, original, pdf, case_check)

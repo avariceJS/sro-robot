@@ -84,6 +84,25 @@ class AssignmentDocumentTests(unittest.TestCase):
         with self.assertRaisesRegex(documents.DocumentError, "не является PDF"):
             documents.prepare_document("cover.pdf", b"word", "cover", self.draft.case_number)
 
+    @patch.object(documents, "pdfinfo_from_path", return_value={"Pages": 1})
+    @patch.object(documents, "pdf_text_layer")
+    def test_exact_protocol_extract_heading_preserves_workflow_and_rejects_another_protocol(self, read_text, _pdfinfo):
+        pdf = b"%PDF-1.6\nsynthetic formats are covered by the browser drill\n"
+        docket = "\nВыдано по делу А99-123/2026.\n\f"
+        data = {"protocol_number": "9", "protocol_date": "02.12.2026"}
+        read_text.return_value = "  Выписка из протокола № 09 от 2.12.2026 г." + docket
+        self.assertIs(documents.prepare_document("extract.pdf", pdf, "extract", self.draft.case_number, **data).pdf, pdf)
+        for heading in ("Выписка из протокола № 19 от 02.12.2026", "Выписка из протокола № 9 от 12.12.2026"):
+            with self.subTest(heading=heading):
+                read_text.return_value = heading + docket
+                with self.assertRaisesRegex(documents.DocumentError, "Другие реквизиты протокола"):
+                    documents.prepare_document("extract.pdf", pdf, "extract", self.draft.case_number, **data)
+                self.assertIs(documents.prepare_document("refusal.pdf", pdf, "refusal_extract",
+                                                         self.draft.case_number, **data).pdf, pdf)
+                read_text.return_value = "Сведения о другом документе:\n" + heading + docket
+                self.assertIs(documents.prepare_document("extract.pdf", pdf, "extract",
+                                                         self.draft.case_number, **data).pdf, pdf)
+
     def test_only_the_same_currently_reviewed_file_keeps_its_confirmation(self):
         scope = documents.document_scope(self.draft, "consent")
         reviewed_at = datetime(2026, 12, 9, tzinfo=timezone.utc)
@@ -143,7 +162,7 @@ class AssignmentDocumentTests(unittest.TestCase):
         )
         withdrawn = SimpleNamespace(**{**vars(reviewed), "reviewed_at": None})
         user = SimpleNamespace(id=3)
-        for current, result in ((reviewed, None), (withdrawn, (self.draft.case_number, 3))):
+        for current, result in ((reviewed, None), (withdrawn, (self.draft.case_number, 3, "", ""))):
             with self.subTest(reviewed=current.reviewed_at):
                 db = Mock()
                 with (

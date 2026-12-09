@@ -134,8 +134,11 @@ and renders up to 30 pages. If the converter or a required font is unavailable,
 export the form on the office workstation and upload the finished PDF. Review
 each rendered page, especially after converting Word. The browser shows the
 saved particulars beside the PDF. An identifiable foreign case in the PDF
-prevents replacement. A scan, a case-free form or several case numbers still
-requires explicit verification.
+prevents replacement. A candidacy extract opening with a numbered and dated
+protocol heading also prevents replacement when its protocol differs from the
+saved draft. Staff can compare the saved protocol item with the original during
+review. A scan, a case-free form or several case numbers requires explicit
+verification.
 After confirmation, open the next file awaiting review directly from the
 checked PDF. The final checked document links to the complete ZIP when the
 saved package is ready.
