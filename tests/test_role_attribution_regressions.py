@@ -6,8 +6,9 @@ from unittest.mock import patch
 
 from app.services.fields import review_fields
 from app.services.tasks import REVIEW_SUGGESTIONS_KEY
-from sro_robot.core.entity_extract import isolated_review_candidates, parse_entity
+from sro_robot.core.entity_extract import isolated_review_candidates, parse_entity, review_native_company_completion
 from sro_robot.core.extract import parse, parse_file, parse_variants_for_review
+from sro_robot.core.mixed_classification import classify_card
 from sro_robot.core.models import card_to_fields
 
 
@@ -533,6 +534,64 @@ class EntityPageAttributionRegressions(unittest.TestCase):
 
         self.assertEqual(isolated_review_candidates([text]), [])
         self.assertEqual(len(isolated_review_candidates([text.replace("\f", " ")])), 1)
+
+    def test_native_company_completion_keeps_the_registry_pair_before_the_page_break(self):
+        case = "А99-1234/2099"
+        running_header = f"2 {case}\n"
+        text = (
+            CAPTION.replace("РЕШЕНИЕ", "ОПРЕДЕЛЕНИЕ")
+            + "Судья Арбитражного суда Учебной области Тестов И. И.,\n"
+              "рассмотрев отчёт управляющего о завершении конкурсного производства,\nУСТАНОВИЛ:\n"
+            + "Участники представили письменные пояснения по делу. " * 7
+            + "\nОПРЕДЕЛИЛ:\n"
+              f"Завершить конкурсное производство в отношении {COMPANY} (ИНН {COMPANY_INN}, ОГРН {COMPANY_OGRN}, "
+              "состоит на учете в Межрайонной инспекции Федеральной налоговой службы № 9 по Учебной области по\f"
+            + running_header
+            + "юридическому адресу: 100001, Учебная область, г. Учебный, ул. Учебная, дом 10).\n"
+            + "Участники представили письменные пояснения по делу. " * 4
+            + "\f"
+        )
+        with (
+            patch("sro_robot.core.ocr._pdf_page_metadata", return_value=(2, [])),
+            patch("sro_robot.core.ocr.pdf_text_layer", return_value=text) as text_layer,
+            patch("sro_robot.core.ocr._load_pdf_pages") as raster,
+        ):
+            card = parse_file("synthetic-native-company-completion.pdf", expected_kad_case=case)
+            self.assertEqual(classify_card(card).reason, "review_entity_candidate")
+            self.assertEqual((card.legal_name.value, card.inn.value, card.ogrn.value),
+                             (COMPANY, COMPANY_INN, COMPANY_OGRN))
+            self.assertIsNone(card.address.value)
+            candidate, = card.review_suggestions
+            self.assertEqual((candidate["role"], candidate["review_only"]), ("debtor", True))
+            for name in ("legal_name", "inn", "ogrn"):
+                self.assertEqual(candidate["fields"][name]["source_page"], 1)
+                self.assertTrue(candidate["fields"][name]["warning"])
+            self.assertEqual(isolated_review_candidates([text]), [])
+            split_docket = text.replace(running_header, "2 А99-1234/\f2099\n")
+            self.assertIsNone(review_native_company_completion(card, split_docket))
+            wrong_case = parse_file("synthetic-native-company-completion.pdf", expected_kad_case="А42-111/2099")
+            self.assertFalse(any(item["kind"] == "entity_candidate" for item in wrong_case.review_suggestions))
+            moved_registry = text.replace("по\f" + running_header, "по\n", 1).replace(
+                "ОГРН ", "\f" + running_header + "ОГРН ", 1,
+            )
+            for other in (
+                moved_registry,
+                text.replace(running_header, "2 А42-4321/2099\n"),
+                text.replace(running_header, f"2 {case}"),
+                text.replace("состоит на учете", "представитель указал"),
+                text.replace("ОПРЕДЕЛИЛ:", "Конкурсный управляющий просит утвердить проект определения следующего содержания:\nОПРЕДЕЛИЛ:"),
+                text.replace("ОПРЕДЕЛИЛ:", "Суд приводит содержание резолютивной части определения:\nОПРЕДЕЛИЛ:"),
+                text.replace("ОПРЕДЕЛИЛ:", "Ниже приводится определение в части вывода суда.\nОПРЕДЕЛИЛ:"),
+                text.replace("дом 10).", "дом 10."),
+                text.replace("ул. Учебная", "представитель ООО «Другая сторона»"),
+                text.replace("юридическому адресу:", "место судебного заседания:"),
+                text.replace(").\nУчастники", f").\nЗавершить конкурсное производство в отношении {COMPANY}.\nУчастники"),
+            ):
+                with self.subTest(reading=other):
+                    text_layer.return_value = other
+                    held = parse_file("synthetic-native-company-completion.pdf", expected_kad_case=case)
+                    self.assertFalse(any(item["kind"] == "entity_candidate" for item in held.review_suggestions))
+        raster.assert_not_called()
 
 
 

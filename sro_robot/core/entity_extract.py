@@ -190,6 +190,16 @@ _COMPLETION = re.compile(
     r"[ \t\r\n]*(?:\d{1,2}[.)][ \t]*)?" + _COMPLETE_BANKRUPTCY,
 )
 _OTHER_COMPLETION = re.compile(_COMPLETE_BANKRUPTCY, re.I)
+_COMPLETION_TAX_OFFICE = re.compile(
+    r"[ \t\r\n]*состоит[ \t\r\n]+на[ \t\r\n]+уч[её]те[ \t\r\n]+в[ \t\r\n]+"
+    r"межрайонной[ \t\r\n]+инспекции[ \t\r\n]+федеральной[ \t\r\n]+налоговой[ \t\r\n]+службы"
+    r"[ \t\r\n]*№[ \t\r\n]*\d{1,4}[ \t\r\n]+по[ \t\r\n]+[а-яё. \t\r\n–-]{1,80}[ \t\r\n]+по[ \t\r\n]*",
+    re.I,
+)
+_COMPLETION_REGISTERED_ADDRESS = re.compile(
+    r"[ \t\r\n]*юридическому[ \t\r\n]+адресу[ \t\r\n]*:[ \t\r\n]*"
+    r"(?P<address>\d{6}\b[^\f()«»\"“”;]{5,250})\)[ \t]*[.;]", re.I,
+)
 _OPEN_BANKRUPTCY = r"возбудить\s+производство\s+по\s+делу\s+о\s+несостоятельности\s*\(\s*банкротстве\s*\)\s+"
 _OPENING_ORDER = re.compile(
     r"(?im)^[ \t]*о[ \t]*п[ \t]*р[ \t]*е[ \t]*д[ \t]*е[ \t]*л[ \t]*и[ \t]*л[ао]?[ \t]*:"
@@ -1553,7 +1563,22 @@ def _participant_suggestion(text, variant_index, section, start, truncated, role
     }
 
 
-def _completion_suggestion(text: str, index: int) -> dict | None:
+def _completion_annotation_continues(text: str, start: int, case: str) -> bool:
+    from .appointment_extract import _RUNNING_CASE_HEADER
+
+    tax_office, page_break, next_page = text[start:start + 360].partition("\f")
+    if not page_break or not _COMPLETION_TAX_OFFICE.fullmatch(tax_office):
+        return False
+    next_page = next_page.split("\f", 1)[0]
+    row = re.match(r"[ \t\r\n]*(?P<header>[^\r\n]+)\r?\n", next_page)
+    header = _RUNNING_CASE_HEADER.fullmatch(row['header']) if row else None
+    if not header or validators.normalize_case_number(header['value']) != case:
+        return False
+    address = _COMPLETION_REGISTERED_ADDRESS.match(next_page, row.end())
+    return bool(address and not any(pattern.search(address['address']) for pattern in (ROLE_BOUNDARY, LEGAL_ANYWHERE, STOP)))
+
+
+def _completion_suggestion(text: str, index: int, *, native_continuation_case: str | None = None) -> dict | None:
     title = _OTHER_ACT_TITLE.search(text, 0, 2000)
     disposition = _COMPLETION.search(text)
     if (not title or not title["determination"]
@@ -1570,13 +1595,40 @@ def _completion_suggestion(text: str, index: int) -> dict | None:
     if not form or not name_end or tail[form.end():name_end].lstrip()[:1] not in _QUOTE_PAIRS:
         return None
     registry = _REGISTRY_BLOCK.match(tail, name_end)
-    if not registry or not re.match(r"[^()]{0,360}\)", tail[registry.end():]):
+    if not registry:
+        return None
+    closes_on_page = re.match(r"[^()]{0,360}\)", tail[registry.end():])
+    if native_continuation_case:
+        from .appointment_extract import _operative
+
+        heading = _operative(text)
+        introduction = text[max(0, disposition.start() - 340):disposition.start()]
+        if (closes_on_page or not heading or heading.start() != disposition.start()
+                or not _party_context_current(text, disposition.start())
+                or _CAPTION_REPORT.search(introduction) or _REPRODUCED_ORDER.search(introduction)
+                or not _completion_annotation_continues(text, start + registry.end(), native_continuation_case)):
+            return None
+    elif not closes_on_page:
         return None
     suggestion = _participant_suggestion(
         text, index, tail[:registry.end()].rstrip(" ,\t\r\n"), start, False, "debtor",
         disposition.start(), disposition.end(), name_end,
     )
     return suggestion if suggestion and {"inn", "ogrn"} <= suggestion["fields"].keys() else None
+
+
+def review_native_company_completion(card, text: str) -> EntityDebtorCard | None:
+    suggestion = _completion_suggestion(_clean(text), 0, native_continuation_case=card.case_number.value)
+    if not suggestion:
+        return None
+    fields = suggestion['fields']
+    for candidate in fields.values():
+        candidate['source'] = ENTITY_CANDIDATE_SOURCE
+    return EntityDebtorCard(
+        **{attr: Field(**candidate) for attr, candidate in fields.items()},
+        case_number=card.case_number, court=card.court, doc_type=card.doc_type, doc_date=card.doc_date,
+        raw_text=card.raw_text, review_suggestions=[suggestion],
+    )
 
 
 def isolated_review_candidates(variants: list[str]) -> list[dict]:
