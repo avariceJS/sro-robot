@@ -147,7 +147,12 @@ class DocumentTypeCaptionTests(unittest.TestCase):
                                   ("ОПРЕДЕЛЕНИЕ", "Резолютивная часть от")):
                 heading = f"{issuer}\n{title}\nг. Учебный      Дело № {case}\n10 февраля 2026 года\n"
                 opening = f"{phrase} 9 февраля 2026 года.\n"
-                text = heading + opening + body
+                filing = (
+                    "Заявитель ранее обратился в\n\n"
+                    f"{issuer} с заявлением о признании несостоятельным\n"
+                    "(банкротом) и представил подтверждающие документы.\n"
+                )
+                text = heading + opening + body.replace("УСТАНОВИЛ:\n", "УСТАНОВИЛ:\n" + filing)
                 text_layer.return_value = text
                 card = parse_file(path, expected_kad_case=case)
                 self.assertEqual((card.doc_date.value, card.doc_date.source, card.doc_date.source_page),
@@ -170,6 +175,14 @@ class DocumentTypeCaptionTests(unittest.TestCase):
                     heading + opening + body.replace("рассмотрев", f"{title.title()} вынесено 11 февраля 2026 года.\nрассмотрев"),
                     heading + opening + body.replace("в составе судьи Тестов И. И.", "в составе судьи"),
                     heading + opening + body.replace(issuer + " в составе", "Арбитражный суд Другой области в составе"),
+                    text.replace(issuer + " с заявлением", "Арбитражный суд Другой области с заявлением"),
+                    text.replace("обратился в", "представил документы"),
+                    text.replace("УСТАНОВИЛ:\n" + filing, filing + "УСТАНОВИЛ:\n"),
+                    text.replace(filing, "«" + filing + "»\n"),
+                    text.replace(filing, filing + f"Настоящее {title.lower()} принято судом 11 февраля 2026 года.\n"),
+                    text.replace(filing, filing + f"11 февраля 2026 года    Дело № {case}\n"),
+                    text.replace(filing, filing + f"11.02.2026    Дело № {case}\n"),
+                    text + "Дата судебного акта: 11 февраля 2026 года\n" + "Продолжение документа. " * 12 + "\f",
                 ):
                     with self.subTest(title=title, reading=other[:280]):
                         text_layer.return_value = other

@@ -2769,10 +2769,32 @@ def _native_regional_issuer(text: str, case: str, act: str, shown_court: str | N
             or _DECISION_DATE_REFERENCE.search(first_page, composition.end(), opening_end)
             or _PDF_LATER_CAPTION_DATE.search(first_page, composition.end())
             or _SIP_COMPOSITION.search(first_page, title.end())
-            or _PDF_ACT_COURT_LINE.search(first_page, title.end(), composition.start())
-            or any(line['composition'] or (line['court'] or '').casefold().split() != issuer_key
-                   for line in _PDF_ACT_COURT_LINE.finditer(first_page, composition.end()))):
+            or _PDF_ACT_COURT_LINE.search(first_page, title.end(), composition.start())):
         return None
+    wrapped_filing = False
+    for line in _PDF_ACT_COURT_LINE.finditer(first_page, composition.end()):
+        name = (line['court'] or '').casefold().split()
+        if line['composition']:
+            return None
+        if name == issuer_key:
+            continue
+        # A filing sentence can wrap between "обратился в" and the name of
+        # the same court. Poppler prints the continuation as a court line.
+        if (line.start() < opening_end
+                or name[:len(issuer_key) + 4] != issuer_key + ['с', 'заявлением', 'о', 'признании']
+                or not re.search(r"\bобратил(?:ся|ась|ись)[ \t]+в[ \t]*\r?\n[ \t\r\n]*\Z",
+                                 first_page[max(opening_end, line.start() - 160):line.start()], re.I)
+                or not _outside_quotes(first_page, line.start())):
+            return None
+        wrapped_filing = True
+    if wrapped_filing:
+        body = text[composition.end():]
+        if (_PDF_LATER_CAPTION_DATE.search(body)
+                or _PDF_EXPLICIT_CURRENT_DECISION_DATE.search(body) or _PDF_CURRENT_DETERMINATION_DATE.search(body)
+                or any(_PDF_NUMERIC_DECISION_CASE_LINE.search(page)
+                       or any(row['column_date'] for row in _DECISION_CASE_LINE.finditer(page))
+                       for page in body.split("\f"))):
+            return None
     return court
 
 
