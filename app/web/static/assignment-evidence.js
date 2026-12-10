@@ -388,28 +388,51 @@ if (courtPicker?.dataset.optionsUrl) {
 const practitionerPicker = document.getElementById("assignment-practitioner-picker");
 if (practitionerPicker?.dataset.optionsUrl) {
   const query = document.getElementById("assignment-practitioner-query");
-  const search = document.getElementById("assignment-practitioner-search");
-  const select = document.getElementById("assignment-practitioner-reference");
-  const practitioner = document.querySelector('#assignment-edit-form input[name="practitioner"]');
+  const reference = document.getElementById("assignment-practitioner-reference");
+  const practitioner = document.getElementById("assignment-practitioner-name");
+  const list = document.getElementById("assignment-practitioner-options");
+  const clear = document.getElementById("assignment-practitioner-clear");
+  const legacy = document.getElementById("assignment-practitioner-legacy");
+  const conflict = document.getElementById("assignment-practitioner-conflict");
   const status = document.getElementById("assignment-practitioner-status");
+  let searchTimer;
   let requestSequence = 0;
-  query.addEventListener("keydown", (event) => {
-    if (event.key === "Enter") { event.preventDefault(); search.click(); }
-  });
-  query.addEventListener("input", () => {
+  let results = [];
+  let activeIndex = -1;
+
+  function closeResults() {
+    clearTimeout(searchTimer);
     requestSequence += 1;
-    search.disabled = false;
-    status.textContent = "Повторите поиск после изменения запроса. Выбранная карточка не изменена.";
-  });
-  search.addEventListener("click", async () => {
-    const value = query.value.trim();
-    if (value.length < 2) {
-      status.textContent = "Введите не менее двух символов имени управляющего.";
-      return;
-    }
-    const sequence = ++requestSequence;
-    search.disabled = true;
-    status.textContent = "Ищем управляющих в справочнике…";
+    results = [];
+    activeIndex = -1;
+    list.replaceChildren();
+    list.hidden = true;
+    query.setAttribute("aria-expanded", "false");
+    query.removeAttribute("aria-activedescendant");
+    status.textContent = "";
+  }
+
+  function applyChoice(id, name) {
+    closeResults();
+    reference.value = id;
+    practitioner.value = name;
+    query.value = name;
+    clear.hidden = !id && !name;
+    legacy.hidden = !name || Boolean(id);
+    reference.dispatchEvent(new Event("input", { bubbles: true }));
+  }
+
+  function highlight(index) {
+    if (activeIndex >= 0) list.children[activeIndex].setAttribute("aria-selected", "false");
+    activeIndex = index;
+    const option = list.children[index];
+    option.setAttribute("aria-selected", "true");
+    query.setAttribute("aria-activedescendant", option.id);
+    option.scrollIntoView({ block: "nearest" });
+  }
+
+  async function search(value, sequence) {
+    status.textContent = "Ищем в реестре СРО…";
     try {
       const endpoint = new URL(practitionerPicker.dataset.optionsUrl, window.location.origin);
       endpoint.searchParams.set("q", value);
@@ -417,31 +440,66 @@ if (practitionerPicker?.dataset.optionsUrl) {
         credentials: "same-origin", cache: "no-store", headers: { Accept: "application/json" },
       });
       const payload = await response.json();
-      if (sequence !== requestSequence) return;
+      if (sequence !== requestSequence || query.disabled) return;
       if (!response.ok || !Array.isArray(payload?.options)) throw new Error(`HTTP ${response.status}`);
-      const selected = select.selectedOptions[0];
-      const selectedValue = select.value;
-      const retained = selectedValue ? new Option(selected.textContent, selectedValue, selected.defaultSelected, true) : null;
-      select.replaceChildren(new Option("Управляющий не выбран", "", !selectedValue, !selectedValue));
-      if (retained) select.add(retained);
-      let count = 0;
-      for (const item of payload.options) {
-        if (typeof item.id !== "string" || !item.id || typeof item.name !== "string" || !item.name) continue;
-        count += 1;
-        if (item.id !== selectedValue) select.add(new Option(item.name, item.id));
+      results = payload.options.filter(item => typeof item?.id === "string" && item.id &&
+        typeof item.name === "string" && item.name);
+      if (!results.length) {
+        status.textContent = "В реестре СРО совпадений нет.";
+        return;
       }
-      status.textContent = count
-        ? `Найдено управляющих: ${count}. Выберите конкретную карточку; поиск сам не меняет назначение.`
-        : "Совпадений в справочнике нет. Выбранная карточка не изменена.";
+      list.replaceChildren(...results.map((item, index) => {
+        const option = document.createElement("li");
+        option.id = `assignment-practitioner-option-${index}`;
+        option.setAttribute("role", "option");
+        option.setAttribute("aria-selected", "false");
+        option.textContent = item.registry_number ? `${item.name} · № ${item.registry_number}` : item.name;
+        option.addEventListener("click", () => applyChoice(item.id, item.name));
+        return option;
+      }));
+      status.textContent = "";
+      list.hidden = false;
+      query.setAttribute("aria-expanded", "true");
     } catch (_error) {
-      if (sequence === requestSequence) status.textContent = "Справочник управляющих недоступен. Выбранная карточка не изменена.";
-    } finally {
-      if (sequence === requestSequence) search.disabled = document.getElementById("assignment-workflow-mode")?.value === "refusal";
+      if (sequence === requestSequence && !query.disabled) status.textContent = "Справочник управляющих недоступен.";
+    }
+  }
+
+  query.addEventListener("input", () => {
+    closeResults();
+    const value = query.value.trim();
+    if (value.length < 2 && !/^\d$/.test(value)) return;
+    const sequence = requestSequence;
+    searchTimer = setTimeout(() => search(value, sequence), 200);
+  });
+  query.addEventListener("blur", () => {
+    closeResults();
+    query.value = practitioner.value;
+  });
+  query.addEventListener("keydown", event => {
+    if (event.key === "Escape" && (query.value !== practitioner.value || !list.hidden)) {
+      event.preventDefault();
+      closeResults();
+      query.value = practitioner.value;
+    } else if (event.key === "Enter") {
+      event.preventDefault();
+      if (activeIndex >= 0) applyChoice(results[activeIndex].id, results[activeIndex].name);
+    } else if (results.length && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
+      event.preventDefault();
+      const direction = event.key === "ArrowDown" ? 1 : -1;
+      const next = activeIndex < 0 && direction < 0 ? results.length - 1
+        : (activeIndex + direction + results.length) % results.length;
+      highlight(next);
     }
   });
-  select.addEventListener("change", () => {
-    practitioner.value = select.value ? select.selectedOptions[0].textContent : "";
-    practitioner.dispatchEvent(new Event("input", { bubbles: true }));
+  list.addEventListener("pointerdown", event => event.preventDefault());
+  clear.addEventListener("click", () => {
+    applyChoice("", "");
+    query.focus();
+  });
+  conflict?.addEventListener("click", () => {
+    applyChoice(conflict.dataset.reference, conflict.dataset.name);
+    query.focus();
   });
 }
 

@@ -23,7 +23,10 @@
     <strong>Назначение успело измениться. Актуальные сохранённые значения и ваша отправленная версия приведены по каждому отличающемуся полю.</strong>
     <p>Форма содержит последнюю сохранённую версию. Применяйте только нужные вам значения и сохраните после проверки.</p>
     {% if conflict_rows %}<div class="table-wrap"><table><thead><tr><th>Поле</th><th>Сохранено сейчас</th><th>Ваше значение</th><th></th></tr></thead><tbody>
-      {% for name, label, current, submitted in conflict_rows %}<tr><td>{{ label }}</td><td>{{ current or "—" }}</td><td>{{ submitted or "—" }}</td><td><button type="button" data-conflict-copy data-form="assignment-edit-form" data-target="{{ name }}" data-value="{{ submitted }}">Применить моё значение</button></td></tr>{% endfor %}
+      {% for name, label, current, submitted in conflict_rows %}<tr><td>{{ label }}</td><td>{{ current or "—" }}</td><td>{{ submitted or "—" }}</td><td>
+        {% if name == "practitioner" %}<button type="button" id="assignment-practitioner-conflict" data-reference="{{ conflict_values.get('practitioner_reference', '') }}" data-name="{{ conflict_values.get('practitioner', '') }}">Применить моё значение</button>
+        {% else %}<button type="button" data-conflict-copy data-form="assignment-edit-form" data-target="{{ name }}" data-value="{{ submitted }}">Применить моё значение</button>{% endif %}
+      </td></tr>{% endfor %}
     </tbody></table></div>{% else %}<p>Отправленные значения совпадают с актуальной версией.</p>{% endif %}
   </div>
   {% endif %}
@@ -102,21 +105,21 @@
     <p><label for="assignment-workflow-mode">Решение сотрудника</label><select id="assignment-workflow-mode" name="workflow_mode"><option value="normal" {% if mode == 'normal' %}selected{% endif %}>Представить кандидатуру</option><option value="refusal" {% if mode == 'refusal' %}selected{% endif %}>Отказ</option></select></p>
     <p id="assignment-refusal-notice" class="muted office-form-wide" {% if mode != 'refusal' %}hidden{% endif %}>При сохранении отказа система сбросит выбор управляющего и очистит дату заседания. Она поставит внутренние отметки публикации, архива и отказа и запишет комментарий «Отказ». Сведения из акта доступны для сверки.</p>
     <p><label for="assignment-applicant">Заявитель (если заявление подал другой участник)</label><textarea id="assignment-applicant" name="applicant" rows="2" maxlength="2000">{{ form_values.get('applicant', draft.values.get('applicant', '')) }}</textarea></p>
-    <section id="assignment-practitioner-picker" class="office-form-wide" {% if practitioner_options_url %}data-options-url="{{ practitioner_options_url }}"{% endif %} aria-label="Арбитражный управляющий" data-normal-workflow-section>
-      <input type="hidden" name="practitioner" value="{{ form_values.get('practitioner', draft.values.get('practitioner', '')) }}" data-normal-workflow>
+    {% set practitioner_name = form_values.get('practitioner', draft.values.get('practitioner', '')) %}
+    {% set practitioner_reference = form_values.get('practitioner_reference', draft.values.get('practitioner_reference', '')) %}
+    <section id="assignment-practitioner-picker" class="office-form-wide" {% if practitioner_options_url %}data-options-url="{{ practitioner_options_url }}"{% endif %} data-normal-workflow-section>
+      <input type="text" hidden id="assignment-practitioner-name" name="practitioner" value="{{ practitioner_name }}" data-normal-workflow>
+      <input type="text" hidden id="assignment-practitioner-reference" name="practitioner_reference" value="{{ practitioner_reference }}" data-normal-workflow>
       <label for="assignment-practitioner-query">Арбитражный управляющий</label>
-      <input id="assignment-practitioner-query" type="search" maxlength="120" value="{{ source_values.get('practitioner', '') }}" autocomplete="off" data-normal-workflow>
-      {% if practitioner_options_url %}<button type="button" id="assignment-practitioner-search" data-normal-workflow>Найти управляющего</button>{% endif %}
-      {% set practitioner_reference = form_values.get('practitioner_reference', draft.values.get('practitioner_reference', '')) %}
-      <label for="assignment-practitioner-reference">Связанная карточка управляющего</label>
-      <select id="assignment-practitioner-reference" name="practitioner_reference" data-normal-workflow>
-        <option value="" {% if not practitioner_reference %}selected{% endif %}>Управляющий не выбран</option>
-        {% if practitioner_reference %}<option value="{{ practitioner_reference }}" selected>{{ form_values.get('practitioner', draft.values.get('practitioner', '')) or practitioner_reference }}</option>{% endif %}
-        {% if conflict_values and conflict_values.get('practitioner_reference') and conflict_values.get('practitioner_reference') != practitioner_reference %}<option value="{{ conflict_values['practitioner_reference'] }}">{{ conflict_values.get('practitioner') or conflict_values['practitioner_reference'] }} (ваша версия)</option>{% endif %}
-      </select>
-      {% if draft.values.get('practitioner') and not draft.values.get('practitioner_reference') %}<p class="muted">Ранее указанное имя: {{ draft.values.get('practitioner') }}. Связь со справочником пока не выбрана.</p>{% endif %}
+      <div class="assignment-practitioner-control">
+        <input id="assignment-practitioner-query" type="text" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="assignment-practitioner-options" maxlength="120" value="{{ practitioner_name }}" placeholder="Фамилия или № в реестре СРО" autocomplete="off" data-normal-workflow data-unsaved-ignore>
+        <button type="button" id="assignment-practitioner-clear" aria-label="Очистить выбор управляющего" {% if not (practitioner_name or practitioner_reference) %}hidden{% endif %} data-normal-workflow>×</button>
+        <ul id="assignment-practitioner-options" class="assignment-practitioner-options" role="listbox" aria-label="Управляющие из реестра СРО" hidden></ul>
+      </div>
+      <p id="assignment-practitioner-legacy" class="muted"{% if not practitioner_name or practitioner_reference %} hidden{% endif %}>Ранее указано вручную. Чтобы связать со справочником, выберите управляющего из списка.</p>
       <p id="assignment-practitioner-status" class="muted" role="status" aria-live="polite"></p>
     </section>
+    <p data-normal-workflow-section><label for="assignment-practitioner-date">Дата назначения АУ</label><input id="assignment-practitioner-date" type="text" name="practitioner_appointment_date" maxlength="32" placeholder="ДД.ММ.ГГГГ" value="{{ form_values.get('practitioner_appointment_date', draft.values.get('practitioner_appointment_date', '')) }}"></p>
     <h2 class="office-form-heading">Исходящий номер и протокол</h2>
     <p><label for="assignment-outgoing-number">Исходящий номер</label>
       <input id="assignment-outgoing-number" type="text" name="outgoing_number" maxlength="2000" value="{{ form_values.get('outgoing_number', draft.values.get('outgoing_number', '')) }}" aria-describedby="assignment-outgoing-hint">
@@ -144,10 +147,10 @@
       {% endfor %}
     </details>
     <p data-normal-workflow-section><label for="assignment-comments">Комментарий</label><textarea id="assignment-comments" name="comments" rows="2" maxlength="2000">{{ form_values.get('comments', draft.values.get('comments', '')) }}</textarea></p>
-    <p><label for="assignment-region">Регион документов</label><select id="assignment-region" name="workflow_region">{% for value, label in (workflow_regions|default({'standard': 'Основной', 'dagestan': 'Дагестан', 'krasnodar': 'Краснодарский край', 'arkhangelsk': 'Архангельская область'})).items() %}<option value="{{ value }}" {% if region == value %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></p>
+    <p data-normal-workflow-section><label for="assignment-region">Сопроводительное письмо для суда</label><select id="assignment-region" name="workflow_region">{% for value, label in (workflow_regions|default({'standard': 'Стандартный комплект', 'dagestan': 'Дагестан', 'krasnodar': 'Краснодарский край', 'arkhangelsk': 'Архангельская область'})).items() %}<option value="{{ value }}" {% if region == value %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></p>
     <p><label for="assignment-status">Статус назначения</label><select id="assignment-status" name="status">{% for value, label in statuses.items() if not (can_finish and value == 'ready_for_review' and edit_status != value) %}<option value="{{ value }}" {% if edit_status == value %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></p>
     <details class="office-disclosure"><summary>Дополнительные сведения назначения</summary>
-      {% for name, label in fields %}{% if name not in ['case_date', 'arbitration_court', 'next_hearing', 'applicant', 'practitioner', 'practitioner_reference', 'outgoing_number', 'protocol_number', 'protocol_item_number', 'protocol_date', 'workflow_mode', 'publication', 'archive', 'refusal', 'comments', 'workflow_region'] %}<p><label>{{ label }}<br><textarea name="{{ name }}" rows="2" maxlength="2000">{{ form_values.get(name, draft.values.get(name, '')) }}</textarea></label></p>{% endif %}{% endfor %}
+      {% for name, label in fields %}{% if name not in ['case_date', 'arbitration_court', 'next_hearing', 'applicant', 'practitioner', 'practitioner_reference', 'practitioner_appointment_date', 'outgoing_number', 'protocol_number', 'protocol_item_number', 'protocol_date', 'workflow_mode', 'publication', 'archive', 'refusal', 'comments', 'workflow_region'] %}<p><label>{{ label }}<br><textarea name="{{ name }}" rows="2" maxlength="2000">{{ form_values.get(name, draft.values.get(name, '')) }}</textarea></label></p>{% endif %}{% endfor %}
     </details>
     {% if not draft.values.get('_kad_prepared') %}
     <div class="form-actions">

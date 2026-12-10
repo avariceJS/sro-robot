@@ -83,8 +83,8 @@ ASSIGNMENT_FIELDS: tuple[tuple[str, str], ...] = (
     ("protocol_item_number", "Порядковый номер в протоколе"),
     ("protocol_date", "Дата протокола"),
     ("refusal", "Отказ"),
-    ("workflow_region", "Регион документов"),
-    ("practitioner_reference", "Связанная карточка арбитражного управляющего"),
+    ("workflow_region", "Сопроводительное письмо для суда"),
+    ("practitioner_reference", "Запись управляющего в справочнике"),
 )
 WORKFLOW_REGIONS = {
     "standard": "Стандартный комплект",
@@ -1486,6 +1486,14 @@ def update_assignment_draft(
         normalized_values[name] = value
 
     current_values = assignment.values or {}
+    appointment_date = normalized_values["practitioner_appointment_date"]
+    if appointment_date and appointment_date != current_values.get("practitioner_appointment_date"):
+        from .assignment_catalog import canonical_act_date
+
+        canonical_date = canonical_act_date(appointment_date)
+        if canonical_date is None:
+            raise DraftNotReady("Укажите дату назначения АУ в формате ДД.ММ.ГГГГ")
+        normalized_values["practitioner_appointment_date"] = canonical_date
     if current_values.get(_KAD_PREPARED) is True:
         raise DraftNotReady("Сначала подтвердите должника в исходном задании КАД")
     # Protected source hints and association receipts are never accepted from
@@ -1530,13 +1538,19 @@ def update_assignment_draft(
             normalized_values["comments"] = ""
         # Legacy practitioner text remains editable internal data. Only an
         # explicit reference validated against the catalogue establishes a link.
-        if mode == "normal" and normalized_values["practitioner_reference"]:
+        reference = normalized_values["practitioner_reference"]
+        if mode == "normal" and reference:
             from .assignment_catalog import resolve_practitioner
-            practitioner = resolve_practitioner(normalized_values["practitioner_reference"])
-            if practitioner is None:
-                raise DraftNotReady("Выберите карточку управляющего из доступного справочника")
-            normalized_values["practitioner_reference"] = practitioner["id"]
-            normalized_values["practitioner"] = practitioner["name"]
+            completing = status == "ready_for_review" and assignment.status != status
+            if reference == current_values.get("practitioner_reference") and not completing:
+                # Catalogue refreshes must not block unrelated edits or silently rename a saved choice.
+                normalized_values["practitioner"] = current_values.get("practitioner") or ""
+            else:
+                practitioner = resolve_practitioner(reference)
+                if practitioner is None:
+                    raise DraftNotReady("Выберите управляющего из действующего справочника СРО")
+                normalized_values["practitioner_reference"] = practitioner["id"]
+                normalized_values["practitioner"] = practitioner["name"]
     if normalized_values["outgoing_number"]:
         debtor_card_id = getattr(assignment, "debtor_card_id", None)
         if debtor_card_id is None:

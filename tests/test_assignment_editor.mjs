@@ -8,10 +8,14 @@ const script = fs.readFileSync(new URL("../app/web/static/assignment-evidence.js
 class Control {
   constructor(value = "") { this.value = value; this.handlers = {}; this.dataset = {}; this.disabled = false; }
   addEventListener(type, handler) { (this.handlers[type] ??= []).push(handler); }
-  async fire(type) { for (const handler of this.handlers[type] || []) await handler({ type }); }
+  async fire(type, details = {}) {
+    for (const handler of this.handlers[type] || []) await handler({ type, preventDefault() {}, ...details });
+  }
   dispatchEvent(event) { for (const handler of this.handlers[event.type] || []) handler(event); }
   setAttribute(name, value) { this[name] = value; }
+  removeAttribute(name) { delete this[name]; }
   focus() { this.focused = true; }
+  scrollIntoView() {}
 }
 class Option {
   constructor(text, value, defaultSelected = false, selected = false) {
@@ -25,12 +29,16 @@ class Select extends Control {
   replaceChildren(...options) { this.options = options; this.value = options.find((item) => item.selected)?.value || ""; }
   add(option) { this.options.push(option); if (option.selected) this.value = option.value; }
 }
-function start(elements, fetch, selectors = {}) {
+function start(elements, fetch, selectors = {}, timer = setTimeout) {
   const document = {
     getElementById: (id) => elements[id] || null,
     querySelector: (selector) => selectors[selector] || null,
+    createElement: () => new Control(),
   };
-  vm.runInNewContext(script, { document, window: { location: { origin: "http://office.test" } }, fetch, URL, Option, Event });
+  vm.runInNewContext(script, {
+    document, window: { location: { origin: "http://office.test" } }, fetch, URL, Option, Event,
+    setTimeout: timer, clearTimeout,
+  });
 }
 
 test("editing a debtor lookup permits a fresh search and keeps its results", async () => {
@@ -126,22 +134,40 @@ test("court lookup offers a conflicting court and keeps the selected document re
 
 test("practitioner search retains current reference until employee chooses a result", async () => {
   const picker = new Control(); picker.dataset.optionsUrl = "/assignments/1/practitioner-options";
-  const select = new Select([new Option("Не выбран", ""), new Option("Текущий управляющий", "42", true, true)]);
+  const reference = new Control("42");
   const practitioner = new Control("Текущий управляющий");
+  const query = new Control("Текущий управляющий");
+  const list = new Control();
+  list.replaceChildren = (...children) => { list.children = children; };
+  let search;
   const elements = {
-    "assignment-practitioner-picker": picker, "assignment-practitioner-query": new Control("Петров"),
-    "assignment-practitioner-search": new Control(), "assignment-practitioner-reference": select,
-    "assignment-practitioner-status": new Control(),
+    "assignment-practitioner-picker": picker, "assignment-practitioner-query": query,
+    "assignment-practitioner-reference": reference, "assignment-practitioner-name": practitioner,
+    "assignment-practitioner-options": list, "assignment-practitioner-clear": new Control(),
+    "assignment-practitioner-legacy": new Control(), "assignment-practitioner-status": new Control(),
   };
-  start(elements, async () => ({ ok: true, json: async () => ({ options: [{ id: "51", name: "Петров Пётр" }] }) }), {
-    '#assignment-edit-form input[name="practitioner"]': practitioner,
-  });
-  await elements["assignment-practitioner-search"].fire("click");
-  assert.equal(select.value, "42");
+  let reply;
+  start(elements, () => new Promise(resolve => { reply = resolve; }), {}, handler => { search = handler; });
+  query.value = "Старый запрос";
+  await query.fire("input");
+  const old = search();
+  const oldReply = reply;
+  query.value = "Петров";
+  await query.fire("input");
+  const request = search();
+  reply({ ok: true, json: async () => ({ options: [{ id: "51", name: "Петров Пётр", registry_number: "7" }] }) });
+  await request;
+  oldReply({ ok: true, json: async () => ({ options: [] }) });
+  await old;
+  assert.equal(list.children[0].textContent, "Петров Пётр · № 7");
+  assert.equal(reference.value, "42");
   assert.equal(practitioner.value, "Текущий управляющий");
-  select.value = "51";
-  await select.fire("change");
+  await query.fire("keydown", { key: "ArrowDown" });
+  await query.fire("keydown", { key: "Enter" });
+  assert.equal(reference.value, "51");
   assert.equal(practitioner.value, "Петров Пётр");
+  await elements["assignment-practitioner-clear"].fire("click");
+  assert.equal(reference.value, "");
 });
 
 test("refusal hides normal-only controls and retains entries before saving", async () => {

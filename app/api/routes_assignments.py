@@ -1428,6 +1428,25 @@ def _render_assignment_page(
         labels.update(dict(assignments.ASSIGNMENT_FIELDS))
         for name, current in current_values.items():
             submitted = str(conflict_values.get(name, "") or "")
+            if name == "practitioner_reference":
+                continue
+            if name == "practitioner":
+                current_reference = current_values["practitioner_reference"]
+                submitted_reference = conflict_values.get("practitioner_reference", "") or ""
+                if current_reference != submitted_reference and current == submitted:
+                    from ..services.assignment_catalog import resolve_practitioner
+
+                    stored = resolve_practitioner(current_reference) or {}
+                    sent = resolve_practitioner(submitted_reference) or {}
+                    current_number, submitted_number = stored.get("registry_number"), sent.get("registry_number")
+                    if current_number and current_number != submitted_number:
+                        current = f"{current} · № {current_number}"
+                    elif current_reference:
+                        current = f"{current} · {current_reference}"
+                    if submitted_number and current_number != submitted_number:
+                        submitted = f"{submitted} · № {submitted_number}"
+                    elif submitted_reference:
+                        submitted = f"{submitted} · {submitted_reference}"
             if current != submitted:
                 conflict_rows.append((name, labels[name], current, submitted))
     completion_fields = ()

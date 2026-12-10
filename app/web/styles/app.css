@@ -103,6 +103,18 @@ input[type="checkbox"] {
   .office-form-heading, .office-form-wide { grid-column: 1 / -1; }
   .office-form-heading { @apply mb-0 border-b border-slate-200 pb-2 text-base; }
   .office-fields [role="status"]:empty { display: none; }
+  .assignment-practitioner-control { @apply relative; }
+  .assignment-practitioner-control:has(button:not([hidden])) > input { padding-right: 2.75rem; }
+  .assignment-practitioner-control > button {
+    @apply absolute right-1 top-0 rounded px-2 text-slate-600;
+    background: transparent;
+  }
+  .assignment-practitioner-options {
+    @apply absolute inset-x-0 z-10 mt-1 max-h-60 overflow-y-auto rounded-md border border-slate-300 bg-white p-1 shadow-card;
+  }
+  .assignment-practitioner-options > li { @apply cursor-pointer break-words rounded px-3 py-2; }
+  .assignment-practitioner-options > li:hover,
+  .assignment-practitioner-options > [aria-selected="true"] { @apply bg-blue-50 text-slate-900; }
   .review-fields { min-width: 0; }
   .review-field { @apply grid grid-cols-[minmax(0,1fr)_minmax(0,2fr)] items-start gap-3 border-b border-slate-100 py-1.5; overflow-wrap: anywhere; }
   .review-field[hidden] { display: none; }

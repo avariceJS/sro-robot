@@ -173,7 +173,7 @@
 
   function hasUnsavedChanges(form) {
     return Array.from(form.elements || []).some((control) => {
-      if (!("value" in control) || control.readOnly) return false;
+      if (!("value" in control) || control.readOnly || control.dataset?.unsavedIgnore !== undefined) return false;
       if (control.tagName === "BUTTON" || ["submit", "button", "reset"].includes(control.type)) return false;
       if (control.type === "checkbox" || control.type === "radio") {
         return control.checked !== control.defaultChecked;

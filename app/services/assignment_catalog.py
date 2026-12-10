@@ -103,6 +103,7 @@ _COURTS = {
 }
 _LIMIT_BYTES = 2 * 1024 * 1024
 _REFERENCE = re.compile(r'[A-Za-z0-9][A-Za-z0-9._:-]{0,119}')
+_REGISTRY_NUMBER = re.compile(r'[0-9]{1,16}')
 
 
 def _catalogue():
@@ -164,7 +165,11 @@ def _practitioners():
             continue
         if reference in identities:
             repeated.add(reference)
-        identities[reference] = {'id': reference, 'name': ' '.join(name.split())}
+        record = {'id': reference, 'name': ' '.join(name.split())}
+        registry_number = row.get('registry_number')
+        if isinstance(registry_number, str) and _REGISTRY_NUMBER.fullmatch(registry_number):
+            record['registry_number'] = registry_number
+        identities[reference] = record
     return {key: row for key, row in identities.items() if key not in repeated}
 
 
@@ -173,12 +178,19 @@ def resolve_practitioner(reference: str) -> dict[str, str] | None:
 
 
 def practitioner_options(query: str) -> list[dict[str, str]] | None:
-    lookup = ' '.join(query.casefold().split())
-    if len(lookup) < 2:
+    lookup = ' '.join(query.casefold().replace('ё', 'е').split())
+    number = lookup.removeprefix('№').strip()
+    is_registry_number = bool(_REGISTRY_NUMBER.fullmatch(number))
+    if len(lookup) < 2 and not is_registry_number:
         return []
     practitioners = _practitioners()
     if not practitioners:
         return None
-    options = [row for key, row in practitioners.items()
-               if lookup == key.casefold() or lookup in row['name'].casefold()]
+    if is_registry_number:
+        options = [row for key, row in practitioners.items()
+                   if number == key or number == row.get('registry_number')]
+    else:
+        words = lookup.split()
+        options = [row for key, row in practitioners.items()
+                   if lookup == key.casefold() or all(word in row['name'].casefold().replace('ё', 'е') for word in words)]
     return sorted(options, key=lambda row: (row['name'].casefold(), row['id']))[:25]

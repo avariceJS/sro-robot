@@ -921,6 +921,49 @@ input[type="checkbox"] {
 .office-fields [role="status"]:empty {
   display: none;
 }
+.assignment-practitioner-control {
+  position: relative;
+}
+.assignment-practitioner-control:has(button:not([hidden])) > input {
+  padding-right: 2.75rem;
+}
+.assignment-practitioner-control > button {
+  position: absolute;
+  top: calc(var(--spacing) * 0);
+  right: calc(var(--spacing) * 1);
+  border-radius: 0.25rem;
+  padding-inline: calc(var(--spacing) * 2);
+  color: var(--color-slate-600);
+  background: transparent;
+}
+.assignment-practitioner-options {
+  position: absolute;
+  inset-inline: calc(var(--spacing) * 0);
+  z-index: 10;
+  margin-top: calc(var(--spacing) * 1);
+  max-height: calc(var(--spacing) * 60);
+  overflow-y: auto;
+  border-radius: var(--radius-md);
+  border-style: var(--tw-border-style);
+  border-width: 1px;
+  border-color: var(--color-slate-300);
+  background-color: var(--color-white);
+  padding: calc(var(--spacing) * 1);
+  --tw-shadow: 0 1px 3px var(--tw-shadow-color, rgb(16 24 40 / 8%));
+  box-shadow: var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow);
+}
+.assignment-practitioner-options > li {
+  cursor: pointer;
+  border-radius: 0.25rem;
+  padding-inline: calc(var(--spacing) * 3);
+  padding-block: calc(var(--spacing) * 2);
+  overflow-wrap: break-word;
+}
+.assignment-practitioner-options > li:hover,
+  .assignment-practitioner-options > [aria-selected="true"] {
+  background-color: var(--color-blue-50);
+  color: var(--color-slate-900);
+}
 .review-fields {
   min-width: 0;
 }

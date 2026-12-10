@@ -561,12 +561,41 @@ class AssignmentDraftServiceTests(unittest.TestCase):
         with patch("app.services.assignment_catalog.resolve_practitioner", return_value={"id": "local-7", "name": "Synthetic practitioner"}):
             result = assignments.update_assignment_draft(
                 self.db, 6, 13, 1, "", {"workflow_mode": "normal", "practitioner_reference": "local-7",
-                                      "practitioner": "Forged display name"}, "draft")
+                                      "practitioner": "Forged display name",
+                                      "practitioner_appointment_date": "2026-12-10", "case_date": "09.12.2026"}, "draft")
         self.assertEqual(result.values["practitioner"], "Synthetic practitioner")
         self.assertEqual(result.values["practitioner_reference"], "local-7")
         self.assertEqual(result.values["publication"], "1")
         self.assertEqual(result.values["refusal"], "")
         self.assertEqual(result.values["archive"], "")
+        self.assertEqual(result.values["practitioner_appointment_date"], "10.12.2026")
+        self.assertEqual(result.values["case_date"], "09.12.2026")
+
+    def test_bad_appointment_date_does_not_change_draft(self):
+        draft = SimpleNamespace(id=6, version=1, values={}, case_number="", status="draft")
+        self.db.scalar.return_value = draft
+        with self.assertRaisesRegex(assignments.DraftNotReady, "дату назначения АУ"):
+            assignments.update_assignment_draft(
+                self.db, 6, 13, 1, "", {"practitioner_appointment_date": "31.02.2026"}, "draft")
+        self.assertEqual(draft.values, {})
+        self.db.flush.assert_not_called()
+
+    def test_saving_date_preserves_a_historical_practitioner_missing_from_the_roster(self):
+        draft = SimpleNamespace(
+            id=6, version=1, case_number="", status="draft",
+            values={"workflow_mode": "normal", "practitioner_reference": "former", "practitioner": "Прежний АУ"},
+        )
+        self.db.scalar.return_value = draft
+        values = {**draft.values, "practitioner_appointment_date": "10.12.2026", "practitioner": "Подменённое имя"}
+        with (
+            patch("app.services.assignment_catalog.resolve_practitioner", return_value=None),
+            patch("app.services.assignments.lock_assignment_completion_source", return_value=None),
+        ):
+            assignments.update_assignment_draft(self.db, 6, 13, 1, "", values, "draft")
+            with self.assertRaisesRegex(assignments.DraftNotReady, "действующего справочника"):
+                assignments.update_assignment_draft(self.db, 6, 13, 2, "", values, "ready_for_review")
+        self.assertEqual(draft.values["practitioner"], "Прежний АУ")
+        self.assertEqual(draft.values["practitioner_appointment_date"], "10.12.2026")
 
     def test_legacy_practitioner_text_can_be_edited_without_creating_a_reference(self):
         draft = SimpleNamespace(id=6, version=1, values={"workflow_mode": "normal"}, case_number="", status="draft")

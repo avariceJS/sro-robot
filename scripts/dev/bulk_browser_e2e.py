@@ -97,9 +97,14 @@ def complete_office_handoff(page, assignment_id: int, screenshot_dir: Path | Non
     expect(missing.get_by_role("link")).to_have_text(["Дата протокола"], timeout=3000)
     mode.select_option("normal")
     expect(missing.get_by_role("link")).to_have_text(["Дата протокола", "Арбитражный управляющий"], timeout=3000)
-    page.locator("#assignment-practitioner-query").fill("Учебный")
-    page.get_by_role("button", name="Найти управляющего").click()
-    form.locator('[name="practitioner_reference"]').select_option("synthetic-manager")
+    practitioner = page.get_by_role("combobox", name="Арбитражный управляющий")
+    practitioner.fill("Учебный")
+    page.get_by_role("listbox", name="Управляющие из реестра СРО").get_by_role("option").wait_for()
+    expect(form.locator('[name="practitioner_reference"]')).to_have_value("")
+    practitioner.press("ArrowDown")
+    practitioner.press("Enter")
+    expect(form.locator('[name="practitioner_reference"]')).to_have_value("synthetic-manager")
+    form.get_by_label("Дата назначения АУ").fill("15.10.2099")
     date_link = missing.get_by_role("link", name="Дата протокола", exact=True)
     expect(missing.get_by_role("link")).to_have_text(["Дата протокола"], timeout=3000)
     finish.click()
@@ -132,6 +137,7 @@ def complete_office_handoff(page, assignment_id: int, screenshot_dir: Path | Non
         if (
             draft.status != "ready_for_review"
             or draft.values["practitioner_reference"] != "synthetic-manager"
+            or draft.values["practitioner_appointment_date"] != "15.10.2099"
             or draft.values["outgoing_debtor_card_id"] != str(draft.debtor_card_id)
         ):
             raise AssertionError("The completed office assignment did not persist its ready state and links")

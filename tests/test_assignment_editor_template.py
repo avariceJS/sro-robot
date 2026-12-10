@@ -59,7 +59,7 @@ class AssignmentEditorTemplateTests(unittest.TestCase):
         self.assertFalse(parser.nested_forms)
         names = [name for form, name in parser.controls if form == "assignment-edit-form"]
         ordered = ["case_number", "case_date", "arbitration_court", "next_hearing", "workflow_mode", "applicant",
-                   "practitioner_reference", "outgoing_number", "protocol_number", "protocol_item_number",
+                   "practitioner_reference", "practitioner_appointment_date", "outgoing_number", "protocol_number", "protocol_item_number",
                    "protocol_date", "publication", "archive", "refusal", "comments"]
         positions = [names.index(name) for name in ordered]
         self.assertEqual(positions, sorted(positions))
@@ -83,7 +83,12 @@ class AssignmentEditorTemplateTests(unittest.TestCase):
         self.assertIn('id="assignment-refusal"', flags)
         self.assertEqual(flags.count('data-workflow-flag disabled'), 3)
 
-    def test_conflicting_reference_remains_selectable_for_manual_reconciliation(self):
-        rendered = self.render_editor(conflict_values={"practitioner_reference": "52", "practitioner": "Тестовый управляющий"})
-        self.assertIn('option value="52"', rendered)
-        self.assertIn("Тестовый управляющий (ваша версия)", rendered)
+    def test_conflicting_reference_and_name_are_applied_together(self):
+        rendered = self.render_editor(
+            error="conflict",
+            conflict_rows=[("practitioner", "Арбитражный управляющий", "Первый АУ", "Второй АУ")],
+            conflict_values={"practitioner_reference": "52", "practitioner": "Второй АУ"},
+        )
+        self.assertIn('id="assignment-practitioner-conflict" data-reference="52" data-name="Второй АУ"', rendered)
+        self.assertIn('role="combobox"', rendered)
+        self.assertNotIn("Связанная карточка управляющего", rendered)

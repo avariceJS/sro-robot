@@ -207,8 +207,22 @@ The six later indices come from cases published by the corresponding courts.
 [А87](https://lnr.arbitr.ru/yvedomlenie), [А88](https://kho.arbitr.ru/).
 
 The private catalogue can supply an office override. The practitioner search
-reports an unavailable catalogue separately from a query with no matches.
-Both outcomes keep the practitioner's existing selection in the editor.
+offers matches while the employee types a surname or a SRO register number
+and binds the selected record only after they choose it. The draft keeps the
+selected catalogue reference and the name, so similarly named practitioners can
+be distinguished and case-specific consent stays tied to the selected person.
+An unavailable catalogue or a query with no matches preserves the existing
+choice. The staff member enters the appointment date separately from the court
+act, next hearing and protocol dates. It is optional in drafts.
+
+Use the SROArbitr register's **Export → Краткая выгрузка** for a local catalogue
+refresh. Take the SRO register number and full name from the current-members
+sheet, check for missing and reused numbers, and exclude former members from
+new selections. A roster number alone cannot serve as a permanent identity.
+Preserve established local references when refreshing the catalogue and
+reconcile any changed names or number reassignments before replacing it. The
+optional `registry_number` property is shown beside each search result.
+The local launcher uses `.local-run/assignment-catalog.json` by default.
 
 ## Expert review
 

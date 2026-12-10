@@ -41,13 +41,15 @@ class AssignmentCatalogTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             entries = Path(directory) / 'catalogue.json'
             entries.write_text(json.dumps({'courts': {'А99': 'Арбитражный суд Учебной области'}, 'practitioners': [
-                {'id': 'exercise-a', 'name': 'Синтетический Аркадий Олегович'},
+                {'id': 'exercise-a', 'name': 'Синтетический Аркадий Семёнович', 'registry_number': '7'},
                 {'id': 'duplicate', 'name': 'Синтетический Борис Олегович'},
                 {'id': 'duplicate', 'name': 'Синтетический Виктор Олегович'},
             ]}), encoding='utf-8')
             entries.chmod(0o600)
             with patch.dict(os.environ, {'SRO_ASSIGNMENT_CATALOG': str(entries)}):
                 self.assertEqual(practitioner_options('аркАДИЙ'), [resolve_practitioner('exercise-a')])
+                self.assertEqual(practitioner_options('семенович синтет'), [resolve_practitioner('exercise-a')])
+                self.assertEqual(practitioner_options('7'), [resolve_practitioner('exercise-a')])
                 self.assertEqual(practitioner_options('Неизвестный управляющий'), [])
                 self.assertIsNone(resolve_practitioner('duplicate'))
                 self.assertEqual(resolve_court('А99-9999/2099', '01.06.2099'), 'Арбитражный суд Учебной области')
