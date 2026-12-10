@@ -87,6 +87,8 @@ def _is_login_post(path: str, values: dict) -> bool:
 
 
 class SroClient:
+    _block_service_workers = False
+
     def __init__(
         self,
         cfg: Optional[Config] = None,
@@ -169,6 +171,7 @@ class SroClient:
                 storage_state=state,
                 viewport={"width": 1600, "height": 950},
                 locale="ru-RU",
+                service_workers="block" if self._block_service_workers else "allow",
             )
         else:
             if self.prepare_only:

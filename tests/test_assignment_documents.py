@@ -1,4 +1,5 @@
 from datetime import date, datetime, timezone
+import json
 from pathlib import Path
 from types import SimpleNamespace
 import unittest
@@ -27,6 +28,39 @@ class AssignmentDocumentTests(unittest.TestCase):
                          ["extract", "cover_krasnodar", "eligibility", "consent"])
         self.draft.values["workflow_mode"] = "refusal"
         self.assertEqual(list(documents.document_plan(self.draft)), ["refusal_extract", "refusal_cover"])
+
+    def test_sro_receive_requests_only_selected_forms_and_keeps_a_partial_success(self):
+        selected = routes.SroFormRequest(forms=[
+            routes.SroFormSelection(kind=kind, scope=documents.document_scope(self.draft, kind), version="0")
+            for kind in ("extract", "cover_krasnodar")
+        ])
+        client = Mock()
+        client.find_assignment.return_value = "saved external assignment"
+        client.download.side_effect = [
+            ("synthetic.docx", b"official file"),
+            routes.SroError("СРОАрбитр вернул ошибку при подготовке документа."),
+        ]
+        user = SimpleNamespace(id=12)
+        db = Mock()
+        with (
+            patch.object(routes, "_require_assignment", return_value=self.draft),
+            patch.object(routes, "_file", return_value=None),
+            patch.object(routes, "_require_current") as require_current,
+            patch.object(routes.auth, "active_external_state", return_value=(1, b"private synthetic session")),
+            patch.object(routes, "AssignmentPrintClient") as browser,
+            patch.object(routes, "_start_upload", return_value=(self.draft.case_number, user.id, {})),
+            patch.object(documents, "prepare_document", return_value="prepared original"),
+            patch.object(routes, "_save_upload") as save,
+        ):
+            browser.return_value.__enter__.return_value = client
+            response = routes.receive_assignment_forms(2, selected, user, db)
+        self.assertEqual([call.args[2] for call in client.download.call_args_list],
+                         [routes.PRINT_FORMS[kind] for kind in ("extract", "cover_krasnodar")])
+        self.assertEqual(require_current.call_count, 2)
+        save.assert_called_once_with(db, 12, 2, "extract", selected.forms[0].scope, "0", "prepared original")
+        payload = json.loads(response.body)
+        self.assertEqual(payload["loaded"], ["extract"])
+        self.assertEqual(list(payload["errors"]), ["cover_krasnodar"])
 
     def test_package_filename_uses_only_a_canonical_docket_and_act_date(self):
         self.draft.id = 7

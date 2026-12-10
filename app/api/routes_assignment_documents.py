@@ -8,8 +8,10 @@ from urllib.parse import quote
 from zipfile import ZipFile
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request
-from fastapi.responses import RedirectResponse, Response
+from fastapi.responses import JSONResponse, RedirectResponse, Response
 from pdf2image.exceptions import PDFInfoNotInstalledError, PDFPageCountError
+from playwright.sync_api import Error as BrowserError
+from pydantic import BaseModel, Field
 from sqlalchemy import func, literal, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, joinedload
@@ -18,15 +20,31 @@ from starlette.datastructures import UploadFile
 
 from ..db.base import get_session
 from ..db.models import AssignmentDocument, AssignmentDraft, DebtorCardDraft, User
-from ..services import assignment_documents as documents
+from sro_robot.core.validators import normalize_case_number
+from sro_robot.platform.assignment_print import PRINT_FORMS, AssignmentPrintClient
+from sro_robot.platform.errors import SroError
+
+from ..services import assignment_documents as documents, auth
 from ..services.assignments import lock_assignment_completion_source
 from ..services.pdf_preview import render_pdf_preview
+from ..settings import settings
 from ..web.templates import templates
 from .deps import current_user
 from .params import DatabaseId
 
 router = APIRouter(prefix="/assignments/{assignment_id}/documents", tags=["internal-work"])
 _preview_slots = BoundedSemaphore(2)
+_sro_print_slots = BoundedSemaphore(2)
+
+
+class SroFormSelection(BaseModel):
+    kind: str = Field(max_length=32)
+    scope: str = Field(min_length=64, max_length=64)
+    version: str = Field(max_length=20)
+
+
+class SroFormRequest(BaseModel):
+    forms: list[SroFormSelection] = Field(min_length=1, max_length=2)
 
 
 def _require_assignment(db: Session, assignment_id: int, *, lock: bool = False) -> AssignmentDraft:
@@ -126,9 +144,73 @@ def assignment_documents_page(
     return templates.TemplateResponse(request, "assignment_documents.html", {
         "user": user, "draft": draft, "rows": rows, "missing": missing,
         "upload_slots": upload_slots,
+        "sro_slots": [
+            slot for slot in upload_slots if slot["kind"] in PRINT_FORMS
+            and (slot["kind"] not in files or files[slot["kind"]].scope_digest != slot["scope"])
+        ],
         "consent_valid_through": consent.valid_through if consent else None,
         "reviewed_count": sum(state == "reviewed" for _, _, state in rows),
     })
+
+
+@router.post("/from-sro", name="receive_assignment_forms")
+def receive_assignment_forms(
+    assignment_id: DatabaseId,
+    selection: SroFormRequest,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_session),
+):
+    kinds = {form.kind for form in selection.forms}
+    if len(kinds) != len(selection.forms) or not kinds <= PRINT_FORMS.keys():
+        raise HTTPException(422, "Выберите доступные формы из СРОАрбитр.")
+    if not _sro_print_slots.acquire(blocking=False):
+        raise HTTPException(503, "СРО-робот уже получает документы. Повторите через минуту.")
+    try:
+        draft = _require_assignment(db, assignment_id)
+        docket = normalize_case_number(draft.case_number)
+        for form in selection.forms:
+            file = _file(db, assignment_id, form.kind)
+            _require_current(db, draft, form.kind, form.scope, form.version, file)
+            if file and file.scope_digest == form.scope:
+                raise HTTPException(409, "Файл уже есть в комплекте. Обновите страницу.")
+        external = auth.active_external_state(db, user.id, settings.secret_key)
+        db.rollback()
+        if external is None:
+            raise HTTPException(409, "Войдите в СРО-робот заново, чтобы подключить СРОАрбитр.")
+
+        loaded: list[str] = []
+        errors: dict[str, str] = {}
+        try:
+            with AssignmentPrintClient(external[1]) as client:
+                address = client.find_assignment(docket)
+                for form in selection.forms:
+                    try:
+                        filename, content = client.download(
+                            address, docket, PRINT_FORMS[form.kind], byte_limit=documents.MAX_FILE_BYTES,
+                        )
+                    except SroError as exc:
+                        errors[form.kind] = str(exc)
+                        break
+                    try:
+                        start = _start_upload(
+                            db, user, assignment_id, form.kind, form.scope, form.version, filename, content,
+                        )
+                        if start is not None:
+                            case_number, user_id, particulars = start
+                            prepared = documents.prepare_document(
+                                filename, content, form.kind, case_number, **particulars,
+                            )
+                            _save_upload(db, user_id, assignment_id, form.kind, form.scope, form.version, prepared)
+                        loaded.append(form.kind)
+                    except (documents.DocumentError, HTTPException) as exc:
+                        db.rollback()
+                        errors[form.kind] = exc.detail if isinstance(exc, HTTPException) else str(exc)
+        except (SroError, BrowserError) as exc:
+            message = str(exc) if isinstance(exc, SroError) else "СРОАрбитр не ответил на запрос печати."
+            return JSONResponse({"loaded": loaded, "errors": errors, "detail": message}, status_code=502)
+        return JSONResponse({"loaded": loaded, "errors": errors})
+    finally:
+        _sro_print_slots.release()
 
 
 @router.get("/download", name="download_assignment_package")

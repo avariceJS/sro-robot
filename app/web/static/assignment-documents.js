@@ -15,6 +15,52 @@ if (singleUpload) {
 }
 
 const packageUpload = document.getElementById("court-package-upload");
+const sroPrint = document.getElementById("court-package-sro");
+
+if (sroPrint) {
+  const slots = JSON.parse(sroPrint.dataset.slots);
+  const inputs = Array.from(sroPrint.querySelectorAll('input[name="form"]'));
+  const button = sroPrint.querySelector('button[type="submit"]');
+  const status = sroPrint.querySelector("[data-sro-status]");
+  const reload = sroPrint.querySelector("[data-sro-reload]");
+  sroPrint.addEventListener("change", () => {
+    button.disabled = inputs.every(input => !input.checked);
+  });
+  sroPrint.addEventListener("submit", async event => {
+    event.preventDefault();
+    if (button.disabled) return;
+    const forms = slots.filter(slot => inputs.some(input => input.checked && input.value === slot.kind))
+      .map(({ kind, scope, version }) => ({ kind, scope, version }));
+    button.disabled = true;
+    inputs.forEach(input => { input.disabled = true; });
+    status.textContent = "Получаем выбранные документы из СРОАрбитр…";
+    try {
+      const response = await fetch(sroPrint.action, {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ forms }),
+        signal: AbortSignal.timeout(120_000),
+      });
+      const result = await response.json();
+      const count = result.loaded?.length || 0;
+      if (response.ok && count === forms.length) {
+        window.location.reload();
+        return;
+      }
+      const errors = forms.map(({ kind }) => {
+        const error = result.errors?.[kind];
+        return error ? `${slots.find(slot => slot.kind === kind).label}. ${error}` : "";
+      }).filter(Boolean);
+      if (typeof result.detail === "string") errors.push(result.detail);
+      status.textContent = [`Получено ${count} из ${forms.length}.`, ...errors,
+        count + errors.length < forms.length ? "Остальные формы не запрашивались." : ""].filter(Boolean).join(" ");
+    } catch {
+      status.textContent = "Не удалось подтвердить результат. Обновите комплект и проверьте полученные файлы.";
+    }
+    reload.hidden = false;
+  });
+}
 
 if (packageUpload) {
   const slots = JSON.parse(packageUpload.dataset.slots);

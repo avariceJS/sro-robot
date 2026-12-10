@@ -57,7 +57,7 @@
     </li>
     {% endfor %}
   </ul>
-  <p class="muted">Загрузите формы из СРОАрбитр{% if draft.values.get('workflow_mode') != 'refusal' %} и подписанное согласие управляющего{% endif %}. После сверки всех файлов появится скачивание комплекта PDF.</p>
+  <p class="muted">{% if draft.values.get('workflow_mode') != 'refusal' %}Добавьте подписанное согласие управляющего по делу. {% endif %}После сверки всех файлов появится скачивание комплекта PDF.</p>
   <details class="office-disclosure">
     <summary>Где взять формы в СРОАрбитре</summary>
     {% if draft.values.get('workflow_mode') == 'refusal' %}
@@ -68,6 +68,20 @@
     {% endif %}
   </details>
 </section>
+{% if sro_slots %}
+<section class="panel" aria-labelledby="court-package-sro-heading">
+  <h2 id="court-package-sro-heading">Получить формы из СРОАрбитр</h2>
+  <form id="court-package-sro" method="post" action="{{ url_for('receive_assignment_forms', assignment_id=draft.id) }}"
+        data-slots="{{ sro_slots|tojson|forceescape }}">
+    {% for slot in sro_slots %}
+    <p><label><input type="checkbox" name="form" value="{{ slot.kind }}"> {{ slot.label }}</label></p>
+    {% endfor %}
+    <button class="btn-primary" type="submit" disabled>Получить выбранные документы</button>
+    <p class="muted" data-sro-status role="status"></p>
+    <a href="{{ request.url.path }}" data-sro-reload hidden>Обновить комплект</a>
+  </form>
+</section>
+{% endif %}
 {% if upload_slots %}
 <section class="panel court-package-upload" id="court-package-upload" hidden
   aria-labelledby="court-package-upload-heading" data-slots="{{ upload_slots|tojson|forceescape }}">

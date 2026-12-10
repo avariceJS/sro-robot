@@ -1,0 +1,227 @@
+"""Retrieve official forms using the read-only SROArbitr appointment controls."""
+
+from email import policy
+from email.parser import BytesParser
+from pathlib import Path
+import re
+from urllib.parse import parse_qs, urljoin, urlsplit
+
+from playwright.sync_api import Error as BrowserError
+
+from ..config import Config
+from ..core.extract import CASE_NUMBER_TOKEN
+from ..core.validators import normalize_case_number
+from .client import SroClient
+from .errors import SroError
+
+
+_ORIGIN = "https://sroarbitr.sro-service.ru"
+_LIST = "/register/assignment_list.aspx"
+_CARD = "/register/assignment_card.aspx"
+_EXPORT = "/register/gf.ashx"
+_PREFIX = "ctl00_pContent_TabContainer1_TabPanel1_"
+_SEARCH = _PREFIX + "ctrl_search_type_"
+_SEARCH_FIELD = _SEARCH + "txtSearch"
+_PRINT_FIELD = _PREFIX + "dd_print_form"
+_SEARCH_TARGET = "ctl00$pContent$TabContainer1$TabPanel1$ctrl_search_type$BtnSearch"
+_PRINT_TARGET = "ctl00$pContent$TabContainer1$TabPanel1$btnPrint"
+_REGIONAL_COVER = "Сопроводительное письмо_КРАСНОДАР+ДАГЕСТАН+АРХАНГЕЛЬСК"
+PRINT_FORMS = {
+    "extract": "Выписка из протокола_Кандидатура",
+    "cover": "Сопроводительное письмо_Кандидатура",
+    "cover_dagestan": _REGIONAL_COVER,
+    "cover_krasnodar": _REGIONAL_COVER,
+    "cover_arkhangelsk": _REGIONAL_COVER,
+    "refusal_extract": "Выписка из протокола_ОТКАЗ",
+    "refusal_cover": "Сопроводительное письмо_ОТКАЗ",
+}
+_GUID_CARD = re.compile(r"\?id=[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.I)
+_DOCKET = re.compile(rf"\b{CASE_NUMBER_TOKEN}\b", re.I)
+_BUTTON = re.compile(r"(?:^|[$_])btn", re.I)
+_MAX_POST_BYTES = 2 * 1024 * 1024
+
+
+def _form_fields(content_type: str, raw: bytes | None) -> dict[str, list[str]]:
+    if not raw or len(raw) > _MAX_POST_BYTES or re.search(r"[\r\n]", content_type):
+        return {}
+    form_type = content_type.partition(";")[0].strip().lower()
+    try:
+        if form_type == "application/x-www-form-urlencoded":
+            return parse_qs(raw.decode("utf-8"), keep_blank_values=True, max_num_fields=256)
+        if form_type != "multipart/form-data":
+            return {}
+        message = BytesParser(policy=policy.default).parsebytes(
+            b"Content-Type: " + content_type.encode("ascii") + b"\r\n\r\n" + raw
+        )
+        if not message.is_multipart() or message.defects:
+            return {}
+        fields: dict[str, list[str]] = {}
+        for part in message.iter_parts():
+            name = part.get_param("name", header="content-disposition")
+            value = part.get_payload(decode=True)
+            if not isinstance(name, str) or part.get_content_disposition() != "form-data" or value is None:
+                return {}
+            filename = part.get_filename()
+            if filename is not None:
+                if filename or value:
+                    return {}
+                continue
+            fields.setdefault(name, []).append(value.decode("utf-8"))
+        return fields
+    except (UnicodeError, ValueError):
+        return {}
+
+
+def _official_url(url: str, path: str) -> bool:
+    target = urlsplit(url)
+    return (target.scheme, target.netloc, target.path.lower(), target.fragment) == (
+        "https", "sroarbitr.sro-service.ru", path, "",
+    )
+
+
+def _card_url(url: str) -> bool:
+    return _official_url(url, _CARD) and bool(_GUID_CARD.fullmatch("?" + urlsplit(url).query))
+
+
+def _export_url(url: str) -> bool:
+    if not _official_url(url, _EXPORT):
+        return False
+    fields = parse_qs(urlsplit(url).query, keep_blank_values=True)
+    names = fields.get("file", [])
+    return (
+        set(fields) == {"file", "delete"} and fields["delete"] == ["y"]
+        and len(names) == 1 and not re.search(r"[/\\]", names[0])
+        and Path(names[0]).suffix.lower() in {".docx", ".pdf"}
+    )
+
+
+def _matching_cards(links: list[list[str]], docket: str) -> set[str]:
+    return {
+        url for url, row_text in links if _card_url(url)
+        and docket in {normalize_case_number(match[0]) for match in _DOCKET.finditer(row_text)}
+    }
+
+
+class AssignmentPrintClient(SroClient):
+    _block_service_workers = True
+
+    def __init__(self, session_state: bytes):
+        super().__init__(cfg=Config(timeout_ms=12_000), prepare_only=True, session_state=session_state)
+        self._post: tuple[str, str, str, str] | None = None
+        self._receiving_export = False
+
+    def _guard_prepare_only_request(self, route) -> None:
+        request = route.request
+        target = urlsplit(request.url)
+        if (target.scheme, target.netloc) != ("https", "sroarbitr.sro-service.ru"):
+            route.abort("blockedbyclient")
+            return
+        path = target.path.lower()
+        if request.method == "GET":
+            allowed = True
+            if path == _EXPORT:
+                allowed = self._receiving_export and _export_url(request.url)
+                if allowed:
+                    self._receiving_export = False
+            elif path == _CARD:
+                allowed = _card_url(request.url)
+            elif request.is_navigation_request():
+                allowed = path in {_LIST, "/default.aspx", "/access/loginform.aspx"}
+            if allowed:
+                route.continue_()
+                return
+        if request.method == "POST" and self._post and request.frame == self.page.main_frame:
+            url, event, key, value = self._post
+            fields = _form_fields(request.headers.get("content-type", ""), request.post_data_buffer)
+            if (
+                request.url == url and fields.get("__EVENTTARGET") == [event]
+                and fields.get("__EVENTARGUMENT", [""]) == [""]
+                and fields.get(key) == [value] and not any(_BUTTON.search(name) for name in fields)
+            ):
+                self._post = None
+                try:
+                    response = route.fetch(max_redirects=0, timeout=12_000)
+                except BrowserError:
+                    route.abort("blockedbyclient")
+                    return
+                # Only a follow-up GET for the current export or search page may be redirected.
+                destination = urljoin(request.url, response.headers.get("location", ""))
+                safe_redirect = response.status in {302, 303} and (
+                    (event == _PRINT_TARGET and _export_url(destination))
+                    or (event == _SEARCH_TARGET and destination == _ORIGIN + _LIST)
+                )
+                if 300 <= response.status < 400 and not safe_redirect:
+                    route.abort("blockedbyclient")
+                else:
+                    route.fulfill(response=response)
+                return
+        route.abort("blockedbyclient")
+
+    def _postback(self, target: str, field: str, value: str):
+        address = self.page.url
+        link = self.page.locator(f'a[href="javascript:__doPostBack(\'{target}\',\'\')"]')
+        self._post = (address, target, field, value)
+        try:
+            with self.page.expect_response(
+                lambda response: response.url == address and response.request.method == "POST"
+            ) as reply:
+                link.click()
+            response = reply.value
+            if response.status >= 400:
+                raise SroError("СРОАрбитр вернул ошибку при подготовке документа.")
+            response.finished()
+        finally:
+            self._post = None
+
+    def find_assignment(self, docket: str) -> str:
+        self.page.goto(_ORIGIN + _LIST, wait_until="domcontentloaded")
+        if not _official_url(self.page.url, _LIST) or not self.is_logged_in():
+            raise SroError("Войдите в СРО-робот заново, чтобы подключить СРОАрбитр.")
+        if self.page.locator("#" + _SEARCH + "dd_type option:checked").inner_text().strip() != "№":
+            raise SroError("В СРОАрбитр недоступен поиск назначения по номеру дела.")
+        self.page.locator("#" + _SEARCH_FIELD).fill(docket)
+        self._postback(_SEARCH_TARGET, "ctl00$pContent$TabContainer1$TabPanel1$ctrl_search_type$txtSearch", docket)
+        self.page.wait_for_load_state("domcontentloaded")
+        self.settle(pause=0)
+        total = re.search(r"Найдено записей:\s*(\d+)", self.page.locator("body").inner_text())
+        links = self.page.locator('a[href*="assignment_card.aspx?id="]').evaluate_all(
+            "(links) => links.map(link => [link.href, link.closest('tr')?.innerText || ''])"
+        )
+        matches = _matching_cards(links, docket)
+        if total is None or total[1] != "1" or len(matches) != 1:
+            if total and total[1] == "0":
+                raise SroError("СРОАрбитр не нашёл сохранённое назначение по номеру дела.")
+            raise SroError("СРОАрбитр не подтвердил одно назначение с этим номером дела.")
+        return matches.pop()
+
+    def download(self, address: str, docket: str, form: str, *, byte_limit: int) -> tuple[str, bytes]:
+        if not _card_url(address) or form not in PRINT_FORMS.values():
+            raise SroError("Форма из этого назначения недоступна для скачивания.")
+        self.page.goto(address, wait_until="domcontentloaded")
+        if self.page.url != address or not self.is_logged_in():
+            raise SroError("СРОАрбитр не открыл сохранённое назначение.")
+        prefix = self.page.locator("#" + _PREFIX + "txt_as_file_num_px").input_value().strip()
+        number = self.page.locator("#" + _PREFIX + "txt_as_file_num").input_value().strip()
+        if normalize_case_number(f"{prefix}-{number}" if prefix else number) != docket:
+            raise SroError("Номер дела в открытой карточке СРОАрбитр не совпал.")
+        select = self.page.locator("#" + _PRINT_FIELD)
+        values = select.select_option(label=form)
+        if len(values) != 1 or not values[0]:
+            raise SroError("Шаблон документа отсутствует в карточке СРОАрбитр.")
+
+        self._receiving_export = True
+        try:
+            with self.page.expect_download(timeout=18_000) as delivery:
+                self._postback(_PRINT_TARGET, "ctl00$pContent$TabContainer1$TabPanel1$dd_print_form", values[0])
+            download = delivery.value
+            if not _export_url(download.url):
+                raise SroError("СРОАрбитр вернул файл с неожиданного адреса.")
+            with download.path().open("rb") as stream:
+                content = stream.read(byte_limit + 1)
+            if not 0 < len(content) <= byte_limit:
+                raise SroError("СРОАрбитр вернул пустой файл или файл более 10 МБ.")
+            return download.suggested_filename, content
+        except (BrowserError, OSError):
+            raise SroError("СРОАрбитр не выдал готовый файл. Проверьте печать в карточке назначения.") from None
+        finally:
+            self._receiving_export = False
