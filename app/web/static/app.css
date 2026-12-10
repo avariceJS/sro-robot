@@ -927,14 +927,61 @@ input[type="checkbox"] {
 .assignment-practitioner-control:has(button:not([hidden])) > input {
   padding-right: 2.75rem;
 }
-.assignment-practitioner-control > button {
+.assignment-practitioner-control > button[hidden] {
+  display: none;
+}
+.assignment-practitioner-control > button:not([hidden]) {
   position: absolute;
-  top: calc(var(--spacing) * 0);
-  right: calc(var(--spacing) * 1);
-  border-radius: 0.25rem;
-  padding-inline: calc(var(--spacing) * 2);
-  color: var(--color-slate-600);
-  background: transparent;
+  inset-inline-end: calc(var(--spacing) * 1);
+  top: calc(1 / 2 * 100%);
+  margin: calc(var(--spacing) * 0);
+  display: grid;
+  width: calc(var(--spacing) * 8);
+  height: calc(var(--spacing) * 8);
+  --tw-translate-y: calc(calc(1 / 2 * 100%) * -1);
+  translate: var(--tw-translate-x) var(--tw-translate-y);
+  place-items: center;
+  border-radius: calc(infinity * 1px);
+  border-style: var(--tw-border-style);
+  border-width: 0px;
+  background-color: transparent;
+  padding: calc(var(--spacing) * 0);
+  color: var(--color-slate-500);
+  &:hover {
+    @media (hover: hover) {
+      background-color: var(--color-slate-100);
+    }
+  }
+  &:hover {
+    @media (hover: hover) {
+      color: var(--color-slate-900);
+    }
+  }
+  &:focus-visible {
+    outline-style: var(--tw-outline-style);
+    outline-width: 2px;
+  }
+  &:focus-visible {
+    outline-offset: calc(2px * -1);
+  }
+  &:focus-visible {
+    outline-color: var(--color-sro-brand);
+  }
+}
+.assignment-practitioner-control > button::before,
+  .assignment-practitioner-control > button::after {
+  content: "";
+  grid-area: 1 / 1;
+  width: .75rem;
+  height: 1.5px;
+  border-radius: 999px;
+  background: currentColor;
+}
+.assignment-practitioner-control > button::before {
+  transform: rotate(45deg);
+}
+.assignment-practitioner-control > button::after {
+  transform: rotate(-45deg);
 }
 .assignment-practitioner-options {
   position: absolute;
@@ -2003,6 +2050,21 @@ a.kad-helper-primary {
   inherits: false;
   initial-value: solid;
 }
+@property --tw-translate-x {
+  syntax: "*";
+  inherits: false;
+  initial-value: 0;
+}
+@property --tw-translate-y {
+  syntax: "*";
+  inherits: false;
+  initial-value: 0;
+}
+@property --tw-translate-z {
+  syntax: "*";
+  inherits: false;
+  initial-value: 0;
+}
 @layer properties {
   @supports ((-webkit-hyphens: none) and (not (margin-trim: inline))) or ((-moz-orient: inline) and (not (color:rgb(from red r g b)))) {
     *, ::before, ::after, ::backdrop {
@@ -2031,6 +2093,9 @@ a.kad-helper-primary {
       --tw-ring-offset-color: #fff;
       --tw-ring-offset-shadow: 0 0 #0000;
       --tw-outline-style: solid;
+      --tw-translate-x: 0;
+      --tw-translate-y: 0;
+      --tw-translate-z: 0;
     }
   }
 }

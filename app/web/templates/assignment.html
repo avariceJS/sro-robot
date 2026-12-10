@@ -113,7 +113,7 @@
       <label for="assignment-practitioner-query">Арбитражный управляющий</label>
       <div class="assignment-practitioner-control">
         <input id="assignment-practitioner-query" type="text" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="assignment-practitioner-options" maxlength="120" value="{{ practitioner_name }}" placeholder="Фамилия или № в реестре СРО" autocomplete="off" data-normal-workflow data-unsaved-ignore>
-        <button type="button" id="assignment-practitioner-clear" aria-label="Очистить выбор управляющего" {% if not (practitioner_name or practitioner_reference) %}hidden{% endif %} data-normal-workflow>×</button>
+        <button type="button" id="assignment-practitioner-clear" aria-label="Очистить выбор управляющего" {% if not (practitioner_name or practitioner_reference) %}hidden{% endif %} data-normal-workflow></button>
         <ul id="assignment-practitioner-options" class="assignment-practitioner-options" role="listbox" aria-label="Управляющие из реестра СРО" hidden></ul>
       </div>
       <p id="assignment-practitioner-legacy" class="muted"{% if not practitioner_name or practitioner_reference %} hidden{% endif %}>Ранее указано вручную. Чтобы связать со справочником, выберите управляющего из списка.</p>
