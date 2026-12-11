@@ -130,9 +130,30 @@ identified, use its existing print menu and upload the originals manually.
 A present file for the current document scope remains in the package.
 
 The print menu distinguishes candidate and refusal forms and lists one shared
-cover for Krasnodar, Dagestan and Arkhangelsk. The arrow for the outgoing
-reference opens the separate **Информация о соответствии** document card.
-Export and attach that statement and add the signed consent for the case.
+cover for Krasnodar, Dagestan and Arkhangelsk. From the eligibility slot in the
+office package, open the selected practitioner's card, matched by name and
+registry number. In SROArbitr use the **СРО** tab, the registration-row print
+control, and **информация о соответствии_1л**. Staff choose the first number and
+copy count in SROArbitr and attach the downloaded statement for review.
+Add the signed consent separately.
+
+### Daily committee folders
+
+Open **Документы за день** from the assignments list. It defaults to today's
+Moscow date and shows assignments saved under the selected protocol date. The
+day ZIP contains a dated directory with extracts, cover letters, eligibility
+statements, dispatch PDFs, and protocol drafts. The first three folders preserve
+the checked Word originals, falling back to the checked PDF if that was the
+original. Dispatch folders contain the applicable PDFs for each case. A
+candidacy must also have current reviewed consent before its dispatch folder
+appears. The consent remains available in the individual court package.
+
+Create one editable DOCX draft per protocol number from the appointments with
+checked extracts. Every appointment in that protocol needs a unique item number
+and a current checked extract before the draft can be created. Drafts show the
+case, act date, debtor, practitioner and recorded decision in item order. The
+day view reads existing appointments and generates files on demand. Download a
+day ZIP to retain an independent local snapshot.
 
 Upload forms as PDF or DOCX up to 10 MiB each. Staff can select several files
 from the package page and confirm the form for each. Recognizable export names

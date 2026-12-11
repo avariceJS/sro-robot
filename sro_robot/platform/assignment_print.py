@@ -13,11 +13,13 @@ from ..core.extract import CASE_NUMBER_TOKEN
 from ..core.validators import normalize_case_number
 from .client import SroClient
 from .errors import SroError
+from .pages import COMMON_SELECTORS, PERSON_LIST_PATH, PERSON_SELECTORS
 
 
 _ORIGIN = "https://sroarbitr.sro-service.ru"
 _LIST = "/register/assignment_list.aspx"
 _CARD = "/register/assignment_card.aspx"
+_PERSON_CARD = "/register/person_card.aspx"
 _EXPORT = "/register/gf.ashx"
 _PREFIX = "ctl00_pContent_TabContainer1_TabPanel1_"
 _SEARCH = _PREFIX + "ctrl_search_type_"
@@ -25,6 +27,7 @@ _SEARCH_FIELD = _SEARCH + "txtSearch"
 _PRINT_FIELD = _PREFIX + "dd_print_form"
 _SEARCH_TARGET = "ctl00$pContent$TabContainer1$TabPanel1$ctrl_search_type$BtnSearch"
 _PRINT_TARGET = "ctl00$pContent$TabContainer1$TabPanel1$btnPrint"
+_PERSON_SEARCH_TARGET = "ctl00$pContent$ctrl_search$BtnSearch"
 _REGIONAL_COVER = "Сопроводительное письмо_КРАСНОДАР+ДАГЕСТАН+АРХАНГЕЛЬСК"
 PRINT_FORMS = {
     "extract": "Выписка из протокола_Кандидатура",
@@ -79,8 +82,8 @@ def _official_url(url: str, path: str) -> bool:
     )
 
 
-def _card_url(url: str) -> bool:
-    return _official_url(url, _CARD) and bool(_GUID_CARD.fullmatch("?" + urlsplit(url).query))
+def _card_url(url: str, path: str = _CARD) -> bool:
+    return _official_url(url, path) and bool(_GUID_CARD.fullmatch("?" + urlsplit(url).query))
 
 
 def _export_url(url: str) -> bool:
@@ -104,6 +107,9 @@ def _matching_cards(links: list[list[str]], docket: str) -> set[str]:
 
 class AssignmentPrintClient(SroClient):
     _block_service_workers = True
+    _reject_redirects = False
+    _list_path = _LIST
+    _card_path = _CARD
 
     def __init__(self, session_state: bytes):
         super().__init__(cfg=Config(timeout_ms=12_000), prepare_only=True, session_state=session_state)
@@ -123,12 +129,24 @@ class AssignmentPrintClient(SroClient):
                 allowed = self._receiving_export and _export_url(request.url)
                 if allowed:
                     self._receiving_export = False
-            elif path == _CARD:
-                allowed = _card_url(request.url)
+            elif path in {_CARD, _PERSON_CARD}:
+                allowed = _card_url(request.url, self._card_path)
             elif request.is_navigation_request():
-                allowed = path in {_LIST, "/default.aspx", "/access/loginform.aspx"}
+                allowed = path in {self._list_path, "/default.aspx", "/access/loginform.aspx"}
             if allowed:
-                route.continue_()
+                if self._reject_redirects:
+                    # Interception applies only to the initial request in a redirect chain.
+                    try:
+                        response = route.fetch(max_redirects=0, timeout=12_000)
+                    except BrowserError:
+                        route.abort("blockedbyclient")
+                        return
+                    if 300 <= response.status < 400 and response.status != 304:
+                        route.abort("blockedbyclient")
+                    else:
+                        route.fulfill(response=response)
+                else:
+                    route.continue_()
                 return
         if request.method == "POST" and self._post and request.frame == self.page.main_frame:
             url, event, key, value = self._post
@@ -146,9 +164,10 @@ class AssignmentPrintClient(SroClient):
                     return
                 # Only a follow-up GET for the current export or search page may be redirected.
                 destination = urljoin(request.url, response.headers.get("location", ""))
-                safe_redirect = response.status in {302, 303} and (
+                safe_redirect = not self._reject_redirects and response.status in {302, 303} and (
                     (event == _PRINT_TARGET and _export_url(destination))
-                    or (event == _SEARCH_TARGET and destination == _ORIGIN + _LIST)
+                    or (event in {_SEARCH_TARGET, _PERSON_SEARCH_TARGET}
+                        and destination == _ORIGIN + self._list_path)
                 )
                 if 300 <= response.status < 400 and not safe_redirect:
                     route.abort("blockedbyclient")
@@ -157,9 +176,9 @@ class AssignmentPrintClient(SroClient):
                 return
         route.abort("blockedbyclient")
 
-    def _postback(self, target: str, field: str, value: str):
+    def _postback(self, target: str, field: str, value: str, *, selector: str = ""):
         address = self.page.url
-        link = self.page.locator(f'a[href="javascript:__doPostBack(\'{target}\',\'\')"]')
+        link = self.page.locator(selector or f'a[href="javascript:__doPostBack(\'{target}\',\'\')"]')
         self._post = (address, target, field, value)
         try:
             with self.page.expect_response(
@@ -225,3 +244,55 @@ class AssignmentPrintClient(SroClient):
             raise SroError("СРОАрбитр не выдал готовый файл. Проверьте печать в карточке назначения.") from None
         finally:
             self._receiving_export = False
+
+
+class PractitionerCardClient(AssignmentPrintClient):
+    """Find a saved person's card without submitting the numbered print form."""
+
+    _reject_redirects = True
+    _list_path = PERSON_LIST_PATH
+    _card_path = _PERSON_CARD
+
+    @staticmethod
+    def _name_key(name: str) -> str:
+        return " ".join(name.casefold().replace("ё", "е").split())
+
+    def find_practitioner(self, name: str, registry_number: str) -> str:
+        self.page.goto(_ORIGIN + PERSON_LIST_PATH, wait_until="domcontentloaded")
+        if not _official_url(self.page.url, PERSON_LIST_PATH) or not self.is_logged_in():
+            raise SroError("Войдите в СРО-робот заново, чтобы подключить СРОАрбитр.")
+        self.page.locator(COMMON_SELECTORS["search_input"]).fill(name)
+        self._postback(
+            _PERSON_SEARCH_TARGET, "ctl00$pContent$ctrl_search$txtSearch", name,
+            selector=COMMON_SELECTORS["search_button"],
+        )
+        self.page.wait_for_load_state("domcontentloaded")
+        self.settle(pause=0)
+        links = self.page.locator(PERSON_SELECTORS["result_links"]).evaluate_all(
+            "(links) => links.map(link => [link.href, link.innerText])"
+        )
+        expected = self._name_key(name)
+        candidates = {
+            url for url, text in links
+            if _card_url(url, _PERSON_CARD) and self._name_key(text) == expected
+        }
+        if not 1 <= len(candidates) <= 5:
+            raise SroError("Назначенный управляющий не найден однозначно. Откройте его по номеру реестра.")
+        matched = []
+        for address in sorted(candidates):
+            self.page.goto(address, wait_until="domcontentloaded")
+            if self.page.url != address or not self.is_logged_in():
+                continue
+            heading = self.page.get_by_role("heading", name="Номер в реестре", exact=True)
+            if heading.count() != 1:
+                continue
+            number = re.fullmatch(r"Номер в реестре\s+([0-9]+)", heading.locator("..").inner_text().strip())
+            actual_name = " ".join(
+                self.page.locator(PERSON_SELECTORS[key]).input_value().strip()
+                for key in ("last_name", "first_name", "middle_name")
+            )
+            if number and number[1].lstrip("0") == registry_number.lstrip("0") and self._name_key(actual_name) == expected:
+                matched.append(address)
+        if len(matched) != 1:
+            raise SroError("В карточке СРОАрбитр не подтверждены ФИО и реестровый номер управляющего.")
+        return matched[0]

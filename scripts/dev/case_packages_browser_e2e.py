@@ -474,6 +474,34 @@ def verify_court_document_package(page, base: str, user_id: int, debtor_card_id:
     with ZipFile(downloaded.value.path()) as archive:
         assert [archive.read(name) for name in archive.namelist()] == checked_pdfs
 
+    page.goto(f"{base}/assignment-workdays?day=2026-02-11")
+    expect(page.get_by_role("heading", name="Документы за день")).to_be_visible()
+    with page.expect_download() as downloaded:
+        page.get_by_role("link", name="Создать протокол DOCX").click()
+    with ZipFile(downloaded.value.path()) as protocol:
+        body = protocol.read("word/document.xml").decode("utf-8")
+        assert "ПРОЕКТ ПРОТОКОЛА" in body and "А99-321/2026" in body
+    with page.expect_download() as downloaded:
+        page.get_by_role("link", name="Скачать папки ZIP").click()
+    with ZipFile(downloaded.value.path()) as archive:
+        paths = archive.namelist()
+        assert set(paths[:5]) == {f"11.02.2026/{name}/" for name in (
+            "выписки", "сопроводительные", "информация", "отправка", "протоколы",
+        )}
+        assert sorted(archive.read(path) for path in paths if "/отправка/" in path and path.endswith(".pdf")) == sorted(checked_pdfs[:3])
+        assert len([path for path in paths if "/протоколы/" in path and path.endswith(".docx")]) == 1
+        if docx:
+            assert archive.read(next(path for path in paths if "/выписки/" in path and path.endswith(".docx"))) == docx
+
+    page.get_by_label("Дата протокола").fill("2026-02-12")
+    page.get_by_role("button", name="Открыть день").click()
+    expect(page.get_by_role("link", name="Создать протокол DOCX")).to_have_count(0)
+    with page.expect_download() as downloaded:
+        page.get_by_role("link", name="Скачать папки ZIP").click()
+    with ZipFile(downloaded.value.path()) as archive:
+        assert len(archive.namelist()) == 5
+        assert all(path.startswith("12.02.2026/") and path.endswith("/") for path in archive.namelist())
+
     page.goto(package_url)
     upload_requests = []
 

@@ -30,7 +30,7 @@ from ..services import case_packages
 from ..services import tasks, fields
 from ..observability import request_id_from_scope
 from ..web.templates import templates
-from . import routes_assignment_documents
+from . import routes_assignment_documents, routes_assignment_workday
 from .deps import current_user
 from .params import DatabaseId, MAX_DATABASE_ID
 from .review_conflicts import review_conflict_response
@@ -152,6 +152,7 @@ def _applicant_source_batch_work_urls(db: Session, draft_ids: list[int]) -> dict
 
 router = APIRouter(tags=["internal-work"])
 router.include_router(routes_assignment_documents.router)
+router.include_router(routes_assignment_workday.router)
 WORKLIST_PAGE_SIZE = 50
 
 

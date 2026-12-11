@@ -70,6 +70,31 @@ class AssignmentDocumentTests(unittest.TestCase):
         self.draft.case_number = "../A99-123/2026"
         self.assertEqual(documents.package_filename(self.draft), "Комплект назначения 7.zip")
 
+    def test_eligibility_source_redirect_requires_the_saved_practitioner_and_current_catalogue(self):
+        scope = documents.document_scope(self.draft, "eligibility")
+        manager = {"name": self.draft.values["practitioner"], "registry_number": "123"}
+        with (
+            patch.object(routes, "_require_assignment", return_value=self.draft),
+            patch.object(routes, "_detail") as detail,
+            patch.object(routes.auth, "active_external_state", return_value=(1, b"synthetic session")),
+            patch.object(routes, "resolve_practitioner") as catalogue,
+            patch.object(routes, "PractitionerCardClient") as browser,
+        ):
+            catalogue.return_value = {**manager, "name": "Другой Управляющий"}
+            self.assertIs(routes.open_eligibility_source(Mock(), 2, scope, Mock(), Mock()), detail.return_value)
+            browser.assert_not_called()
+
+            client = browser.return_value.__enter__.return_value
+            address = "https://sroarbitr.sro-service.ru/register/person_card.aspx?id=11111111-2222-3333-4444-555555555555"
+            client.find_practitioner.return_value = address
+            catalogue.side_effect = [manager, {**manager, "registry_number": "456"}, manager, manager]
+            with self.assertRaises(routes.HTTPException) as changed:
+                routes.open_eligibility_source(Mock(), 2, scope, Mock(), Mock())
+            self.assertEqual(changed.exception.status_code, 409)
+            response = routes.open_eligibility_source(Mock(), 2, scope, Mock(), Mock())
+            client.find_practitioner.assert_called_with(manager["name"], manager["registry_number"])
+            self.assertEqual(response.headers["location"], address)
+
     def test_pdf_review_tracks_saved_fields_and_consent_tracks_the_case_and_manager(self):
         extract = documents.document_scope(self.draft, "extract")
         consent = documents.document_scope(self.draft, "consent")

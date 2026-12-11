@@ -21,10 +21,11 @@ from starlette.datastructures import UploadFile
 from ..db.base import get_session
 from ..db.models import AssignmentDocument, AssignmentDraft, DebtorCardDraft, User
 from sro_robot.core.validators import normalize_case_number
-from sro_robot.platform.assignment_print import PRINT_FORMS, AssignmentPrintClient
+from sro_robot.platform.assignment_print import PRINT_FORMS, AssignmentPrintClient, PractitionerCardClient
 from sro_robot.platform.errors import SroError
 
 from ..services import assignment_documents as documents, auth
+from ..services.assignment_catalog import resolve_practitioner
 from ..services.assignments import lock_assignment_completion_source
 from ..services.pdf_preview import render_pdf_preview
 from ..settings import settings
@@ -211,6 +212,44 @@ def receive_assignment_forms(
         return JSONResponse({"loaded": loaded, "errors": errors})
     finally:
         _sro_print_slots.release()
+
+
+@router.get("/eligibility/source", name="open_eligibility_source")
+def open_eligibility_source(
+    request: Request,
+    assignment_id: DatabaseId,
+    scope: str = Query(min_length=64, max_length=64),
+    user: User = Depends(current_user),
+    db: Session = Depends(get_session),
+):
+    draft = _require_assignment(db, assignment_id)
+    _document_label(draft, "eligibility")
+    if scope != documents.document_scope(draft, "eligibility"):
+        raise HTTPException(409, "Назначение изменилось. Откройте сведения заново.")
+    reference = draft.values.get("practitioner_reference", "")
+    manager = resolve_practitioner(reference)
+    if not manager or not manager.get("registry_number") or manager["name"] != draft.values.get("practitioner"):
+        return _detail(request, user, db, assignment_id, "eligibility",
+                       error="Выберите управляющего с номером в реестре и сохраните назначение.", status_code=409)
+    state = auth.active_external_state(db, user.id, settings.secret_key)
+    db.rollback()
+    if state is None:
+        return _detail(request, user, db, assignment_id, "eligibility",
+                       error="Войдите в СРО-робот заново, чтобы подключить СРОАрбитр.", status_code=409)
+    if not _sro_print_slots.acquire(blocking=False):
+        raise HTTPException(503, "СРО-робот уже получает документы. Повторите через минуту.")
+    try:
+        with PractitionerCardClient(state[1]) as client:
+            address = client.find_practitioner(manager["name"], manager["registry_number"])
+    except (SroError, BrowserError) as exc:
+        message = str(exc) if isinstance(exc, SroError) else "СРОАрбитр не ответил на поиск карточки управляющего."
+        return _detail(request, user, db, assignment_id, "eligibility", error=message, status_code=502)
+    finally:
+        _sro_print_slots.release()
+    draft = _require_assignment(db, assignment_id)
+    if scope != documents.document_scope(draft, "eligibility") or resolve_practitioner(reference) != manager:
+        raise HTTPException(409, "Данные назначения или управляющего изменились. Откройте сведения заново.")
+    return RedirectResponse(address, status_code=303, headers={"Cache-Control": "private, no-store"})
 
 
 @router.get("/download", name="download_assignment_package")

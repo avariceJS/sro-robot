@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% block title %}Документы за день — СРО-робот{% endblock %}
+{% block content %}
+<p><a href="{{ url_for('assignments_page') }}">← Назначения</a></p>
+<div class="page-heading app-page-heading">
+  <h1>Документы за день</h1>
+  <a class="btn btn-primary" href="{{ url_for('download_workday_archive').include_query_params(day=day) }}">Скачать папки ZIP</a>
+</div>
+<form class="filters" method="get" action="{{ url_for('assignment_workday_page') }}">
+  <label>Дата протокола <input type="date" name="day" required value="{{ day.isoformat() }}"></label>
+  <button type="submit">Открыть день</button>
+</form>
+<section class="panel">
+  <h2>Протоколы</h2>
+  {% for protocol in protocols %}
+  <div class="section-heading">
+    <strong>№ {{ protocol.number }} от {{ day.strftime('%d.%m.%Y') }} · {{ protocol.entries|length }} назначений</strong>
+    {% if protocol.error %}<p class="muted">{{ protocol.error }}</p>{% else %}
+    <a class="btn" href="{{ url_for('download_workday_protocol').include_query_params(day=day, number=protocol.number) }}">Создать протокол DOCX</a>
+    {% endif %}
+  </div>
+  {% else %}<p>На эту дату нет назначений с номером протокола.</p>{% endfor %}
+</section>
+<section class="panel">
+  <h2>Документы назначений</h2>
+  {% if entries %}
+  <p>Папок с готовыми PDF для отправки: {{ ready_to_send }} из {{ entries|length }}.</p>
+  <p class="muted">Для кандидатуры перед выгрузкой папки «отправка» подтвердите подписанное согласие в комплекте назначения.</p>
+  <div class="table-wrap">
+  <table>
+    <thead><tr><th scope="col">Дело</th><th scope="col">Протокол</th><th scope="col">Файлы сверены</th></tr></thead>
+    <tbody>{% for entry in entries %}
+    <tr>
+      <td><a href="{{ url_for('assignment_documents_page', assignment_id=entry.draft.id) }}">{{ entry.draft.case_number or ('Назначение №' ~ entry.draft.id) }}</a></td>
+      <td>{{ entry.draft.values.get('protocol_number') or '—' }}{% if entry.draft.values.get('protocol_item_number') %}, пункт {{ entry.draft.values['protocol_item_number'] }}{% endif %}</td>
+      <td>{{ entry.verified|length }} из {{ entry.expected|length }}</td>
+    </tr>
+    {% endfor %}</tbody>
+  </table>
+  </div>
+  {% else %}<p>Назначения появятся здесь после сохранения с этой датой протокола.</p>{% endif %}
+</section>
+{% endblock %}

@@ -92,6 +92,14 @@
     </section>
     {% endif %}
     {% if not missing %}
+    {% if kind == 'eligibility' %}
+    <section class="panel" aria-labelledby="court-eligibility-source-heading">
+      <h2 id="court-eligibility-source-heading">Печать в СРОАрбитр</h2>
+      <p>В карточке управляющего откройте «СРО», нажмите «Печать» в строке регистрации и выберите «информация о соответствии_1л». Затем приложите скачанный файл.</p>
+      <a class="btn" target="_blank" rel="noopener"
+         href="{{ url_for('open_eligibility_source', assignment_id=draft.id).include_query_params(scope=scope) }}">Открыть карточку управляющего</a>
+    </section>
+    {% endif %}
     <section class="panel" aria-labelledby="court-file-upload-heading">
       <h2 id="court-file-upload-heading">{{ 'Заменить файл' if file else 'Загрузить файл' }}</h2>
       <p class="muted" id="court-file-upload-format">{{ 'Подписанный оригинал в PDF' if kind == 'consent' else 'Форма из СРОАрбитр в PDF или DOCX. При загрузке Word будет преобразован в PDF' }}. До 10 МБ.</p>
