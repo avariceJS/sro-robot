@@ -70,6 +70,18 @@ class AssignmentDocumentTests(unittest.TestCase):
         self.draft.case_number = "../A99-123/2026"
         self.assertEqual(documents.package_filename(self.draft), "Комплект назначения 7.zip")
 
+    def test_daily_sro_receive_rechecks_a_docket_before_opening_external_site(self):
+        db = Mock()
+        db.scalar.return_value = 17
+        forms = routes.SroFormRequest(forms=[routes.SroFormSelection(
+            kind="extract", scope=documents.document_scope(self.draft, "extract"), version="0",
+        )])
+        with patch.object(routes, "_require_assignment", return_value=self.draft), patch.object(routes, "AssignmentPrintClient") as browser:
+            with self.assertRaises(routes.HTTPException) as duplicate:
+                routes.receive_assignment_forms(2, forms, Mock(), db, workday=True)
+            self.assertEqual(duplicate.exception.status_code, 409)
+            browser.assert_not_called()
+
     def test_eligibility_source_redirect_requires_the_saved_practitioner_and_current_catalogue(self):
         scope = documents.document_scope(self.draft, "eligibility")
         manager = {"name": self.draft.values["practitioner"], "registry_number": "123"}

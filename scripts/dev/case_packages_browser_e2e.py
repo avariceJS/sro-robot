@@ -405,6 +405,22 @@ def verify_court_document_package(page, base: str, user_id: int, debtor_card_id:
     package_url = page.url
     expect(page.get_by_role("heading", name="Комплект для суда")).to_be_visible()
     assert page.request.get(package_url + "/download").status == 409
+    page.goto(f"{base}/assignment-workdays?day=2026-02-11")
+    requested = []
+
+    def receive_day_forms(route):
+        forms = route.request.post_data_json["forms"]
+        requested.extend(form["kind"] for form in forms)
+        route.fulfill(json={"loaded": requested, "errors": {}})
+
+    daily_sro_url = package_url + "/from-sro?workday=1"
+    page.route(daily_sro_url, receive_day_forms)
+    page.get_by_role("checkbox", name="Получить документы по делу А99-321/2026").check()
+    page.get_by_role("button", name="Получить выписки и письма из СРОАрбитр").click()
+    expect(page.get_by_text("Получено файлов: 2.", exact=False)).to_be_visible()
+    assert requested == ["extract", "cover_krasnodar"]
+    page.unroute(daily_sro_url, receive_day_forms)
+    page.goto(package_url)
     file_picker = page.locator("#court-package-files")
     file_picker.set_input_files({
         "name": "Выписка из протокола_ОТКАЗ.pdf", "mimeType": "application/pdf",
@@ -476,6 +492,26 @@ def verify_court_document_package(page, base: str, user_id: int, debtor_card_id:
 
     page.goto(f"{base}/assignment-workdays?day=2026-02-11")
     expect(page.get_by_role("heading", name="Документы за день")).to_be_visible()
+    # Use Chromium's own filesystem handles while replacing the OS picker in the test.
+    page.evaluate("() => { window.showDirectoryPicker = () => navigator.storage.getDirectory(); }")
+    folder_button = page.get_by_role("button", name="Сохранить в папку")
+    folder_button.click()
+    expect(page.get_by_text("Файлов: 7.", exact=False)).to_be_visible()
+    assert page.evaluate("""async () => {
+      const root = await navigator.storage.getDirectory();
+      const day = await root.getDirectoryHandle('11.02.2026');
+      const send = await day.getDirectoryHandle('отправка');
+      const names = [];
+      for await (const [, assignment] of send.entries()) {
+        for await (const [name, handle] of assignment.entries()) {
+          if (await (await handle.getFile()).slice(0, 5).text() !== '%PDF-') return 0;
+          names.push(name);
+        }
+      }
+      return names.length;
+    }""") == 3
+    folder_button.click()
+    expect(page.get_by_text("11.02.2026 (2)». Файлов: 7.", exact=False)).to_be_visible()
     with page.expect_download() as downloaded:
         page.get_by_role("link", name="Создать протокол DOCX").click()
     with ZipFile(downloaded.value.path()) as protocol:

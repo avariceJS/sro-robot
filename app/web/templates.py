@@ -15,6 +15,6 @@ templates.env.globals["review_asset_versions"] = {
     for name in (
         "staff-controls.js", "field-source.js", "kad-helper-launch.js",
         "kad-helper-status.js", "kad-page-location.js", "kad-upload-comparison.js", "upload-batch.js",
-        "assignment-evidence.js", "assignment-documents.js", "app.css",
+        "assignment-evidence.js", "assignment-documents.js", "assignment-workday.js", "app.css",
     )
 }

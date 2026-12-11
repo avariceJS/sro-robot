@@ -160,6 +160,7 @@ def receive_assignment_forms(
     selection: SroFormRequest,
     user: User = Depends(current_user),
     db: Session = Depends(get_session),
+    workday: bool = False,
 ):
     kinds = {form.kind for form in selection.forms}
     if len(kinds) != len(selection.forms) or not kinds <= PRINT_FORMS.keys():
@@ -169,6 +170,10 @@ def receive_assignment_forms(
     try:
         draft = _require_assignment(db, assignment_id)
         docket = normalize_case_number(draft.case_number)
+        if workday and db.scalar(select(AssignmentDraft.id).where(
+            AssignmentDraft.case_number == draft.case_number, AssignmentDraft.id != assignment_id,
+        ).limit(1)) is not None:
+            raise HTTPException(409, "По этому делу есть несколько назначений. Откройте нужный комплект.")
         for form in selection.forms:
             file = _file(db, assignment_id, form.kind)
             _require_current(db, draft, form.kind, form.scope, form.version, file)

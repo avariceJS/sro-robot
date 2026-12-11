@@ -1,16 +1,18 @@
 """Dated exports of checked court files and editable protocol drafts."""
 
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 from io import BytesIO
 import re
 from typing import BinaryIO
 from xml.sax.saxutils import escape
-from zipfile import ZIP_DEFLATED, ZipFile
+from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session, joinedload
+
+from sro_robot.platform.assignment_print import PRINT_FORMS
 
 from ..db.models import AssignmentDocument, AssignmentDraft
 from . import assignment_documents as documents
@@ -33,6 +35,7 @@ class DayEntry:
     expected: dict[str, str]
     verified: dict[str, AssignmentDocument]
     consent_ready: bool = False
+    sro_forms: list[dict[str, str]] = field(default_factory=list)
 
     @property
     def extract(self) -> str:
@@ -52,7 +55,7 @@ class Protocol:
     error: str
 
 
-def load_day(db: Session, day: date) -> list[DayEntry]:
+def load_day(db: Session, day: date, *, offer_sro_forms: bool = False) -> list[DayEntry]:
     # Older saved forms can contain one-digit days or months.
     dates = {day.isoformat(), *(f"{dd}.{mm}.{day.year:04d}"
                                for dd in (str(day.day), f"{day.day:02d}")
@@ -70,6 +73,14 @@ def load_day(db: Session, day: date) -> list[DayEntry]:
         AssignmentDocument.assignment_id.in_(draft.id for draft in drafts),
     )):
         files[file.assignment_id][file.kind] = file
+    repeated_dockets = set()
+    if offer_sro_forms:
+        repeated_dockets = set(db.scalars(
+            select(AssignmentDraft.case_number)
+            .where(AssignmentDraft.case_number.in_({draft.case_number for draft in drafts}))
+            .group_by(AssignmentDraft.case_number)
+            .having(func.count() > 1)
+        ))
     today = documents.office_date()
     result = []
     for draft in drafts:
@@ -79,10 +90,20 @@ def load_day(db: Session, day: date) -> list[DayEntry]:
             kind: candidates[kind] for kind in expected
             if documents.document_state(draft, kind, candidates.get(kind), today) == "reviewed"
         }
-        if verified and documents.package_missing(db, draft):
+        sro_forms = []
+        if offer_sro_forms and draft.case_number not in repeated_dockets:
+            for kind in expected:
+                if kind not in PRINT_FORMS:
+                    continue
+                candidate = candidates.get(kind)
+                scope = documents.document_scope(draft, kind)
+                if candidate is None or candidate.scope_digest != scope:
+                    sro_forms.append({"kind": kind, "scope": scope, "version": str(candidate.version) if candidate else "0"})
+        if (verified or sro_forms) and documents.package_missing(db, draft):
             verified = {}
+            sro_forms = []
         consent_ready = documents.document_state(draft, "consent", candidates.get("consent"), today) == "reviewed"
-        result.append(DayEntry(draft, expected, verified, consent_ready))
+        result.append(DayEntry(draft, expected, verified, consent_ready, sro_forms))
     return result
 
 
@@ -173,11 +194,13 @@ def protocol_docx(day: date, protocol: Protocol) -> bytes:
     return out.getvalue()
 
 
-def write_day_archive(db: Session, output: BinaryIO, day: date, entries: list[DayEntry]) -> None:
+def write_day_archive(
+    db: Session, output: BinaryIO, day: date, entries: list[DayEntry], *, for_folder: bool = False,
+) -> None:
     root = day.strftime("%d.%m.%Y")
     included = {entry.draft.id: entry for entry in entries if entry.verified}
     total = 0
-    with ZipFile(output, "w", ZIP_DEFLATED) as archive:
+    with ZipFile(output, "w", ZIP_STORED if for_folder else ZIP_DEFLATED) as archive:
         for folder in FOLDERS:
             archive.mkdir(f"{root}/{folder}")
         if included:

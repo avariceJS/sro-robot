@@ -30,10 +30,11 @@ def assignment_workday_page(
     db: Session = Depends(get_session),
 ):
     day = day or office_date()
-    entries = workday.load_day(db, day)
+    entries = workday.load_day(db, day, offer_sro_forms=True)
     return templates.TemplateResponse(request, "assignment_workday.html", {
         "user": user, "day": day, "entries": entries, "protocols": workday.day_protocols(entries).values(),
         "ready_to_send": sum(entry.ready_to_send for entry in entries),
+        "can_receive": any(entry.sro_forms for entry in entries),
     })
 
 
@@ -78,13 +79,14 @@ def download_workday_protocol(
 @router.get("/archive", name="download_workday_archive")
 def download_workday_archive(
     day: date,
+    folder: bool = False,
     user: User = Depends(current_user),
     db: Session = Depends(get_session),
 ):
     output = TemporaryFile(mode="w+b")
     try:
         with _read_snapshot(db) as snapshot:
-            workday.write_day_archive(snapshot, output, day, workday.load_day(snapshot, day))
+            workday.write_day_archive(snapshot, output, day, workday.load_day(snapshot, day), for_folder=folder)
         size = output.tell()
         output.seek(0)
     except DocumentError as exc:

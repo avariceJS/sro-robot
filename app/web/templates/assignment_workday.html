@@ -4,8 +4,15 @@
 <p><a href="{{ url_for('assignments_page') }}">← Назначения</a></p>
 <div class="page-heading app-page-heading">
   <h1>Документы за день</h1>
-  <a class="btn btn-primary" href="{{ url_for('download_workday_archive').include_query_params(day=day) }}">Скачать папки ZIP</a>
+  <div class="actions">
+    <button class="btn-primary" type="button" id="save-workday-folder"
+            data-day="{{ day.strftime('%d.%m.%Y') }}"
+            data-url="{{ url_for('download_workday_archive').include_query_params(day=day, folder=1) }}" hidden>Сохранить в папку</button>
+    <a class="btn" href="{{ url_for('download_workday_archive').include_query_params(day=day) }}">Скачать папки ZIP</a>
+  </div>
 </div>
+<p id="workday-folder-status" role="status" aria-live="polite" hidden></p>
+<script src="{{ url_for('static', path='assignment-workday.js') }}?v={{ review_asset_versions['assignment-workday.js'] }}" defer></script>
 <form class="filters" method="get" action="{{ url_for('assignment_workday_page') }}">
   <label>Дата протокола <input type="date" name="day" required value="{{ day.isoformat() }}"></label>
   <button type="submit">Открыть день</button>
@@ -26,11 +33,18 @@
   {% if entries %}
   <p>Папок с готовыми PDF для отправки: {{ ready_to_send }} из {{ entries|length }}.</p>
   <p class="muted">Для кандидатуры перед выгрузкой папки «отправка» подтвердите подписанное согласие в комплекте назначения.</p>
+  {% if can_receive %}
+  <button type="button" id="receive-workday-forms" disabled>Получить выписки и письма из СРОАрбитр</button>
+  <p id="workday-receive-status" role="status" aria-live="polite" hidden></p>
+  {% endif %}
   <div class="table-wrap">
   <table>
-    <thead><tr><th scope="col">Дело</th><th scope="col">Протокол</th><th scope="col">Файлы сверены</th></tr></thead>
+    <thead><tr>{% if can_receive %}<th scope="col">Получить</th>{% endif %}<th scope="col">Дело</th><th scope="col">Протокол</th><th scope="col">Файлы сверены</th></tr></thead>
     <tbody>{% for entry in entries %}
     <tr>
+      {% if can_receive %}<td>{% if entry.sro_forms %}<input type="checkbox" aria-label="Получить документы по делу {{ entry.draft.case_number }}"
+        data-workday-sro-url="{{ url_for('receive_assignment_forms', assignment_id=entry.draft.id).include_query_params(workday=1) }}"
+        data-forms="{{ entry.sro_forms | tojson | forceescape }}">{% endif %}</td>{% endif %}
       <td><a href="{{ url_for('assignment_documents_page', assignment_id=entry.draft.id) }}">{{ entry.draft.case_number or ('Назначение №' ~ entry.draft.id) }}</a></td>
       <td>{{ entry.draft.values.get('protocol_number') or '—' }}{% if entry.draft.values.get('protocol_item_number') %}, пункт {{ entry.draft.values['protocol_item_number'] }}{% endif %}</td>
       <td>{{ entry.verified|length }} из {{ entry.expected|length }}</td>

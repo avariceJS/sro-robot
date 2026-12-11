@@ -140,9 +140,14 @@ Add the signed consent separately.
 ### Daily committee folders
 
 Open **Документы за день** from the assignments list. It defaults to today's
-Moscow date and shows assignments saved under the selected protocol date. The
-day ZIP contains a dated directory with extracts, cover letters, eligibility
-statements, dispatch PDFs, and protocol drafts. The first three folders preserve
+Moscow date and shows assignments saved under the selected protocol date. Select
+appointments and click **Получить выписки и письма из СРОАрбитр** to import the
+available forms for review. The daily selection omits dockets with several local
+appointments. Obtain eligibility statements and consent through the package.
+In browsers with folder access, **Сохранить в папку** writes a new dated directory
+directly under the chosen location. Repeated exports get a numbered suffix. The
+ZIP download remains available. Both contain extracts, cover letters, eligibility
+statements, dispatch PDFs and protocol drafts. The first three folders preserve
 the checked Word originals, falling back to the checked PDF if that was the
 original. Dispatch folders contain the applicable PDFs for each case. A
 candidacy must also have current reviewed consent before its dispatch folder
@@ -152,8 +157,7 @@ Create one editable DOCX draft per protocol number from the appointments with
 checked extracts. Every appointment in that protocol needs a unique item number
 and a current checked extract before the draft can be created. Drafts show the
 case, act date, debtor, practitioner and recorded decision in item order. The
-day view reads existing appointments and generates files on demand. Download a
-day ZIP to retain an independent local snapshot.
+day view reads existing appointments and generates a new snapshot on demand.
 
 Upload forms as PDF or DOCX up to 10 MiB each. Staff can select several files
 from the package page and confirm the form for each. Recognizable export names
