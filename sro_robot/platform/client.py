@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Optional
 from urllib.parse import urljoin
 
-from playwright.sync_api import Locator, Page, TimeoutError as PWTimeout, sync_playwright
+from playwright.sync_api import Error as BrowserError, Locator, Page, TimeoutError as PWTimeout, sync_playwright
 
 from ..config import Config
 from .errors import SroError
@@ -115,6 +115,7 @@ class SroClient:
         self._operator_save_used = False
         self._operator_save_request_pending = False
         self._operator_save_request = None
+        self._operator_person_redirect_url: str | None = None
         self._operator_save_target: str | None = None
         self._new_person_form_url: str | None = None
         self._new_firm_form_url: str | None = None
@@ -171,7 +172,7 @@ class SroClient:
                 storage_state=state,
                 viewport={"width": 1600, "height": 950},
                 locale="ru-RU",
-                service_workers="block" if self._block_service_workers else "allow",
+                service_workers="block" if self._block_service_workers or self.operator_save_enabled else "allow",
             )
         else:
             if self.prepare_only:
@@ -199,6 +200,10 @@ class SroClient:
         target = urlsplit(request.url)
         method = request.method.upper()
         if method in {"GET", "HEAD", "OPTIONS"}:
+            if (method == "GET" and self._operator_save_target == PERSON_SAVE_TARGET
+                    and self._operator_save_used and request.is_navigation_request()):
+                self._deliver_person_readback(route)
+                return
             # The assignment-list Add link points at assignment_card.aspx
             # without a record identifier. Its GET semantics are unverified,
             # so fail closed even though ordinary read-only GETs are allowed.
@@ -234,7 +239,10 @@ class SroClient:
                 # grants another request, including an automatic browser retry.
                 self._operator_save_request_pending = False
                 self._operator_save_request = request
-                route.continue_()
+                if save_target == PERSON_SAVE_TARGET:
+                    self._deliver_person_save(route)
+                else:
+                    route.continue_()
                 return
         path = target.path.casefold()
         allowed = (
@@ -375,6 +383,51 @@ class SroClient:
             return
         route.abort("blockedbyclient")
 
+    def _deliver_person_save(self, route) -> None:
+        try:
+            response = route.fetch(max_redirects=0, max_retries=0, timeout=15_000)
+        except BrowserError:
+            route.abort("blockedbyclient")
+            return
+        if response.status in {302, 303}:
+            original = urlsplit(route.request.url)
+            location = response.headers.get("location", "")
+            target = urlsplit(urljoin(route.request.url, location))
+            same_site = (target.scheme, target.netloc) == (original.scheme, original.netloc)
+            same_card = target == original and bool(original.query)
+            new_card = not original.query and target.path == original.path and bool(
+                re.fullmatch(r"id=[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", target.query, re.I)
+            )
+            registry = bool(original.query) and target.path.casefold() == "/register/person_list.aspx" and not target.query
+            if not (location and same_site and not target.fragment and (same_card or new_card or registry)):
+                route.abort("blockedbyclient")
+                return
+            # The browser must not follow the redirect chain outside the guard.
+            self._operator_person_redirect_url = target.geturl()
+            route.fulfill(status=204)
+            return
+        elif not 200 <= response.status < 300:
+            route.abort("blockedbyclient")
+            return
+        route.fulfill(response=response)
+
+    def _deliver_person_readback(self, route) -> None:
+        request = route.request
+        original = self._operator_save_url or ""
+        bound_card = request.url == original and bool(urlsplit(original).query)
+        if request.frame != self.page.main_frame or not (bound_card or request.url == self._operator_person_redirect_url):
+            route.abort("blockedbyclient")
+            return
+        try:
+            response = route.fetch(max_redirects=0, max_retries=0, timeout=15_000)
+        except BrowserError:
+            route.abort("blockedbyclient")
+            return
+        if not 200 <= response.status < 300:
+            route.abort("blockedbyclient")
+            return
+        route.fulfill(response=response)
+
     def __exit__(self, *exc) -> None:
         try:
             if self._ctx:
@@ -391,6 +444,7 @@ class SroClient:
                     self._operator_save_url = None
                     self._operator_save_request_pending = False
                     self._operator_save_request = None
+                    self._operator_person_redirect_url = None
                     self._operator_save_target = None
                     self._new_person_form_url = None
                     self._new_firm_form_url = None
@@ -881,6 +935,8 @@ class SroClient:
             response = self._operator_save_request.response() if self._operator_save_request else None
             if response is None or not 200 <= response.status < 400:
                 raise SroError("Результат запроса сохранения СРО неизвестен; повтор запрещён")
+            if self._operator_person_redirect_url is not None:
+                self.page.goto(self._operator_person_redirect_url, wait_until="domcontentloaded")
         finally:
             self._operator_save_request_pending = False
 

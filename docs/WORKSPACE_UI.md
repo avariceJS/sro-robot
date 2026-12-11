@@ -80,12 +80,13 @@ without saving. The initiating employee, current preview token and existing
 API/worker/client guards constrain that action. Save is not implied by OCR
 confirmation, internal card approval, appointment creation, preview
 completion, timeout, or a worker request. Do not broaden selectors or bypass
-guards. The currently authorized real-site exception is limited to opening a
-new blank person card, filling approved fields, inspecting it, and closing
-without Save. Any real Save or other external write requires separate explicit
-owner authorization. A confirmed external save requires a verified new record
-identity and matching readback. A requested or submitted save is not success by
-itself.
+guards. On 2026-12-11 the owner authorized staff to create real cards through
+an explicit SRO action. For an approved person source in normal mode, choose
+**Подготовить создание в СРОАрбитре**, compare the preview and choose **Создать
+карточку в СРОАрбитре**. This path saves the fields shown in the preview. The
+address stays in the internal card and the worker does not open its separate
+SRO editor. A confirmed external save requires a verified record identity and
+matching readback. Use synthetic registries for development and tests.
 
 If an external result is unknown, keep it in reconciliation-required state.
 Use read-only evidence to reconcile the outcome before any retry; do not turn an

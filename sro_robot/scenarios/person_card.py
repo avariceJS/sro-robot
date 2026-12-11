@@ -80,12 +80,15 @@ class PersonCardScenario(Scenario):
         return missing
 
     @staticmethod
-    def save_blockers(card: DebtorCard) -> list[str]:
-        """A supplied INN must be representable in the owned person form."""
-        blockers = []
+    def live_save_blockers(card: DebtorCard) -> list[str]:
         inn = (card.inn.value or "").strip()
         if inn and not card.form_inn:
-            blockers.append("ИНН физического лица должен быть корректным 12-значным номером")
+            return ["ИНН физического лица должен быть корректным 12-значным номером"]
+        return []
+
+    @classmethod
+    def save_blockers(cls, card: DebtorCard) -> list[str]:
+        blockers = cls.live_save_blockers(card)
         if (card.address.value or "").strip():
             if card.address_kind.value not in ADDRESS_KIND_OPTIONS:
                 blockers.append("Тип адреса")
@@ -130,6 +133,7 @@ class PersonCardScenario(Scenario):
         result = ScenarioResult()
         owned_flow = on_add is not None or owned_record_url is not None
         has_address = bool((card.address.value or "").strip())
+        operator_save = client.prepare_only and getattr(client, "operator_save_enabled", False)
         if on_add is not None and gate is not None:
             raise SroError("Owned person Add cannot carry a Save decision", code="person_decision_invalid")
         if (owned_flow and getattr(client, "operator_save_enabled", False)
@@ -138,6 +142,8 @@ class PersonCardScenario(Scenario):
         if (owned_flow and getattr(client, "operator_save_enabled", False)
                 and (self.validate(card) or self.save_blockers(card))):
             raise SroError("Owned person Save fields are incomplete", code="person_payload_invalid")
+        if operator_save and (blockers := self.live_save_blockers(card)):
+            raise SroError(blockers[0], code="person_payload_invalid")
         if owned_flow and self.validate_prepare(card):
             raise SroError("Owned person preview fields are incomplete", code="person_payload_invalid")
 
@@ -214,7 +220,6 @@ class PersonCardScenario(Scenario):
         if gate is not None:
             decision = gate.ask(result.screenshots)
 
-        operator_save = client.prepare_only and getattr(client, "operator_save_enabled", False)
         if client.prepare_only and decision != "close" and not (operator_save and decision == "save"):
             raise SroError("Prepare-only mode permits closing without saving only")
 
@@ -249,7 +254,7 @@ class PersonCardScenario(Scenario):
             if self._general_field_snapshot(client) != preview_values:
                 raise SroError("Форма СРО изменилась после просмотра; сохранение не выполнено")
             address_receipt = None
-            if has_address:
+            if has_address and owned_flow:
                 # The task's one-shot save_started claim precedes this child
                 # write. Any uncertain child or main Save must remain held.
                 verify_person_address_blank(client)

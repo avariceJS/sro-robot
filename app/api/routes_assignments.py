@@ -5,7 +5,7 @@ from __future__ import annotations
 import secrets
 import re
 from pathlib import Path
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import urlencode, urljoin, urlsplit
 
 from sro_robot.config import Config
 from ..settings import settings
@@ -18,6 +18,8 @@ from sqlalchemy import and_, func, literal, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload, selectinload
 
+from sro_robot.platform.pages import ASSIGNMENT_LIST_PATH
+
 from ..db.base import get_session
 from ..db.models import (
     AssignmentDraft, AssignmentDraftRevision, CasePackage, CasePackageTaskEvent,
@@ -25,7 +27,7 @@ from ..db.models import (
     TaskStatus, UploadTransportBatch, UploadTransportBatchItem,
     UploadTransportChunkReceipt, User,
 )
-from ..services import assignments
+from ..services import assignment_documents, assignments
 from ..services import case_packages
 from ..services import tasks, fields
 from ..observability import request_id_from_scope
@@ -1459,6 +1461,13 @@ def _render_assignment_page(
         missing_completion_fields = {key for key, _label in assignments.missing_office_completion_fields(
             displayed_case, displayed_values, displayed_values.get("workflow_mode"),
         )}
+    sro_assignment_list_url = (
+        urljoin(Config.base_url, ASSIGNMENT_LIST_PATH)
+        if draft.status == "ready_for_review"
+        and not settings.sro_recognition_only and not settings.sro_existing_card_test_mode
+        and form_values is None and not error and not assignment_documents.package_missing(db, draft)
+        else ""
+    )
     return templates.TemplateResponse(
         request,
         "assignment.html",
@@ -1498,6 +1507,7 @@ def _render_assignment_page(
             "appointment_source_pages": source_pages,
             "completion_fields": completion_fields,
             "missing_completion_fields": missing_completion_fields,
+            "sro_assignment_list_url": sro_assignment_list_url,
         },
     )
 

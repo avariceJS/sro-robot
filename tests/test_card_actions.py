@@ -80,7 +80,7 @@ class PersonCardActionRouteTests(unittest.TestCase):
         self.assertEqual(response.text.count('name="action" value="'), 3)
         for action in ("close", "assignment", "preview"):
             self.assertIn(f'name="action" value="{action}"', response.text)
-        self.assertIn("Заполнить форму СРО", response.text)
+        self.assertIn("Подготовить создание в СРОАрбитре", response.text)
         self.assertIn('name="request_key" value="', response.text)
         self.assertIn('name="source_review_token" value="', response.text)
         self.assertNotIn('name="action" value="draft"', response.text)

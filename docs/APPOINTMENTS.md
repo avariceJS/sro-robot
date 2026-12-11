@@ -389,12 +389,12 @@ hearing capture modes are mutually exclusive.
 
 ## External SROArbitr boundary
 
-The current authorization covers the guarded blank-person preview path.
-Appointment Add, selectors, official print actions and Save/Send require
-separate qualification and owner authorization. Field labels on existing
-records do not establish the semantics of those actions. A future authorized
-Save needs a verified new record ID and matching readback. Reconcile unknown
-outcomes before retrying.
+From a ready reviewed appointment, **Открыть назначения в СРОАрбитре** opens
+the native registry. Staff check the case there and create and save the record
+in SROArbitr. The office retains the local draft and does not issue an Add or
+Save request. Automatic assignment creation still requires qualification of
+the Add form, mapped fields and verified saved-record identity. Reconcile any
+unknown outcome before repeating the action.
 
 Implementation lives in `app/api/routes_assignments.py`,
 `app/services/assignments.py`, `app/api/routes_assignment_documents.py`,

@@ -163,14 +163,15 @@ class SroMutationGuardTests(unittest.TestCase):
         return client
 
     @staticmethod
-    def save_route(client, values=None, *, url=None, frame=None):
+    def save_route(client, values=None, *, url=None, frame=None, status=200, location=""):
         route = MagicMock()
         route.request = SimpleNamespace(
             method="POST", url=url or client.page.url,
             post_data=urlencode(values or {"__EVENTTARGET": PERSON_SAVE_TARGET}),
             frame=client.page.main_frame if frame is None else frame,
-            response=lambda: SimpleNamespace(status=302),
+            response=lambda: SimpleNamespace(status=status) if route.fulfill.called else None,
         )
+        route.fetch.return_value = SimpleNamespace(status=status, headers={"location": location})
         client._guard_prepare_only_request(route)
         return route
 
@@ -217,7 +218,8 @@ class SroMutationGuardTests(unittest.TestCase):
 
                 client.page.locator.return_value.click.side_effect = save_click
                 client.click_operator_person_save()
-                routes[0].continue_.assert_called_once()
+                routes[0].fulfill.assert_called_once()
+                routes[0].fetch.assert_called_once_with(max_redirects=0, max_retries=0, timeout=15_000)
                 routes[1].abort.assert_called_once_with("blockedbyclient")
                 client.page.locator.assert_called_once_with(PERSON_SAVE_SELECTOR)
                 with self.assertRaises(SroError):
@@ -252,8 +254,7 @@ class SroMutationGuardTests(unittest.TestCase):
         def save_click():
             # Feed a real-shaped request through the guard; only its response
             # status differs from a successful server postback.
-            route = self.save_route(client)
-            route.request.response = lambda: SimpleNamespace(status=500)
+            route = self.save_route(client, status=500)
             routes.append(route)
         client.page.locator.return_value.click.side_effect = save_click
         with self.assertRaisesRegex(SroError, "неизвестен"):
@@ -261,6 +262,41 @@ class SroMutationGuardTests(unittest.TestCase):
         self.assertEqual(len(routes), 1)
         with self.assertRaises(SroError):
             client.click_operator_person_save()
+
+    def test_operator_person_save_allows_only_a_known_readback_redirect(self):
+        record = "/register/person_card.aspx?id=11111111-2222-3333-4444-555555555555"
+        for status, location, permitted in (
+            (302, record, True), (303, record, True), (307, record, False), (308, record, False),
+            (302, "/register/person_card.aspx", False), (303, "https://unrelated.test" + record, False),
+        ):
+            with self.subTest(status=status, location=location):
+                client = self.operator_client()
+                client.arm_operator_person_save(client.page.url)
+                client._operator_save_request_pending = True
+                route = self.save_route(client, status=status, location=location)
+                route.fetch.assert_called_once_with(max_redirects=0, max_retries=0, timeout=15_000)
+                route.continue_.assert_not_called()
+                self.assertEqual(route.fulfill.called, permitted)
+                self.assertEqual(route.abort.called, not permitted)
+                if permitted:
+                    route.fulfill.assert_called_once_with(status=204)
+                self.save_route(client).abort.assert_called_once_with("blockedbyclient")
+
+    def test_operator_person_readback_blocks_the_second_redirect(self):
+        client = self.operator_client()
+        client.arm_operator_person_save(client.page.url)
+        client._operator_save_used = True
+        client._operator_person_redirect_url = client.page.url + "?id=11111111-2222-3333-4444-555555555555"
+        route = MagicMock()
+        route.request = SimpleNamespace(
+            method="GET", url=client._operator_person_redirect_url, frame=client.page.main_frame,
+            is_navigation_request=lambda: True,
+        )
+        route.fetch.return_value = SimpleNamespace(status=302, headers={"location": "/register/assignment_card.aspx"})
+        client._guard_prepare_only_request(route)
+        route.fetch.assert_called_once_with(max_redirects=0, max_retries=0, timeout=15_000)
+        route.abort.assert_called_once_with("blockedbyclient")
+        route.fulfill.assert_not_called()
 
     def test_operator_save_rejects_existing_card_or_changed_url(self):
         client = self.operator_client()

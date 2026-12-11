@@ -233,6 +233,25 @@ class SroPrepareAdapterTests(unittest.TestCase):
         self.assertEqual(adapter.events.count("fresh_get:/register/person_card.aspx?id=opaque-123"), 1)
         self.assertEqual(adapter.values["comment"], "Другой номер дела")
 
+    def test_live_person_save_with_local_address_uses_only_top_level_save(self):
+        card = self.card()
+        card.address = Field("Учебный адрес", 1.0, "synthetic")
+        adapter = OperatorSaveAdapter()
+        with patch.object(person_card_module, "save_person_address") as save_address:
+            result = PersonCardScenario().run(adapter, card, SaveReviewGate())
+        save_address.assert_not_called()
+        self.assertTrue(result.saved)
+        self.assertNotIn("Адрес", result.filled)
+        self.assertEqual(card.address.value, "Учебный адрес")
+
+    def test_live_invalid_inn_is_rejected_before_opening_sro(self):
+        card = self.card()
+        card.inn = Field("12345", 1.0, "synthetic")
+        adapter = OperatorSaveAdapter()
+        with self.assertRaisesRegex(SroError, "корректным 12-значным"):
+            PersonCardScenario().run(adapter, card, SaveReviewGate())
+        self.assertEqual(adapter.events, [])
+
     def test_click_without_identified_record_is_unknown_and_never_retried(self):
         for url in (
             "https://synthetic.invalid/register/person_card.aspx",

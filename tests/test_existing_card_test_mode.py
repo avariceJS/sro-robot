@@ -149,7 +149,7 @@ class ExistingCardTestModeTemplateTests(unittest.TestCase):
             review_asset_versions={"field-source.js": "v", "staff-controls.js": "v"},
             user=SimpleNamespace(full_name="Тест", login="test"),
         )
-        self.assertNotIn("Сохранить карточку в СРОАрбитре", html)
+        self.assertNotIn("Создать карточку в СРОАрбитре", html)
         self.assertIn("Закрыть без сохранения", html)
         self.assertIn("проверка дубликатов отключена", html)
         self.assertNotIn("Сохранение доступно сотруднику, который запустил", html)

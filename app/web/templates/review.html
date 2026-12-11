@@ -327,7 +327,7 @@
       {% elif task.error %}Подготовка остановлена. Проверьте сообщение об ошибке.
       {% elif task.preview_mode == 'durable_closed' and task.owned_add_state == 'bound' %}Техническая карточка уже создана и закрыта; фотографии заполнены. Проверьте роль, каждое предложенное поле и снимки по оригиналу. Нажатие «Сохранить в СРО» подтвердит эту проверку и заполнит ту же карточку без нового Add.
       {% elif recognition_only and manual_sro_preview_enabled %}Проверьте снимки заполненной формы. Сохранение в СРО отключено; закройте форму без сохранения.
-      {% else %}Проверьте снимки заполненной формы. Робот ждёт вашего решения: сохранить карточку в СРО или закрыть без сохранения.
+      {% else %}Проверьте снимки заполненной формы перед созданием записи в СРОАрбитре.
       {% endif %}
     </p>
     {% if recognition_only and manual_sro_preview_enabled %}<p class="field-warning" role="note">Ручной просмотр формы: снимки доступны для сверки, сохранение в СРОАрбитр отключено.</p>{% endif %}
@@ -356,7 +356,7 @@
       <form class="inline" method="post" action="{{ url_for('task_decision', task_id=task.id).include_query_params(**({'registry': request.query_params.get('registry')} if request.query_params.get('registry') else {})) }}">
         <input type="hidden" name="preview_token" value="{{ preview_token }}">
         <input type="hidden" name="decision" value="save">
-        <button type="submit" class="btn-primary">{{ 'Сохранить в СРО' if task.preview_mode == 'durable_closed' else 'Сохранить карточку в СРОАрбитре' }}</button>
+        <button type="submit" class="btn-primary">{{ 'Сохранить в СРО' if task.preview_mode == 'durable_closed' else 'Создать карточку в СРОАрбитре' }}</button>
       </form>
       {% elif task.preview_mode != 'durable_closed' and not existing_card_test_mode and not (recognition_only and manual_sro_preview_enabled|default(false)) %}<p>Сохранение доступно сотруднику, который запустил эту подготовку, пока форма открыта и снимки актуальны.</p>{% endif %}
       {% if task.preview_mode != 'durable_closed' %}

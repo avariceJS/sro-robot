@@ -13,11 +13,11 @@ from ..core.extract import CASE_NUMBER_TOKEN
 from ..core.validators import normalize_case_number
 from .client import SroClient
 from .errors import SroError
-from .pages import COMMON_SELECTORS, PERSON_LIST_PATH, PERSON_SELECTORS
+from .pages import ASSIGNMENT_LIST_PATH, COMMON_SELECTORS, PERSON_LIST_PATH, PERSON_SELECTORS
 
 
 _ORIGIN = "https://sroarbitr.sro-service.ru"
-_LIST = "/register/assignment_list.aspx"
+_LIST = ASSIGNMENT_LIST_PATH
 _CARD = "/register/assignment_card.aspx"
 _PERSON_CARD = "/register/person_card.aspx"
 _EXPORT = "/register/gf.ashx"

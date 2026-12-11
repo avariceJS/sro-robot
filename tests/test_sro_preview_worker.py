@@ -31,6 +31,7 @@ class SroPreviewWorkerTests(unittest.TestCase):
         scenario = MagicMock()
         scenario.supports_prepare = True
         scenario.validate.return_value = []
+        scenario.live_save_blockers.return_value = []
         scenario.validate_prepare.return_value = []
         scenario.preflight.return_value = SimpleNamespace(duplicates=[], duplicate_identity_confirmed=False)
         scenario.run.return_value = result or ScenarioResult(ok=True)
@@ -95,6 +96,14 @@ class SroPreviewWorkerTests(unittest.TestCase):
             w.factory.assert_not_called()
             w.complete.assert_not_called()
             w.fail.assert_not_called()
+
+    def test_invalid_identity_is_rejected_before_claim_or_browser(self):
+        with self.worker() as w:
+            w.scenario.live_save_blockers.return_value = ["Проверьте ИНН"]
+            jobs.prepare_sro_form(w.task.id, 17)
+            self.assertEqual(w.task.error, "Проверьте ИНН")
+            w.claim.assert_not_called()
+            w.factory.assert_not_called()
 
     def test_recognition_only_manual_person_preview_is_close_only(self):
         with self.worker(recognition_only=True, manual_preview=True) as w:

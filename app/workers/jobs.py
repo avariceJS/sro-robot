@@ -298,6 +298,11 @@ def _prepare_sro_form_locked(task_id: int, user_id: int) -> None:
             if durable_preview and not getattr(scenario, "supports_prepare", False):
                 return
             card = card_of(task)
+            if (not durable_preview and not test_mode and not settings.sro_recognition_only
+                    and (blockers := scenario.live_save_blockers(card))):
+                task.error = blockers[0]
+                db.commit()
+                return
             missing = (
                 scenario.validate_prepare(card) if durable_preview
                 else scenario.validate(card)

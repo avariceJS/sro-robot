@@ -993,13 +993,13 @@ class AssignmentDraftRouteTests(unittest.TestCase):
     def test_person_card_has_three_actions_and_source_preview_button(self):
         employee = SimpleNamespace(full_name="Synthetic employee", login="synthetic")
         for status, reviewed, overrides, approval_matches, expected_label in (
-            (TaskStatus.approved, "reviewed", {}, True, "Заполнить форму СРО"),
-            (TaskStatus.approved, "reviewed", {"last_name": "Другой"}, True, "Заполнить форму СРО"),
-            (TaskStatus.approved, "reviewed", {"inn": "123456789012"}, True, "Заполнить форму СРО"),
-            (TaskStatus.approved, "reviewed", {"case_number": "А99-2/2099"}, True, "Заполнить форму СРО"),
-            (TaskStatus.approved, "reviewed", {"last_name": " Макетов "}, True, "Заполнить форму СРО"),
-            (TaskStatus.approved, "reviewed", {"address": "Другой адрес"}, True, "Заполнить форму СРО"),
-            (TaskStatus.approved, "prepared", {}, True, "Заполнить форму СРО"),
+            (TaskStatus.approved, "reviewed", {}, True, "Подготовить создание в СРОАрбитре"),
+            (TaskStatus.approved, "reviewed", {"last_name": "Другой"}, True, "Подготовить создание в СРОАрбитре"),
+            (TaskStatus.approved, "reviewed", {"inn": "123456789012"}, True, "Подготовить создание в СРОАрбитре"),
+            (TaskStatus.approved, "reviewed", {"case_number": "А99-2/2099"}, True, "Подготовить создание в СРОАрбитре"),
+            (TaskStatus.approved, "reviewed", {"last_name": " Макетов "}, True, "Подготовить создание в СРОАрбитре"),
+            (TaskStatus.approved, "reviewed", {"address": "Другой адрес"}, True, "Подготовить создание в СРОАрбитре"),
+            (TaskStatus.approved, "prepared", {}, True, "Подготовить создание в СРОАрбитре"),
             (TaskStatus.needs_review, "reviewed", {}, False, "Открыть результат СРО"),
         ):
             with self.subTest(status=status, reviewed=reviewed, overrides=overrides, approval_matches=approval_matches):
@@ -1500,6 +1500,21 @@ class AssignmentDraftRouteTests(unittest.TestCase):
             separate_source = self.client.get("/assignments/5")
         self.assertEqual(separate_source.status_code, 200)
         self.assertIn('href="http://testserver/tasks/42">Задание-источник карточки 42', separate_source.text)
+
+    def test_completed_assignment_can_open_the_external_list_without_creating_a_record(self):
+        self.db.get.return_value = SimpleNamespace(
+            id=5, debtor_card_id=9, source_task_id=None, case_number="А99-123/2026",
+            status="ready_for_review", version=1, values={},
+            debtor_card=SimpleNamespace(display_name="Synthetic debtor", source_task_id=None),
+        )
+        expected = 'href="https://sroarbitr.sro-service.ru/register/assignment_list.aspx"'
+        with patch.object(routes_assignments.assignment_documents, "package_missing", return_value=[]):
+            response = self.client.get("/assignments/5")
+            self.assertEqual(response.status_code, 200)
+            self.assertIn(expected, response.text)
+            self.assertNotIn("/register/assignment_card.aspx", response.text)
+            with patch.object(routes_assignments.settings, "sro_recognition_only", True):
+                self.assertNotIn(expected, self.client.get("/assignments/5").text)
 
     def test_manual_assignment_does_not_use_debtor_card_source_as_evidence(self):
         self.db.get.return_value = SimpleNamespace(

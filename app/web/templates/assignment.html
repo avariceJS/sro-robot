@@ -227,7 +227,15 @@
   <ul>{% for package in membership_packages %}<li><a href="{{ url_for('case_package_page', package_id=package.id) }}" target="_blank" rel="noopener">{{ package.title }}{% if package.case_number %} · {{ package.case_number }}{% endif %}</a></li>{% endfor %}</ul>
   {% else %}<p class="muted">Это назначение не включено сотрудником ни в одну рабочую папку.</p>{% endif %}
 </section>
+{% if sro_assignment_list_url %}
+<section class="panel" aria-labelledby="sro-assignment-heading">
+  <h2 id="sro-assignment-heading">Создание назначения в СРОАрбитре</h2>
+  <p>Проверьте дело {{ draft.case_number }} в реестре. Если назначения ещё нет, заполните форму по сохранённым данным и сохраните её в СРОАрбитре.</p>
+  <a class="btn" href="{{ sro_assignment_list_url }}" target="_blank" rel="noopener noreferrer">Открыть назначения в СРОАрбитре</a>
+</section>
+{% else %}
 <p class="muted"><strong>СРОАрбитр: не связано</strong> · Сохранение действует только в СРО-Роботе.</p>
+{% endif %}
 <details class="panel office-disclosure"{% if revision_previous_url %} open{% endif %}>
   <summary>История изменений</summary>
   {% if revisions %}<p>Показано {{ revisions|length }} из {{ revision_total }} версий.</p><ol>{% for revision, status, created_at, full_name, login in revisions %}<li><a href="{{ url_for('assignment_revision_page', assignment_id=draft.id, revision=revision) }}" target="_blank" rel="noopener">Версия {{ revision }}</a> · {{ statuses.get(status, status) }} · {{ created_at.strftime("%d.%m.%Y %H:%M:%S") }} · {{ full_name or login }}</li>{% endfor %}</ol>
