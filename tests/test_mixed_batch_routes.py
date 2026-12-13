@@ -85,7 +85,7 @@ class MixedBatchRouteTests(unittest.TestCase):
             self.assertEqual(stale.status_code, 409)
             enqueue.assert_called_once()
 
-    def test_durable_v2_preview_is_visible_for_individual_save(self) -> None:
+    def test_durable_person_preview_does_not_offer_batch_save(self) -> None:
         task = Task(
             id=100, document_id=1, scenario="person_card", profile="court_ruling",
             status=TaskStatus.awaiting_preview, recognized={}, values={},
@@ -112,7 +112,7 @@ class MixedBatchRouteTests(unittest.TestCase):
               patch.object(routes_mixed_batches.fields, "review_fields", return_value=[])):
             state = routes_mixed_batches.mixed_batch_state(self.db, BATCH_ID, 7)
         row = state["groups"]["persons"][0]
-        self.assertTrue(row["can_save"])
+        self.assertFalse(row["can_save"])
         self.assertEqual(row["technical_card_state"], "preview_ready")
         self.assertTrue(row["preview_uses_owned_card"])
         self.assertEqual(row["preview_token"], routes_mixed_batches.tasks.preview_token(task))
@@ -317,9 +317,9 @@ class MixedBatchRouteTests(unittest.TestCase):
 
     def test_save_requires_selected_preview_token_and_isolates_items(self) -> None:
         first = SimpleNamespace(id=100, preview_mode="durable_closed",
-                                status=TaskStatus.awaiting_preview, browser_decision="")
+                                status=TaskStatus.awaiting_preview, browser_decision="", scenario="entity_review")
         second = SimpleNamespace(id=101, preview_mode="durable_closed",
-                                 status=TaskStatus.awaiting_preview, browser_decision="")
+                                 status=TaskStatus.awaiting_preview, browser_decision="", scenario="person_card")
         self.db.get.side_effect = lambda model, key: {100: first, 101: second}.get(key)
         with (patch.object(routes_mixed_batches, "mixed_batch_state", return_value=_state()),
               patch.object(routes_mixed_batches.tasks, "confirm_durable_preview",
@@ -335,7 +335,7 @@ class MixedBatchRouteTests(unittest.TestCase):
             )
             self.assertEqual(response.status_code, 200, response.text)
             self.assertEqual([result["status"] for result in response.json()["results"]],
-                             ["save_requested", "stale_or_unavailable"])
+                             ["save_requested", "manual_save_required"])
             enqueue.assert_called_once()
             self.assertEqual(enqueue.call_args.args[:2], (100, 7))
 

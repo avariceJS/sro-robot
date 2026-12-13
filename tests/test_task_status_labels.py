@@ -34,7 +34,7 @@ class TaskStatusLabelTests(unittest.TestCase):
         self.assertEqual(status_labels(db, [task]), {4: "на проверке"})
         db.execute.assert_not_called()
 
-    def test_sro_preview_states_are_labeled_as_unsaved_and_do_not_query_events(self) -> None:
+    def test_sro_preview_states_are_distinct_from_saved_and_do_not_query_events(self) -> None:
         tasks = [
             SimpleNamespace(id=5, status=TaskStatus.writing, dry_run=True),
             SimpleNamespace(id=6, status=TaskStatus.awaiting_preview, browser_decision=""),
@@ -45,7 +45,7 @@ class TaskStatusLabelTests(unittest.TestCase):
         self.assertEqual(
             status_labels(db, tasks),
             {
-                5: "подготовка формы СРО без записи",
+                5: "подготовка формы СРО",
                 6: "форма открыта для проверки",
                 7: "закрытие формы без записи",
             },

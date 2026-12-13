@@ -1177,6 +1177,7 @@ class HTTPApplicationIntegrationTests(unittest.TestCase):
         app.dependency_overrides[current_user] = lambda: self.user
         try:
             with (
+                patch("app.api.review_conflicts.person_window_available", return_value=True),
                 patch("app.api.routes_tasks._require_task", return_value=task),
                 patch("app.api.routes_tasks.fields.review_fields_with_occurrence", return_value=([], None)),
                 patch("app.api.routes_tasks.tasks.status_label", return_value="Проверить"),
@@ -1196,7 +1197,7 @@ class HTTPApplicationIntegrationTests(unittest.TestCase):
         self.assertNotIn("Заполнить форму СРО и показать скриншоты", response.text)
         self.assertNotIn("Локальная проверка без СРО", response.text)
         self.assertNotIn("Сохранить и открыть следующее", response.text)
-        self.assertIn('name="save_reviewed" value="1"', response.text)
+        self.assertIn('name="open_sro_form" value="1"', response.text)
         self.assertEqual(response.text.count('formaction="http://testserver/tasks/904/approve-internal-card"'), 2)
         self.assertIn("Роль должника не подтверждена автоматически", response.text)
         self.assertNotIn("Найден кандидат для ручной сверки", response.text)
@@ -1212,6 +1213,7 @@ class HTTPApplicationIntegrationTests(unittest.TestCase):
         app.dependency_overrides[current_user] = lambda: self.user
         try:
             with (
+                patch("app.api.review_conflicts.person_window_available", return_value=True),
                 patch("app.api.routes_tasks._require_task", return_value=task),
                 patch("app.api.routes_tasks._review_operation_scope", return_value=[1]),
                 patch("app.api.routes_tasks.fields.review_fields_with_occurrence", return_value=([], None)),
@@ -1225,7 +1227,7 @@ class HTTPApplicationIntegrationTests(unittest.TestCase):
         self.assertEqual(response.text.count(
             'formaction="http://testserver/tasks/904/approve-internal-card?registry=persons"'
         ), 2)
-        self.assertIn("Сохранить на нашем сайте и в СРОАрбитре", response.text)
+        self.assertIn("Сохранить у нас и открыть СРОАрбитр", response.text)
         self.assertNotIn('name="continue_review"', response.text)
         self.assertNotIn("Подтвердить и перейти к следующему", response.text)
         self.assertIn('/tasks/904/approve-internal-card?registry=persons', response.text)

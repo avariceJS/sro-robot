@@ -768,11 +768,12 @@ class AssignmentDraftRouteTests(unittest.TestCase):
     def tearDown(self):
         self.client.close()
 
-    def test_saving_from_review_commits_the_same_card_before_delivering_sro_save(self):
+    def test_opening_from_review_commits_the_same_card_before_delivering_sro_preview(self):
         order = []
         task = self.db.get.return_value = SimpleNamespace(id=41, scenario="person_card", preview_mode="live_session")
         self.db.commit.side_effect = lambda: order.append("commit")
         with (
+            patch.object(routes_assignments, "person_window_available", return_value=True),
             patch.object(routes_assignments.tasks, "assert_review_token"),
             patch.object(routes_assignments.tasks, "save_values"),
             patch.object(routes_assignments.tasks, "approve"),
@@ -786,19 +787,19 @@ class AssignmentDraftRouteTests(unittest.TestCase):
             patch.object(routes_assignments, "enqueue_sro_form_preview", side_effect=lambda *a, **k: order.append("enqueue")) as enqueue,
         ):
             result = self.client.post("/tasks/41/approve-internal-card",
-                                      data={"review_token": "checked", "save_reviewed": "1"}, follow_redirects=False)
+                                      data={"review_token": "checked", "open_sro_form": "1"}, follow_redirects=False)
         self.assertEqual(result.status_code, 303)
         self.assertEqual(result.headers["location"], "/tasks/41")
         self.assertEqual(order, ["commit", "enqueue"])
-        mark.assert_called_once_with(self.db, task, dry_run=True, save_reviewed_by=7)
-        enqueue.assert_called_once_with(41, 7, save_reviewed=True)
+        mark.assert_called_once_with(self.db, task, dry_run=True, open_sro_form_by=7)
+        enqueue.assert_called_once_with(41, 7, open_sro_form=True)
         create_assignment.assert_not_called()
 
     def test_unknown_save_cannot_be_requeued_or_offer_an_assignment(self):
         self.db.get.return_value = SimpleNamespace(id=41, scenario="person_card", status=TaskStatus.awaiting_preview,
                                                     browser_decision="save_unknown", approved_by_id=7)
         with patch.object(routes_assignments.tasks, "lock_task_for_update"), patch.object(routes_assignments, "enqueue_sro_form_preview") as enqueue:
-            self.assertEqual(self.client.post("/tasks/41/retry-reviewed-save").status_code, 409)
+            self.assertEqual(self.client.post("/tasks/41/retry-person-window").status_code, 409)
             self.assertEqual(self.client.post("/tasks/41/saved-person-assignment").status_code, 409)
         enqueue.assert_not_called()
 
@@ -1027,13 +1028,13 @@ class AssignmentDraftRouteTests(unittest.TestCase):
     def test_person_card_has_three_actions_and_source_preview_button(self):
         employee = SimpleNamespace(full_name="Synthetic employee", login="synthetic")
         for status, reviewed, overrides, approval_matches, expected_label in (
-            (TaskStatus.approved, "reviewed", {}, True, "Подготовить создание в СРОАрбитре"),
-            (TaskStatus.approved, "reviewed", {"last_name": "Другой"}, True, "Подготовить создание в СРОАрбитре"),
-            (TaskStatus.approved, "reviewed", {"inn": "123456789012"}, True, "Подготовить создание в СРОАрбитре"),
-            (TaskStatus.approved, "reviewed", {"case_number": "А99-2/2099"}, True, "Подготовить создание в СРОАрбитре"),
-            (TaskStatus.approved, "reviewed", {"last_name": " Макетов "}, True, "Подготовить создание в СРОАрбитре"),
-            (TaskStatus.approved, "reviewed", {"address": "Другой адрес"}, True, "Подготовить создание в СРОАрбитре"),
-            (TaskStatus.approved, "prepared", {}, True, "Подготовить создание в СРОАрбитре"),
+            (TaskStatus.approved, "reviewed", {}, True, "Открыть заполненную форму СРОАрбитра"),
+            (TaskStatus.approved, "reviewed", {"last_name": "Другой"}, True, "Открыть заполненную форму СРОАрбитра"),
+            (TaskStatus.approved, "reviewed", {"inn": "123456789012"}, True, "Открыть заполненную форму СРОАрбитра"),
+            (TaskStatus.approved, "reviewed", {"case_number": "А99-2/2099"}, True, "Открыть заполненную форму СРОАрбитра"),
+            (TaskStatus.approved, "reviewed", {"last_name": " Макетов "}, True, "Открыть заполненную форму СРОАрбитра"),
+            (TaskStatus.approved, "reviewed", {"address": "Другой адрес"}, True, "Открыть заполненную форму СРОАрбитра"),
+            (TaskStatus.approved, "prepared", {}, True, "Открыть заполненную форму СРОАрбитра"),
             (TaskStatus.needs_review, "reviewed", {}, False, "Открыть результат СРО"),
         ):
             with self.subTest(status=status, reviewed=reviewed, overrides=overrides, approval_matches=approval_matches):
@@ -1052,7 +1053,10 @@ class AssignmentDraftRouteTests(unittest.TestCase):
                 self.db.get.side_effect = [card, task]
                 self.db.scalar.return_value = None
                 self.db.execute.return_value.all.return_value = []
-                with patch.object(routes_assignments.tasks, "approval_matches", return_value=approval_matches):
+                with (
+                    patch.object(routes_assignments.settings, "sro_local_person_window", True),
+                    patch.object(routes_assignments.tasks, "approval_matches", return_value=approval_matches),
+                ):
                     response = self.client.get("/debtors/5")
                 self.assertEqual(response.status_code, 200)
                 self.assertEqual(response.text.count('name="action" value="'), 3)

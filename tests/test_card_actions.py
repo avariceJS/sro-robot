@@ -73,14 +73,17 @@ class PersonCardActionRouteTests(unittest.TestCase):
         card = _person_card(state="draft")
         task = _person_task()
         self.db.get.side_effect = [card, task]
-        with patch.object(routes_assignments.tasks, "approval_matches", return_value=True):
+        with (
+            patch.object(routes_assignments.settings, "sro_local_person_window", True),
+            patch.object(routes_assignments.tasks, "approval_matches", return_value=True),
+        ):
             response = self.client.get("/debtors/5")
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.text.count('name="action" value="'), 3)
         for action in ("close", "assignment", "preview"):
             self.assertIn(f'name="action" value="{action}"', response.text)
-        self.assertIn("Подготовить создание в СРОАрбитре", response.text)
+        self.assertIn("Открыть заполненную форму СРОАрбитра", response.text)
         self.assertIn('name="request_key" value="', response.text)
         self.assertIn('name="source_review_token" value="', response.text)
         self.assertNotIn('name="action" value="draft"', response.text)

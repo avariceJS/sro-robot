@@ -80,15 +80,15 @@ without saving. The initiating employee, current preview token and existing
 API/worker/client guards constrain that action. Save is not implied by OCR
 confirmation, internal card approval, appointment creation, preview
 completion, timeout, or a worker request. Do not broaden selectors or bypass
-guards. On 2026-12-11 the owner authorized staff to create real cards through
-an explicit SRO action. The normal person OCR review offers **Сохранить на нашем
-сайте** and **Сохранить на нашем сайте и в СРОАрбитре**. The second choice saves
-the internal card and records the reviewing employee's external intent before
-queueing work. The worker checks the same approval, verifies the filled form,
-consumes the one-shot Save, and reads back the identified record. An assignment
-action follows verified persistence. The internal card retains address and SNILS.
-The separate card editor still supports a manual preview. Use synthetic registries
-for development and tests.
+guards. In the local desktop office, the person OCR review offers **Сохранить на нашем
+сайте** and **Сохранить у нас и открыть СРОАрбитр**. The second choice saves the
+internal card and opens the filled vendor form in a separate Chromium window.
+The employee uses the vendor's Save control. The worker accepts one matching
+form submission from that control, commits the intent before forwarding it,
+and reads back the identified record. Appointment creation follows verified
+persistence. The window waits up to ten minutes. Address and SNILS stay in the
+internal card. Person-card batch Save is paused. Use synthetic registries for
+development and tests.
 
 If an external result is unknown, keep it in reconciliation-required state.
 Use read-only evidence to reconcile the outcome before any retry; do not turn an
@@ -102,8 +102,9 @@ record, use Save/Send during testing, or treat a preview as persisted data.
 path while recognition-only mode is active; that path is restricted to review
 and close without saving. `SRO_EXISTING_CARD_TEST_MODE` disables duplicate
 lookup and blocks Save for the existing-card test path. These flags default off
-in application settings. Web and worker configuration must agree; do not
-change flags while work is active. A flag does not grant authority to save a
+in application settings. `SRO_LOCAL_PERSON_WINDOW` defaults on for the macOS debug office. It requires a
+desktop session for the preview worker and is disabled in production settings.
+Web and worker configuration must agree. Change flags only when work is idle. A flag does not grant authority to save a
 real record or qualify an unverified flow.
 
 ## Maintainer guidance

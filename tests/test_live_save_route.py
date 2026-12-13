@@ -50,8 +50,8 @@ class LiveSaveRouteTests(unittest.IsolatedAsyncioTestCase):
         decide.assert_called_once_with(db, task, "close", 7, "d" * 32,
                                        expected_token="synthetic")
 
-    async def test_save_without_snapshot_token_is_rejected_without_releasing_waiting_writer(self) -> None:
-        body = b"decision=save"
+    async def test_office_save_is_rejected_even_with_a_snapshot_token(self) -> None:
+        body = b"decision=save&preview_token=synthetic"
 
         async def receive():
             return {"type": "http.request", "body": body, "more_body": False}
@@ -83,20 +83,12 @@ class LiveSaveRouteTests(unittest.IsolatedAsyncioTestCase):
         request_id = "c" * 32
         request.scope["state"] = {"request_id": request_id}
 
-        with patch("app.api.routes_tasks.tasks.log_operator_action_not_applied") as log:
-            response = await task_decision(request, 12, user, db)
-
-        self.assertEqual(response.status_code, 409)
-        self.assertIn(b'href="/tasks/12"', response.body)
+        with patch("app.api.routes_tasks.tasks.decide_preview") as decide:
+            with self.assertRaises(HTTPException) as rejected:
+                await task_decision(request, 12, user, db)
+        self.assertEqual(rejected.exception.status_code, 409)
         self.assertEqual(task.browser_decision, "")
-        log.assert_called_once_with(
-            db,
-            task,
-            action="preview_decision",
-            user_id=user.id,
-            request_id=request_id,
-        )
-        db.commit.assert_called_once()
+        decide.assert_not_called()
 
     async def test_local_validation_request_is_audited_before_queue_admission(self) -> None:
         request_id = "a" * 32

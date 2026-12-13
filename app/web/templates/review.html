@@ -196,15 +196,15 @@
 {% if (not recognition_only or manual_sro_preview_enabled|default(false)) and task.status == TaskStatus.writing and task.dry_run and not task.error %}
 <div class="panel panel-preview">
   {% if recognition_only and manual_sro_preview_enabled %}<p>Выполняется ручная подготовка формы СРО и снимков. Сохранение в СРО отключено; после обработки проверьте фотографии формы.</p>
-  {% elif task.browser_decision in ('save_reviewed', 'saving_reviewed') %}<p>{% if request.query_params.get('sro_delivery') == 'unknown' %}Внутренняя карточка сохранена. Доставка запроса в СРОАрбитр пока не подтверждена.{% else %}Внутренняя карточка сохранена. Сохраняем карточку в СРОАрбитре и проверяем результат.{% endif %}</p>
-  {% else %}<p>Робот использует вашу сессию СРО и готовит снимки заполненной формы. Если сессия истекла, войдите в приложение снова. Сохранение выполняется только после вашей команды в этом интерфейсе.</p>{% endif %}
+  {% elif task.browser_decision in ('open_sro_form', 'opening_sro_form') %}<p>{% if request.query_params.get('sro_delivery') == 'unknown' %}Внутренняя карточка сохранена. Доставка запроса в СРОАрбитр пока не подтверждена.{% else %}Карточка сохранена у нас. Открываем заполненную форму в отдельном окне СРОАрбитра.{% endif %}</p>
+  {% else %}<p>Робот использует вашу сессию СРО и готовит снимки заполненной формы. Если сессия истекла, войдите в приложение снова. По снимкам можно проверить заполнение формы.</p>{% endif %}
 </div>
 {% endif %}
 
 {% if (not recognition_only or manual_sro_preview_enabled|default(false)) and task.status == TaskStatus.writing and task.error and not task.screenshots %}
 <div class="panel panel-preview">
   {% if recognition_only and manual_sro_preview_enabled %}<p>Ручная подготовка формы остановлена до появления снимков. Сохранение отключено. Проверьте состояние задания и предыдущей попытки; автоматический повтор не предлагается.</p>
-  {% elif task.browser_decision in ('save_reviewed', 'saving_reviewed', 'preview_failed') %}<p>Внутренняя карточка доступна по ссылке выше. Проверьте сообщение СРОАрбитра.</p>
+  {% elif task.browser_decision in ('open_sro_form', 'opening_sro_form', 'save_reviewed', 'saving_reviewed', 'preview_failed') %}<p>Внутренняя карточка доступна по ссылке выше. Проверьте сообщение СРОАрбитра.</p>
   {% else %}<p>Предыдущая попытка не дошла до снимка формы. Сохранение заблокировано. После read-only сверки оператор может явно запустить подготовку ещё раз.</p>
   <form method="post" action="{{ url_for('task_prepare_sro_form', task_id=task.id).include_query_params(**({'registry': request.query_params.get('registry')} if request.query_params.get('registry') else {})) }}">
     <button type="submit" class="btn-primary">Повторить безопасную подготовку формы</button>
@@ -212,8 +212,8 @@
 </div>
 {% endif %}
 
-{% if task.status == TaskStatus.writing and task.browser_decision == 'save_reviewed' and task.approved_by_id == user.id and (task.error or request.query_params.get('sro_delivery') == 'unknown') %}
-<form method="post" action="{{ url_for('retry_reviewed_save', task_id=task.id) }}">
+{% if task.status == TaskStatus.writing and task.browser_decision == 'open_sro_form' and task.approved_by_id == user.id and (task.error or request.query_params.get('sro_delivery') == 'unknown') %}
+<form method="post" action="{{ url_for('retry_person_window', task_id=task.id) }}">
   <button type="submit">Повторить доставку запроса в СРОАрбитр</button>
 </form>
 {% endif %}
@@ -235,7 +235,7 @@
       role="status"
       class="badge"
       {% if task.status in (TaskStatus.new, TaskStatus.recognizing, TaskStatus.writing, TaskStatus.awaiting_preview) %}
-      hx-get="{{ url_for('task_status', task_id=task.id) }}?since={{ task.status.value }}{% if task.status == TaskStatus.awaiting_preview %}&decision={{ task.browser_decision or '' }}{% elif task.browser_decision == 'save_reviewed' and not task.error %}&sro_pending=1{% endif %}"
+      hx-get="{{ url_for('task_status', task_id=task.id) }}?since={{ task.status.value }}{% if task.status == TaskStatus.awaiting_preview %}&decision={{ task.browser_decision or '' }}{% elif task.browser_decision in ('open_sro_form', 'opening_sro_form') and not task.error %}&sro_pending=1{% endif %}"
       hx-trigger="every 2s"
       hx-swap="innerHTML"
       {% endif %}
@@ -333,9 +333,11 @@
       {% elif task.browser_decision == 'close' %}Команда закрыть форму принята. Ожидаем завершения.
       {% elif task.browser_decision == 'expired' %}Время просмотра истекло. Команда на сохранение не отправлялась.
       {% elif task.error %}Подготовка остановлена. Проверьте сообщение об ошибке.
+      {% elif task.preview_mode == 'durable_closed' and task.scenario == 'person_card' %}Для физлиц пакетное сохранение отключено. Здесь доступны снимки подготовленной карточки.
       {% elif task.preview_mode == 'durable_closed' and task.owned_add_state == 'bound' %}Техническая карточка уже создана и закрыта; фотографии заполнены. Проверьте роль, каждое предложенное поле и снимки по оригиналу. Нажатие «Сохранить в СРО» подтвердит эту проверку и заполнит ту же карточку без нового Add.
       {% elif recognition_only and manual_sro_preview_enabled %}Проверьте снимки заполненной формы. Сохранение в СРО отключено; закройте форму без сохранения.
-      {% else %}Проверьте снимки заполненной формы перед созданием записи в СРОАрбитре.
+      {% elif person_window_active %}Если открыто окно СРОАрбитра, проверьте данные и нажмите «Сохранить» в нём.
+      {% else %}Проверьте снимки заполненной формы.
       {% endif %}
     </p>
     {% if saved_person_url %}
@@ -372,13 +374,6 @@
     {% endif %}
     {% if not task.browser_decision and not task.error %}
     <div class="actions">
-      {% if preview_can_save and not preview_refresh_editable and not (recognition_only and manual_sro_preview_enabled|default(false)) %}
-      <form class="inline" method="post" action="{{ url_for('task_decision', task_id=task.id).include_query_params(**({'registry': request.query_params.get('registry')} if request.query_params.get('registry') else {})) }}">
-        <input type="hidden" name="preview_token" value="{{ preview_token }}">
-        <input type="hidden" name="decision" value="save">
-        <button type="submit" class="btn-primary">{{ 'Сохранить в СРО' if task.preview_mode == 'durable_closed' else 'Создать карточку в СРОАрбитре' }}</button>
-      </form>
-      {% elif task.preview_mode != 'durable_closed' and not existing_card_test_mode and not (recognition_only and manual_sro_preview_enabled|default(false)) %}<p>Сохранение доступно сотруднику, который запустил эту подготовку, пока форма открыта и снимки актуальны.</p>{% endif %}
       {% if task.preview_mode != 'durable_closed' %}
       <form class="inline" method="post" action="{{ url_for('task_decision', task_id=task.id).include_query_params(**({'registry': request.query_params.get('registry')} if request.query_params.get('registry') else {})) }}">
         <input type="hidden" name="preview_token" value="{{ preview_token }}">
@@ -538,9 +533,9 @@
     <button type="submit" formaction="{{ review_action }}" formmethod="post" class="{{ button_class }}">{{ "Подтвердить только карточку" if debtor_review else "Подтвердить" }}</button>
     {%- endmacro %}
     <div class="actions">
-      {% if save_reviewed_available and not matching_debtor %}
+      {% if open_sro_form_available and not matching_debtor %}
       <button type="submit" formaction="{{ review_action }}" formmethod="post" class="btn-secondary">Сохранить на нашем сайте</button>
-      <button type="submit" formaction="{{ review_action }}" formmethod="post" name="save_reviewed" value="1" class="btn-primary">Сохранить на нашем сайте и в СРОАрбитре</button>
+      <button type="submit" formaction="{{ review_action }}" formmethod="post" name="open_sro_form" value="1" class="btn-primary">Сохранить у нас и открыть СРОАрбитр</button>
       <p class="muted">Адрес и СНИЛС сохраняются во внутренней карточке.</p>
       {% else %}
       {% if not can_prepare_assignment or assignment_needs_act_check %}{{ confirm_review('btn-secondary' if matching_debtor else 'btn-primary') }}{% endif %}

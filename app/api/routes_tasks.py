@@ -1052,12 +1052,11 @@ def task_page(
             "review_token": tasks.review_token(task),
             "preview_token": tasks.preview_token(task) if task.status == TaskStatus.awaiting_preview else "",
             "saved_person_url": tasks.saved_sro_record_url(task) if task.scenario == "person_card" and internal_card else None,
-            "preview_can_save": (
-                task.preview_mode != "durable_closed"
-                and not settings.sro_recognition_only
-                and not settings.sro_existing_card_test_mode
-                and task.status == TaskStatus.awaiting_preview
-                and tasks.can_save_preview(db, task, user.id)
+            "preview_can_save": False,
+            "person_window_active": (
+                getattr(settings, "sro_local_person_window", False) and
+                task.preview_mode == "live_session" and task.scenario == "person_card" and
+                not settings.sro_recognition_only and not settings.sro_existing_card_test_mode
             ),
             "preview_can_refresh": bool(refresh_eligibility["eligible"]),
             "preview_refresh_reason": refresh_eligibility["reason"],
@@ -1493,7 +1492,7 @@ def task_prepare_sro_form(
     user: User = Depends(current_user),
     db: Session = Depends(get_session),
 ) -> RedirectResponse:
-    """Queue form filling and screenshots; Save requires a separate preview decision."""
+    """Queue form filling for the local browser or screenshot review."""
     if settings.sro_recognition_only and not settings.sro_manual_preview_enabled:
         raise HTTPException(status_code=409, detail="Локальный режим: только распознавание")
     task = _require_task(db, task_id)
@@ -1501,9 +1500,17 @@ def task_prepare_sro_form(
         raise HTTPException(status_code=409, detail="Ручная подготовка доступна только для отдельной карточки физического лица")
     if getattr(task, "scenario", "person_card") != "person_card":
         raise HTTPException(status_code=409, detail="Подготовка формы СРО доступна только для поддержанного сценария физического лица")
+    open_window = bool(
+        getattr(settings, "sro_local_person_window", False) and not settings.sro_recognition_only
+        and not getattr(settings, "sro_existing_card_test_mode", False)
+        and task.status == TaskStatus.approved and task.preview_mode == "live_session"
+        and task.approved_by_id == user.id
+    )
     if task.status == TaskStatus.approved and tasks.approval_matches(db, task):
         try:
-            tasks.mark_writing(db, task, dry_run=True)
+            tasks.mark_writing(db, task, dry_run=True, **(
+                {"open_sro_form_by": user.id} if open_window else {}
+            ))
         except tasks.InvalidTaskTransition as exc:
             db.rollback()
             raise HTTPException(status_code=409, detail="Задание уже обрабатывается или завершено") from exc
@@ -1514,8 +1521,10 @@ def task_prepare_sro_form(
         )
     db.commit()
     try:
-        enqueue_sro_form_preview(task_id, user.id)
+        enqueue_sro_form_preview(task_id, user.id, **({"open_sro_form": True} if open_window else {}))
     except QueueUnavailable as exc:
+        if open_window:
+            return RedirectResponse(f"/tasks/{task_id}?sro_delivery=unknown", status_code=303)
         # Do not reset an ambiguous queue submission: inspect task/queue state
         # before any retry so that Add cannot be invoked twice unknowingly.
         logger.warning(
@@ -1554,16 +1563,13 @@ async def task_decision(
         )
         db.commit()
         raise HTTPException(status_code=409, detail="Выберите сохранить карточку или закрыть форму")
-    if decision == "save" and task.preview_mode == "durable_closed":
-        raise HTTPException(
-            status_code=409,
-            detail="Сохраните подготовленную карточку из папки партии после проверки полей и снимков.",
+    if decision == "save":
+        message = (
+            "Тестовый режим: сохранение в СРОАрбитре недоступно."
+            if settings.sro_existing_card_test_mode
+            else "Нажмите «Сохранить» в открытом окне СРОАрбитра."
         )
-    if decision == "save" and settings.sro_existing_card_test_mode:
-        raise HTTPException(
-            status_code=409,
-            detail="Тестовый режим существующих карточек включён: сохранение в СРОАрбитр отключено.",
-        )
+        raise HTTPException(status_code=409, detail=message)
     request_id = _server_request_id(request)
     if tasks.decide_preview(db, task, decision, user.id, request_id,
                             expected_token=str(form.get("preview_token", ""))):
@@ -1577,12 +1583,6 @@ async def task_decision(
             request_id=request_id,
         )
         db.commit()
-        if decision == "save":
-            return HTMLResponse(
-                '<p>Снимки устарели, форма закрыта или решение уже принято.</p>'
-                f'<p><a href="/tasks/{int(task.id)}">Вернуться к заданию и проверить состояние</a></p>',
-                status_code=409,
-            )
     return RedirectResponse(f"/tasks/{task_id}", status_code=303)
 
 

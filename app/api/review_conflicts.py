@@ -121,8 +121,9 @@ def review_recovery_response(
     return response
 
 
-def reviewed_person_save_available(task: Task) -> bool:
+def person_window_available(task: Task) -> bool:
     return (getattr(task, "scenario", None) == "person_card" and getattr(task, "preview_mode", "live_session") == "live_session"
+            and getattr(settings, "sro_local_person_window", False)
             and not settings.sro_recognition_only and not settings.sro_existing_card_test_mode)
 
 
@@ -148,7 +149,7 @@ def review_assignment_context(db, task, current_fields, matching_debtor=None):
         except DraftConflict as exc:
             matching_assignment_conflict = str(exc)
     return {
-        "save_reviewed_available": reviewed_person_save_available(task),
+        "open_sro_form_available": person_window_available(task),
         "internal_assignment": assignment,
         "previous_kad_assignment": previous_assignment,
         "matching_assignment": matching_assignment,

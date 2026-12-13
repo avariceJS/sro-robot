@@ -1112,25 +1112,25 @@ def local_validation_request_replay_matches(
     return bool(completion and completion.user_id == user_id)
 
 
-def mark_writing(db: Session, task: Task, dry_run: bool, *, save_reviewed_by: int | None = None) -> None:
+def mark_writing(db: Session, task: Task, dry_run: bool, *, open_sro_form_by: int | None = None) -> None:
     _lock_expected_status(db, task, (TaskStatus.approved,))
     if not approval_matches(db, task):
         raise InvalidTaskTransition("Task approval does not match its current values")
-    if save_reviewed_by is not None and not (
+    if open_sro_form_by is not None and not (
             dry_run and task.scenario == "person_card" and task.preview_mode == "live_session"
-            and task.approved_by_id == save_reviewed_by):
-        raise InvalidTaskTransition("Only the reviewing employee may save this person card")
+            and task.approved_by_id == open_sro_form_by):
+        raise InvalidTaskTransition("Only the reviewing employee may open this person form")
     transition_task_status(task, TaskStatus.writing)
     task.dry_run = dry_run
     task.error = ""
-    if save_reviewed_by is not None:
-        task.browser_decision = "save_reviewed"
+    if open_sro_form_by is not None:
+        task.browser_decision = "open_sro_form"
     log(
         db,
         task,
         "writing_started",
         "Task execution started",
-        user_id=save_reviewed_by,
+        user_id=open_sro_form_by,
         payload={"dry_run": dry_run},
     )
     db.flush()
@@ -1210,7 +1210,7 @@ def finish_local_validation(db: Session, task: Task, user_id: int | None = None)
     db.flush()
 
 
-def claim_sro_preview(db: Session, task: Task, user_id: int, *, save_reviewed: bool = False) -> bool:
+def claim_sro_preview(db: Session, task: Task, user_id: int, *, open_sro_form: bool = False) -> bool:
     """Durably claim preparation once; a dead worker must not reopen a form."""
     lock_task_for_update(db, task)
     durable = getattr(task, "preview_mode", "live_session") == "durable_closed"
@@ -1225,13 +1225,13 @@ def claim_sro_preview(db: Session, task: Task, user_id: int, *, save_reviewed: b
         task.status != TaskStatus.writing
         or not qualified
         or not task.dry_run
-        or task.browser_decision not in (("save_reviewed",) if save_reviewed else ("", "retry"))
-        or (save_reviewed and (durable or task.approved_by_id != user_id))
+        or task.browser_decision not in (("open_sro_form",) if open_sro_form else ("", "retry"))
+        or (open_sro_form and (durable or task.approved_by_id != user_id))
         or task.screenshots
         or (not durable and not approval_matches(db, task))
     ):
         return False
-    task.browser_decision = "saving_reviewed" if save_reviewed else "preparing"
+    task.browser_decision = "opening_sro_form" if open_sro_form else "preparing"
     log(db, task, "preview_claimed", user_id=user_id)
     db.flush()
     return True

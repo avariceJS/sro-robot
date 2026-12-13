@@ -20,10 +20,12 @@ class DurableSroSaveWorkerTests(unittest.TestCase):
             id=87, status=TaskStatus.awaiting_preview,
             preview_mode=mode, preview_save_enabled=enabled,
             preview_purpose="new_record_review",
-            browser_decision=decision, scenario="person_card", preview_destination={},
+            browser_decision=decision, scenario="entity_review", preview_destination={
+                "opf_label": "ООО", "opf_value": "synthetic-catalogue-id",
+            },
             owned_add_state="bound",
-            owned_draft_url="https://synthetic.invalid/register/person_card.aspx?id=owned-87",
-            owned_baseline={"last_name": ""},
+            owned_draft_url="https://synthetic.invalid/register/firm_card.aspx?id=owned-87",
+            owned_baseline={"full_name": ""},
         )
         db = MagicMock()
         db.get.side_effect = lambda model, _id: (
@@ -38,7 +40,7 @@ class DurableSroSaveWorkerTests(unittest.TestCase):
         )
         scenario.run.return_value = ScenarioResult(
             ok=True, saved=True,
-            record_url="https://synthetic.invalid/register/person_card.aspx?id=87",
+            record_url="https://synthetic.invalid/register/firm_card.aspx?id=87",
         )
         scenario.run.side_effect = error
         client = MagicMock()
@@ -87,7 +89,10 @@ class DurableSroSaveWorkerTests(unittest.TestCase):
                 dry_run=True, prepare_only=True, session_state=b"synthetic-session",
                 operator_save_enabled=True, owned_add_required=True,
             )
-            w.scenario.preflight.assert_called_once_with(w.client, "locked-input")
+            w.scenario.preflight.assert_called_once_with(
+                w.client, "locked-input", owned_record_url=w.task.owned_draft_url,
+                expected_baseline=w.task.owned_baseline,
+            )
             self.assertEqual(w.scenario.run.call_args.args, (w.client, "locked-input"))
             self.assertEqual(
                 w.scenario.run.call_args.kwargs["owned_record_url"],
@@ -97,7 +102,7 @@ class DurableSroSaveWorkerTests(unittest.TestCase):
                 w.scenario.run.call_args.kwargs["expected_baseline"],
                 w.task.owned_baseline,
             )
-            w.client.arm_owned_person_add.assert_not_called()
+            w.client.arm_owned_firm_add.assert_not_called()
             gate = w.scenario.run.call_args.kwargs["gate"]
             self.assertEqual(gate.ask(["fresh-screenshot"]), "save")
             w.complete.assert_called_once()
@@ -153,7 +158,6 @@ class DurableSroSaveWorkerTests(unittest.TestCase):
 
     def test_qualified_entity_scenario_rehydrates_under_same_one_shot_claim(self):
         with self.worker() as w:
-            w.task.scenario = "entity_review"
             w.task.preview_destination = {
                 "opf_label": "ООО", "opf_value": "synthetic-catalogue-id",
             }
@@ -165,7 +169,6 @@ class DurableSroSaveWorkerTests(unittest.TestCase):
 
     def test_known_firm_address_blocker_does_not_consume_save_or_open_browser(self):
         with self.worker() as w:
-            w.task.scenario = "entity_review"
             w.scenario.save_blockers.return_value = ["Адрес организации не перенесён в СРО"]
             with self.assertLogs(jobs.logger, level="WARNING"):
                 jobs.save_prepared_sro_form(w.task.id, 17, "snapshot-token")

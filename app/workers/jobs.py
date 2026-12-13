@@ -258,7 +258,7 @@ def preparation_error_text(exc: Exception) -> str:
     return text
 
 
-def _prepare_sro_form_locked(task_id: int, user_id: int, *, save_reviewed: bool = False) -> None:
+def _prepare_sro_form_locked(task_id: int, user_id: int, *, open_sro_form: bool = False) -> None:
     """Prepare a person form in its admitted preview mode.
 
     Durable previews publish the screenshot only after the fresh blank form has
@@ -278,12 +278,13 @@ def _prepare_sro_form_locked(task_id: int, user_id: int, *, save_reviewed: bool 
                 task is None
                 or task.status != TaskStatus.writing
                 or not task.dry_run
-                or task.browser_decision not in (("save_reviewed",) if save_reviewed else ("", "retry"))
+                or task.browser_decision not in (("open_sro_form",) if open_sro_form else ("", "retry"))
                 or task.scenario not in ("person_card", "entity_review")
             ):
                 return
             durable_preview = getattr(task, "preview_mode", "live_session") == "durable_closed"
-            if save_reviewed and (durable_preview or test_mode or settings.sro_recognition_only
+            if open_sro_form and (durable_preview or test_mode or settings.sro_recognition_only
+                                  or not getattr(settings, "sro_local_person_window", False)
                                   or task.approved_by_id != user_id):
                 return
             if settings.sro_recognition_only and (
@@ -326,7 +327,7 @@ def _prepare_sro_form_locked(task_id: int, user_id: int, *, save_reviewed: bool 
             principal = actor.sro_login.strip() if actor is not None and actor.sro_login else ""
             if not principal:
                 raise RuntimeError("verified SRO account identity is missing")
-            save_options = {"save_reviewed": True} if save_reviewed else {}
+            save_options = {"open_sro_form": True} if open_sro_form else {}
             if not task_service.claim_sro_preview(db, task, user_id, **save_options):
                 return
             claimed = True
@@ -339,13 +340,13 @@ def _prepare_sro_form_locked(task_id: int, user_id: int, *, save_reviewed: bool 
                         else scenario.validate(card))):
                 raise RuntimeError("claimed SRO preview input is invalid")
 
-        manual_close_only = settings.sro_recognition_only
         client = SroClient(
             dry_run=True,
             prepare_only=True,
             session_state=external_state,
-            operator_save_enabled=not test_mode and not durable_preview and not manual_close_only,
+            operator_save_enabled=open_sro_form,
             owned_add_required=durable_preview,
+            manual_person_window=open_sro_form,
         )
         try:
             with client:
@@ -394,14 +395,10 @@ def _prepare_sro_form_locked(task_id: int, user_id: int, *, save_reviewed: bool 
                             client, bound_url, bound_baseline,
                         )
                     else:
-                        result = scenario.run(
-                            client, card,
-                            gate=DbReviewGate(
-                                task_id, user_id=user_id,
-                                operator_save=not test_mode and not manual_close_only,
-                                **save_options,
-                            ),
-                        )
+                        gate = DbReviewGate(task_id, user_id=user_id, **(
+                            {"external_session_id": external_session_id} if open_sro_form else {}
+                        ))
+                        result = scenario.run(client, card, gate=gate)
                 except Exception:
                     # A protected page may redirect to login after the initial
                     # check. Revoke only when the readable page lacks the
@@ -505,7 +502,7 @@ def _save_prepared_sro_form_locked(task_id: int, user_id: int, expected_token: s
                 or getattr(task, "preview_purpose", "") != "new_record_review"
                 or not getattr(task, "preview_save_enabled", False)
                 or task.browser_decision != "save_requested"
-                or task.scenario not in ("person_card", "entity_review")
+                or task.scenario != "entity_review"
             ):
                 return
             active_external = auth_service.active_external_state(
@@ -541,9 +538,7 @@ def _save_prepared_sro_form_locked(task_id: int, user_id: int, expected_token: s
                 return
             claimed = True
             card = card_of(task)
-            expected_destination = (
-                dict(task.preview_destination or {}) if task.scenario == "entity_review" else None
-            )
+            expected_destination = dict(task.preview_destination or {})
             owned_record_url = task.owned_draft_url
             expected_baseline = dict(task.owned_baseline or {})
             if task.owned_add_state != "bound" or not owned_record_url or not expected_baseline:
@@ -559,34 +554,20 @@ def _save_prepared_sro_form_locked(task_id: int, user_id: int, expected_token: s
         try:
             with client:
                 try:
-                    report = (
-                        scenario.preflight(
-                            client, card,
-                            owned_record_url=owned_record_url,
-                            expected_baseline=expected_baseline,
-                        ) if task.scenario == "entity_review"
-                        else scenario.preflight(client, card)
+                    report = scenario.preflight(
+                        client, card,
+                        owned_record_url=owned_record_url,
+                        expected_baseline=expected_baseline,
                     )
                     if report.duplicates:
-                        registry = "firm" if task.scenario == "entity_review" else "person"
-                        code = (
-                            f"{registry}_card_exists" if report.duplicate_identity_confirmed
-                            else f"{registry}_card_possible_duplicate"
-                        )
+                        code = "firm_card_exists" if report.duplicate_identity_confirmed else "firm_card_possible_duplicate"
                         raise SroError("SRO registry match found", code=code)
-                    if expected_destination is None:
-                        result = scenario.run(
-                            client, card, gate=_CommittedSaveGate(),
-                            owned_record_url=owned_record_url,
-                            expected_baseline=expected_baseline,
-                        )
-                    else:
-                        result = scenario.run(
-                            client, card, gate=_CommittedSaveGate(),
-                            owned_record_url=owned_record_url,
-                            expected_baseline=expected_baseline,
-                            expected_destination=expected_destination,
-                        )
+                    result = scenario.run(
+                        client, card, gate=_CommittedSaveGate(),
+                        owned_record_url=owned_record_url,
+                        expected_baseline=expected_baseline,
+                        expected_destination=expected_destination,
+                    )
                 except Exception:
                     try:
                         external_session_rejected = not client.is_logged_in()
@@ -631,22 +612,32 @@ def _save_prepared_sro_form_locked(task_id: int, user_id: int, expected_token: s
 
 
 def prepare_sro_form(task_id: int, user_id: int, save_reviewed: bool = False) -> None:
-    """Prepare with a shared account lock and a fresh isolated browser."""
+    """Prepare screenshots. Retired direct-save jobs cannot open a browser."""
+    if not save_reviewed:
+        _run_sro_preview(task_id, user_id, open_sro_form=False)
+
+
+def open_person_window(task_id: int, user_id: int) -> None:
+    """Open the filled form on the local desktop for the reviewing employee."""
+    _run_sro_preview(task_id, user_id, open_sro_form=True)
+
+
+def _run_sro_preview(task_id: int, user_id: int, *, open_sro_form: bool) -> None:
     _require_current_worker_schema(task_id)
     try:
-        with sro_account_lease(user_id, shared=not save_reviewed):
-            if save_reviewed:
-                _prepare_sro_form_locked(task_id, user_id, save_reviewed=True)
+        with sro_account_lease(user_id, shared=not open_sro_form):
+            if open_sro_form:
+                _prepare_sro_form_locked(task_id, user_id, open_sro_form=True)
             else:
                 _prepare_sro_form_locked(task_id, user_id)
     except SroAccountBusy:
         # No task claim or external Add occurred; replay can safely redeliver.
-        if save_reviewed:
+        if open_sro_form:
             with session_scope() as db:
                 task = db.get(Task, task_id)
                 if task is not None:
                     task_service.lock_task_for_update(db, task)
-                    if (task.status == TaskStatus.writing and task.browser_decision == "save_reviewed"
+                    if (task.status == TaskStatus.writing and task.browser_decision == "open_sro_form"
                             and task.approved_by_id == user_id):
                         task.error = "СРОАрбитр уже используется вашим заданием. Повторите доставку после его завершения."
         logger.warning("SRO preview waiting for account gate task_id=%s", task_id)

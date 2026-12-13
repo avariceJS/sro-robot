@@ -188,8 +188,10 @@ def mixed_batch_state(db: Session, batch_id: str, user_id: int) -> dict:
                     and isinstance(decision.payload, dict)
                     and decision.payload.get("preview_token") == row["preview_token"]
                 )
-            row["can_save"] = bool(durable_reviewable or retryable_save_requested)
-            row["save_retry"] = retryable_save_requested
+            row["can_save"] = bool(task is not None and task.scenario != "person_card" and (
+                durable_reviewable or retryable_save_requested
+            ))
+            row["save_retry"] = row["can_save"] and retryable_save_requested
             row["local_finalization_state"] = (
                 task.local_finalization_state if task is not None else None
             )
@@ -426,6 +428,8 @@ async def save_mixed_upload_batch(
                 # A returned response can be lost after the external one-shot
                 # claim. Return its current state; never deliver another Save.
                 outcome = current_decision if exact_replay else "stale_or_unavailable"
+            elif getattr(task, "scenario", None) == "person_card":
+                outcome = "manual_save_required"
             elif task.preview_mode != "durable_closed" or task.status != TaskStatus.awaiting_preview:
                 outcome = "not_ready"
             elif (current_decision == "save_requested" and same_decision
