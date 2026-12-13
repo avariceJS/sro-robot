@@ -19,6 +19,7 @@ from ..services import runner
 from ..services import leases
 from ..services import tasks as task_service
 from ..services import auth as auth_service
+from ..services import assignments
 from ..services.sro_account_lock import SroAccountBusy, sro_account_lease
 from ..services.browser_gate import DbReviewGate
 from ..services.fields import card_of
@@ -331,6 +332,9 @@ def _prepare_sro_form_locked(task_id: int, user_id: int, *, open_sro_form: bool 
             if not task_service.claim_sro_preview(db, task, user_id, **save_options):
                 return
             claimed = True
+            if open_sro_form and assignments.person_window_bound_card(db, task, lock=True) is None:
+                task_service.fail_sro_preview(db, task, user_id, failure_code="person_window_local_card_changed")
+                return
             # The row lock refreshes task values. Build the browser input from
             # that locked approval snapshot, not the pre-claim ORM contents.
             card = card_of(task)

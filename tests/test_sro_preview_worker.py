@@ -62,6 +62,7 @@ class SroPreviewWorkerTests(unittest.TestCase):
                    sro_manual_preview_enabled=manual_preview, sro_local_person_window=local_window)
             mocked(jobs, "session_scope", side_effect=session)
             mocked(jobs, "get_scenario", return_value=scenario)
+            mocked(jobs.assignments, "person_window_bound_card", return_value=object())
             card_of = mocked(jobs, "card_of", side_effect=["old-input", "locked-input"])
             mocked(jobs.task_service, "approval_matches", return_value=True)
             claim_mock = mocked(jobs.task_service, "claim_sro_preview", return_value=claim)

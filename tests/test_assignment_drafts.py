@@ -777,7 +777,8 @@ class AssignmentDraftRouteTests(unittest.TestCase):
             patch.object(routes_assignments.tasks, "assert_review_token"),
             patch.object(routes_assignments.tasks, "save_values"),
             patch.object(routes_assignments.tasks, "approve"),
-            patch.object(routes_assignments.tasks, "mark_writing") as mark,
+            patch.object(assignments, "reviewed_debtor_match", return_value=None),
+            patch.object(assignments, "admit_person_window") as admit,
             patch.object(assignments, "create_debtor_card_from_task", return_value=SimpleNamespace(id=5)),
             patch.object(assignments, "create_assignment_draft") as create_assignment,
             patch.object(routes_assignments.fields, "card_of"),
@@ -791,7 +792,7 @@ class AssignmentDraftRouteTests(unittest.TestCase):
         self.assertEqual(result.status_code, 303)
         self.assertEqual(result.headers["location"], "/tasks/41")
         self.assertEqual(order, ["commit", "enqueue"])
-        mark.assert_called_once_with(self.db, task, dry_run=True, open_sro_form_by=7)
+        admit.assert_called_once_with(self.db, task, 5, 7)
         enqueue.assert_called_once_with(41, 7, open_sro_form=True)
         create_assignment.assert_not_called()
 

@@ -28,6 +28,8 @@ class BrowserGateTests(unittest.TestCase):
             patch.object(browser_gate.task_service, "begin_preview"),
             patch.object(browser_gate.task_service, "preview_token", return_value="snapshot"),
             patch.object(browser_gate.auth, "active_external_state", return_value=(17, b"synthetic")) as session,
+            patch.object(browser_gate.task_service, "lock_task_for_update"),
+            patch.object(browser_gate.assignments, "person_window_bound_card", return_value=object()) as bound_card,
             patch.object(browser_gate.task_service, "decide_preview", return_value=True) as decide,
             patch.object(browser_gate.task_service, "consume_preview_save", return_value=True) as consume,
         ):
@@ -36,6 +38,8 @@ class BrowserGateTests(unittest.TestCase):
             consume.assert_not_called()
             self.assertTrue(gate.commit_manual_save())
             self.assertEqual(order, ["committed", "committed"])
+            bound_card.return_value = None
+            self.assertFalse(gate.commit_manual_save())
             session.return_value = (18, b"synthetic")
             self.assertFalse(gate.commit_manual_save())
         decide.assert_called_once_with(db, task, "save", 7, expected_token="snapshot")

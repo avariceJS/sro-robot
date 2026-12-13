@@ -83,6 +83,9 @@ completion, timeout, or a worker request. Do not broaden selectors or bypass
 guards. In the local desktop office, the person OCR review offers **Сохранить на нашем
 сайте** and **Сохранить у нас и открыть СРОАрбитр**. The second choice saves the
 internal card and opens the filled vendor form in a separate Chromium window.
+A verified match reuses the existing internal card without replacing its
+source act. Concurrent or unresolved attempts for that card block a new
+window. The new appointment uses the currently reviewed act.
 The employee uses the vendor's Save control. The worker accepts one matching
 form submission from that control, commits the intent before forwarding it,
 and reads back the identified record. Appointment creation follows verified

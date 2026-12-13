@@ -34,6 +34,7 @@ from ..db.models import (
     AssignmentDraft,
     DebtorCardCreateRequest,
     DebtorCardDraft,
+    Event,
     IntakeItem,
     IntakeSource,
     Task,
@@ -697,6 +698,67 @@ def reviewed_debtor_match(db: Session, task: Task) -> DebtorCardDraft | None:
     return match
 
 
+def _person_matches_window(task: Task, debtor: DebtorCardDraft) -> bool:
+    if debtor.entity_kind != "person" or debtor.preparation_state != "reviewed":
+        return False
+    person = card_of(task)
+    if debtor.display_name != person.fio or (debtor.inn or "") != digits(person.inn.value or ""):
+        return False
+    if debtor.source_task_id == task.id:
+        return True
+    # A prior internal card must have the same valid INN and name. Where both
+    # records carry a SNILS, it must agree as well.
+    snils = digits(person.snils.value or "")
+    stored_snils = digits(str(((debtor.values or {}).get("snils") or {}).get("value") or ""))
+    return bool(person.form_inn and (not snils or not stored_snils or snils == stored_snils))
+
+
+def person_window_card(db: Session, task: Task, card_id: int, *, lock: bool = False) -> DebtorCardDraft | None:
+    statement = select(DebtorCardDraft).where(DebtorCardDraft.id == card_id)
+    if lock:
+        statement = statement.with_for_update().execution_options(populate_existing=True)
+    debtor = db.scalar(statement)
+    return debtor if debtor is not None and _person_matches_window(task, debtor) else None
+
+
+def admit_person_window(db: Session, task: Task, debtor_id: int, user_id: int) -> None:
+    """Serialize desktop handoffs for the same internal person across acts."""
+    task_service.lock_task_for_update(db, task)
+    debtor = person_window_card(db, task, debtor_id, lock=True)
+    if debtor is None:
+        raise DraftConflict("Реквизиты внутренней карточки и проверенного акта расходятся")
+    confirmed_close = select(Event.id).where(
+        Event.task_id == Task.id, Event.kind == "preview_closed",
+    ).exists()
+    other_attempt = db.scalar(select(Task.id).where(
+        Task.id != task.id,
+        Task.scenario == "person_card",
+        or_(Task.id == debtor.source_task_id, Task.preview_destination["debtor_card_id"].as_integer() == debtor.id),
+        or_(
+            Task.browser_decision.in_(("save_started", "save_unknown", "saved")),
+            (Task.preview_mode == "live_session") & (
+                (Task.status == TaskStatus.writing)
+                | ((Task.status == TaskStatus.awaiting_preview) & (
+                    Task.browser_decision.not_in(("closed", "expired")) | ~confirmed_close
+                ))
+            ),
+        ),
+    ).limit(1))
+    if other_attempt is not None:
+        raise DraftNotReady("По этому должнику уже открывали форму СРО. Проверьте результат предыдущей попытки.")
+    task_service.mark_writing(
+        db, task, dry_run=True, open_sro_form_by=user_id, debtor_card_id=debtor.id,
+    )
+
+
+def person_window_bound_card(db: Session, task: Task, *, lock: bool = False) -> DebtorCardDraft | None:
+    card_id = task_service.person_window_debtor_id(task)
+    if card_id is None:
+        # Older handoffs used the internal card created from the same act.
+        card_id = db.scalar(select(DebtorCardDraft.id).where(DebtorCardDraft.source_task_id == task.id))
+    return person_window_card(db, task, card_id, lock=lock) if type(card_id) is int else None
+
+
 def assignment_from_other_intake(db: Session, task: Task, debtor_id: int) -> AssignmentDraft | None:
     """Find the existing assignment when staff received the same PDF through both channels."""
     item = getattr(task, "intake_item", None)
@@ -775,15 +837,17 @@ def create_assignment_draft(
         raise DraftNotReady("Внутренняя карточка должника не найдена")
     if debtor.preparation_state != "reviewed":
         raise DraftNotReady("Сначала проверьте и сохраните внутреннюю карточку должника")
-    saved_person_source = bool(task_service.saved_sro_record_url(source_task)
-                               and source_task.scenario == "person_card"
-                               and debtor.source_task_id == source_task.id)
+    saved_person_source = bool(
+        task_service.saved_sro_record_url(source_task) and source_task.scenario == "person_card"
+        and (task_service.person_window_debtor_id(source_task) or
+             (debtor.id if debtor.source_task_id == source_task.id else None)) == debtor.id
+    )
     if office_handoff:
         if source_task is None or (source_task.status != TaskStatus.approved and not saved_person_source):
             raise DraftNotReady("Нужна проверенная карточка должника по этому акту")
         if saved_person_source:
             check_assignment_debtor(db, source_task, debtor, staged_kad_review=False)
-        if debtor.source_task_id != source_task.id:
+        if debtor.source_task_id != source_task.id and not saved_person_source:
             if source_review_token != task_service.review_token(source_task):
                 raise DraftConflict("Исходное задание изменилось; проверьте акт и повторите выбор должника")
             match = reviewed_debtor_match(db, source_task)
@@ -842,6 +906,8 @@ def create_assignment_draft(
             # corrections and explicit blanks take precedence over OCR.
             reviewed = source_task.values or {}
             case_number = _checked_case_number(reviewed.get("case_number"))
+            if saved_person_source and debtor.source_task_id != source_task.id:
+                initial_values["arbitration_court"] = ""
             if "court" in reviewed:
                 initial_values["arbitration_court"] = str(reviewed["court"] or "").strip()
             initial_values["case_date"] = str(reviewed.get("doc_date") or "").strip()
@@ -1441,6 +1507,11 @@ def check_assignment_debtor(
         if (debtor.display_name != reviewed_card.fio
                 or (debtor.inn or "") != digits(reviewed_card.inn.value or "")):
             raise DraftNotReady("Данные должника в карточке и исходном задании КАД расходятся")
+        if (getattr(source, "scenario", None) == "person_card" and debtor.source_task_id != source.id
+                and task_service.saved_sro_record_url(source)
+                and (task_service.person_window_debtor_id(source) != debtor.id
+                     or not _person_matches_window(source, debtor))):
+            raise DraftNotReady("Проверьте карточку должника, использованную для формы СРО")
     elif source is not None and debtor.source_task_id != source.id:
         # A reviewed match can change if the employee edits the card or act.
         match = reviewed_debtor_match(db, source)

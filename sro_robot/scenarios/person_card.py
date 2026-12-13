@@ -233,9 +233,10 @@ class PersonCardScenario(Scenario):
 
         if decision != "save":
             if manual_window and client.page.is_closed():
-                result.ok = True
-                result.message = "Окно закрыто до сохранения полей"
-                return result
+                raise SroError(
+                    "Окно закрылось до подтверждения выхода из формы.",
+                    code="person_close_unverified",
+                )
             # Close discards the filled form fields. An Add-created technical
             # blank row may remain and is tracked by the owned GUID ledger.
             if not manual_window or client.page.url == preview_url:

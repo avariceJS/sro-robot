@@ -7,7 +7,7 @@ import time
 from ..db.base import session_scope
 from ..db.models import Task, TaskStatus, User
 from ..settings import settings
-from . import auth, tasks as task_service
+from . import assignments, auth, tasks as task_service
 
 DEFAULT_TIMEOUT_S = 600
 POLL_S = 1.0
@@ -56,6 +56,9 @@ class DbReviewGate:
                 return False
             active = auth.active_external_state(db, self.user_id, settings.secret_key)
             if active is None or active[0] != self.external_session_id:
+                return False
+            task_service.lock_task_for_update(db, task)
+            if assignments.person_window_bound_card(db, task, lock=True) is None:
                 return False
             if not task_service.decide_preview(
                 db, task, "save", self.user_id, expected_token=self.snapshot_token,

@@ -98,7 +98,7 @@
   </form>
 </section>
 {% elif not matching_debtor %}
-<p class="field-warning" role="alert">Карточка с такими реквизитами уже существует. Проверьте её в реестре.</p>
+<p class="field-warning" role="alert">{% if open_sro_form_available %}У нас уже есть карточка с таким ИНН. Проверьте, совпадают ли ФИО и СНИЛС, чтобы открыть форму СРОАрбитра.{% else %}Карточка с такими реквизитами уже существует. Проверьте её в реестре.{% endif %}</p>
 {% endif %}
 {% endif %}
 {% if preparation_reason == "possible_duplicate" %}
@@ -533,10 +533,14 @@
     <button type="submit" formaction="{{ review_action }}" formmethod="post" class="{{ button_class }}">{{ "Подтвердить только карточку" if debtor_review else "Подтвердить" }}</button>
     {%- endmacro %}
     <div class="actions">
-      {% if open_sro_form_available and not matching_debtor %}
+      {% if open_sro_form_available %}
+      {% if matching_debtor %}
+      <button type="submit" formaction="{{ review_action }}" formmethod="post" name="open_sro_form" value="1" class="btn-primary">Использовать карточку и открыть СРОАрбитр</button>
+      {% else %}
       <button type="submit" formaction="{{ review_action }}" formmethod="post" class="btn-secondary">Сохранить на нашем сайте</button>
       <button type="submit" formaction="{{ review_action }}" formmethod="post" name="open_sro_form" value="1" class="btn-primary">Сохранить у нас и открыть СРОАрбитр</button>
       <p class="muted">Адрес и СНИЛС сохраняются во внутренней карточке.</p>
+      {% endif %}
       {% else %}
       {% if not can_prepare_assignment or assignment_needs_act_check %}{{ confirm_review('btn-secondary' if matching_debtor else 'btn-primary') }}{% endif %}
       {% if can_prepare_assignment %}

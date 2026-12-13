@@ -375,7 +375,11 @@ async def approve_internal_debtor_card(
     try:
         tasks.save_values(db, task, values, user.id, request_id=request_id_from_scope(request.scope))
         tasks.approve(db, task, user.id, request_id=request_id_from_scope(request.scope))
-        card = assignments.create_debtor_card_from_task(db, task_id, user.id)
+        matching = assignments.reviewed_debtor_match(db, task) if open_sro_form else None
+        card = (
+            matching if matching is not None and matching.source_task_id != task.id
+            else assignments.create_debtor_card_from_task(db, task_id, user.id)
+        )
         draft = assignments.create_assignment_draft(
             db, card.id, user.id, source_task_id=task.id,
             initial_status="awaiting_information", office_handoff=True,
@@ -386,7 +390,7 @@ async def approve_internal_debtor_card(
             missing = scenario.validate(person) + scenario.live_save_blockers(person)
             if missing:
                 raise assignments.DraftNotReady("Для СРОАрбитра проверьте поля: " + ", ".join(missing))
-            tasks.mark_writing(db, task, dry_run=True, open_sro_form_by=user.id)
+            assignments.admit_person_window(db, task, card.id, user.id)
         db.commit()
     except assignments.DuplicateDraft:
         # This domain conflict occurs before insertion and leaves the transaction
@@ -457,7 +461,9 @@ def create_assignment_after_sro_save(
     tasks.lock_task_for_update(db, task)
     if task.scenario != "person_card" or not tasks.saved_sro_record_url(task):
         raise HTTPException(409, "Сохранение карточки в СРОАрбитре ещё не подтверждено")
-    card_id = db.scalar(select(DebtorCardDraft.id).where(DebtorCardDraft.source_task_id == task_id))
+    card_id = tasks.person_window_debtor_id(task)
+    if card_id is None:
+        card_id = db.scalar(select(DebtorCardDraft.id).where(DebtorCardDraft.source_task_id == task_id))
     if card_id is None:
         raise HTTPException(409, "Внутренняя карточка должника недоступна")
     try:

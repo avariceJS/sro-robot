@@ -52,6 +52,7 @@ from ..services.tiff_preview import (
     render_tiff_preview,
 )
 from ..services.fields import scenario_of
+from ..services import assignments
 from ..services.assignments import ENTITY_CARD_FIELDS, PREPARATION_KEY, reviewed_debtor_match
 from ..observability import request_id_from_scope
 from ..web.templates import templates
@@ -1009,6 +1010,13 @@ def task_page(
         db, task, request.query_params.get("ocr_review_operation")
     )
     internal_card = db.query(DebtorCardDraft).filter_by(source_task_id=task.id).one_or_none()
+    bound_card_id = None
+    if task.scenario == "person_card" and task.preview_mode == "live_session" and (
+        task.status in (TaskStatus.writing, TaskStatus.awaiting_preview)
+    ):
+        bound_card_id = tasks.person_window_debtor_id(task)
+        if bound_card_id is not None:
+            internal_card = assignments.person_window_card(db, task, bound_card_id)
     internal_card_error = request.query_params.get("internal_card", "")
     matching_debtor = reviewed_debtor_match(db, task) if internal_card is None else None
     review_fields, selected_occurrence = fields.review_fields_with_occurrence(task)
@@ -1023,6 +1031,9 @@ def task_page(
     kad_date_retry_available = kad_operations.stored_date_retry_source(task) is not None
     newer_kad_review = kad_operations.newer_review_for_run(db, task.id) if kad_date_retry_available else None
     address_hint = fields.partial_address_hint(task, review_fields, selected_occurrence) or {}
+    saved_person_url = tasks.saved_sro_record_url(task) if task.scenario == "person_card" else None
+    if saved_person_url and internal_card is None:
+        saved_person_url = None
     return templates.TemplateResponse(
         request,
         "review.html",
@@ -1051,7 +1062,7 @@ def task_page(
             "preparation_reason": preparation.get("reason", ""),
             "review_token": tasks.review_token(task),
             "preview_token": tasks.preview_token(task) if task.status == TaskStatus.awaiting_preview else "",
-            "saved_person_url": tasks.saved_sro_record_url(task) if task.scenario == "person_card" and internal_card else None,
+            "saved_person_url": saved_person_url,
             "preview_can_save": False,
             "person_window_active": (
                 getattr(settings, "sro_local_person_window", False) and
@@ -1508,9 +1519,21 @@ def task_prepare_sro_form(
     )
     if task.status == TaskStatus.approved and tasks.approval_matches(db, task):
         try:
-            tasks.mark_writing(db, task, dry_run=True, **(
-                {"open_sro_form_by": user.id} if open_window else {}
-            ))
+            if open_window:
+                # The editor has already synced the source-linked internal card.
+                card = db.scalar(select(DebtorCardDraft).where(DebtorCardDraft.source_task_id == task_id))
+                if card is None:
+                    card = assignments.create_debtor_card_from_task(db, task_id, user.id)
+                assignments.admit_person_window(db, task, card.id, user.id)
+            else:
+                tasks.mark_writing(db, task, dry_run=True)
+        except (assignments.DraftConflict, assignments.DraftNotReady, assignments.DuplicateDraft) as exc:
+            db.rollback()
+            message = (
+                "Карточка уже есть у нас. Откройте СРОАрбитр из сверки документа."
+                if isinstance(exc, assignments.DuplicateDraft) else str(exc)
+            )
+            raise HTTPException(status_code=409, detail=message) from exc
         except tasks.InvalidTaskTransition as exc:
             db.rollback()
             raise HTTPException(status_code=409, detail="Задание уже обрабатывается или завершено") from exc

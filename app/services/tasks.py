@@ -1112,7 +1112,8 @@ def local_validation_request_replay_matches(
     return bool(completion and completion.user_id == user_id)
 
 
-def mark_writing(db: Session, task: Task, dry_run: bool, *, open_sro_form_by: int | None = None) -> None:
+def mark_writing(db: Session, task: Task, dry_run: bool, *,
+                 open_sro_form_by: int | None = None, debtor_card_id: int | None = None) -> None:
     _lock_expected_status(db, task, (TaskStatus.approved,))
     if not approval_matches(db, task):
         raise InvalidTaskTransition("Task approval does not match its current values")
@@ -1120,11 +1121,15 @@ def mark_writing(db: Session, task: Task, dry_run: bool, *, open_sro_form_by: in
             dry_run and task.scenario == "person_card" and task.preview_mode == "live_session"
             and task.approved_by_id == open_sro_form_by):
         raise InvalidTaskTransition("Only the reviewing employee may open this person form")
+    if debtor_card_id is not None and (open_sro_form_by is None or type(debtor_card_id) is not int or debtor_card_id < 1):
+        raise InvalidTaskTransition("A valid debtor card binding requires a manual SRO window")
     transition_task_status(task, TaskStatus.writing)
     task.dry_run = dry_run
     task.error = ""
     if open_sro_form_by is not None:
         task.browser_decision = "open_sro_form"
+    if debtor_card_id is not None:
+        task.preview_destination = {"debtor_card_id": debtor_card_id}
     log(
         db,
         task,
@@ -1134,6 +1139,13 @@ def mark_writing(db: Session, task: Task, dry_run: bool, *, open_sro_form_by: in
         payload={"dry_run": dry_run},
     )
     db.flush()
+
+
+def person_window_debtor_id(task: Task) -> int | None:
+    if getattr(task, "preview_mode", None) != "live_session" or task.scenario != "person_card":
+        return None
+    card_id = (getattr(task, "preview_destination", None) or {}).get("debtor_card_id")
+    return card_id if type(card_id) is int and card_id > 0 else None
 
 
 def retry_sro_preview_after_reconciliation(db: Session, task: Task) -> bool:
@@ -1358,6 +1370,8 @@ def preview_token(task: Task) -> str:
         "values": task.values or {},
         "approved_by_id": None if durable else task.approved_by_id,
     }
+    if card_id := person_window_debtor_id(task):
+        snapshot["debtor_card_id"] = card_id
     if durable:
         snapshot.update({
             "preview_mode": "durable_closed",
@@ -2275,6 +2289,7 @@ SRO_PREVIEW_FAILURE_MESSAGES = {
     "new_person_identity_unbound": "Не удалось связать открытую форму СРО с добавлением новой карточки.",
     "new_person_not_blank": "Новая форма СРО содержит данные; заполнение остановлено до внесения изменений.",
     "person_readback_mismatch": "СРО не принял одно из заполненных полей. Проверьте результат подготовки формы.",
+    "person_window_local_card_changed": "Внутренняя карточка изменилась. Открытие формы СРО остановлено до сверки.",
     "person_close_unverified": "Не удалось подтвердить закрытие бланка СРО без сохранения. Проверьте состояние вручную; повтор подготовки заблокирован.",
     "person_owned_drift": "Техническая карточка СРО изменилась после подготовки. Сохранение заблокировано до сверки точного GUID и полей.",
     "external_session_expired": "СРОАрбитр завершил сессию. Войдите в приложение снова, чтобы подключить СРО.",

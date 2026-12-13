@@ -30,6 +30,7 @@ from app.db.base import get_session
 from app.main import app
 from sro_robot.core.entity_extract import parse_entity
 from sro_robot.core.extract import parse
+from sro_robot.scenarios.base import ScenarioResult
 from tests.postgres_safety import assert_disposable_postgres
 
 
@@ -800,6 +801,56 @@ class BulkProcessingPostgresTests(unittest.TestCase):
                 for name in assignments.ENTITY_CARD_FIELDS["person"]
             }
         return task_id, card_id, version, source_token, values
+
+    def test_open_sro_from_second_act_reuses_reviewed_person_and_blocks_parallel_handoff(self):
+        original_id, card_id, original_version, _, _ = self.approved_person_card()
+        first_id, second_id = self.make_task(), self.make_task()
+        for task_id in (first_id, second_id):
+            self.assertTrue(self.recognize(task_id))
+        with session_scope() as db:
+            card = db.get(DebtorCardDraft, card_id)
+            card.values = {**card.values, "court": {"value": "Synthetic prior court"}}
+            card.version += 1
+            original_version = card.version
+            tokens = [tasks.review_token(db.get(Task, task_id)) for task_id in (first_id, second_id)]
+
+        with (
+            patch.object(routes_assignments, "person_window_available", return_value=True),
+            patch.object(routes_assignments, "enqueue_sro_form_preview") as enqueue,
+        ):
+            first = self.post_review_form(first_id, tokens[0], overrides={
+                "open_sro_form": "1", "case_number": "А99-99/2099",
+            }, user=0)
+            second = self.post_review_form(second_id, tokens[1], overrides={"open_sro_form": "1"}, user=1)
+        self.assertEqual(first.status_code, 303, re.findall(r"<strong>([^<]+)", first.text))
+        self.assertEqual(first.headers["location"], f"/tasks/{first_id}")
+        self.assertEqual(second.status_code, 409)
+        self.assertIn("Проверьте результат предыдущей попытки", second.text)
+        enqueue.assert_called_once_with(first_id, self.users[0], open_sro_form=True)
+
+        with session_scope() as db:
+            first_task = db.get(Task, first_id)
+            self.assertEqual(tasks.person_window_debtor_id(first_task), card_id)
+            self.assertEqual(assignments.person_window_bound_card(db, first_task).id, card_id)
+            self.assertIsNone(db.scalar(select(DebtorCardDraft.id).where(DebtorCardDraft.source_task_id == first_id)))
+            card = db.get(DebtorCardDraft, card_id)
+            self.assertEqual((card.source_task_id, card.version), (original_id, original_version))
+            self.assertTrue(tasks.claim_sro_preview(db, first_task, self.users[0], open_sro_form=True))
+            tasks.begin_preview(db, first_task, ["synthetic-form"], self.users[0])
+            preview = tasks.preview_token(first_task)
+            self.assertTrue(tasks.decide_preview(db, first_task, "save", self.users[0], expected_token=preview))
+            self.assertTrue(tasks.consume_preview_save(db, first_task, self.users[0], preview))
+            self.assertTrue(tasks.complete_sro_preview(db, first_task, ScenarioResult(
+                ok=True, saved=True,
+                record_url="https://sroarbitr.sro-service.ru/register/person_card.aspx?id=f06d201d-24f2-4f87-9379-8c268f52d137",
+            ), self.users[0]))
+        response = self.post_review_form(first_id, "", user=0, action="saved-person-assignment")
+        self.assertEqual(response.status_code, 303)
+        with SessionLocal() as db:
+            draft = db.scalar(select(AssignmentDraft).where(AssignmentDraft.source_task_id == first_id))
+            self.assertEqual(draft.debtor_card_id, card_id)
+            self.assertEqual(draft.case_number, "А99-99/2099")
+            self.assertEqual(draft.values["arbitration_court"], "")
 
     def test_ocr_prepares_internal_card_without_implying_assignment_intent(self):
         operation_id = self.make_operation()
