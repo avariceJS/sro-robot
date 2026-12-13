@@ -26,13 +26,15 @@
     button.disabled = true;
     status.textContent = 'Готовим форму СРОАрбитра…';
     try {
-      let response, body;
+      let response, body, blankRequest;
       const deadline = Date.now() + 150000;
       do {
         response = await fetch(endpoint, {method, credentials: 'same-origin', redirect: 'error',
+          headers: blankRequest ? {'X-SRO-Blank-Request': blankRequest} : {},
           signal: AbortSignal.timeout(60000)});
         body = await response.json();
         if (response.status !== 202) break;
+        if (!blankRequest && /^[a-f0-9]{32}$/.test(body.blank_request)) blankRequest = body.blank_request;
         method = 'GET';
         if (Date.now() >= deadline) throw new Error('Форма ещё готовится. Проверьте состояние задания.');
         await new Promise(resolve => setTimeout(resolve, 1250));

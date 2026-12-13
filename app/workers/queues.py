@@ -89,13 +89,14 @@ def enqueue_write(task_id: int, live: bool = False, force: bool = False,
     return _enqueue(sro_queue, write_to_sro, task_id, live, force, preview, user_id)
 
 
-def enqueue_sro_form_preview(task_id: int, user_id: int, *, job_id: str | None = None, open_sro_form: bool = False) -> str:
+def enqueue_sro_form_preview(task_id: int, user_id: int, *, job_id: str | None = None, open_sro_form: bool = False,
+                             blank_request: str | None = None) -> str:
     """Prepare a new person form in an isolated browser context."""
     from .jobs import open_person_window, prepare_sro_form
 
     job = open_person_window if open_sro_form else prepare_sro_form
-    return _enqueue(sro_preview_queue, job, task_id, user_id,
-                    job_id=job_id)
+    args = (task_id, user_id, blank_request) if open_sro_form and blank_request else (task_id, user_id)
+    return _enqueue(sro_preview_queue, job, *args, job_id=job_id)
 
 
 def enqueue_sro_durable_save(task_id: int, user_id: int, expected_token: str,

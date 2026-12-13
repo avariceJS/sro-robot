@@ -1,6 +1,7 @@
 """Synthetic end-to-end persistence and real two-employee race boundaries."""
 
 import hashlib
+import json
 from importlib import import_module
 import os
 import re
@@ -15,11 +16,11 @@ from alembic.migration import MigrationContext
 from alembic.operations import Operations
 from sqlalchemy import event, func, select, text
 from sqlalchemy.exc import DBAPIError
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.staticfiles import StaticFiles
 from fastapi.testclient import TestClient
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import ANY, patch
 
 from app.db.base import SessionLocal, engine, session_scope
 from app.db.models import AssignmentCreateRequest, AssignmentDraft, AssignmentDraftRevision, DebtorCardDraft, DebtorCardDraftRevision, Document, Event, IntakeItem, IntakeOperation, IntakeSource, JobOutbox, Task, TaskStatus, User
@@ -30,7 +31,6 @@ from app.db.base import get_session
 from app.main import app
 from sro_robot.core.entity_extract import parse_entity
 from sro_robot.core.extract import parse
-from sro_robot.platform import SroError
 from tests.postgres_safety import assert_disposable_postgres
 
 
@@ -802,7 +802,7 @@ class BulkProcessingPostgresTests(unittest.TestCase):
             }
         return task_id, card_id, version, source_token, values
 
-    def test_open_sro_from_second_act_reuses_reviewed_person_and_blocks_parallel_handoff(self):
+    def test_fresh_sro_blank_per_click_for_repeated_acts_and_failed_previews(self):
         original_id, card_id, original_version, _, _ = self.approved_person_card()
         first_id, second_id = self.make_task(), self.make_task()
         for task_id in (first_id, second_id):
@@ -818,53 +818,120 @@ class BulkProcessingPostgresTests(unittest.TestCase):
             patch.object(routes_assignments, "person_window_available", return_value=True),
             patch("app.api.routes_tasks.settings.sro_local_person_window", True),
             patch("app.api.routes_tasks.enqueue_sro_form_preview") as enqueue,
-            patch("app.api.routes_tasks.sro_person_preview.read_existing_form",
-                  side_effect=SroError("Synthetic no match", code="person_preview_no_match")) as lookup,
+            patch("app.api.routes_tasks.sro_person_preview.read_existing_form") as lookup,
         ):
             first = self.post_review_form(first_id, tokens[0], overrides={
                 "open_sro_form": "1", "case_number": "А99-99/2099",
             }, user=0)
             enqueue.assert_not_called()
             first_preview = self.post_review_form(first_id, "", user=0, action="sro-person-preview")
+            pending = self.post_review_form(first_id, "", user=0, action="sro-person-preview")
+            self.assertEqual(pending.status_code, 202)
+            enqueue.assert_called_once_with(first_id, self.users[0], open_sro_form=True, blank_request=ANY)
+            with session_scope() as db:
+                failed = db.get(Task, first_id)
+                self.assertTrue(tasks.claim_sro_preview(db, failed, self.users[0], open_sro_form=True,
+                    blank_request=tasks.person_blank_request(failed)))
+                self.assertTrue(tasks.fail_sro_preview(db, failed, self.users[0], failure_code="new_person_identity_unbound"))
             second = self.post_review_form(second_id, tokens[1], overrides={
                 "open_sro_form": "1", "case_number": "А99-100/2099",
             }, user=1)
             second_preview = self.post_review_form(second_id, "", user=1, action="sro-person-preview")
+            retry = self.post_review_form(first_id, "", user=0, action="sro-person-preview")
         self.assertEqual(first.status_code, 303, re.findall(r"<strong>([^<]+)", first.text))
         self.assertEqual(first.headers["location"], f"/tasks/{first_id}?chrome_preview=1")
         self.assertEqual(first_preview.status_code, 202)
         self.assertEqual(second.status_code, 303)
-        self.assertEqual(second_preview.status_code, 409)
-        self.assertIn("В СРОАрбитре пока не найдена карточка", second_preview.json()["detail"])
-        lookup.assert_called_once()
-        enqueue.assert_called_once_with(first_id, self.users[0], open_sro_form=True)
+        self.assertEqual(second_preview.status_code, 202)
+        self.assertEqual(retry.status_code, 202)
+        lookup.assert_not_called()
+        self.assertEqual(enqueue.call_count, 3)
 
         with session_scope() as db:
             first_task = db.get(Task, first_id)
             second_task = db.get(Task, second_id)
-            self.assertEqual(second_task.status, TaskStatus.approved)
+            self.assertEqual(second_task.status, TaskStatus.writing)
+            self.assertTrue(tasks.person_blank_request(second_task))
             self.assertEqual(second_task.values["case_number"], "А99-100/2099")
             self.assertTrue(tasks.approval_matches(db, second_task))
-            self.assertEqual(second_task.browser_decision, "")
+            self.assertEqual(second_task.browser_decision, "open_sro_form")
             self.assertEqual(tasks.person_window_debtor_id(first_task), card_id)
             self.assertEqual(assignments.person_window_bound_card(db, first_task).id, card_id)
             self.assertIsNone(db.scalar(select(DebtorCardDraft.id).where(DebtorCardDraft.source_task_id == first_id)))
             card = db.get(DebtorCardDraft, card_id)
             self.assertEqual((card.source_task_id, card.version), (original_id, original_version))
-            self.assertTrue(tasks.claim_sro_preview(db, first_task, self.users[0], open_sro_form=True))
+            self.assertTrue(tasks.claim_sro_preview(db, first_task, self.users[0], open_sro_form=True,
+                    blank_request=tasks.person_blank_request(first_task)))
             url = "https://sroarbitr.sro-service.ru/register/person_card.aspx?id=f06d201d-24f2-4f87-9379-8c268f52d137"
-            tasks.complete_person_window_target(db, first_task, self.users[0], url, blank=True)
+            first_request = tasks.person_blank_request(first_task)
+            tasks.complete_person_window_target(db, first_task, self.users[0], url, blank=True, blank_request=first_request)
             self.assertEqual(first_task.status, TaskStatus.awaiting_preview)
             self.assertEqual(first_task.browser_decision, "chrome_ready")
             self.assertIsNone(tasks.saved_sro_record_url(first_task))
-        with patch("app.api.routes_tasks.settings.sro_local_person_window", True):
-            response = self.post_review_form(first_id, "", user=0, action="sro-person-preview")
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json()["url"], url)
-        self.assertEqual(response.json()["fields"]["comment"], "А99-99/2099")
+
+        def poll(token=None):
+            from app.api.routes_tasks import task_chrome_person_preview
+            headers = [(b"x-sro-blank-request", token.encode())] if token else []
+            with SessionLocal() as db:
+                return task_chrome_person_preview(Request({"type": "http", "method": "GET", "headers": headers}),
+                    first_id, SimpleNamespace(id=self.users[0]), db)
+
+        with (patch("app.api.routes_tasks.settings.sro_local_person_window", True),
+              patch("app.api.routes_tasks.enqueue_sro_form_preview") as enqueue):
+            response = poll()
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(json.loads(response.body)["url"], url)
+            self.assertEqual(json.loads(response.body)["fields"]["comment"], "А99-99/2099")
+            enqueue.assert_not_called()
+            self.assertEqual(self.post_review_form(first_id, "", user=0, action="sro-person-preview").status_code, 202)
+            pending = poll()
+            self.assertEqual(pending.status_code, 202)
+            token = json.loads(pending.body)["blank_request"]
+            self.assertNotEqual(token, first_request)
+            with self.assertRaises(HTTPException) as replaced:
+                poll(first_request)
+            self.assertEqual(replaced.exception.status_code, 409)
+            enqueue.assert_called_once_with(first_id, self.users[0], open_sro_form=True, blank_request=ANY)
+            with session_scope() as db:
+                repeat = db.get(Task, first_id)
+                self.assertNotIn("person_url", repeat.preview_destination)
+                self.assertTrue(tasks.claim_sro_preview(db, repeat, self.users[0], open_sro_form=True,
+                    blank_request=tasks.person_blank_request(repeat)))
+                self.assertFalse(tasks.claim_sro_preview(db, repeat, self.users[0], open_sro_form=True,
+                    blank_request=tasks.person_blank_request(repeat)))
+                next_url = url[:-1] + "8"
+                for bad_url, bad_token in ((url, token), (next_url, first_request)):
+                    with self.assertRaises(tasks.InvalidTaskTransition):
+                        tasks.complete_person_window_target(db, repeat, self.users[0], bad_url, blank=True,
+                                                           blank_request=bad_token)
+                tasks.complete_person_window_target(db, repeat, self.users[0], next_url, blank=True, blank_request=token)
+                self.assertIsNone(tasks.saved_sro_record_url(repeat))
+            self.assertEqual(json.loads(poll(token).body)["url"], next_url)
         with SessionLocal() as db:
             draft = db.scalar(select(AssignmentDraft).where(AssignmentDraft.source_task_id == first_id))
             self.assertIsNone(draft)
+
+    def test_fresh_sro_delivery_failure_redelivers_the_same_unclaimed_request(self):
+        from app.workers.queues import QueueUnavailable
+        task_id, _, _, _, _ = self.approved_person_card()
+        with (patch("app.api.routes_tasks.settings.sro_local_person_window", True),
+              patch("app.api.routes_tasks.enqueue_sro_form_preview", side_effect=QueueUnavailable("offline"))):
+            failed = self.post_review_form(task_id, "", action="sro-person-preview")
+        self.assertEqual(failed.status_code, 503)
+        with SessionLocal() as db:
+            task = db.get(Task, task_id)
+            self.assertTrue(task.error)
+            token = tasks.person_blank_request(task)
+            self.assertTrue(token)
+        with (patch.object(routes_assignments, "person_window_available", return_value=True),
+              patch.object(routes_assignments, "enqueue_sro_form_preview") as enqueue):
+            retry = self.post_review_form(task_id, "", action="retry-person-window")
+            self.assertEqual(retry.status_code, 303)
+            enqueue.assert_called_once_with(task_id, self.users[1], open_sro_form=True, blank_request=token)
+        with session_scope() as db:
+            task = db.get(Task, task_id)
+            self.assertFalse(tasks.claim_sro_preview(db, task, self.users[1], open_sro_form=True, blank_request="stale"))
+            self.assertTrue(tasks.claim_sro_preview(db, task, self.users[1], open_sro_form=True, blank_request=token))
 
     def test_ocr_prepares_internal_card_without_implying_assignment_intent(self):
         operation_id = self.make_operation()

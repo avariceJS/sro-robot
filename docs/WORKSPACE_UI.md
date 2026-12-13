@@ -83,20 +83,20 @@ completion, timeout, or a worker request. Do not broaden selectors or bypass
 guards. In the local desktop office, Chrome's KAD helper opens one tab for the
 person preview in the employee's current window. The confirmed official form
 loads in the background. After the origin and fields are checked, the helper
-shows the filled form with submission disabled. Use **Заполнить форму СРОАрбитра**
-from a reviewed task, person card or assignment. The Chrome profile must have
+shows the filled form with submission disabled. The Chrome profile must have
 its own SROArbitr sign-in. The helper does not import server session state.
 
-An exact existing SRO person can be previewed even after local work has
-finished. A qualified fresh task can prepare a technical blank once, then
-reopen the exact bound blank. A previous attempt without a known external
-outcome can only look up an existing exact record. A manual card or assignment
-with no approved source can preview an existing exact SRO person. Address and
-SNILS stay in the internal card. Use synthetic registries for tests.
+On a local person review, **Создать карточку в СРОАрбитре** commits the
+reviewed fields first. Each separate employee request opens a fresh blank
+from that act, including when a duplicate exists or a prior blank failed.
+An Add may leave an empty vendor row even if Save is never clicked. The
+request does not reuse an old form or update an existing vendor record.
+Concurrent clicks during preparation share the active request. Helper 0.3.2
+binds polling to that request. Queue redelivery cannot authorize a second
+Add. Address and SNILS stay internal. Use synthetic registries for tests.
 
-The combined review action commits the local approval before Chrome requests
-the SRO preview. A blocked or unsuccessful lookup leaves those local changes
-available. The automatic request comes from that review action, while an
+The debtor and assignment preview buttons retain their existing lookup and
+reuse rules. The automatic request comes from the explicit review action, while an
 ordinary task link can only resume polling for work already started.
 
 If an external result is unknown, keep it in reconciliation-required state.

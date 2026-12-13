@@ -377,9 +377,9 @@ async def approve_internal_debtor_card(
         tasks.approve(db, task, user.id, request_id=request_id_from_scope(request.scope))
         matching = assignments.reviewed_debtor_match(db, task) if open_sro_form else None
         if matching is not None and matching.source_task_id != task.id:
+            # A fresh SRO blank uses the approved act. Never overwrite another
+            # act's internal card or silently attach a conflicting identity.
             card = assignments.person_window_card(db, task, matching.id, lock=True)
-            if card is None:
-                raise assignments.DraftConflict("Реквизиты внутренней карточки и проверенного акта расходятся")
         else:
             card = assignments.create_debtor_card_from_task(db, task_id, user.id)
         draft = assignments.create_assignment_draft(
@@ -391,6 +391,9 @@ async def approve_internal_debtor_card(
         # This domain conflict occurs before insertion and leaves the transaction
         # usable. Preserve the employee's corrections and approval for review.
         db.commit()
+        if open_sro_form:
+            remember_person_preview(request, task, user.id)
+            return RedirectResponse(f"/tasks/{task_id}?chrome_preview=1", status_code=303)
         return RedirectResponse(f"/tasks/{task_id}?internal_card=duplicate", status_code=303)
     except (assignments.DraftNotReady, assignments.DraftConflict, fields.BoundAddressConflict) as exc:
         db.rollback()
@@ -421,9 +424,9 @@ async def approve_internal_debtor_card(
     return RedirectResponse(f"/debtors/{card.id}?created=1", status_code=303)
 
 
-def _deliver_person_window(task_id: int, user_id: int) -> RedirectResponse:
+def _deliver_person_window(task_id: int, user_id: int, blank_request: str | None) -> RedirectResponse:
     try:
-        enqueue_sro_form_preview(task_id, user_id, open_sro_form=True)
+        enqueue_sro_form_preview(task_id, user_id, open_sro_form=True, blank_request=blank_request)
     except QueueUnavailable:
         return RedirectResponse(f"/tasks/{task_id}?sro_delivery=unknown", status_code=303)
     return RedirectResponse(f"/tasks/{task_id}?chrome_preview=1", status_code=303)
@@ -439,13 +442,13 @@ def retry_person_window(
     if task is None:
         raise HTTPException(404, "Задание не найдено")
     tasks.lock_task_for_update(db, task)
-    if (task.status != TaskStatus.writing or task.browser_decision != "open_sro_form"
+    if (not tasks.person_window_in_progress(task) or task.browser_decision != "open_sro_form"
             or task.approved_by_id != user.id or not task.dry_run or not person_window_available(task)
             or not tasks.approval_matches(db, task)):
         raise HTTPException(409, "Повторная доставка для этого задания недоступна")
     task.error = ""
     db.commit()
-    return _deliver_person_window(task_id, user.id)
+    return _deliver_person_window(task_id, user.id, tasks.person_blank_request(task))
 
 
 @router.post("/tasks/{task_id}/saved-person-assignment", name="create_assignment_after_sro_save")
@@ -499,15 +502,18 @@ def _existing_debtor_preview(db: Session, user: User, debtor: DebtorCardDraft, *
     return JSONResponse(data, headers={"Cache-Control": "private, no-store"})
 
 
-@router.post("/debtors/{debtor_id}/sro-person-preview")
+@router.api_route("/debtors/{debtor_id}/sro-person-preview", methods=["GET", "POST"])
 def preview_existing_debtor(
-    debtor_id: DatabaseId,
+    request: Request, debtor_id: DatabaseId,
     user: User = Depends(current_user),
     db: Session = Depends(get_session),
 ):
     debtor = db.get(DebtorCardDraft, debtor_id)
     if debtor is None:
         raise HTTPException(404, "Карточка не найдена")
+    if debtor.source_task_id:
+        from .routes_tasks import _person_preview_for_source
+        return _person_preview_for_source(request, debtor.source_task_id, user, db)
     return _existing_debtor_preview(db, user, debtor)
 
 
@@ -518,7 +524,7 @@ def preview_assignment_debtor(
     user: User = Depends(current_user),
     db: Session = Depends(get_session),
 ):
-    from .routes_tasks import task_chrome_person_preview
+    from .routes_tasks import _person_preview_for_source
 
     draft = db.get(AssignmentDraft, assignment_id)
     if draft is None or draft.debtor_card is None:
@@ -528,7 +534,7 @@ def preview_assignment_debtor(
             and source.status != TaskStatus.rejected and tasks.approval_matches(db, source)
             and draft.case_number == (source.values or {}).get("case_number")
             and assignments._person_matches_window(source, draft.debtor_card)):
-        return task_chrome_person_preview(request, source.id, user, db)
+        return _person_preview_for_source(request, source.id, user, db)
     return _existing_debtor_preview(db, user, draft.debtor_card, case_number=draft.case_number)
 
 @router.get("/debtors", name="debtor_cards_page")

@@ -11,7 +11,7 @@
   {% if card.source_task_id %}<p><a href="{{ url_for('task_page', task_id=card.source_task_id) }}">Открыть источник карточки</a></p>{% endif %}
   {% if card.entity_kind == 'person' and card_progress.record_url %}<p><a href="{{ card_progress.record_url }}" target="_blank" rel="noopener">Открыть подтверждённую запись в СРОАрбитр</a></p>{% endif %}
   {% if local_person_window and card.entity_kind == 'person' and card.preparation_state == 'reviewed' %}
-  {% with sro_preview_url = ('/tasks/' ~ card.source_task_id if card.source_task_id else '/debtors/' ~ card.id) ~ '/sro-person-preview' %}
+  {% with sro_preview_url = '/debtors/' ~ card.id ~ '/sro-person-preview' %}
     {% include '_sro_person_preview.html' %}
   {% endwith %}
   {% endif %}

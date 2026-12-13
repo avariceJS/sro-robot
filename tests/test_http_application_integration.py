@@ -1227,7 +1227,7 @@ class HTTPApplicationIntegrationTests(unittest.TestCase):
         self.assertEqual(response.text.count(
             'formaction="http://testserver/tasks/904/approve-internal-card?registry=persons"'
         ), 2)
-        self.assertIn("Сохранить у нас и открыть СРОАрбитр", response.text)
+        self.assertIn("Создать карточку в СРОАрбитре", response.text)
         self.assertNotIn('name="continue_review"', response.text)
         self.assertNotIn("Подтвердить и перейти к следующему", response.text)
         self.assertIn('/tasks/904/approve-internal-card?registry=persons', response.text)

@@ -19,7 +19,7 @@ class SroPreviewWorkerTests(unittest.TestCase):
         scenario = MagicMock()
         card = SimpleNamespace(fio="Synthetic person")
         registry = scenario.registry.return_value
-        registry.search.return_value = []
+        registry.search.side_effect = AssertionError("A fresh form must not search for duplicates")
         registry.click_add.return_value = "https://sroarbitr.sro-service.ru/register/person_list.aspx"
         target = "https://sroarbitr.sro-service.ru/register/person_card.aspx?id=1e2f1e7a-4a46-4532-b2b9-46d559e7d2ca"
         client.page.expect_response.return_value.__enter__.return_value.value.status = 302
@@ -30,7 +30,7 @@ class SroPreviewWorkerTests(unittest.TestCase):
             client.page.url = target
 
         client.page.wait_for_url.side_effect = finish_navigation
-        self.assertEqual(jobs.sro_person_preview.new_target(client, card, scenario), target)
+        self.assertEqual(jobs.sro_person_preview.new_target(client, card, scenario, fresh=True), target)
         registry.click_add.assert_called_once_with()
         scenario._require_blank_new_card.assert_called_once_with(client, target)
         client.click_save.assert_not_called()
@@ -135,7 +135,7 @@ class SroPreviewWorkerTests(unittest.TestCase):
                     if admitted:
                         w.claim.assert_called_once_with(w.db, w.task, 17, open_sro_form=True)
                         w.target_ready.assert_called_once_with(
-                            w.db, w.task, 17, "https://synthetic.invalid/person", blank=True,
+                            w.db, w.task, 17, "https://synthetic.invalid/person", blank=True, blank_request=None,
                         )
                         w.gate_factory.assert_not_called()
                         self.assertFalse(w.factory.call_args.kwargs["operator_save_enabled"])
@@ -330,6 +330,26 @@ class SroPreviewWorkerTests(unittest.TestCase):
                 w.fail.assert_called_once_with(w.db, w.task, 17, failure_code=code)
                 w.revoke.assert_not_called()
 
+    def test_explicit_blank_skips_existing_person_and_never_arms_save(self):
+        for status in (TaskStatus.writing, TaskStatus.awaiting_preview):
+            with self.subTest(status=status), self.worker(local_window=True) as w:
+                w.task.status = status
+                w.task.browser_decision = "open_sro_form"
+                w.task.approved_by_id = 17
+                w.task.preview_destination = {"blank_request": "current", "debtor_card_id": 88}
+                jobs.open_person_window(w.task.id, 17, "stale")
+                w.claim.assert_not_called()
+                jobs.open_person_window(w.task.id, 17, "current")
+                w.existing_target.assert_not_called()
+                w.new_target.assert_called_once_with(w.client, "locked-input", w.scenario, fresh=True)
+                w.target_ready.assert_called_once_with(
+                    w.db, w.task, 17, "https://synthetic.invalid/person", blank=True, blank_request="current",
+                )
+                self.assertTrue(w.factory.call_args.kwargs["owned_add_required"])
+                self.assertFalse(w.factory.call_args.kwargs["operator_save_enabled"])
+                w.client.click_save.assert_not_called()
+                w.scenario.run.assert_not_called()
+
     def test_existing_official_card_is_used_for_chrome_preview_without_add(self):
         with self.worker(local_window=True) as w:
             w.task.browser_decision = "open_sro_form"
@@ -337,7 +357,7 @@ class SroPreviewWorkerTests(unittest.TestCase):
             w.existing_target.return_value = "https://synthetic.invalid/existing"
             jobs.open_person_window(w.task.id, 17)
             w.target_ready.assert_called_once_with(
-                w.db, w.task, 17, "https://synthetic.invalid/existing", blank=False,
+                w.db, w.task, 17, "https://synthetic.invalid/existing", blank=False, blank_request=None,
             )
             w.new_target.assert_not_called()
             w.scenario.run.assert_not_called()
@@ -346,6 +366,7 @@ class SroPreviewWorkerTests(unittest.TestCase):
         with self.worker(local_window=True) as w:
             w.task.browser_decision = "open_sro_form"
             w.task.approved_by_id = 17
+            w.claim.side_effect = lambda *a, **k: setattr(w.task, "browser_decision", "opening_sro_form") or True
             w.new_target.side_effect = SroError("private synthetic sentinel", code="new_person_identity_unbound")
             with self.assertLogs(jobs.logger, level="ERROR") as logs:
                 with self.assertRaises(jobs.SroJobExecutionError) as error:

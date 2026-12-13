@@ -41,6 +41,7 @@ class PrepareSroFormRouteTests(unittest.TestCase):
         order: list[str] = []
 
         with (
+            patch("app.api.routes_tasks.settings.sro_local_person_window", False),
             patch("app.api.routes_tasks.tasks.approval_matches", return_value=True),
             patch(
                 "app.api.routes_tasks.tasks.mark_writing",

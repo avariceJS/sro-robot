@@ -1066,6 +1066,8 @@ def task_page(
             "review_token": tasks.review_token(task),
             "preview_token": tasks.preview_token(task) if task.status == TaskStatus.awaiting_preview else "",
             "saved_person_url": saved_person_url,
+            "can_request_blank": (person_window_available(task) and getattr(task, "approved_by_id", None) == user.id
+                                  and tasks.can_request_person_blank(task, user.id)),
             "person_chrome_autostart": person_preview_autostart(request, task, user.id) if person_window_available(task) else "",
             "preview_can_save": False,
             "person_window_active": (
@@ -1576,31 +1578,72 @@ def task_chrome_person_preview(
     user: User = Depends(current_user),
     db: Session = Depends(get_session),
 ):
+    return _person_preview_for_source(request, task_id, user, db, new_blank=True)
+
+
+def _person_preview_for_source(
+    request: Request, task_id: int, user: User, db: Session, *, new_blank: bool = False,
+):
     from sro_robot.platform import SroError
 
     task = _require_task(db, task_id)
+    if new_blank and request.method == "POST":
+        tasks.lock_task_for_update(db, task)
     if (task.scenario != "person_card" or not settings.sro_local_person_window
             or settings.sro_recognition_only or settings.sro_existing_card_test_mode
             or task.approved_by_id is None or task.status == TaskStatus.rejected
             or not tasks.approval_matches(db, task)):
         raise HTTPException(409, "Сначала проверьте данные физлица в задании.")
+    if request.method == "GET" and (expected := request.headers.get("X-SRO-Blank-Request")):
+        if expected != tasks.person_blank_request(task):
+            raise HTTPException(409, "В другой вкладке уже запрошен новый бланк. Проверьте её.")
     person = fields.card_of(task)
     if saved_url := tasks.saved_sro_record_url(task):
         return _person_preview_response(sro_person_preview.payload(person, saved_url, blank=False))
+    if tasks.person_window_in_progress(task):
+        if task.error:
+            raise HTTPException(409, task.error)
+        return _person_preview_response({"pending": True, "blank_request": tasks.person_blank_request(task)}, 202)
+    if new_blank and request.method == "POST" and tasks.can_request_person_blank(task, user.id):
+        scenario = fields.scenario_of(task)
+        missing = scenario.validate(person) + scenario.live_save_blockers(person)
+        if missing:
+            raise HTTPException(409, "Проверьте поля физлица: " + ", ".join(missing))
+        if task.status == TaskStatus.approved:
+            debtor = db.scalar(select(DebtorCardDraft).where(DebtorCardDraft.source_task_id == task_id))
+            if debtor is None or debtor.preparation_state != "reviewed":
+                debtor = assignments.reviewed_debtor_match(db, task)
+            # Duplicate internal cards are never merged. The checked act can
+            # supply a new blank independently of an unconfirmed local match.
+            debtor_id = (debtor.id if debtor is not None
+                         and assignments.person_window_card(db, task, debtor.id, lock=True) else None)
+        else:
+            debtor_id = tasks.person_window_debtor_id(task)
+            if debtor_id and assignments.person_window_card(db, task, debtor_id, lock=True) is None:
+                raise HTTPException(409, "Карточка у нас изменилась. Сначала сверьте её с актом.")
+        tasks.request_person_blank(db, task, user.id, debtor_id)
+        blank_request = tasks.person_blank_request(task)
+        db.commit()
+        try:
+            enqueue_sro_form_preview(task_id, user.id, open_sro_form=True, blank_request=blank_request)
+        except QueueUnavailable as exc:
+            tasks.lock_task_for_update(db, task)
+            if task.browser_decision == "open_sro_form" and tasks.person_blank_request(task) == blank_request:
+                task.error = "Доставка не подтверждена. Обновите страницу и повторите доставку запроса."
+                db.commit()
+                raise HTTPException(503, task.error) from exc
+        return _person_preview_response({"pending": True, "blank_request": blank_request}, 202)
     if task.browser_decision == "chrome_ready" and task.approved_by_id == user.id:
-        if assignments.person_window_bound_card(db, task) is None:
+        if ((not tasks.person_blank_request(task) or tasks.person_window_debtor_id(task))
+                and assignments.person_window_bound_card(db, task) is None):
             raise HTTPException(409, "Карточка у нас изменилась. Сначала сверьте её с актом.")
         target = task.preview_destination
         return _person_preview_response(sro_person_preview.payload(
             person, target["person_url"], blank=target["blank"],
         ))
-    if task.status == TaskStatus.writing and task.browser_decision in ("open_sro_form", "opening_sro_form"):
-        if task.error:
-            raise HTTPException(409, task.error)
-        return _person_preview_response({"pending": True}, 202)
     if request.method == "GET":
         raise HTTPException(409, task.error or "Подготовка формы остановлена. Проверьте задание.")
-    if task.status == TaskStatus.approved and task.approved_by_id == user.id and task.preview_mode == "live_session":
+    if not new_blank and task.status == TaskStatus.approved and task.approved_by_id == user.id and task.preview_mode == "live_session":
         debtor = db.scalar(select(DebtorCardDraft).where(DebtorCardDraft.source_task_id == task_id))
         if debtor is None or debtor.preparation_state != "reviewed":
             debtor = assignments.reviewed_debtor_match(db, task)
@@ -1635,8 +1678,7 @@ def task_chrome_person_preview(
                         raise HTTPException(503, "Доставка запроса не подтверждена. Проверьте статус задания.") from exc
                     return _person_preview_response({"pending": True}, 202)
     try:
-        # This branch can only read an existing exact card, including after an
-        # uncertain Add. It cannot authorize opening another blank remotely.
+        # Other employees and non-desktop flows retain exact read-only lookup.
         data = sro_person_preview.read_existing_form(db, user.id, person)
     except SroError as exc:
         raise HTTPException(409, tasks.SRO_PREVIEW_FAILURE_MESSAGES.get(

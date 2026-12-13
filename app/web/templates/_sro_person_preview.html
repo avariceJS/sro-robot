@@ -1,4 +1,5 @@
 <div data-sro-person-preview="{{ sro_preview_url }}"{% if sro_preview_auto|default("") %} data-sro-person-autostart="{{ sro_preview_auto }}"{% endif %}>
-  <button type="button" class="btn-secondary" disabled>Заполнить форму СРОАрбитра</button>
+  <button type="button" class="btn-secondary" disabled>{{ "Создать карточку в СРОАрбитре" if can_request_blank else "Заполнить форму СРОАрбитра" }}</button>
+  {% if can_request_blank %}<small>Каждое нажатие открывает новый бланк без нажатия «Сохранить».</small>{% endif %}
   <span role="status">Для открытия в новой вкладке нужен обновлённый помощник Chrome.</span>
 </div>

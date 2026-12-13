@@ -42,12 +42,14 @@ def existing_target(client: SroClient, card: DebtorCard) -> str | None:
     return url
 
 
-def new_target(client: SroClient, card: DebtorCard, scenario: PersonCardScenario) -> str:
+def new_target(client: SroClient, card: DebtorCard, scenario: PersonCardScenario, *, fresh: bool = False) -> str:
     """Wait for the identified blank from the single guarded Add postback."""
+    client.ensure_logged_in()
     registry = scenario.registry(client)
-    registry.open()
-    if registry.search(card.fio):
-        raise SroError("Person registry match found", code="person_card_possible_duplicate")
+    if not fresh:
+        registry.open()
+        if registry.search(card.fio):
+            raise SroError("Person registry match found", code="person_card_possible_duplicate")
     registry.open()
     client.arm_owned_person_add()
     with client.page.expect_response(

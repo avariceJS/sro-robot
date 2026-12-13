@@ -98,7 +98,7 @@
   </form>
 </section>
 {% elif not matching_debtor %}
-<p class="field-warning" role="alert">{% if open_sro_form_available %}У нас уже есть карточка с таким ИНН. Проверьте, совпадают ли ФИО и СНИЛС, чтобы открыть форму СРОАрбитра.{% else %}Карточка с такими реквизитами уже существует. Проверьте её в реестре.{% endif %}</p>
+<p class="field-warning" role="alert">{% if open_sro_form_available %}У нас уже есть карточка с таким ИНН. Для нового бланка СРОАрбитра используются данные этого акта.{% else %}Карточка с такими реквизитами уже существует. Проверьте её в реестре.{% endif %}</p>
 {% endif %}
 {% endif %}
 {% if preparation_reason == "possible_duplicate" %}
@@ -220,7 +220,7 @@
 </div>
 {% endif %}
 
-{% if task.status == TaskStatus.writing and task.browser_decision == 'open_sro_form' and task.approved_by_id == user.id and (task.error or request.query_params.get('sro_delivery') == 'unknown') %}
+{% if task.status in (TaskStatus.writing, TaskStatus.awaiting_preview) and task.browser_decision == 'open_sro_form' and task.approved_by_id == user.id and (task.error or request.query_params.get('sro_delivery') == 'unknown') %}
 <form method="post" action="{{ url_for('retry_person_window', task_id=task.id) }}">
   <button type="submit">Повторить доставку запроса в СРОАрбитр</button>
 </form>
@@ -242,7 +242,7 @@
       id="task-status"
       role="status"
       class="badge"
-      {% if task.status in (TaskStatus.new, TaskStatus.recognizing, TaskStatus.writing, TaskStatus.awaiting_preview) and task.browser_decision != 'chrome_ready' and not person_chrome_autostart %}
+      {% if task.status in (TaskStatus.new, TaskStatus.recognizing, TaskStatus.writing, TaskStatus.awaiting_preview) and task.browser_decision != 'chrome_ready' and not can_request_blank and not person_chrome_autostart %}
       hx-get="{{ url_for('task_status', task_id=task.id) }}?since={{ task.status.value }}{% if task.status == TaskStatus.awaiting_preview %}&decision={{ task.browser_decision or '' }}{% elif task.browser_decision in ('open_sro_form', 'opening_sro_form') and not task.error %}&sro_pending=1{% endif %}"
       hx-trigger="every 2s"
       hx-swap="innerHTML"
@@ -330,7 +330,7 @@
   </p>
   {% endif %}
 
-{% if task.status == TaskStatus.awaiting_preview and task.browser_decision != 'chrome_ready' and (not recognition_only or manual_sro_preview_enabled|default(false)) %}
+{% if task.status == TaskStatus.awaiting_preview and task.browser_decision not in ('chrome_ready', 'open_sro_form', 'opening_sro_form') and not can_request_blank and (not recognition_only or manual_sro_preview_enabled|default(false)) %}
   <div class="panel panel-preview" id="sro-preview">
     <h2>{% if task.preview_mode == 'durable_closed' and task.owned_add_state == 'bound' %}Техническая карточка СРО с фотографиями{% else %}Заполненная форма СРОАрбитра{% endif %}</h2>
     <p role="status">
@@ -433,7 +433,7 @@
   {% if hearing_before_act|default(false) %}
   <p class="field-warning" role="note">Распознанная дата заседания раньше даты акта. Сверьте обе даты с оригиналом.</p>
   {% endif %}
-  {% set review_editable = task.status in (TaskStatus.needs_review, TaskStatus.approved) and not review_conflict %}
+  {% set review_editable = task.status in (TaskStatus.needs_review, TaskStatus.approved) and not review_conflict and not person_chrome_autostart %}
   {% set form_editable = review_editable or preview_refresh_editable %}
   <form method="post" id="review-form" {% if form_editable or review_conflict_dirty %}data-unsaved-guard data-unsaved-initially-dirty="{{ 'true' if review_conflict_dirty else 'false' }}"{% endif %}>
     <input type="hidden" name="review_token" value="{{ review_token }}">
@@ -543,12 +543,13 @@
     <div class="actions">
       {% if open_sro_form_available %}
       {% if matching_debtor %}
-      <button type="submit" formaction="{{ review_action }}" formmethod="post" name="open_sro_form" value="1" class="btn-primary" data-sro-person-requires-helper disabled>Использовать карточку и открыть СРОАрбитр</button>
+      <button type="submit" formaction="{{ review_action }}" formmethod="post" name="open_sro_form" value="1" class="btn-primary" data-sro-person-requires-helper disabled>Создать карточку в СРОАрбитре</button>
       {% else %}
       <button type="submit" formaction="{{ review_action }}" formmethod="post" class="btn-secondary">Сохранить на нашем сайте</button>
-      <button type="submit" formaction="{{ review_action }}" formmethod="post" name="open_sro_form" value="1" class="btn-primary" data-sro-person-requires-helper disabled>Сохранить у нас и открыть СРОАрбитр</button>
+      <button type="submit" formaction="{{ review_action }}" formmethod="post" name="open_sro_form" value="1" class="btn-primary" data-sro-person-requires-helper disabled>Создать карточку в СРОАрбитре</button>
       <p class="muted">Адрес и СНИЛС сохраняются во внутренней карточке.</p>
       {% endif %}
+      <small>Откроется новый бланк. Робот не нажимает «Сохранить» в СРОАрбитре.</small>
       <span data-sro-person-helper-status>Для открытия в новой вкладке нужен обновлённый помощник Chrome.</span>
       {% else %}
       {% if not can_prepare_assignment or assignment_needs_act_check %}{{ confirm_review('btn-secondary' if matching_debtor else 'btn-primary') }}{% endif %}

@@ -831,7 +831,7 @@ class AssignmentDraftRouteTests(unittest.TestCase):
         self.db.get.return_value = draft
         with (
             patch.object(routes_assignments, "_existing_debtor_preview", return_value=JSONResponse({"ok": True})) as preview,
-            patch("app.api.routes_tasks.task_chrome_person_preview") as task_preview,
+            patch("app.api.routes_tasks._person_preview_for_source") as task_preview,
         ):
             response = self.client.post("/assignments/6/sro-person-preview")
         self.assertEqual(response.status_code, 200)

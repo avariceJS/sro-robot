@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import secrets
 import stat
 from datetime import datetime, timezone
 from dataclasses import dataclass, field
@@ -1148,17 +1149,74 @@ def person_window_debtor_id(task: Task) -> int | None:
     return card_id if type(card_id) is int and card_id > 0 else None
 
 
-def complete_person_window_target(db: Session, task: Task, user_id: int, url: str, *, blank: bool) -> None:
+def can_request_person_blank(task: Task, user_id: int) -> bool:
+    """Only explicit desktop form requests may start a fresh blank."""
+    if (task.scenario != "person_card" or task.preview_mode != "live_session"
+            or task.approved_by_id != user_id or task.record_url or task.screenshots
+            or task.preview_save_enabled or task.owned_add_state != "not_started"):
+        return False
+    if task.status == TaskStatus.approved:
+        return not task.browser_decision
+    return bool(
+        task.dry_run and task.status in (TaskStatus.writing, TaskStatus.awaiting_preview)
+        and task.browser_decision in ("chrome_ready", "preview_failed")
+        and (person_window_debtor_id(task) or person_blank_request(task))
+    )
+
+
+def person_blank_request(task: Task) -> str | None:
+    return (getattr(task, "preview_destination", None) or {}).get("blank_request")
+
+
+def request_person_blank(db: Session, task: Task, user_id: int, debtor_id: int | None) -> None:
+    """Start a new one-shot Add from the approved act, never from a previous URL."""
+    lock_task_for_update(db, task)
+    if not can_request_person_blank(task, user_id) or not approval_matches(db, task):
+        raise InvalidTaskTransition("Обновите задание и проверьте данные должника.")
+    if task.status == TaskStatus.approved:
+        transition_task_status(task, TaskStatus.writing)
+    # A repeat remains in awaiting_preview. Preserve the lifecycle and the
+    # audit events of the previous attempt, but do not return its old target.
+    task.dry_run = True
+    task.browser_decision = "open_sro_form"
+    task.error = ""
+    previous = task.preview_destination or {}
+    task.preview_destination = {"blank_request": secrets.token_hex(16)}
+    if previous.get("blank") and previous.get("person_url"):
+        task.preview_destination["prior_blank"] = previous["person_url"]
+    elif previous.get("prior_blank"):
+        task.preview_destination["prior_blank"] = previous["prior_blank"]
+    if debtor_id is not None:
+        task.preview_destination["debtor_card_id"] = debtor_id
+    log(db, task, "writing_started", user_id=user_id, payload={"dry_run": True})
+    db.flush()
+
+
+def person_window_in_progress(task: Task) -> bool:
+    return (task.status == TaskStatus.writing
+            or (task.status == TaskStatus.awaiting_preview and bool(person_blank_request(task)))) and (
+        task.browser_decision in ("open_sro_form", "opening_sro_form")
+    )
+
+
+def complete_person_window_target(db: Session, task: Task, user_id: int, url: str, *, blank: bool,
+                                  blank_request: str | None = None) -> None:
     if task is None:
         raise InvalidTaskTransition("SRO preview task is missing")
-    _lock_expected_status(db, task, (TaskStatus.writing,))
-    if (task.browser_decision != "opening_sro_form" or task.approved_by_id != user_id
-            or not person_window_debtor_id(task) or not approval_matches(db, task)
-            or not _verified_person_record_url(url)):
+    lock_task_for_update(db, task)
+    if (not person_window_in_progress(task) or task.browser_decision != "opening_sro_form"
+            or task.approved_by_id != user_id or task.preview_mode != "live_session"
+            or task.scenario != "person_card" or not task.dry_run
+            or not (person_window_debtor_id(task) or person_blank_request(task))
+            or person_blank_request(task) != blank_request or (blank_request and not blank)
+            or not approval_matches(db, task) or not _verified_person_record_url(url)
+            or (task.preview_destination.get("prior_blank") or "").casefold() == url.casefold()):
         raise InvalidTaskTransition("SRO preview destination is not bound to the task")
     task.preview_destination = {**task.preview_destination, "person_url": url, "blank": blank}
+    task.preview_destination.pop("prior_blank", None)
     task.browser_decision = "chrome_ready"
-    transition_task_status(task, TaskStatus.awaiting_preview)
+    if task.status == TaskStatus.writing:
+        transition_task_status(task, TaskStatus.awaiting_preview)
     db.flush()
 
 
@@ -1236,7 +1294,8 @@ def finish_local_validation(db: Session, task: Task, user_id: int | None = None)
     db.flush()
 
 
-def claim_sro_preview(db: Session, task: Task, user_id: int, *, open_sro_form: bool = False) -> bool:
+def claim_sro_preview(db: Session, task: Task, user_id: int, *, open_sro_form: bool = False,
+                      blank_request: str | None = None) -> bool:
     """Durably claim preparation once; a dead worker must not reopen a form."""
     lock_task_for_update(db, task)
     durable = getattr(task, "preview_mode", "live_session") == "durable_closed"
@@ -1248,15 +1307,18 @@ def claim_sro_preview(db: Session, task: Task, user_id: int, *, open_sro_form: b
     else:
         qualified = task.scenario == "person_card"
     if (
-        task.status != TaskStatus.writing
+        (task.status != TaskStatus.writing and not (open_sro_form and person_window_in_progress(task)))
         or not qualified
         or not task.dry_run
         or task.browser_decision not in (("open_sro_form",) if open_sro_form else ("", "retry"))
-        or (open_sro_form and (durable or task.approved_by_id != user_id))
+        or (open_sro_form and (durable or task.approved_by_id != user_id
+                              or person_blank_request(task) != blank_request))
         or task.screenshots
         or (not durable and not approval_matches(db, task))
     ):
         return False
+    if open_sro_form:
+        task.error = ""
     task.browser_decision = "opening_sro_form" if open_sro_form else "preparing"
     log(db, task, "preview_claimed", user_id=user_id)
     db.flush()
@@ -2352,7 +2414,7 @@ def status_labels(db: Session, task_rows: list[Task]) -> dict[int, str]:
     """Return clear labels with one event query for a task list."""
     labels: dict[int, str] = {}
     for task in task_rows:
-        if task.status == TaskStatus.writing and task.dry_run:
+        if (task.status == TaskStatus.writing or person_window_in_progress(task)) and task.dry_run:
             labels[task.id] = (
                 "ошибка формы СРО; требуется проверка"
                 if getattr(task, "browser_decision", "") == "preview_failed"
