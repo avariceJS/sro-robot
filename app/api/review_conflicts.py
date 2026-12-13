@@ -19,6 +19,7 @@ from ..services.assignments import (
     appointment_source_fields,
     assignment_from_other_intake,
 )
+from ..settings import settings
 from ..web.templates import templates
 
 
@@ -120,6 +121,11 @@ def review_recovery_response(
     return response
 
 
+def reviewed_person_save_available(task: Task) -> bool:
+    return (getattr(task, "scenario", None) == "person_card" and getattr(task, "preview_mode", "live_session") == "live_session"
+            and not settings.sro_recognition_only and not settings.sro_existing_card_test_mode)
+
+
 def review_assignment_context(db, task, current_fields, matching_debtor=None):
     """Keep assignment actions consistent across the normal and restored review."""
     assignment = db.query(AssignmentDraft).filter_by(source_task_id=task.id).one_or_none()
@@ -142,6 +148,7 @@ def review_assignment_context(db, task, current_fields, matching_debtor=None):
         except DraftConflict as exc:
             matching_assignment_conflict = str(exc)
     return {
+        "save_reviewed_available": reviewed_person_save_available(task),
         "internal_assignment": assignment,
         "previous_kad_assignment": previous_assignment,
         "matching_assignment": matching_assignment,

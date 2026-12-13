@@ -32,10 +32,11 @@ from ..services import case_packages
 from ..services import tasks, fields
 from ..observability import request_id_from_scope
 from ..web.templates import templates
+from ..workers.queues import QueueUnavailable, enqueue_sro_form_preview
 from . import routes_assignment_documents, routes_assignment_workday
 from .deps import current_user
 from .params import DatabaseId, MAX_DATABASE_ID
-from .review_conflicts import review_conflict_response
+from .review_conflicts import review_conflict_response, reviewed_person_save_available
 
 
 def _assignment_source_documents(db: Session, source_task_id: int | None) -> list[dict[str, str | int]]:
@@ -335,10 +336,13 @@ async def approve_internal_debtor_card(
     form = await request.form()
     values = {spec.attr: str(form.get(spec.attr, "") or "") for spec in fields.scenario_of(task).fields}
     prepare_assignment = form.get("prepare_assignment") == "1"
+    save_reviewed = form.get("save_reviewed") == "1"
+    if save_reviewed and (prepare_assignment or not reviewed_person_save_available(task)):
+        raise HTTPException(409, "Сохранение в СРОАрбитре недоступно для этого задания")
     try:
         tasks.assert_review_token(db, task, str(form.get("review_token", "")))
     except ValueError as exc:
-        if tasks.approved_review_replay_matches(db, task, values, user.id):
+        if not save_reviewed and tasks.approved_review_replay_matches(db, task, values, user.id):
             existing_card = db.scalar(
                 select(DebtorCardDraft)
                 .where(DebtorCardDraft.source_task_id == task_id)
@@ -374,6 +378,13 @@ async def approve_internal_debtor_card(
             db, card.id, user.id, source_task_id=task.id,
             initial_status="awaiting_information", office_handoff=True,
         ) if prepare_assignment else None
+        if save_reviewed:
+            person = fields.card_of(task)
+            scenario = fields.scenario_of(task)
+            missing = scenario.validate(person) + scenario.live_save_blockers(person)
+            if missing:
+                raise assignments.DraftNotReady("Для СРОАрбитра проверьте поля: " + ", ".join(missing))
+            tasks.mark_writing(db, task, dry_run=True, save_reviewed_by=user.id)
         db.commit()
     except assignments.DuplicateDraft:
         # This domain conflict occurs before insertion and leaves the transaction
@@ -400,7 +411,63 @@ async def approve_internal_debtor_card(
         raise HTTPException(status_code=409, detail="Данные изменились или не готовы. Обновите страницу и проверьте поля") from exc
     if draft is not None:
         return RedirectResponse(f"/assignments/{draft.id}?created=1", status_code=303)
+    if save_reviewed:
+        return _deliver_reviewed_save(task_id, user.id)
     return RedirectResponse(f"/debtors/{card.id}?created=1", status_code=303)
+
+
+def _deliver_reviewed_save(task_id: int, user_id: int) -> RedirectResponse:
+    try:
+        enqueue_sro_form_preview(task_id, user_id, save_reviewed=True)
+    except QueueUnavailable:
+        return RedirectResponse(f"/tasks/{task_id}?sro_delivery=unknown", status_code=303)
+    return RedirectResponse(f"/tasks/{task_id}", status_code=303)
+
+
+@router.post("/tasks/{task_id}/retry-reviewed-save", name="retry_reviewed_save")
+def retry_reviewed_save(
+    task_id: DatabaseId,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_session),
+):
+    task = db.get(Task, task_id)
+    if task is None:
+        raise HTTPException(404, "Задание не найдено")
+    tasks.lock_task_for_update(db, task)
+    if (task.status != TaskStatus.writing or task.browser_decision != "save_reviewed"
+            or task.approved_by_id != user.id or not task.dry_run or not reviewed_person_save_available(task)
+            or not tasks.approval_matches(db, task)):
+        raise HTTPException(409, "Повторная доставка для этого задания недоступна")
+    task.error = ""
+    db.commit()
+    return _deliver_reviewed_save(task_id, user.id)
+
+
+@router.post("/tasks/{task_id}/saved-person-assignment", name="create_assignment_after_sro_save")
+def create_assignment_after_sro_save(
+    task_id: DatabaseId,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_session),
+):
+    task = db.get(Task, task_id)
+    if task is None:
+        raise HTTPException(404, "Задание не найдено")
+    tasks.lock_task_for_update(db, task)
+    if task.scenario != "person_card" or not tasks.saved_sro_record_url(task):
+        raise HTTPException(409, "Сохранение карточки в СРОАрбитре ещё не подтверждено")
+    card_id = db.scalar(select(DebtorCardDraft.id).where(DebtorCardDraft.source_task_id == task_id))
+    if card_id is None:
+        raise HTTPException(409, "Внутренняя карточка должника недоступна")
+    try:
+        draft = assignments.create_assignment_draft(
+            db, card_id, user.id, source_task_id=task.id,
+            initial_status="awaiting_information", office_handoff=True,
+        )
+        db.commit()
+    except (assignments.DraftNotReady, assignments.DraftConflict) as exc:
+        db.rollback()
+        raise HTTPException(409, str(exc)) from exc
+    return RedirectResponse(f"/assignments/{draft.id}", status_code=303)
 
 
 @router.get("/debtors", name="debtor_cards_page")

@@ -1051,6 +1051,7 @@ def task_page(
             "preparation_reason": preparation.get("reason", ""),
             "review_token": tasks.review_token(task),
             "preview_token": tasks.preview_token(task) if task.status == TaskStatus.awaiting_preview else "",
+            "saved_person_url": tasks.saved_sro_record_url(task) if task.scenario == "person_card" and internal_card else None,
             "preview_can_save": (
                 task.preview_mode != "durable_closed"
                 and not settings.sro_recognition_only
@@ -1634,6 +1635,9 @@ def task_status(
     if (request.headers.get("HX-Request", "").lower() == "true"
             and "decision" in request.query_params
             and request.query_params["decision"] != (task.browser_decision or "")):
+        response.headers["HX-Refresh"] = "true"
+    if (request.headers.get("HX-Request", "").lower() == "true"
+            and request.query_params.get("sro_pending") == "1" and task.error):
         response.headers["HX-Refresh"] = "true"
     if (
         task.status not in ACTIVE_TASK_STATUSES

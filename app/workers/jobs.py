@@ -258,7 +258,7 @@ def preparation_error_text(exc: Exception) -> str:
     return text
 
 
-def _prepare_sro_form_locked(task_id: int, user_id: int) -> None:
+def _prepare_sro_form_locked(task_id: int, user_id: int, *, save_reviewed: bool = False) -> None:
     """Prepare a person form in its admitted preview mode.
 
     Durable previews publish the screenshot only after the fresh blank form has
@@ -278,11 +278,14 @@ def _prepare_sro_form_locked(task_id: int, user_id: int) -> None:
                 task is None
                 or task.status != TaskStatus.writing
                 or not task.dry_run
-                or task.browser_decision not in ("", "retry")
+                or task.browser_decision not in (("save_reviewed",) if save_reviewed else ("", "retry"))
                 or task.scenario not in ("person_card", "entity_review")
             ):
                 return
             durable_preview = getattr(task, "preview_mode", "live_session") == "durable_closed"
+            if save_reviewed and (durable_preview or test_mode or settings.sro_recognition_only
+                                  or task.approved_by_id != user_id):
+                return
             if settings.sro_recognition_only and (
                 not settings.sro_manual_preview_enabled or durable_preview
             ):
@@ -323,7 +326,8 @@ def _prepare_sro_form_locked(task_id: int, user_id: int) -> None:
             principal = actor.sro_login.strip() if actor is not None and actor.sro_login else ""
             if not principal:
                 raise RuntimeError("verified SRO account identity is missing")
-            if not task_service.claim_sro_preview(db, task, user_id):
+            save_options = {"save_reviewed": True} if save_reviewed else {}
+            if not task_service.claim_sro_preview(db, task, user_id, **save_options):
                 return
             claimed = True
             # The row lock refreshes task values. Build the browser input from
@@ -395,6 +399,7 @@ def _prepare_sro_form_locked(task_id: int, user_id: int) -> None:
                             gate=DbReviewGate(
                                 task_id, user_id=user_id,
                                 operator_save=not test_mode and not manual_close_only,
+                                **save_options,
                             ),
                         )
                 except Exception:
@@ -625,14 +630,25 @@ def _save_prepared_sro_form_locked(task_id: int, user_id: int, expected_token: s
         ) from None
 
 
-def prepare_sro_form(task_id: int, user_id: int) -> None:
+def prepare_sro_form(task_id: int, user_id: int, save_reviewed: bool = False) -> None:
     """Prepare with a shared account lock and a fresh isolated browser."""
     _require_current_worker_schema(task_id)
     try:
-        with sro_account_lease(user_id, shared=True):
-            _prepare_sro_form_locked(task_id, user_id)
+        with sro_account_lease(user_id, shared=not save_reviewed):
+            if save_reviewed:
+                _prepare_sro_form_locked(task_id, user_id, save_reviewed=True)
+            else:
+                _prepare_sro_form_locked(task_id, user_id)
     except SroAccountBusy:
         # No task claim or external Add occurred; replay can safely redeliver.
+        if save_reviewed:
+            with session_scope() as db:
+                task = db.get(Task, task_id)
+                if task is not None:
+                    task_service.lock_task_for_update(db, task)
+                    if (task.status == TaskStatus.writing and task.browser_decision == "save_reviewed"
+                            and task.approved_by_id == user_id):
+                        task.error = "СРОАрбитр уже используется вашим заданием. Повторите доставку после его завершения."
         logger.warning("SRO preview waiting for account gate task_id=%s", task_id)
         raise SroJobExecutionError("SRO preview account is busy; redelivery required") from None
     except SroJobExecutionError:

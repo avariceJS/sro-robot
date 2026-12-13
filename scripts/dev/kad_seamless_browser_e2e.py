@@ -1139,7 +1139,7 @@ def main() -> int:
                 fallback_page.wait_for_url(re.compile(r"/tasks/\d+\?intake=\d+$"))
                 expect(comparison).to_be_hidden()
                 repeated_task_id = int(urlsplit(fallback_page.url).path.rsplit("/", 1)[1])
-                fallback_page.get_by_role("button", name="Подтвердить только карточку", exact=True).click(timeout=30000)
+                fallback_page.locator('#review-form button[formaction*="approve-internal-card"]:not([name])').click(timeout=30000)
                 repeated_assignment = fallback_page.get_by_role("link", name="Открыть назначение по этому PDF", exact=True)
                 repeated_assignment.wait_for()
                 token = fallback_page.locator('#review-form input[name="review_token"]').input_value()

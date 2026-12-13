@@ -97,6 +97,21 @@ class SroPreviewWorkerTests(unittest.TestCase):
             w.complete.assert_not_called()
             w.fail.assert_not_called()
 
+    def test_direct_save_requires_the_persisted_intent_and_approving_actor(self):
+        cases = (("save_reviewed", 17, False, True), ("save_reviewed", 18, False, False),
+                 ("", 17, False, False), ("save_reviewed", 17, True, False))
+        for marker, approver, test_mode, admitted in cases:
+            with self.subTest(marker=marker, approver=approver, test_mode=test_mode):
+                with self.worker(test_mode=test_mode) as w:
+                    w.task.browser_decision = marker
+                    w.task.approved_by_id = approver
+                    jobs.prepare_sro_form(w.task.id, 17, True)
+                    if admitted:
+                        w.claim.assert_called_once_with(w.db, w.task, 17, save_reviewed=True)
+                        w.gate_factory.assert_called_once_with(w.task.id, user_id=17, operator_save=True, save_reviewed=True)
+                    else:
+                        w.factory.assert_not_called()
+
     def test_invalid_identity_is_rejected_before_claim_or_browser(self):
         with self.worker() as w:
             w.scenario.live_save_blockers.return_value = ["Проверьте ИНН"]

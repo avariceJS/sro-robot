@@ -338,8 +338,15 @@ def main() -> int:
         page.locator('#review-form [name="address"]').fill(
             "101000, вымышленный город Макетный, улица Учебная, дом 1, квартира 99"
         )
-        page.get_by_role("button", name="Подтвердить и подготовить назначение", exact=True).click()
-        page.wait_for_url("**/assignments/*?created=1")
+        local_save = page.get_by_role("button", name="Сохранить на нашем сайте", exact=True)
+        if local_save.count():
+            local_save.click()
+            page.wait_for_url("**/debtors/*?created=1")
+            page.get_by_role("button", name="Создать назначение", exact=True).click()
+            page.wait_for_url("**/assignments/*")
+        else:
+            page.get_by_role("button", name="Подтвердить и подготовить назначение", exact=True).click()
+            page.wait_for_url("**/assignments/*?created=1")
         person_assignment_id = int(urlsplit(page.url).path.rsplit("/", 1)[1])
         with SessionLocal() as db:
             person_assignment = db.get(AssignmentDraft, person_assignment_id)
@@ -513,7 +520,7 @@ def main() -> int:
                 f"csp={preview_headers.get('content-security-policy')!r}, "
                 f"cache={preview_headers.get('cache-control')!r}"
             )
-        manual_button = replay_page.get_by_role("button", name="Подтвердить только карточку", exact=True)
+        manual_button = replay_page.locator('#review-form button[formaction*="approve-internal-card"]:not([name])')
         if manual_button.count() != 1:
             raise AssertionError("Ambiguous scan review did not expose one-action card approval")
         expected = manual_source

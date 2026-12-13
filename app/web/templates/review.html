@@ -196,6 +196,7 @@
 {% if (not recognition_only or manual_sro_preview_enabled|default(false)) and task.status == TaskStatus.writing and task.dry_run and not task.error %}
 <div class="panel panel-preview">
   {% if recognition_only and manual_sro_preview_enabled %}<p>Выполняется ручная подготовка формы СРО и снимков. Сохранение в СРО отключено; после обработки проверьте фотографии формы.</p>
+  {% elif task.browser_decision in ('save_reviewed', 'saving_reviewed') %}<p>{% if request.query_params.get('sro_delivery') == 'unknown' %}Внутренняя карточка сохранена. Доставка запроса в СРОАрбитр пока не подтверждена.{% else %}Внутренняя карточка сохранена. Сохраняем карточку в СРОАрбитре и проверяем результат.{% endif %}</p>
   {% else %}<p>Робот использует вашу сессию СРО и готовит снимки заполненной формы. Если сессия истекла, войдите в приложение снова. Сохранение выполняется только после вашей команды в этом интерфейсе.</p>{% endif %}
 </div>
 {% endif %}
@@ -203,11 +204,18 @@
 {% if (not recognition_only or manual_sro_preview_enabled|default(false)) and task.status == TaskStatus.writing and task.error and not task.screenshots %}
 <div class="panel panel-preview">
   {% if recognition_only and manual_sro_preview_enabled %}<p>Ручная подготовка формы остановлена до появления снимков. Сохранение отключено. Проверьте состояние задания и предыдущей попытки; автоматический повтор не предлагается.</p>
+  {% elif task.browser_decision in ('save_reviewed', 'saving_reviewed', 'preview_failed') %}<p>Внутренняя карточка доступна по ссылке выше. Проверьте сообщение СРОАрбитра.</p>
   {% else %}<p>Предыдущая попытка не дошла до снимка формы. Сохранение заблокировано. После read-only сверки оператор может явно запустить подготовку ещё раз.</p>
   <form method="post" action="{{ url_for('task_prepare_sro_form', task_id=task.id).include_query_params(**({'registry': request.query_params.get('registry')} if request.query_params.get('registry') else {})) }}">
     <button type="submit" class="btn-primary">Повторить безопасную подготовку формы</button>
   </form>{% endif %}
 </div>
+{% endif %}
+
+{% if task.status == TaskStatus.writing and task.browser_decision == 'save_reviewed' and task.approved_by_id == user.id and (task.error or request.query_params.get('sro_delivery') == 'unknown') %}
+<form method="post" action="{{ url_for('retry_reviewed_save', task_id=task.id) }}">
+  <button type="submit">Повторить доставку запроса в СРОАрбитр</button>
+</form>
 {% endif %}
 
 {% if kad_source %}
@@ -227,7 +235,7 @@
       role="status"
       class="badge"
       {% if task.status in (TaskStatus.new, TaskStatus.recognizing, TaskStatus.writing, TaskStatus.awaiting_preview) %}
-      hx-get="{{ url_for('task_status', task_id=task.id) }}?since={{ task.status.value }}{% if task.status == TaskStatus.awaiting_preview %}&decision={{ task.browser_decision or '' }}{% endif %}"
+      hx-get="{{ url_for('task_status', task_id=task.id) }}?since={{ task.status.value }}{% if task.status == TaskStatus.awaiting_preview %}&decision={{ task.browser_decision or '' }}{% elif task.browser_decision == 'save_reviewed' and not task.error %}&sro_pending=1{% endif %}"
       hx-trigger="every 2s"
       hx-swap="innerHTML"
       {% endif %}
@@ -247,7 +255,7 @@
       {% if task.document %}<a class="btn" href="{{ url_for('task_document', task_id=task.id) }}">Скачать оригинал</a>{% endif %}
       {% if internal_card and task.status == TaskStatus.rejected and internal_card.preparation_state == 'prepared' %}
       <a class="btn" href="{{ url_for('debtor_card_page', debtor_id=internal_card.id) }}">Данные отклонённого документа</a>
-      {% elif internal_assignment %}
+      {% elif internal_assignment and not saved_person_url %}
       <a class="btn" href="{{ url_for('assignment_page', assignment_id=internal_assignment.id) }}">Открыть назначение</a>
       {% elif previous_kad_assignment %}
       <a class="btn" href="{{ url_for('assignment_page', assignment_id=previous_kad_assignment) }}">Открыть назначение по предыдущей версии PDF</a>
@@ -330,6 +338,18 @@
       {% else %}Проверьте снимки заполненной формы перед созданием записи в СРОАрбитре.
       {% endif %}
     </p>
+    {% if saved_person_url %}
+    <div class="actions">
+      <a class="btn" href="{{ saved_person_url }}" target="_blank" rel="noopener noreferrer">Открыть карточку в СРОАрбитре</a>
+      {% if internal_assignment %}
+      <a class="btn btn-primary" href="{{ url_for('assignment_page', assignment_id=internal_assignment.id) }}">Открыть назначение</a>
+      {% else %}
+      <form method="post" action="{{ url_for('create_assignment_after_sro_save', task_id=task.id) }}">
+        <button type="submit" class="btn-primary">Создать назначение</button>
+      </form>
+      {% endif %}
+    </div>
+    {% endif %}
     {% if recognition_only and manual_sro_preview_enabled %}<p class="field-warning" role="note">Ручной просмотр формы: снимки доступны для сверки, сохранение в СРОАрбитр отключено.</p>{% endif %}
     {% if preview_refresh_notice == 'requested' %}<p class="panel" role="status">Обновление запрошено: карточка будет повторно заполнена и снимки заменены.</p>
     {% elif preview_refresh_notice == 'queue_uncertain' %}<p class="panel field-warning" role="status">Доставка обновления не подтверждена. Повтор доступен только пока запрос ещё не забрал обработчик.</p>{% endif %}
@@ -518,6 +538,11 @@
     <button type="submit" formaction="{{ review_action }}" formmethod="post" class="{{ button_class }}">{{ "Подтвердить только карточку" if debtor_review else "Подтвердить" }}</button>
     {%- endmacro %}
     <div class="actions">
+      {% if save_reviewed_available and not matching_debtor %}
+      <button type="submit" formaction="{{ review_action }}" formmethod="post" class="btn-secondary">Сохранить на нашем сайте</button>
+      <button type="submit" formaction="{{ review_action }}" formmethod="post" name="save_reviewed" value="1" class="btn-primary">Сохранить на нашем сайте и в СРОАрбитре</button>
+      <p class="muted">Адрес и СНИЛС сохраняются во внутренней карточке.</p>
+      {% else %}
       {% if not can_prepare_assignment or assignment_needs_act_check %}{{ confirm_review('btn-secondary' if matching_debtor else 'btn-primary') }}{% endif %}
       {% if can_prepare_assignment %}
       {% if assignment_needs_act_check %}
@@ -529,6 +554,7 @@
               formaction="{{ review_action }}"
               formmethod="post">{{ "Подтвердить и открыть назначение" if internal_assignment else "Подтвердить и подготовить назначение" }}</button>
       {% if assignment_needs_act_check %}</details>{% else %}{{ confirm_review('btn-secondary') }}{% endif %}
+      {% endif %}
       {% endif %}
     </div>
     {% elif preview_refresh_editable %}

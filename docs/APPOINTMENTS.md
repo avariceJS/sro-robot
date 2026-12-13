@@ -6,12 +6,13 @@ The exact source task is the idempotency key for a source-linked appointment.
 
 ## From uploaded act to pending assignment
 
-Upload the act in the office workspace and open the OCR review. After checking
-the debtor fields, choose **Подтвердить и подготовить назначение**. This one
-action confirms a person, organization or sole-proprietor card and opens an
-assignment in **Ожидает информацию** in the same transaction. It links the
-reviewed card and the exact source task. A repeated confirmation reopens that
-assignment. **Подтвердить** remains available for card-only work.
+Upload the act in the office workspace and open the OCR review. For a person in
+normal mode, save the reviewed card internally or in both the office and
+SROArbitr. After verified SROArbitr readback, **Создать назначение** opens an
+assignment in **Ожидает информацию** linked to the exact source task and debtor.
+A repeated click opens the same assignment. The internal card editor also offers
+assignment creation. Other review modes retain **Подтвердить и подготовить
+назначение** where applicable.
 
 Check the case, act date and court. **Осталось заполнить** links directly to
 empty required fields and follows in-progress edits and the selected mode.

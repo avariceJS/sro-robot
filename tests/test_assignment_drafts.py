@@ -768,6 +768,40 @@ class AssignmentDraftRouteTests(unittest.TestCase):
     def tearDown(self):
         self.client.close()
 
+    def test_saving_from_review_commits_the_same_card_before_delivering_sro_save(self):
+        order = []
+        task = self.db.get.return_value = SimpleNamespace(id=41, scenario="person_card", preview_mode="live_session")
+        self.db.commit.side_effect = lambda: order.append("commit")
+        with (
+            patch.object(routes_assignments.tasks, "assert_review_token"),
+            patch.object(routes_assignments.tasks, "save_values"),
+            patch.object(routes_assignments.tasks, "approve"),
+            patch.object(routes_assignments.tasks, "mark_writing") as mark,
+            patch.object(assignments, "create_debtor_card_from_task", return_value=SimpleNamespace(id=5)),
+            patch.object(assignments, "create_assignment_draft") as create_assignment,
+            patch.object(routes_assignments.fields, "card_of"),
+            patch.object(routes_assignments.fields, "scenario_of", return_value=SimpleNamespace(
+                fields=[], validate=lambda card: [], live_save_blockers=lambda card: [],
+            )),
+            patch.object(routes_assignments, "enqueue_sro_form_preview", side_effect=lambda *a, **k: order.append("enqueue")) as enqueue,
+        ):
+            result = self.client.post("/tasks/41/approve-internal-card",
+                                      data={"review_token": "checked", "save_reviewed": "1"}, follow_redirects=False)
+        self.assertEqual(result.status_code, 303)
+        self.assertEqual(result.headers["location"], "/tasks/41")
+        self.assertEqual(order, ["commit", "enqueue"])
+        mark.assert_called_once_with(self.db, task, dry_run=True, save_reviewed_by=7)
+        enqueue.assert_called_once_with(41, 7, save_reviewed=True)
+        create_assignment.assert_not_called()
+
+    def test_unknown_save_cannot_be_requeued_or_offer_an_assignment(self):
+        self.db.get.return_value = SimpleNamespace(id=41, scenario="person_card", status=TaskStatus.awaiting_preview,
+                                                    browser_decision="save_unknown", approved_by_id=7)
+        with patch.object(routes_assignments.tasks, "lock_task_for_update"), patch.object(routes_assignments, "enqueue_sro_form_preview") as enqueue:
+            self.assertEqual(self.client.post("/tasks/41/retry-reviewed-save").status_code, 409)
+            self.assertEqual(self.client.post("/tasks/41/saved-person-assignment").status_code, 409)
+        enqueue.assert_not_called()
+
     def test_court_lookup_uses_same_source_fallback_only_for_exact_case_and_act_date(self):
         self.db.get.return_value = SimpleNamespace(values={"_appointment_source_values": {
             "case_number": "А99-123/2026", "doc_date": "20.11.2026", "court": "Synthetic source court",

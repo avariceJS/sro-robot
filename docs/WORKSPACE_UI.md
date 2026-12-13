@@ -81,12 +81,14 @@ API/worker/client guards constrain that action. Save is not implied by OCR
 confirmation, internal card approval, appointment creation, preview
 completion, timeout, or a worker request. Do not broaden selectors or bypass
 guards. On 2026-12-11 the owner authorized staff to create real cards through
-an explicit SRO action. For an approved person source in normal mode, choose
-**Подготовить создание в СРОАрбитре**, compare the preview and choose **Создать
-карточку в СРОАрбитре**. This path saves the fields shown in the preview. The
-address stays in the internal card and the worker does not open its separate
-SRO editor. A confirmed external save requires a verified record identity and
-matching readback. Use synthetic registries for development and tests.
+an explicit SRO action. The normal person OCR review offers **Сохранить на нашем
+сайте** and **Сохранить на нашем сайте и в СРОАрбитре**. The second choice saves
+the internal card and records the reviewing employee's external intent before
+queueing work. The worker checks the same approval, verifies the filled form,
+consumes the one-shot Save, and reads back the identified record. An assignment
+action follows verified persistence. The internal card retains address and SNILS.
+The separate card editor still supports a manual preview. Use synthetic registries
+for development and tests.
 
 If an external result is unknown, keep it in reconciliation-required state.
 Use read-only evidence to reconcile the outcome before any retry; do not turn an

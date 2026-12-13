@@ -89,11 +89,12 @@ def enqueue_write(task_id: int, live: bool = False, force: bool = False,
     return _enqueue(sro_queue, write_to_sro, task_id, live, force, preview, user_id)
 
 
-def enqueue_sro_form_preview(task_id: int, user_id: int, *, job_id: str | None = None) -> str:
+def enqueue_sro_form_preview(task_id: int, user_id: int, *, job_id: str | None = None, save_reviewed: bool = False) -> str:
     """Prepare a new person form in an isolated browser context."""
     from .jobs import prepare_sro_form
 
-    return _enqueue(sro_preview_queue, prepare_sro_form, task_id, user_id,
+    args = (task_id, user_id, True) if save_reviewed else (task_id, user_id)
+    return _enqueue(sro_preview_queue, prepare_sro_form, *args,
                     job_id=job_id)
 
 

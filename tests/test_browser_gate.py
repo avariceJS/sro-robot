@@ -10,6 +10,26 @@ from app.services import browser_gate
 
 
 class BrowserGateTests(unittest.TestCase):
+    def test_review_save_consumes_the_exact_preview_without_another_operator_action(self):
+        db = MagicMock()
+        task = db.get.return_value = SimpleNamespace(approved_by_id=7)
+        with (
+            patch.object(browser_gate, "session_scope", return_value=nullcontext(db)),
+            patch.object(browser_gate.task_service, "begin_preview"),
+            patch.object(browser_gate.task_service, "preview_token", return_value="snapshot"),
+            patch.object(browser_gate.task_service, "decide_preview", return_value=True) as decide,
+            patch.object(browser_gate.task_service, "consume_preview_save", return_value=True) as consume,
+            patch.object(browser_gate.time, "sleep") as wait,
+        ):
+            gate = browser_gate.DbReviewGate(42, user_id=7, operator_save=True, save_reviewed=True)
+            self.assertEqual(gate.ask(["synthetic-shot"]), "save")
+            task.approved_by_id = 8
+            with patch.object(browser_gate.task_service, "expire_preview"):
+                self.assertEqual(gate.ask(["synthetic-shot"]), "close")
+        decide.assert_called_once_with(db, task, "save", 7, expected_token="snapshot")
+        consume.assert_called_once_with(db, task, 7, "snapshot")
+        wait.assert_not_called()
+
     def test_preview_wait_exits_when_another_process_finishes_the_task(self) -> None:
         task = SimpleNamespace(
             id=42,

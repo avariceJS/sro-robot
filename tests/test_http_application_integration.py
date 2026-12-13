@@ -1196,13 +1196,13 @@ class HTTPApplicationIntegrationTests(unittest.TestCase):
         self.assertNotIn("Заполнить форму СРО и показать скриншоты", response.text)
         self.assertNotIn("Локальная проверка без СРО", response.text)
         self.assertNotIn("Сохранить и открыть следующее", response.text)
-        self.assertIn('name="prepare_assignment" value="1"', response.text)
+        self.assertIn('name="save_reviewed" value="1"', response.text)
         self.assertEqual(response.text.count('formaction="http://testserver/tasks/904/approve-internal-card"'), 2)
         self.assertIn("Роль должника не подтверждена автоматически", response.text)
         self.assertNotIn("Найден кандидат для ручной сверки", response.text)
         self.assertNotIn("Перенести в поле", response.text)
 
-    def test_batch_review_offers_card_confirmation_and_assignment_handoff(self) -> None:
+    def test_batch_review_offers_local_and_combined_card_save(self) -> None:
         task = SimpleNamespace(
             id=904, status=TaskStatus.needs_review, scenario="person_card",
             preview_mode="live_session", intake_item_id=None, intake_operation_id=None,
@@ -1225,11 +1225,11 @@ class HTTPApplicationIntegrationTests(unittest.TestCase):
         self.assertEqual(response.text.count(
             'formaction="http://testserver/tasks/904/approve-internal-card?registry=persons"'
         ), 2)
-        self.assertIn("Подтвердить и подготовить назначение", response.text)
+        self.assertIn("Сохранить на нашем сайте и в СРОАрбитре", response.text)
         self.assertNotIn('name="continue_review"', response.text)
         self.assertNotIn("Подтвердить и перейти к следующему", response.text)
         self.assertIn('/tasks/904/approve-internal-card?registry=persons', response.text)
-        self.assertIn('>Подтвердить только карточку</button>', response.text)
+        self.assertIn('>Сохранить на нашем сайте</button>', response.text)
         self.assertIn('href="http://testserver/debtors/intake?registry=persons&amp;intake=1&amp;status=needs_review">← К проверке выбранной загрузки</a>', response.text)
         self.assertIn('name="intake" value="1"', response.text)
         self.assertIn("registry=persons", response.text)

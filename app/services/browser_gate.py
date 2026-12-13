@@ -26,11 +26,12 @@ class DbReviewGate:
     """`ReviewGate`, который спрашивает оператора через базу и веб-интерфейс."""
 
     def __init__(self, task_id: int, timeout_s: int = DEFAULT_TIMEOUT_S, user_id: int | None = None,
-                 *, operator_save: bool = False):
+                 *, operator_save: bool = False, save_reviewed: bool = False):
         self.task_id = task_id
         self.timeout_s = timeout_s
         self.user_id = user_id
         self.operator_save = operator_save
+        self.save_reviewed = save_reviewed
 
     def ask(self, screenshots: list[str]) -> str:
         with session_scope() as db:
@@ -41,6 +42,13 @@ class DbReviewGate:
                 task_service.begin_preview(db, task, screenshots, self.user_id)
                 snapshot_token = task_service.preview_token(task)
             except task_service.InvalidTaskTransition:
+                return "close"
+            if self.save_reviewed:
+                if (self.operator_save and task.approved_by_id == self.user_id
+                        and task_service.decide_preview(db, task, "save", self.user_id, expected_token=snapshot_token)
+                        and task_service.consume_preview_save(db, task, self.user_id, snapshot_token)):
+                    return "save"
+                task_service.expire_preview(db, task)
                 return "close"
 
         deadline = time.monotonic() + self.timeout_s
