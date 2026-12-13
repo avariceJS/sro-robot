@@ -83,15 +83,17 @@ completion, timeout, or a worker request. Do not broaden selectors or bypass
 guards. In the local desktop office, Chrome's KAD helper opens one tab for the
 person preview in the employee's current window. The confirmed official form
 loads in the background. After the origin and fields are checked, the helper
-shows the filled form with submission disabled. The Chrome profile must have
-its own SROArbitr sign-in. The helper does not import server session state.
+shows the filled form with submission disabled. Click a main section or use
+the left and right arrow keys to switch panels locally. Nested editors stay
+closed. The Chrome profile must have its own SROArbitr sign-in. The helper
+does not import server session state.
 
 On a local person review, **Создать карточку в СРОАрбитре** commits the
 reviewed fields first. Each separate employee request opens a fresh blank
 from that act, including when a duplicate exists or a prior blank failed.
 An Add may leave an empty vendor row even if Save is never clicked. The
 request does not reuse an old form or update an existing vendor record.
-Concurrent clicks during preparation share the active request. Helper 0.3.2
+Concurrent clicks during preparation share the active request. Helper 0.3.3
 binds polling to that request. Queue redelivery cannot authorize a second
 Add. Address and SNILS stay internal. Use synthetic registries for tests.
 

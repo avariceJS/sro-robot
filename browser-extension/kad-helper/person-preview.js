@@ -1,4 +1,4 @@
-/* Load the official form in one inactive Chrome tab, then expose an inert preview. */
+/* Load the official form in one inactive Chrome tab, then expose a read-only preview. */
 (() => {
   const api = globalThis.chrome;
   const office = new Set(['http://127.0.0.1:8000', 'http://localhost:8000']);
@@ -57,8 +57,58 @@
         if (node.value !== values[key]) return 'mismatch';
       }
     }
+    // The WebForms tab handlers were detached with the form. Switch only
+    // the main person sections. Nested editors stay closed.
+    const header = preview.querySelector('#ctl00_pContent_TabContainer1_header.ajax__tab_header');
+    if (header) {
+      const container = header.parentElement;
+      const tabs = [];
+      for (const tab of header.querySelectorAll('a.ajax__tab_tab[id^="__tab_ctl00_pContent_"]')) {
+        const item = tab.closest('.ajax__tab');
+        const id = tab.id.slice('__tab_'.length);
+        const panel = container.querySelector('#' + CSS.escape(id));
+        if (item?.parentElement !== header || item.id !== id + '_tab'
+            || !panel?.matches('.ajax__tab_panel') || panel.closest('.ajax__tab_container') !== container
+            || item.classList.contains('ajax__tab_disabled') || tab.getAttribute('aria-disabled') === 'true') continue;
+        tabs.push({item, tab, panel});
+      }
+      if (!tabs.length) return 'invalid';
+      header.setAttribute('role', 'tablist');
+      function select(index) {
+        tabs.forEach(({item, tab, panel}, i) => {
+          const active = i === index;
+          item.classList.toggle('ajax__tab_active', active);
+          tab.setAttribute('aria-selected', String(active));
+          tab.tabIndex = active ? 0 : -1;
+          panel.style.display = active ? '' : 'none';
+          panel.style.visibility = active ? 'visible' : 'hidden';
+        });
+      }
+      tabs.forEach(({item, tab, panel}, index) => {
+        tab.setAttribute('role', 'tab');
+        tab.setAttribute('aria-controls', panel.id);
+        panel.setAttribute('role', 'tabpanel');
+        panel.setAttribute('aria-labelledby', tab.id);
+        item.style.cursor = tab.style.cursor = 'pointer';
+        item.style.userSelect = 'none';
+        item.addEventListener('click', event => {
+          event.preventDefault();
+          select(index);
+          tab.focus({preventScroll: true});
+        });
+        tab.addEventListener('keydown', event => {
+          if (!['ArrowLeft', 'ArrowRight', 'Enter', ' '].includes(event.key)) return;
+          event.preventDefault();
+          const step = event.key === 'ArrowLeft' ? -1 : event.key === 'ArrowRight' ? 1 : 0;
+          const next = (index + step + tabs.length) % tabs.length;
+          select(next);
+          tabs[next].tab.focus({preventScroll: true});
+        });
+      });
+      select(Math.max(0, tabs.findIndex(({item}) => item.classList.contains('ajax__tab_active'))));
+    }
     const note = document.createElement('p');
-    note.textContent = 'Предпросмотр из СРО Робота. Данные не отправляются в СРОАрбитр.';
+    note.textContent = 'Просмотр из СРО Робота. Можно переключать разделы. Изменение и сохранение отключены.';
     note.style.cssText = 'background:#fff8df;color:#402c00;padding:12px;margin:0;font:600 14px sans-serif';
     document.body.replaceChildren(note, preview);
     return 'ready';

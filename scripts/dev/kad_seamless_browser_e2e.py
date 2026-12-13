@@ -276,7 +276,7 @@ def inspect_package(directory: Path, *, legacy: bool = False) -> dict[str, objec
         # real page's update-required branch without substituting a fake bridge.
         manifest["version"] = "0.2.12"
         manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    if manifest.get("version") != ("0.2.12" if legacy else "0.3.2"):
+    if manifest.get("version") != ("0.2.12" if legacy else "0.3.3"):
         raise AssertionError("Packaged helper version did not match the expected production pin")
     if manifest.get("host_permissions") != ["https://kad.arbitr.ru/*", OFFICE_ORIGIN + "/*"]:
         raise AssertionError("Store package includes a host other than canonical office and KAD origins")
