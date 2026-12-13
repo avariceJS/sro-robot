@@ -35,7 +35,7 @@ class PhotoPersonReviewTests(unittest.TestCase):
         self.assertEqual(form["address"], self.address)
         self.assertEqual(form["address_kind"], "registration")
         self.assertEqual(form["inn"], self.identities[0])
-        self.assertFalse(form["snils"])
+        self.assertNotIn("snils", form)
 
     def test_explicit_debtor_filing_can_close_an_inline_biography(self):
         identifier = self.identities[0]
@@ -48,7 +48,7 @@ class PhotoPersonReviewTests(unittest.TestCase):
         expected = self.form([reading, reading + "."])
         self.assertEqual(expected["last_name"], "Иванов")
         self.assertEqual(expected["inn"], identifier)
-        self.assertEqual(expected["snils"], "123-456-789 64")
+        self.assertNotIn("snils", expected)
         self.assertEqual(expected["address"], self.address)
         for unsafe in (
             reading.replace("с заявлением должника", "с заявлением кредитора"),

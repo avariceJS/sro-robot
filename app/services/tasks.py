@@ -283,6 +283,14 @@ def approval_matches(db: Session, task: Task) -> bool:
     )
 
 
+def _review_values(task: Task, values: dict[str, str]) -> dict[str, str]:
+    # Preserve the snapshot of old approvals. New submissions never set this field.
+    result = {key: (value or "").strip() for key, value in values.items() if key != "snils"}
+    if "snils" in (task.values or {}):
+        result["snils"] = task.values["snils"]
+    return result
+
+
 def approved_review_replay_matches(
     db: Session,
     task: Task,
@@ -291,7 +299,7 @@ def approved_review_replay_matches(
 ) -> bool:
     """Check under the task lock whether a stale form repeats committed approval data."""
     lock_task_for_update(db, task)
-    normalized = {name: (value or "").strip() for name, value in values.items()}
+    normalized = _review_values(task, values)
     return bool(
         task.status == TaskStatus.approved
         and task.approved_by_id == user_id
@@ -308,7 +316,7 @@ def saved_review_replay_matches(
 ) -> bool:
     """Check whether this employee's exact field save was already committed."""
     lock_task_for_update(db, task)
-    normalized = {name: (value or "").strip() for name, value in values.items()}
+    normalized = _review_values(task, values)
     latest_save = db.scalar(
         select(Event)
         .where(Event.task_id == task.id, Event.kind == "fields_saved")
@@ -941,7 +949,7 @@ def save_values(
     lock_task_for_update(db, task)
     if task.status not in (TaskStatus.needs_review, TaskStatus.approved):
         raise ValueError(f"Нельзя редактировать поля задания в статусе {task.status.value}")
-    normalized = {k: (v or "").strip() for k, v in values.items()}
+    normalized = _review_values(task, values)
     from .fields import assert_bound_address_matches
     assert_bound_address_matches(task, normalized)
     changed = normalized != (task.values or {})
@@ -1717,8 +1725,8 @@ def _mixed_preview_proposal(task: Task) -> tuple[dict[str, str], dict, str] | No
                         {"fio_raw": fio_raw, "name_fields": role_name},
                     ),
                 }
-                proposal_values = {row.attr: row.value.strip() for row in rows}
-                for attr in ("inn", "snils", "address", "address_kind"):
+                proposal_values = _review_values(task, {row.attr: row.value for row in rows})
+                for attr in ("inn", "address", "address_kind"):
                     if attr in proposal_values:
                         proposal_values[attr] = ""
                 return proposal_values, occurrence, route_key[1]
@@ -1789,7 +1797,7 @@ def _mixed_preview_proposal(task: Task) -> tuple[dict[str, str], dict, str] | No
         shown_value = str(getattr(rows_by_attr.get(attr), "value", "") or "").strip().casefold()
         if selected_value and shown_value and selected_value != shown_value:
             return None
-    proposal_values = {row.attr: row.value.strip() for row in rows}
+    proposal_values = _review_values(task, {row.attr: row.value for row in rows})
     name_source = field(chosen, "last_name")
     occurrence = {
         "kind": "review_person_candidate",
@@ -1879,7 +1887,7 @@ def request_owned_preview_refresh(
             or any(not isinstance(k, str) or not isinstance(v, str) or len(v) > 2048
                    for k, v in new_values.items())):
         return False
-    normalized = {key: value.strip() for key, value in new_values.items()}
+    normalized = _review_values(task, new_values)
     new_digest = values_digest(normalized)
     if getattr(task, "preview_refresh_state", "idle") == "requested":
         return bool(task.preview_refresh_actor_id == user_id

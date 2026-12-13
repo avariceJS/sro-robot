@@ -1024,7 +1024,7 @@ def task_page(
             internal_card = assignments.person_window_card(db, task, bound_card_id)
     internal_card_error = request.query_params.get("internal_card", "")
     matching_debtor = reviewed_debtor_match(db, task) if internal_card is None else None
-    review_fields, selected_occurrence = fields.review_fields_with_occurrence(task)
+    review_fields, selected_occurrence = fields.office_review_with_occurrence(task)
     disposition = fields.disposition_review_requisites(task, review_fields)
     preparation = (task.recognized or {}).get(PREPARATION_KEY) or {}
     alternate_inn = None if disposition and "inn" in disposition["updates"] else fields.alternate_person_inn(task, review_fields)

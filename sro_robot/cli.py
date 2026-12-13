@@ -30,7 +30,6 @@ SHOWN_FIELDS = (
     ("Имя", "first_name"),
     ("Отчество", "middle_name"),
     ("ИНН", "inn"),
-    ("СНИЛС", "snils"),
     ("Адрес", "address"),
     ("Тип адреса", "address_kind"),
 )

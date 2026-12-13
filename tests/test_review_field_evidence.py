@@ -6,7 +6,7 @@ from unittest.mock import MagicMock, patch
 
 from app.services.fields import disposition_review_requisites, partial_address_hint, review_fields, review_fields_with_occurrence, summary
 from app.db.models import TaskStatus
-from app.services import tasks
+from app.services import assignments, fields as office_fields, tasks
 from sro_robot.core.extract import parse, parse_file
 from sro_robot.core.entity_extract import parse_entity
 from sro_robot.core.models import card_to_fields
@@ -96,6 +96,33 @@ class ReviewFieldEvidenceTests(unittest.TestCase):
             task.recognized["case_number"] = malformed
             self.assertIsNone(partial_address_hint(task, *review_fields_with_occurrence(task)))
 
+    def test_selected_identity_evidence_blocks_a_different_address_and_card_without_form_input(self):
+        inn = "990000000041"
+        case = "А99-123/2099"
+        def occurrence(start, snils, address):
+            item = self.person_suggestion(variant=0, start=start, inn=inn, snils=snils, address=address)
+            item["fields"]["address"]["source_case_number"] = case
+            return item
+
+        first = occurrence(10, "112-233-445 95", "г. Макетный, дом 1")
+        other = occurrence(100, "123-456-789 64", "г. Макетный, дом 2")
+        def source(items):
+            return SimpleNamespace(
+                scenario="person_card", values={"case_number": case, "inn": inn},
+                recognized={"case_number": {"value": case}, "_review_suggestions_v1": items},
+            )
+
+        task = source([first, other])
+        self.assertNotIn("snils", {field.attr for field in review_fields(task)})
+        self.assertEqual(office_fields.source_snils(task), "11223344595")
+        office_fields.assert_bound_address_matches(task, {**task.values, "address": "г. Макетный, дом 1"})
+        with self.assertRaises(office_fields.BoundAddressConflict):
+            office_fields.assert_bound_address_matches(task, {**task.values, "address": "г. Макетный, дом 2"})
+        debtor = SimpleNamespace(values={}, source_task=source([other]))
+        self.assertTrue(assignments._conflicting_identity_evidence(task, debtor))
+        task.values["first_name"] = "Другой"
+        self.assertEqual(office_fields.source_snils(task), "")
+
     def test_partial_address_in_closed_person_biography_remains_visible_under_review(self) -> None:
         address = "123456, Учебная область, Учебно-Опытный район, с. Ясная Поляна"
         wrapped_address = address.replace("Ясная Поляна", "Ясная\nПоляна")
@@ -176,10 +203,13 @@ class ReviewFieldEvidenceTests(unittest.TestCase):
             with self.subTest(changed=changed):
                 task.values = changed
                 self.assertFalse(any(row.value for row in review_fields(task) if row.attr in ("address", "address_kind")))
-                task.values = {}
+                # Only a previously stored correction can override the source SNILS.
+                prior = {"snils": changed["snils"]} if "snils" in changed else {}
+                task.values = prior.copy()
                 with patch.object(tasks, "lock_task_for_update"), self.assertRaisesRegex(ValueError, "Адрес из OCR"):
                     tasks.save_values(MagicMock(), task, {**submission, **changed}, 7)
-                self.assertEqual(task.values, {})
+                self.assertEqual(task.values, prior)
+        task.values = {}
         with patch.object(tasks, "lock_task_for_update"), patch.object(tasks, "log"):
             tasks.save_values(MagicMock(), task, submission, 7)
         self.assertEqual(task.values["address"], address)
@@ -258,10 +288,20 @@ class ReviewFieldEvidenceTests(unittest.TestCase):
         self.assertEqual(next(row.value for row in rows if row.attr == "inn"), "")
         proposal = disposition_review_requisites(task, rows)
         self.assertEqual(proposal["page"], 2)
+        self.assertNotIn("snils", proposal["expected"])
         self.assertEqual(proposal["updates"], {
-            "inn": "990000000041", "snils": "112-233-445 95",
+            "inn": "990000000041",
             "address": "г. Учебный, ул. Тестовая, д. 7", "address_kind": "registration",
         })
+        approved = {**proposal["expected"], **proposal["updates"]}
+        task.values = approved
+        self.assertEqual(office_fields.source_snils(task), "11223344595")
+        task.values = {**approved, "address": "г. Учебный, д. 9", "address_kind": "postal"}
+        self.assertEqual(office_fields.source_snils(task), "11223344595")
+        self.assertIsNone(disposition_review_requisites(task, review_fields(task)))
+        for changed in ({"case_number": "А99-124/2099"}, {"first_name": "Ирина"}, {"inn": "990000000115"}):
+            task.values = {**approved, **changed}
+            self.assertEqual(office_fields.source_snils(task), "")
         for attr, value in (("case_number", "А99-124/2099"), ("first_name", "Ирина"), ("inn", "990000000115")):
             with self.subTest(attr=attr):
                 task.values = {attr: value}
@@ -345,9 +385,9 @@ class ReviewFieldEvidenceTests(unittest.TestCase):
         fields = {row.attr: row for row in review_fields(task)}
 
         self.assertEqual(fields["inn"].value, "111111111111")
-        self.assertEqual(fields["snils"].value, "111-111-111 11")
+        self.assertNotIn("snils", fields)
         self.assertEqual(fields["address"].value, "123456, город Первый, улица Первая, дом 1")
-        for attr in ("inn", "snils", "address", "address_kind"):
+        for attr in ("inn", "address", "address_kind"):
             self.assertEqual(fields[attr].source_variant, 0)
             self.assertEqual(fields[attr].source_start, 10)
             self.assertEqual(fields[attr].source_boxes[0]["x"], 0.01)
@@ -566,7 +606,8 @@ class ReviewFieldEvidenceTests(unittest.TestCase):
 
         fields = {item.attr: item for item in review_fields(task)}
 
-        for name in ("last_name", "first_name", "middle_name", "inn", "snils", "address"):
+        self.assertNotIn("snils", fields)
+        for name in ("last_name", "first_name", "middle_name", "inn", "address"):
             with self.subTest(field=name):
                 self.assertEqual(fields[name].source_variant, 0)
                 self.assertLess(fields[name].source_start, fields[name].source_end)
@@ -579,7 +620,7 @@ class ReviewFieldEvidenceTests(unittest.TestCase):
             )
         self.assertEqual(text[fields["inn"].source_start:fields["inn"].source_end], "772881234508")
         self.assertEqual(
-            text[fields["snils"].source_start:fields["snils"].source_end],
+            text[card.snils.source_start:card.snils.source_end],
             "112-233-445 95",
         )
         self.assertEqual(
@@ -601,13 +642,13 @@ class ReviewFieldEvidenceTests(unittest.TestCase):
 
         self.assertEqual(text[fields["inn"].source_start:fields["inn"].source_end], "772881234508")
         self.assertEqual(
-            text[fields["snils"].source_start:fields["snils"].source_end],
+            text[card.snils.source_start:card.snils.source_end],
             "112-233-445 95",
         )
         address_source = text[fields["address"].source_start:fields["address"].source_end]
         self.assertEqual(" ".join(address_source.split()), fields["address"].value)
         self.assertTrue(fields["inn"].warning)
-        self.assertTrue(fields["snils"].warning)
+        self.assertTrue(card.snils.warning)
         self.assertTrue(fields["address"].warning)
 
     def test_entity_review_fields_expose_metadata_and_court_source_spans(self) -> None:

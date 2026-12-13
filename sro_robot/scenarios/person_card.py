@@ -48,7 +48,8 @@ class PersonCardScenario(Scenario):
     list_path = PERSON_LIST_PATH
     selectors = PERSON_SELECTORS
 
-    fields = (
+    # OCR evidence can distinguish people without becoming an office input.
+    evidence_fields = (
         FieldSpec("case_number", "Номер дела", required=True),
         FieldSpec("doc_date", "Дата документа", required=True),
         FieldSpec("last_name", "Фамилия", required=True),
@@ -63,6 +64,8 @@ class PersonCardScenario(Scenario):
             ("actual", "Фактический адрес"),
         )),
     )
+
+    fields = tuple(spec for spec in evidence_fields if spec.attr != "snils")
 
     def validate_prepare(self, card: DebtorCard) -> list[str]:
         """A coherent name may be previewed before case/date are reviewed."""

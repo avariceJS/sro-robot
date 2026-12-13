@@ -866,7 +866,6 @@ CARD_REVISION_LABELS = {
     "first_name": "Имя",
     "middle_name": "Отчество",
     "inn": "ИНН",
-    "snils": "СНИЛС",
     "address": "Адрес",
     "address_kind": "Тип адреса",
     "case_number": "Номер дела",
@@ -1126,7 +1125,7 @@ def _render_debtor_card_page(
     if conflict_values is not None:
         labels = {
             "last_name": "Фамилия", "first_name": "Имя", "middle_name": "Отчество",
-            "inn": "ИНН", "snils": "СНИЛС", "address": "Адрес",
+            "inn": "ИНН", "address": "Адрес",
             "case_number": "Номер дела", "court": "Суд", "doc_date": "Дата документа",
             "doc_type": "Тип документа", "legal_name": "Полное наименование",
             "short_name": "Сокращённое наименование", "ogrn": "ОГРН",

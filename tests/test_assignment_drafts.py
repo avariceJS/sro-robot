@@ -62,18 +62,16 @@ class AssignmentDraftServiceTests(unittest.TestCase):
         self.db.flush.assert_called_once()
         create_assignment.assert_not_called()
 
-    def test_task_to_card_creation_rejects_invalid_person_snils(self):
+    def test_task_to_card_creation_excludes_person_snils(self):
         self.db.scalar.side_effect = [self.task, None]
         self.card.snils = Field(value="11223344596")
         with (
             patch.object(assignments.task_service, "approval_matches", return_value=True),
             patch.object(assignments, "card_of", return_value=self.card),
         ):
-            with self.assertRaisesRegex(assignments.DraftNotReady, "контрольной суммы"):
-                assignments.create_debtor_card_from_task(self.db, 41, 7)
-
-        self.db.add.assert_not_called()
-        self.db.flush.assert_not_called()
+            created = assignments.create_debtor_card_from_task(self.db, 41, 7)
+        self.assertNotIn("snils", created.values)
+        self.assertEqual(self.card.snils.value, "11223344596")
 
     def test_confirming_a_prepared_card_reevaluates_the_applicant_prefill(self):
         self.card.doc_date = Field("20.11.2026")
@@ -84,6 +82,7 @@ class AssignmentDraftServiceTests(unittest.TestCase):
             with self.subTest(applicant=applicant):
                 debtor = SimpleNamespace(
                     id=9, preparation_state="prepared", version=1, display_name="Иванов Иван Петрович",
+                    values={"snils": {"value": "112-233-445 95"}},
                 )
                 draft = SimpleNamespace(debtor_card_id=9, version=1, case_number="А40-123/2026", values={
                     assignments._KAD_PREPARED: True,
@@ -97,6 +96,7 @@ class AssignmentDraftServiceTests(unittest.TestCase):
                     patch.object(assignments, "card_of", return_value=self.card),
                 ):
                     self.assertIs(assignments.create_debtor_card_from_task(self.db, 41, 7), debtor)
+                self.assertEqual(debtor.values["snils"]["value"], "112-233-445 95")
                 self.assertEqual(draft.values["applicant"], displayed)
                 self.assertEqual(draft.values["_appointment_source_values"]["applicant"], applicant)
                 self.assertNotIn(assignments._KAD_PREPARED, draft.values)
@@ -2115,7 +2115,7 @@ class AssignmentDraftRouteTests(unittest.TestCase):
         self.db.rollback.assert_called_once()
         self.db.commit.assert_not_called()
 
-    def test_invalid_manual_snils_stays_visible_for_correction(self):
+    def test_invalid_manual_inn_stays_visible_for_correction(self):
         employee = SimpleNamespace(full_name="Synthetic employee", login="synthetic")
         card = SimpleNamespace(
             id=6, entity_kind="person", version=2, values={}, inn=None,
@@ -2127,16 +2127,16 @@ class AssignmentDraftRouteTests(unittest.TestCase):
         self.db.execute.return_value.all.return_value = []
         with patch.object(
             assignments, "update_debtor_card",
-            side_effect=assignments.DraftNotReady("СНИЛС должен пройти проверку контрольной суммы"),
+            side_effect=assignments.DraftNotReady("ИНН должен пройти проверку контрольной суммы"),
         ):
             response = self.client.post("/debtors/6", data={
                 "version": "2", "action": "confirm", "last_name": "Синтетический",
-                "first_name": "Должник", "snils": "11223344596",
+                "first_name": "Должник", "inn": "112233445966",
             })
 
         self.assertEqual(response.status_code, 200)
-        self.assertIn('name="snils" maxlength="2000" value="11223344596"', response.text)
-        self.assertIn("СНИЛС должен пройти проверку", response.text)
+        self.assertIn('name="inn" maxlength="2000" value="112233445966"', response.text)
+        self.assertIn("ИНН должен пройти проверку", response.text)
         self.assertEqual(response.headers["cache-control"], "private, no-store")
         self.db.rollback.assert_called_once()
         self.db.commit.assert_not_called()
@@ -2152,7 +2152,7 @@ class AssignmentDraftRouteTests(unittest.TestCase):
         self.db.execute.return_value.all.return_value = []
         response = self.client.get("/debtors/91")
         self.assertEqual(response.status_code, 200)
-        self.assertIn('name="snils" maxlength="2000" value=""', response.text)
+        self.assertNotIn('name="snils"', response.text)
         self.assertIn('name="court" rows="2" maxlength="2000"></textarea>', response.text)
         self.assertNotIn('value="None"', response.text)
 
@@ -2284,40 +2284,19 @@ class AssignmentDraftRouteTests(unittest.TestCase):
         self.assertEqual(card.version, 2)
         self.db.flush.assert_not_called()
 
-    def test_manual_person_card_rejects_invalid_snils_without_mutation(self):
-        for snils in ("11223344596", "1122334459x"):
-            with self.subTest(snils=snils):
+    def test_obsolete_person_field_cannot_be_added_or_overwritten_by_stale_forms(self):
+        for old in ({}, {"snils": {"value": "112-233-445 95"}}):
+            with self.subTest(legacy=bool(old)):
                 card = SimpleNamespace(
-                    id=25, entity_kind="person", version=1, values={}, inn=None,
+                    id=25, entity_kind="person", version=1, values=old.copy(), inn=None,
                     display_name="Новая карточка", preparation_state="draft",
                 )
                 self.db.scalar.return_value = card
-                values = {name: "" for name in assignments.ENTITY_CARD_FIELDS["person"]}
-                values.update(last_name="Синтетический", first_name="Должник", snils=snils)
-
-                with self.assertRaises(assignments.DraftNotReady):
-                    assignments.update_debtor_card(self.db, card.id, 7, 1, values)
-
-                self.assertEqual(card.values, {})
-                self.assertEqual(card.display_name, "Новая карточка")
-                self.assertEqual(card.version, 1)
-                self.db.flush.assert_not_called()
-                self.db.reset_mock()
-
-    def test_manual_person_card_normalizes_valid_snils(self):
-        card = SimpleNamespace(
-            id=26, entity_kind="person", version=1, values={}, inn=None,
-            display_name="Новая карточка", preparation_state="draft",
-        )
-        self.db.scalar.return_value = card
-        values = {name: "" for name in assignments.ENTITY_CARD_FIELDS["person"]}
-        values.update(last_name="Синтетический", first_name="Должник", snils="11223344595")
-
-        assignments.update_debtor_card(self.db, card.id, 7, 1, values)
-
-        self.assertEqual(card.values["snils"]["value"], "112-233-445 95")
-        self.assertEqual(card.preparation_state, "reviewed")
-        self.assertEqual(card.version, 2)
+                values = dict(last_name="Синтетический", first_name="Должник", snils="11223344596")
+                assignments.update_debtor_card(self.db, card.id, 7, 1, values)
+                self.assertEqual(card.values.get("snils"), old.get("snils"))
+                self.assertEqual(card.preparation_state, "reviewed")
+                self.assertEqual(card.version, 2)
 
     def test_manual_cards_reject_all_zero_inn_for_person_and_organization(self):
         for entity_kind, value_field, inn in (

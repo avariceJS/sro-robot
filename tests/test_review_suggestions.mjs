@@ -47,7 +47,7 @@ test("candidate transfer only copies into the matching editable input and dispat
 test("disposition copy applies the whole suggestion only while the matching review fields are unchanged", () => {
   const status = {};
   const events = [];
-  const inputs = new Map(Object.entries({ first_name: "Анна", inn: "", snils: "" }).map(([name, value]) => [name, {
+  const inputs = new Map(Object.entries({ first_name: "Анна", inn: "", address: "" }).map(([name, value]) => [name, {
     value,
     dispatchEvent(event) { events.push([name, event.type]); },
     focus() { events.push([name, "focus"]); },
@@ -56,8 +56,8 @@ test("disposition copy applies the whole suggestion only while the matching revi
     form: { elements: { namedItem: (name) => inputs.get(name) } },
     parentElement: { querySelector: () => status },
     dataset: { reviewDisposition: JSON.stringify({
-      expected: { first_name: "Анна", inn: "", snils: "" },
-      updates: { inn: "990000000041", snils: "112-233-445 95" },
+      expected: { first_name: "Анна", inn: "", address: "" },
+      updates: { inn: "990000000041", address: "г. Макетный, ул. Тестовая, д. 5" },
     }) },
   };
   const event = { target: { closest: (selector) => selector === "[data-review-disposition]" ? button : null } };
@@ -66,13 +66,13 @@ test("disposition copy applies the whole suggestion only while the matching revi
   click(event);
   assert.match(status.textContent, /Поля изменились/);
   assert.equal(inputs.get("inn").value, "990000000115");
-  assert.equal(inputs.get("snils").value, "");
+  assert.equal(inputs.get("address").value, "");
   assert.deepEqual(events, []);
 
   inputs.get("inn").value = "";
   click(event);
   assert.equal(inputs.get("inn").value, "990000000041");
-  assert.equal(inputs.get("snils").value, "112-233-445 95");
+  assert.equal(inputs.get("address").value, "г. Макетный, ул. Тестовая, д. 5");
   assert.equal(button.disabled, true);
-  assert.deepEqual(events, [["inn", "input"], ["inn", "change"], ["snils", "input"], ["snils", "change"], ["inn", "focus"]]);
+  assert.deepEqual(events, [["inn", "input"], ["inn", "change"], ["address", "input"], ["address", "change"], ["inn", "focus"]]);
 });

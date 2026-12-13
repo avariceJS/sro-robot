@@ -1503,7 +1503,8 @@ class BulkProcessingPostgresTests(unittest.TestCase):
                 self.assertIn('name="first_name" id="first_name" value="Анна"', response.text)
                 self.assertIn('name="middle_name" id="middle_name" value="Петровна"', response.text)
                 self.assertIn(f'name="inn" id="inn" value="{self.inn}"', response.text)
-                self.assertIn('name="snils" id="snils" value="112-233-445 95"', response.text)
+                self.assertNotIn('name="snils"', response.text)
+                self.assertNotIn("112-233-445 95", response.text)
                 self.assertIn('name="address" id="address" value="101000, г. Примерск, улица Тестовая, дом 7"', response.text)
         finally:
             app.dependency_overrides.pop(get_session, None)
@@ -2931,35 +2932,40 @@ class BulkProcessingPostgresTests(unittest.TestCase):
             self.assertEqual(rejected.payload["reason"], "precondition_not_met")
             self.assertNotIn(submitted, repr(rejected.payload))
 
-    def test_internal_card_approval_refuses_invalid_manual_snils_without_partial_commit(self):
-        task_id = self.make_task()
-        self.recognize(task_id)
-        with SessionLocal() as db:
-            token = tasks.review_token(db.get(Task, task_id))
+    def test_office_excludes_snils_but_source_conflicts_still_prevent_reuse(self):
+        def review(identifier):
+            task_id = self.make_task()
+            source = (
+                "ОПРЕДЕЛЕНИЕ 14 октября 2099 года. Дело № А99-12345/2099.\n"
+                f"Должник: Макетова Анна Петровна, ИНН {self.inn}, СНИЛС {identifier}\n"
+            )
+            with session_scope() as db:
+                task = db.get(Task, task_id)
+                self.assertTrue(tasks.save_recognized(db, task, parse([source])))
+                self.assertEqual(fields.source_snils(task), identifier.replace("-", "").replace(" ", ""))
+                self.assertNotIn("snils", {row.attr for row in fields.review_fields(task)})
+                prepared = db.scalar(select(DebtorCardDraft).where(DebtorCardDraft.source_task_id == task_id))
+                if prepared is not None:
+                    self.assertNotIn("snils", prepared.values)
+                token = tasks.review_token(task)
+            response = self.post_review_form(task_id, token, {"snils": "11223344596", "save_and_exit": "1"})
+            self.assertEqual(response.status_code, 303)
+            with SessionLocal() as db:
+                task = db.get(Task, task_id)
+                self.assertNotIn("snils", task.values)
+                self.assertTrue(tasks.approval_matches(db, task))
+            return task_id
 
-        submitted = "11223344596"
-        response = self.post_review_form(
-            task_id, token, {"snils": submitted}, action="approve-internal-card",
-        )
-
-        self.assertEqual(response.status_code, 409)
-        self.assertIn("СНИЛС должен содержать 11 цифр", response.text)
-        self.assertIn(submitted, response.text)
-        self.assertNotIn(f'formaction="http://testserver/tasks/{task_id}/approve-internal-card"', response.text)
+        first = review("112-233-445 95")
+        same = review("112-233-445 95")
+        other = review("123-456-789 64")
         with SessionLocal() as db:
-            task = db.get(Task, task_id)
-            candidate = db.scalar(select(DebtorCardDraft).where(DebtorCardDraft.source_task_id == task_id))
-            self.assertEqual(task.status, TaskStatus.needs_review)
-            self.assertEqual(task.values, {})
-            self.assertEqual(candidate.preparation_state, "prepared")
-            self.assertEqual(candidate.version, 1)
-            rejected = db.scalar(select(Event).where(
-                Event.task_id == task_id,
-                Event.kind == "operator_action_not_applied",
-            ))
-            self.assertEqual(rejected.user_id, self.users[1])
-            self.assertEqual(rejected.payload["action"], "approve")
-            self.assertNotIn(submitted, repr(rejected.payload))
+            card = db.execute(select(DebtorCardDraft).where(DebtorCardDraft.inn == self.inn)).scalar_one()
+            self.assertEqual(card.source_task_id, first)
+            self.assertNotIn("snils", card.values)
+            self.assertEqual(assignments.reviewed_debtor_match(db, db.get(Task, same)).id, card.id)
+            self.assertIsNone(assignments.reviewed_debtor_match(db, db.get(Task, other)))
+            self.assertIsNone(assignments.person_window_card(db, db.get(Task, other), card.id))
 
     def test_kad_results_appear_in_their_registry_before_confirmation(self):
         from app.db.models import KadSourceRun
@@ -3385,7 +3391,11 @@ class BulkProcessingPostgresTests(unittest.TestCase):
                     assignments.assignment_after_blank(db, task, card_id + 1, actor, before_blank)
                 with self.assertRaises(assignments.DraftConflict):
                     assignments.assignment_after_blank(db, task, card_id, actor, "")
-                assignments.update_debtor_card(db, card_id, actor, version, values, confirm=True)
+                unchanged = assignments.update_debtor_card(db, card_id, actor, version, values, confirm=True)
+                self.assertEqual(unchanged.version, version)
+                edited = {**values, "court": "Другой арбитражный суд"}
+                changed = assignments.update_debtor_card(db, card_id, actor, version, edited, confirm=True)
+                self.assertEqual(changed.version, version + 1)
                 with self.assertRaises(assignments.DraftConflict):
                     assignments.assignment_after_blank(db, task, card_id, actor, before_blank)
             with session_scope() as db:

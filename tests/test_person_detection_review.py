@@ -37,9 +37,9 @@ class PersonDetectionReviewTests(unittest.TestCase):
 
         address = '101000, г. Макетный, ул. Учебная, д. 7, кв. 8'
         fields = verify(original, [recovered, recovered], address)
-        self.assertEqual(fields['snils'].value, '112-233-445 95')
+        self.assertNotIn('snils', fields)
         self.assertEqual(fields['last_name'].value, 'Иванов')
-        for attr in ('snils', 'address', 'address_kind'):
+        for attr in ('address', 'address_kind'):
             row = fields[attr]
             self.assertEqual(row.evidence_status, 'uncertain')
             self.assertEqual(row.source_variant, 1)
@@ -93,7 +93,7 @@ class PersonDetectionReviewTests(unittest.TestCase):
         task = SimpleNamespace(scenario='person_card', recognized=recognized, values={})
         rows = {row.attr: row for row in review_fields(task)}
         expected = {'last_name':'Иванова', 'first_name':'Анна', 'middle_name':'Сергеевна',
-                    'inn':'772881234508', 'snils':'112-233-445 95',
+                    'inn':'772881234508',
                     'address':'г. Макетный, ул. Учебная, д. 7, кв. 1'}
         for attr, value in expected.items():
             with self.subTest(attr=attr):

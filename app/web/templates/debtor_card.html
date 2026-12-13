@@ -40,7 +40,7 @@
   {% if error == "invalid" %}<p class="field-warning" role="alert">{{ validation_message or "Проверьте введённые значения." }}</p>{% endif %}
   {% if error == "duplicate" %}<p class="field-warning" role="alert">Такая карточка уже существует или реквизиты совпали с другой карточкой.</p>{% endif %}
   {% if notice %}<p role="status">Исправления сохранены.</p>{% endif %}
-  {% set labels = {"last_name":"Фамилия", "first_name":"Имя", "middle_name":"Отчество", "inn":"ИНН", "snils":"СНИЛС", "address":"Адрес", "address_kind":"Тип адреса", "case_number":"Номер дела", "court":"Суд", "doc_date":"Дата документа", "doc_type":"Тип документа", "legal_name":"Полное наименование", "short_name":"Сокращённое наименование", "legal_form":"Организационная форма", "debtor_name":"ФИО индивидуального предпринимателя", "ogrn":"ОГРН", "ogrnip":"ОГРНИП", "kpp":"КПП"} %}
+  {% set labels = {"last_name":"Фамилия", "first_name":"Имя", "middle_name":"Отчество", "inn":"ИНН", "address":"Адрес", "address_kind":"Тип адреса", "case_number":"Номер дела", "court":"Суд", "doc_date":"Дата документа", "doc_type":"Тип документа", "legal_name":"Полное наименование", "short_name":"Сокращённое наименование", "legal_form":"Организационная форма", "debtor_name":"ФИО индивидуального предпринимателя", "ogrn":"ОГРН", "ogrnip":"ОГРНИП", "kpp":"КПП"} %}
   {% if rejected_preparation %}
   <dl class="form-grid office-fields">
     {% for name in entity_fields %}

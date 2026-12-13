@@ -112,15 +112,19 @@ is unchanged. A conflict requiring correction keeps the review open.
 **Открыть бланк СРОАрбитра** sits next to
 the editable fields and commits them first. Only the handoff or a read-only
 view uses the header control. Another employee can still inspect an existing
-record without submitting the editing form. Each separate creation request opens a fresh blank
-from that act, including when a duplicate exists or a prior blank failed.
+record without submitting the editing form. During local testing only, each
+separate creation request opens a fresh blank from that act, including when
+a duplicate exists or a prior blank failed. For normal operation, check for
+an existing debtor before Add, reuse a confirmed match for the assignment
+and stop for staff review if the match is ambiguous.
 An Add may leave an empty vendor row even if Save is never clicked. The
 request does not reuse an old form or update an existing vendor record.
 Concurrent clicks during preparation share the active request. Helper 0.3.4
 binds polling to that request. Queue redelivery cannot authorize a second
 Add. On a blank, Contacts shows the reviewed address in one line in the
 detached Street input. The nested editor stays closed, the website publication
-field stays untouched and SNILS stays internal. This preview does not exercise
+field stays untouched. SNILS is excluded from staff forms, new debtor cards
+and the SROArbitr handoff. This preview does not exercise
 vendor address parsing or persistence. Use synthetic registries for tests.
 
 The debtor and assignment preview buttons retain their existing lookup and

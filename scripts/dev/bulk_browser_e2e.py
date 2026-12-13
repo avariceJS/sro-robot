@@ -328,9 +328,10 @@ def main() -> int:
         page.screenshot(path=str(args.screenshot_dir / "prepared-card.png"), full_page=True)
         prepared_card_id = int(urlsplit(page.url).path.rsplit("/", 1)[1])
         card_form = page.locator("#debtor-edit-form")
+        expect(card_form.locator('[name="snils"]')).to_have_count(0)
         empty_optional_before = {
             name: card_form.locator(f'[name="{name}"]').input_value()
-            for name in ("snils", "court")
+            for name in ("court",)
         }
         if any(value != "" for value in empty_optional_before.values()):
             raise AssertionError(f"Empty optional fields render non-empty before edit: {empty_optional_before}")
@@ -373,7 +374,7 @@ def main() -> int:
         page.wait_for_url(f"**/debtors/{prepared_card_id}")
         empty_optional_after = {
             name: page.locator("#debtor-edit-form").locator(f'[name="{name}"]').input_value()
-            for name in ("snils", "court")
+            for name in ("court",)
         }
         if any(value != "" for value in empty_optional_after.values()):
             raise AssertionError(f"Empty optional fields changed after card edit: {empty_optional_after}")

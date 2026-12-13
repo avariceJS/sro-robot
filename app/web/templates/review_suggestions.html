@@ -1,5 +1,5 @@
 {% if review_suggestions %}
-{% set suggestion_labels = {"fio":"ФИО в тексте документа", "last_name":"Фамилия (нормализованное предложение)", "first_name":"Имя (нормализованное предложение)", "middle_name":"Отчество (нормализованное предложение)", "inn":"ИНН", "snils":"СНИЛС", "address":"Адрес (фрагмент для сверки)", "address_kind":"Тип адреса", "birth_date":"Дата рождения (только для сверки)", "birth_place":"Место рождения (только для сверки)"} %}
+{% set suggestion_labels = {"fio":"ФИО в тексте документа", "last_name":"Фамилия (нормализованное предложение)", "first_name":"Имя (нормализованное предложение)", "middle_name":"Отчество (нормализованное предложение)", "inn":"ИНН", "address":"Адрес (фрагмент для сверки)", "address_kind":"Тип адреса", "birth_date":"Дата рождения (только для сверки)", "birth_place":"Место рождения (только для сверки)"} %}
 <section class="panel field-warning" aria-labelledby="review-suggestions-heading">
   <h2 id="review-suggestions-heading">Найден кандидат для ручной сверки</h2>
   <p>Эти сведения встретились в тексте документа, но их связь с должником не подтверждена. Совпадающие во всех вариантах OCR значения уже подставлены в редактируемые поля как черновик. Проверьте их по оригиналу, исправьте или очистите перед подтверждением. Дата и место рождения показаны только для сверки и не переносятся в карточку СРО.</p>
@@ -8,7 +8,7 @@
   <table>
     <thead><tr><th>Поле для сверки</th><th>Предложение</th></tr></thead>
     <tbody>
-      {% for attr, candidate in suggestion.fields.items() %}
+      {% for attr, candidate in suggestion.fields.items() if attr != "snils" %}
       <tr>
         <td>{{ suggestion_labels.get(attr, attr) }}</td>
         <td>

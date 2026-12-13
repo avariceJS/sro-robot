@@ -8,12 +8,17 @@ records with type-specific fields and validation. A card is an internal SRO
 Robot record; its existence does not establish or change an external SROArbitr
 record.
 
-- **Individual:** name components, INN, SNILS, address and address type, plus
+- **Individual:** name components, INN, address and address type, plus
   case, court and source-document context.
 - **Legal entity:** full legal name, optional short name and legal form, INN,
   OGRN, KPP, address and address type, plus case/document context.
 - **Sole proprietor:** entrepreneur name, INN, OGRNIP, address and address
   type, plus case/document context.
+
+SNILS is excluded from new debtor cards, staff input and SROArbitr form filling.
+The source act retains OCR evidence. Conflicting SNILS values can block a
+match, but a matching SNILS alone cannot identify a debtor. Existing stored
+values are preserved.
 
 The card display-name limit is 512 characters. Longer legal names found by OCR
 are truncated with a warning for review; manual saves enforce the card limit.

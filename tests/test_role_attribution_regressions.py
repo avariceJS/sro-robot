@@ -110,8 +110,9 @@ class RoleAttributionRegressions(unittest.TestCase):
             recognized={**card_to_fields(card), REVIEW_SUGGESTIONS_KEY: card.review_suggestions}, values={},
         )
         shown = {field.attr: field.value for field in review_fields(linked)}
-        self.assertEqual((shown["last_name"], shown["inn"], shown["snils"], shown["address"], shown["address_kind"]),
-                         ("Примеров", DEBTOR_INN, "112-233-445 95", address, "registration"))
+        self.assertNotIn("snils", shown)
+        self.assertEqual((shown["last_name"], shown["inn"], shown["address"], shown["address_kind"]),
+                         ("Примеров", DEBTOR_INN, address, "registration"))
 
         for label, place, shown_address in (("адрес регистрации", "г. Учебный", ""),
                                              ("адрес", address, address)):
@@ -120,8 +121,8 @@ class RoleAttributionRegressions(unittest.TestCase):
             parsed = parse([variant])
             linked.recognized = {**card_to_fields(parsed), REVIEW_SUGGESTIONS_KEY: parsed.review_suggestions}
             values = {field.attr: field.value for field in review_fields(linked)}
-            self.assertEqual((values["inn"], values["snils"], values["address"], values["address_kind"]),
-                             (DEBTOR_INN, "112-233-445 95", shown_address, ""))
+            self.assertEqual((values["inn"], values["address"], values["address_kind"]),
+                             (DEBTOR_INN, shown_address, ""))
 
         for unsafe in (
             source.replace("(далее – должник)", "(далее – кредитор)"),
@@ -161,7 +162,7 @@ class RoleAttributionRegressions(unittest.TestCase):
             )
             fields = {field.attr: field for field in review_fields(task)}
             self.assertEqual(fields["inn"].value, DEBTOR_INN)
-            self.assertEqual(fields["snils"].value, "112-233-445 95")
+            self.assertNotIn("snils", fields)
             self.assertEqual(fields["address_kind"].value, "registration")
             self.assertEqual(fields["address"].value, address)
             self.assertEqual(text[fields["address"].source_start:fields["address"].source_end], raw_address)
@@ -239,7 +240,7 @@ class RoleAttributionRegressions(unittest.TestCase):
             )
             fields = {field.attr: field for field in review_fields(task)}
             self.assertEqual(fields["inn"].value, DEBTOR_INN)
-            self.assertEqual(fields["snils"].value, "112-233-445 95")
+            self.assertNotIn("snils", fields)
             self.assertEqual(fields["address_kind"].value, "registration")
             self.assertEqual(fields["address"].value, address)
             self.assertEqual(fields["address"].evidence_status, "uncertain")
@@ -440,7 +441,8 @@ class RoleAttributionRegressions(unittest.TestCase):
         self.assertEqual(card.fio_raw.source, "role_partial")
         fields = office_fields(card)
         self.assertEqual(fields["first_name"].value, "Елена")
-        for attr in ("inn", "snils", "address"):
+        self.assertNotIn("snils", fields)
+        for attr in ("inn", "address"):
             with self.subTest(attr=attr):
                 self.assertEqual(fields[attr].value, "")
                 self.assertIsNone(fields[attr].source_page)

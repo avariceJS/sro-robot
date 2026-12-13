@@ -58,6 +58,33 @@ def card_of(task: Task):
     return scenario.card_from_values(task.values or {}, base=card)
 
 
+def source_snils(task: Task | None) -> str:
+    """Use existing document evidence only to veto conflicting identities."""
+    values = getattr(task, "values", None) or {}
+    if "snils" in values:
+        return digits(str(values["snils"] or ""))
+    recognized = getattr(task, "recognized", None) or {}
+    field = recognized.get("snils")
+    if isinstance(field, dict) and field.get("value"):
+        return digits(str(field["value"]))
+    if getattr(task, "scenario", None) != "person_card" or not recognized.get("_review_suggestions_v1"):
+        return ""
+    # Do not search other occurrences of a repeated name for identifiers.
+    rows, selected = review_fields_with_occurrence(task)
+    if selected is not None:
+        candidate = selected[1].get("fields") or {}
+        if not values.get("inn") or _matches_address_identifiers(candidate, {"inn": values["inn"]}):
+            number = next((digits(row.value) for row in rows if row.attr == "snils"), "")
+            if number:
+                return number
+    # A decision may supply all identifiers only in its operative clause.
+    identity = {key: values.get(key, "") for key in ("case_number", "last_name", "first_name", "middle_name", "inn")}
+    if identity["inn"] and (operative := _matching_disposition(task, identity)):
+        if "snils" in operative["copyable_fields"]:
+            return digits(operative["fields"]["snils"]["value"])
+    return ""
+
+
 def review_suggestions(task: Task) -> list[dict]:
     """Repair the old compound-label suggestion using its saved source excerpt."""
     suggestions = []
@@ -84,11 +111,11 @@ def review_suggestions(task: Task) -> list[dict]:
 
 
 def review_fields_with_occurrence(task: Task) -> tuple[list[ReviewField], tuple[int, dict] | None]:
-    """Return displayed fields and the exact OCR occurrence selected for them."""
+    """Select one coherent OCR occurrence, including non-editable evidence."""
     scenario = scenario_of(task)
     card = card_of(task)
     rows: list[ReviewField] = []
-    for spec in scenario.fields:
+    for spec in getattr(scenario, "evidence_fields", scenario.fields):
         field = getattr(card, spec.attr, None)
         if not isinstance(field, Field):
             continue
@@ -113,6 +140,8 @@ def review_fields_with_occurrence(task: Task) -> tuple[list[ReviewField], tuple[
             source_boxes=field.source_boxes,
             source_value=field.value or "",
         ))
+        if spec.attr == "snils" and "snils" in (task.values or {}):
+            rows[-1].value = task.values["snils"] or ""
 
     # Role-unbound OCR candidates stay separate from authoritative OCR fields
     # and card preparation. The editable form should still show the best OCR
@@ -371,8 +400,13 @@ def review_fields_with_occurrence(task: Task) -> tuple[list[ReviewField], tuple[
     return rows, selected_occurrence_ref
 
 
+def office_review_with_occurrence(task: Task) -> tuple[list[ReviewField], tuple[int, dict] | None]:
+    rows, occurrence = review_fields_with_occurrence(task)
+    return [row for row in rows if row.attr != "snils"], occurrence
+
+
 def review_fields(task: Task) -> list[ReviewField]:
-    return review_fields_with_occurrence(task)[0]
+    return office_review_with_occurrence(task)[0]
 
 
 def matches_source_case(task: Task, shown_number: str, expected: str | None = None) -> bool:
@@ -414,7 +448,7 @@ def assert_bound_address_matches(task: Task, values: dict[str, str]) -> None:
     address = _address_comparison_key(values.get("address", ""))
     if not address:
         return
-    supplied = {key: values.get(key, "") for key in ("inn", "snils")}
+    supplied = {"inn": values.get("inn", ""), "snils": source_snils(task)}
     matches_bound_address = False
     stored = (task.recognized or {}).get("_review_suggestions_v1") or []
     for suggestion in (*stored, *review_suggestions(task)):
@@ -448,6 +482,7 @@ def partial_address_hint(task: Task, rows: list[ReviewField], occurrence: tuple[
     address = attributes.get("address") if isinstance(attributes, dict) else None
     if not isinstance(address, dict) or address.get("review_only") is not True:
         return None
+    shown.setdefault("snils", source_snils(task))
     for key in ("inn", "snils"):
         candidate = attributes.get(key)
         candidate_value = candidate.get("value") if isinstance(candidate, dict) else None
@@ -465,8 +500,8 @@ def partial_address_hint(task: Task, rows: list[ReviewField], occurrence: tuple[
     return {"value": value, "page": page}
 
 
-def disposition_review_requisites(task: Task, rows: list[ReviewField]) -> dict | None:
-    """Offer an explicit office copy from one PDF occurrence for the person shown."""
+def _matching_disposition(task: Task, shown: dict[str, str]) -> dict | None:
+    """Require one operative debtor matching the same case, full name and supplied INN."""
     if task.scenario != "person_card":
         return None
     candidates = [
@@ -477,24 +512,36 @@ def disposition_review_requisites(task: Task, rows: list[ReviewField]) -> dict |
         return None
     candidate = candidates[0]
     names = ("last_name", "first_name", "middle_name")
-    requisites = ("inn", "snils", "address", "address_kind")
-    by_attr = {row.attr: row for row in rows}
-    shown = {attr: by_attr[attr].value for attr in ("case_number", *names, *requisites)}
-    if not shown["case_number"] or not matches_source_case(task, shown["case_number"]):
+    if not shown.get("case_number") or not matches_source_case(task, shown["case_number"]):
         return None
     source = candidate["fields"]
     copyable = candidate["copyable_fields"]
 
     def comparable(attr: str, value: str) -> str:
-        return digits(value) if attr in {"inn", "snils"} else " ".join(value.casefold().split())
+        return digits(value) if attr == "inn" else " ".join(value.casefold().split())
 
-    for attr in (*names, *requisites):
-        if attr in names and not shown[attr]:
+    for attr in (*names, "inn", "address", "address_kind"):
+        if attr in names and not shown.get(attr):
             return None
-        if shown[attr] and (
+        if shown.get(attr) and (
             attr not in copyable or comparable(attr, shown[attr]) != comparable(attr, source[attr]["value"])
         ):
             return None
+    return candidate
+
+
+def disposition_review_requisites(task: Task, rows: list[ReviewField]) -> dict | None:
+    """Offer an explicit office copy from one PDF occurrence for the person shown."""
+    requisites = ("inn", "address", "address_kind")
+    by_attr = {row.attr: row for row in rows}
+    shown = {attr: row.value for attr, row in by_attr.items() if attr != "snils"}
+    candidate = _matching_disposition(task, shown)
+    if candidate is None:
+        return None
+    source = candidate["fields"]
+    copyable = candidate["copyable_fields"]
+    if (identifier := source_snils(task)) and not _matches_address_identifiers(source, {"snils": identifier}):
+        return None
     updates = {
         attr: source[attr]["value"] for attr in requisites
         if attr in copyable and not shown[attr] and attr not in (task.values or {})

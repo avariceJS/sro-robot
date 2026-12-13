@@ -20,12 +20,10 @@ from sro_robot.core.appointment_extract import APPOINTMENT_EVIDENCE_KEY, APPOINT
 from sro_robot.core.models import card_to_fields, confidence_at_least
 from sro_robot.core.validators import (
     digits,
-    format_snils,
     is_digit_presentation,
     valid_inn,
     valid_ogrn,
     valid_ogrnip,
-    valid_snils,
     normalize_case_number,
 )
 
@@ -41,7 +39,7 @@ from ..db.models import (
     TaskStatus,
 )
 from . import kad_import
-from .fields import card_of, scenario_of
+from .fields import card_of, scenario_of, source_snils
 from . import tasks as task_service
 
 ASSIGNMENT_FIELDS: tuple[tuple[str, str], ...] = (
@@ -128,7 +126,6 @@ DEBTOR_CARD_FIELDS = (
     "first_name",
     "middle_name",
     "inn",
-    "snils",
     "address",
     "case_number",
     "court",
@@ -180,16 +177,11 @@ def _validated_registry_id(entity_kind: str, field_name: str, value: str) -> str
     return normalized
 
 
-def _validated_person_snils(value: str) -> str:
-    raw = str(value or "").strip()
-    if not raw:
-        return ""
-    if not is_digit_presentation(raw):
-        raise DraftNotReady("Укажите СНИЛС только цифрами или оставьте поле пустым")
-    normalized = digits(raw)
-    if len(normalized) != 11 or not valid_snils(normalized):
-        raise DraftNotReady("СНИЛС должен содержать 11 цифр и пройти проверку контрольной суммы")
-    return format_snils(normalized)
+def _debtor_fields(card) -> dict:
+    """Keep identifier evidence on the source document, outside the office card."""
+    fields = card_to_fields(card)
+    fields.pop("snils", None)
+    return fields
 
 
 class DraftConflict(ValueError):
@@ -403,7 +395,7 @@ def automatic_preparation_reason(card) -> str | None:
         datetime.strptime(card.doc_date.value, "%d.%m.%Y")
     except ValueError:
         return "date_uncertain"
-    for name in (*DEBTOR_CARD_FIELDS, "address_kind"):
+    for name in (*DEBTOR_CARD_FIELDS, "snils", "address_kind"):
         field = getattr(card, name)
         if field.warning and (field.value or field.source in ("role_ambiguous", "role_partial")):
             return "field_uncertain"
@@ -438,7 +430,7 @@ def prepare_debtor_card_from_ocr(db: Session, task: Task, card) -> DebtorCardDra
         else:
             prepared = DebtorCardDraft(
                 entity_kind="person", display_name=card.fio, inn=inn,
-                preparation_state="prepared", values=card_to_fields(card),
+                preparation_state="prepared", values=_debtor_fields(card),
                 source_task_id=task.id, created_by_id=task.assignee_id,
                 updated_by_id=task.assignee_id,
             )
@@ -580,7 +572,6 @@ def create_debtor_card_from_task(
         if not card.last_name.value or not card.first_name.value:
             raise DraftNotReady("Не хватает имени для внутренней карточки")
         display_name = _checked_display_name(card.fio)
-        card.snils.value = _validated_person_snils(card.snils.value) or None
     card.case_number.value = _checked_case_number(card.case_number.value)
     if entity_kind in ("legal_entity", "sole_proprietor"):
         if card.address_kind.value not in (None, "", "registration", "postal", "actual"):
@@ -624,7 +615,9 @@ def create_debtor_card_from_task(
             select(AssignmentDraft).where(AssignmentDraft.source_task_id == task_id)
             .with_for_update().execution_options(populate_existing=True)
         )
-        updated_fields = card_to_fields(card)
+        updated_fields = _debtor_fields(card)
+        if "snils" in (existing_source.values or {}):
+            updated_fields["snils"] = existing_source.values["snils"]
         existing_source.values = updated_fields
         existing_source.display_name = display_name
         existing_source.inn = inn
@@ -654,7 +647,7 @@ def create_debtor_card_from_task(
         db.flush()
         return existing_source
 
-    card_fields = card_to_fields(card)
+    card_fields = _debtor_fields(card)
     debtor = DebtorCardDraft(
         entity_kind=entity_kind,
         display_name=display_name,
@@ -705,11 +698,20 @@ def reviewed_debtor_match(db: Session, task: Task) -> DebtorCardDraft | None:
     match = matches[0]
     if any(getattr(match, key) not in (None, "", value) for key, value in identifiers.items()):
         return None
-    if kind == "person" and values.get("snils"):
-        stored_snils = ((match.values or {}).get("snils") or {}).get("value")
-        if stored_snils and digits(str(stored_snils)) != digits(str(values["snils"])):
-            return None
+    if kind == "person" and _conflicting_identity_evidence(task, match):
+        return None
     return match
+
+
+def _conflicting_identity_evidence(task: Task, debtor: DebtorCardDraft) -> bool:
+    # Old cards may have an explicit correction. New ones keep evidence on the act.
+    current = source_snils(task)
+    if not current:
+        return False
+    stored = (debtor.values or {}).get("snils")
+    prior = (digits(str(stored.get("value") or "")) if isinstance(stored, dict)
+             else source_snils(getattr(debtor, "source_task", None)))
+    return bool(prior and prior != current)
 
 
 def _person_matches_window(task: Task, debtor: DebtorCardDraft) -> bool:
@@ -720,11 +722,7 @@ def _person_matches_window(task: Task, debtor: DebtorCardDraft) -> bool:
         return False
     if debtor.source_task_id == task.id:
         return True
-    # A prior internal card must have the same valid INN and name. Where both
-    # records carry a SNILS, it must agree as well.
-    snils = digits(person.snils.value or "")
-    stored_snils = digits(str(((debtor.values or {}).get("snils") or {}).get("value") or ""))
-    return bool(person.form_inn and (not snils or not stored_snils or snils == stored_snils))
+    return bool(person.form_inn and not _conflicting_identity_evidence(task, debtor))
 
 
 def person_window_card(db: Session, task: Task, card_id: int, *, lock: bool = False) -> DebtorCardDraft | None:
@@ -1226,11 +1224,6 @@ def submitted_card_values_match(card: DebtorCardDraft, values: dict[str, str]) -
         value = str(values.get(name) or "").strip()
         if name == "inn" and value and is_digit_presentation(value):
             value = digits(value)
-        if name == "snils" and value:
-            try:
-                value = _validated_person_snils(value)
-            except DraftNotReady:
-                return False
         if value != str((card.values.get(name) or {}).get("value") or "").strip():
             return False
     return True
@@ -1351,12 +1344,6 @@ def update_debtor_card(
     if inn_field and inn_field.get("value") != (inn_digits or ""):
         inn_field["value"] = inn_digits or ""
         updated["inn"] = inn_field
-    if entity_kind == "person":
-        snils_field = dict(updated.get("snils") or {})
-        snils = _validated_person_snils(str(snils_field.get("value") or ""))
-        if snils_field and snils_field.get("value") != snils:
-            snils_field["value"] = snils
-            updated["snils"] = snils_field
     if entity_kind in ("legal_entity", "sole_proprietor"):
         registry_fields = ("ogrn", "kpp") if entity_kind == "legal_entity" else ("ogrnip",)
         for field_name in registry_fields:
