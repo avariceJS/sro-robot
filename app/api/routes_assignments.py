@@ -5,6 +5,7 @@ from __future__ import annotations
 import secrets
 import re
 from pathlib import Path
+from types import SimpleNamespace
 from urllib.parse import urlencode, urljoin, urlsplit
 
 from sro_robot.config import Config
@@ -14,22 +15,23 @@ from sro_robot.core.models import confidence_at_least
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, RedirectResponse
-from sqlalchemy import and_, func, literal, or_, select
+from sqlalchemy import BigInteger, String, and_, func, literal, or_, select
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session, joinedload, selectinload
+from sqlalchemy.orm import Bundle, Session, aliased, joinedload, load_only, selectinload
 
 from sro_robot.platform.pages import ASSIGNMENT_LIST_PATH
 
 from ..db.base import get_session
 from ..db.models import (
     AssignmentDraft, AssignmentDraftRevision, CasePackage, CasePackageTaskEvent,
-    DebtorCardDraft, DebtorCardDraftRevision, Document, IntakeItem, Task,
+    DebtorCardDraft, DebtorCardDraftRevision, Document, IntakeItem, KadSourceRun, Task,
     TaskStatus, UploadTransportBatch, UploadTransportBatchItem,
     UploadTransportChunkReceipt, User,
 )
 from ..services import assignment_documents, assignments
 from ..services import case_packages
-from ..services import tasks, fields
+from ..services import tasks, fields, kad_import
 from ..observability import request_id_from_scope
 from ..web.templates import templates
 from ..workers.queues import QueueUnavailable, enqueue_sro_form_preview
@@ -159,11 +161,11 @@ router.include_router(routes_assignment_workday.router)
 WORKLIST_PAGE_SIZE = 50
 
 
-def _positive_int(value: str) -> int | None:
+def _positive_int(value: str, *, maximum: int = MAX_DATABASE_ID) -> int | None:
     if not value.isascii() or not value.isdigit() or len(value) > 10:
         return None
     parsed = int(value)
-    return parsed if 0 < parsed <= MAX_DATABASE_ID else None
+    return parsed if 0 < parsed <= maximum else None
 
 
 def _literal_contains_pattern(value: str) -> str:
@@ -191,8 +193,9 @@ def _worklist_page(request, db, statement, entity, path, filters):
     base = statement.order_by(None)
     total = db.scalar(select(func.count()).select_from(base.subquery())) or 0
     pages = max(1, (total + WORKLIST_PAGE_SIZE - 1) // WORKLIST_PAGE_SIZE)
-    before_id = _positive_int(request.query_params.get("before", ""))
-    after_id = _positive_int(request.query_params.get("after", ""))
+    maximum = 2 * MAX_DATABASE_ID if path == "/debtors" else MAX_DATABASE_ID
+    before_id = _positive_int(request.query_params.get("before", ""), maximum=maximum)
+    after_id = _positive_int(request.query_params.get("after", ""), maximum=maximum)
     if before_id:
         rows = db.scalars(
             statement.where(entity.id < before_id)
@@ -555,6 +558,123 @@ def preview_assignment_debtor(
         return _person_preview_for_source(request, source.id, user, db)
     return _existing_debtor_preview(db, user, draft.debtor_card, case_number=draft.case_number)
 
+
+def _kad_registry_reviews(db, registry: str, query: str):
+    """Use the persisted OCR destination until the source has its own internal card."""
+    person = registry == "persons"
+    route = Task.recognized[tasks.MIXED_ROUTE_KEY]
+    newer = aliased(KadSourceRun)
+    next_task = aliased(Task)
+    reviews = select(Task).outerjoin(KadSourceRun, KadSourceRun.task_id == Task.id).where(
+        Task.status == TaskStatus.needs_review,
+        Task.scenario == ("person_card" if person else "entity_review"),
+        Task.recognized[kad_import.SOURCE_KEY]["provider"].astext == "kad.arbitr.ru",
+        route["registry"].astext == registry,
+        route["subject_kind"].astext.in_(("person",) if person else ("legal_entity", "sole_proprietor")),
+        ~select(DebtorCardDraft.id).where(DebtorCardDraft.source_task_id == Task.id).exists(),
+        ~select(newer.id).join(next_task, next_task.id == newer.task_id).where(
+            next_task.status.not_in((TaskStatus.new, TaskStatus.recognizing, TaskStatus.failed)),
+            newer.source_identity_sha256 == KadSourceRun.source_identity_sha256,
+            newer.generation > KadSourceRun.generation,
+        ).exists(),
+    )
+    if not query:
+        return reviews
+
+    pattern = _literal_contains_pattern(query)
+    names = ("last_name", "first_name", "middle_name") if person else (
+        "legal_name", "short_name", "debtor_name", "ogrn", "ogrnip", "kpp",
+    )
+    attrs = (*names, "inn", "address")
+
+    def shown(key):
+        return func.coalesce(Task.values[key].astext, Task.recognized[key]["value"].astext, "")
+
+    direct = or_(
+        shown("case_number").ilike(pattern, escape="\\"),
+        func.concat_ws(" ", *(shown(key) for key in attrs)).ilike(pattern, escape="\\"),
+    )
+    if not person:
+        return reviews.where(direct)
+
+    # SQL can narrow the candidates, but only review_fields knows which OCR
+    # occurrence won. A different participant's INN must never match this row.
+    suggestion = func.jsonb_array_elements(
+        Task.recognized[tasks.REVIEW_SUGGESTIONS_KEY], type_=JSONB,
+    ).column_valued("suggestion")
+    possible = select(1).where(
+        suggestion["kind"].astext == "application_person",
+        func.concat_ws(" ", *(suggestion["fields"][key]["value"].astext for key in attrs))
+        .ilike(pattern, escape="\\"),
+    ).exists()
+    candidates = reviews.where(~direct, possible).options(load_only(
+        Task.id, Task.scenario, Task.recognized, Task.values,
+    )).execution_options(yield_per=100)
+    matches = []
+    for task in db.scalars(candidates):
+        values = {row.attr: row.value for row in fields.review_fields(task)}
+        if query.casefold() in " ".join(values.get(key, "") for key in attrs).casefold():
+            matches.append(task.id)
+    return reviews.where(or_(direct, Task.id.in_(matches)))
+
+
+def _earlier_prepared_card():
+    # Keep a way to review the existing draft when reprocessing the same
+    # selected PDF. Never hide a reviewed card or link across separate acts.
+    earlier = aliased(KadSourceRun)
+    card = aliased(DebtorCardDraft)
+    return select(card.id).join(earlier, earlier.task_id == card.source_task_id).where(
+        earlier.source_identity_sha256 == KadSourceRun.source_identity_sha256,
+        earlier.generation < KadSourceRun.generation,
+        card.preparation_state == "prepared",
+        card.inn == func.coalesce(Task.values["inn"].astext, Task.recognized["inn"]["value"].astext),
+        Task.recognized[assignments.PREPARATION_KEY]["possible_card_id"].astext == card.id.cast(String),
+    ).correlate(Task, KadSourceRun).scalar_subquery()
+
+
+def _kad_registry_row(task: Task, earlier_card_id):
+    # Reuse the exact candidate and operator edits shown when opening the link.
+    values = {row.attr: row.value for row in fields.review_fields(task)}
+    kind = task.recognized[tasks.MIXED_ROUTE_KEY]["subject_kind"]
+    if kind == "person":
+        name = " ".join(values.get(key, "") for key in ("last_name", "first_name", "middle_name")).strip()
+    else:
+        name = values.get("legal_name" if kind == "legal_entity" else "debtor_name")
+    return SimpleNamespace(
+        id=MAX_DATABASE_ID + task.id, review_task_id=task.id, entity_kind=kind,
+        display_name=name or "Проверить данные", inn=values.get("inn"),
+        values={"case_number": {"value": values.get("case_number")}}, updated_at=task.updated_at,
+        earlier_card_id=earlier_card_id,
+        preparation_state="prepared",
+    )
+
+
+def _registry_page(request, db, statement, filters, registry, query):
+    # Keep KAD reviews first and existing card cursors intact. Only hydrate one page.
+    reviews = _kad_registry_reviews(db, registry, query)
+    pending = reviews.with_only_columns(
+        (Task.id.cast(BigInteger) + MAX_DATABASE_ID).label("id"), Task.updated_at,
+        _earlier_prepared_card().label("earlier_card_id"),
+    ).cte("pending_kad")
+    existing = statement.with_only_columns(DebtorCardDraft.id, DebtorCardDraft.updated_at, literal(None)).where(
+        ~select(pending.c.id).where(pending.c.earlier_card_id == DebtorCardDraft.id).exists()
+    )
+    entries = select(pending).union_all(existing).subquery()
+    index = select(Bundle("entry", *entries.c))
+    rows, *pagination = _worklist_page(request, db, index, entries.c, "/debtors", filters)
+    task_ids = {row.id - MAX_DATABASE_ID: row.earlier_card_id for row in rows if row.id > MAX_DATABASE_ID}
+    card_ids = [row.id for row in rows if row.id <= MAX_DATABASE_ID]
+    cards = []
+    if task_ids:
+        pending = reviews.where(Task.id.in_(list(task_ids))).options(load_only(
+            Task.id, Task.scenario, Task.recognized, Task.values, Task.case_number, Task.updated_at,
+        )).order_by(Task.id.desc())
+        cards.extend(_kad_registry_row(task, task_ids[task.id]) for task in db.scalars(pending))
+    if card_ids:
+        cards.extend(db.scalars(statement.where(DebtorCardDraft.id.in_(card_ids)).order_by(DebtorCardDraft.id.desc())))
+    return cards, *pagination
+
+
 @router.get("/debtors", name="debtor_cards_page")
 def debtor_cards_page(
     request: Request,
@@ -616,9 +736,11 @@ def debtor_cards_page(
     if source_task is not None:
         filters["source_task_id"] = str(source_task.id)
     filters = {key: value for key, value in filters.items() if value}
-    cards, total, page, pages, previous_url, next_url = _worklist_page(
-        request, db, statement, DebtorCardDraft, "/debtors", filters,
-    )
+    if source_task is None and state in ("", "prepared"):
+        result = _registry_page(request, db, statement, filters, registry, query)
+    else:
+        result = _worklist_page(request, db, statement, DebtorCardDraft, "/debtors", filters)
+    cards, total, page, pages, previous_url, next_url = result
     return templates.TemplateResponse(
         request,
         "debtors.html",

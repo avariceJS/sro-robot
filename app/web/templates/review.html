@@ -10,12 +10,17 @@
 {% block content %}
 {% set review_editable = task.status in (TaskStatus.needs_review, TaskStatus.approved) and not review_conflict and not person_chrome_autostart %}
 {% set registry_tasks_url = url_for('tasks_page').include_query_params(**({'registry': request.query_params.get('registry')} if request.query_params.get('registry') else {})) %}
+{% set from_registry = request.query_params.get('from_registry') %}
+{% set review_query = {'from_registry': from_registry} if from_registry in ('persons', 'organizations') else ({'registry': request.query_params.get('registry')} if request.query_params.get('registry') else {}) %}
 {% if ocr_review_operation_id %}
 {% set review_back_url = url_for('intake_ocr_attempts_page', operation_id=ocr_review_operation_id) %}
 {% set review_back_label = "К истории попыток OCR этой загрузки" %}
 {% elif review_intake_query %}
 {% set review_back_url = registry_tasks_url.include_query_params(intake=review_intake_query, status='needs_review') %}
 {% set review_back_label = "К проверке выбранной загрузки" %}
+{% elif from_registry in ('persons', 'organizations') %}
+{% set review_back_url = url_for('debtor_cards_page').include_query_params(registry=from_registry) %}
+{% set review_back_label = "К физическим лицам" if from_registry == 'persons' else "К юрлицам и ИП" %}
 {% else %}
 {% set review_back_url = registry_tasks_url %}
 {% set review_back_label = "К документам" %}
@@ -25,8 +30,8 @@
 <div class="panel field-warning" role="alert">
   <strong>{{ review_conflict_message or "Задание изменилось, введённые значения не сохранены." }}</strong>
   <p>Сверьте актуальные значения с введёнными ниже. Чтобы восстановить исправления для ручного выбора, откройте свежую форму сверки.</p>
-  <p><a class="btn-primary" href="{% if ocr_review_operation_id %}{{ url_for('task_page', task_id=task.id).include_query_params(**({'registry': request.query_params.get('registry')} if request.query_params.get('registry') else {})).include_query_params(ocr_review_operation=ocr_review_operation_id) }}{% elif review_intake_query %}{{ url_for('task_page', task_id=task.id).include_query_params(**({'registry': request.query_params.get('registry')} if request.query_params.get('registry') else {})).include_query_params(intake=review_intake_query) }}{% else %}{{ url_for('task_page', task_id=task.id).include_query_params(**({'registry': request.query_params.get('registry')} if request.query_params.get('registry') else {})) }}{% endif %}">Открыть актуальную версию</a></p>
-  <form method="post" action="{{ url_for('task_restore_review_proposals', task_id=task.id).include_query_params(**({'registry': request.query_params.get('registry')} if request.query_params.get('registry') else {})) }}" data-unsaved-submit-target="review-form">
+  <p><a class="btn-primary" href="{% if ocr_review_operation_id %}{{ url_for('task_page', task_id=task.id).include_query_params(**review_query).include_query_params(ocr_review_operation=ocr_review_operation_id) }}{% elif review_intake_query %}{{ url_for('task_page', task_id=task.id).include_query_params(**review_query).include_query_params(intake=review_intake_query) }}{% else %}{{ url_for('task_page', task_id=task.id).include_query_params(**review_query) }}{% endif %}">Открыть актуальную версию</a></p>
+  <form method="post" action="{{ url_for('task_restore_review_proposals', task_id=task.id).include_query_params(**review_query) }}" data-unsaved-submit-target="review-form">
     {% if review_intake_query %}<input type="hidden" name="intake" value="{{ review_intake_query }}">{% endif %}
     {% if ocr_review_operation_id %}<input type="hidden" name="ocr_review_operation" value="{{ ocr_review_operation_id }}">{% endif %}
     {% for f in fields %}<input type="hidden" name="{{ f.attr }}" value="{{ submitted_review_values.get(f.attr, '') }}">{% endfor %}
@@ -527,7 +532,7 @@
 
     {% if review_editable %}
     {% set debtor_review = task.scenario in ('person_card', 'entity_review') %}
-    {% set review_action = (url_for('approve_internal_debtor_card', task_id=task.id) if debtor_review else url_for('task_approve', task_id=task.id)).include_query_params(**({'registry': request.query_params.get('registry')} if request.query_params.get('registry') else {})) %}
+    {% set review_action = (url_for('approve_internal_debtor_card', task_id=task.id) if debtor_review else url_for('task_approve', task_id=task.id)).include_query_params(**review_query) %}
     {% set can_prepare_assignment = debtor_review and not matching_debtor and not previous_kad_assignment and (not internal_assignment or (internal_assignment.values|default({})).get('_kad_prepared')) %}
     {% set assignment_needs_act_check = can_prepare_assignment and kad_source and not internal_assignment and not appointment_source_available|default(false) %}
     {% macro confirm_review(button_class) -%}

@@ -13,6 +13,19 @@ reference a selected reviewed card, while applicant-role source drafts can await
 debtor selection. Creating or editing either internal object does not write to
 SROArbitr.
 
+KAD is the primary intake path. Both registries list pending KAD reviews
+above existing cards, using the destination stored during recognition.
+People go to **Физические лица** and companies and sole proprietors go to
+**Юрлица и ИП**. A **Требует проверки** row opens the source review and
+uses the same proposed fields. It is not eligible for appointment selection.
+Unclassified acts remain in KAD. Confirmation replaces the pending row with
+the internal card. There is no second copy of the pending identity.
+
+Repeated recognition of one selected PDF keeps the latest completed review
+in the list. An earlier tentative card that still holds the same INN remains
+accessible from that row. Reviewed cards remain independent. A case number
+alone never groups different acts.
+
 The debtor registry shows internal confirmation separately from SROArbitr
 record links and reconciliation. Manual card entry is
 available alongside document intake. A new manual card is an internal draft

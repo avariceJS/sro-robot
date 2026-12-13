@@ -2961,6 +2961,98 @@ class BulkProcessingPostgresTests(unittest.TestCase):
             self.assertEqual(rejected.payload["action"], "approve")
             self.assertNotIn(submitted, repr(rejected.payload))
 
+    def test_kad_results_appear_in_their_registry_before_confirmation(self):
+        from app.db.models import KadSourceRun
+        from tests.test_kad_browser_import import source_payload
+
+        number = f"А99-{int(self.suffix, 16) % 1000000}/2099"
+        header = f"ОПРЕДЕЛЕНИЕ\n14 октября 2099 года\nДело № {number}\n"
+        person = parse([header])
+        person.review_suggestions = [{
+            "kind": "application_person",
+            "fields": {key: {"value": value, "confidence": 0.9} for key, value in {
+                "last_name": "Макетова", "first_name": "Анна", "middle_name": "Петровна", "inn": self.inn,
+            }.items()},
+            "copyable_fields": ["last_name", "first_name", "middle_name", "inn"],
+        }, {
+            "kind": "application_person",
+            "fields": {key: {"value": value} for key, value in {
+                "last_name": "Другой", "first_name": "Иван", "middle_name": "Иванович", "inn": "990000000041",
+            }.items()},
+            "copyable_fields": ["last_name", "first_name", "middle_name", "inn"],
+        }]
+        company = parse_entity([header + f"Должник: ООО «Компания {self.suffix}» ОГРН {self.make_ogrn()}"])
+        entrepreneur = parse_entity([header + "Должник: ИП Иванов Иван Иванович ОГРНИП 319500100000001"])
+
+        def recognize_kad(card, parent=None):
+            operation = self.make_operation()
+            task_id = self.make_task(operation_id=operation)
+            with session_scope() as db:
+                task = db.get(Task, task_id)
+                task.recognized = {kad_import.SOURCE_KEY: kad_import.validate_source(source_payload(caseNumber=number))}
+                run = KadSourceRun(
+                    source_identity_sha256=parent[1] if parent else os.urandom(32).hex(),
+                    generation=2 if parent else 1, parent_run_id=parent[0] if parent else None,
+                    task_id=task_id, operation_id=operation, created_by_id=self.users[0],
+                )
+                db.add(run)
+                db.flush()
+                self.assertTrue(tasks.save_recognized(db, task, card))
+                return task_id, (run.id, run.source_identity_sha256), tasks.review_token(task)
+
+        old_id, parent, _ = recognize_kad(person)
+        person_id, _, token = recognize_kad(person, parent)
+        company_id, _, _ = recognize_kad(company)
+        ip_id, _, _ = recognize_kad(entrepreneur)
+        unknown_id, _, _ = recognize_kad(parse([header]))
+
+        def registry(kind, query=number, status=""):
+            with SessionLocal() as db, patch.dict(app.dependency_overrides, {
+                get_session: lambda: db, current_user: lambda: SimpleNamespace(id=self.users[0]),
+            }), TestClient(app) as client:
+                response = client.get("/debtors", params={"registry": kind, "q": query, "status": status})
+                self.assertEqual(response.status_code, 200)
+                return response.text
+
+        people = registry("persons")
+        organizations = registry("organizations")
+        self.assertIn(f"/tasks/{person_id}?", people)
+        self.assertIn("Макетова Анна Петровна", people)
+        self.assertNotIn(f"/tasks/{old_id}?", people)
+        self.assertNotIn(f"/tasks/{unknown_id}?", people)
+        self.assertNotIn(f"/tasks/{company_id}?", people)
+        self.assertIn(f"/tasks/{company_id}?", organizations)
+        self.assertIn(f"/tasks/{ip_id}?", organizations)
+        self.assertIn(self.suffix, organizations)
+        self.assertNotIn(f"/tasks/{person_id}?", organizations)
+        self.assertIn(f"/tasks/{person_id}?", registry("persons", self.inn, "prepared"))
+        self.assertNotIn(f"/tasks/{person_id}?", registry("persons", "990000000041"))
+        self.assertNotIn(f"/tasks/{person_id}?", registry("persons", status="reviewed"))
+        with session_scope() as db:
+            tasks.save_values(db, db.get(Task, company_id), {"case_number": "А99-9876543/2099"}, self.users[0])
+        self.assertNotIn(f"/tasks/{company_id}?", registry("organizations"))
+        self.assertIn(f"/tasks/{company_id}?", registry("organizations", "А99-9876543/2099"))
+        self.assertEqual(self.post_review_form(person_id, token, {"save_and_exit": "1"}).status_code, 303)
+        with SessionLocal() as db:
+            card = db.scalars(select(DebtorCardDraft).where(DebtorCardDraft.source_task_id == person_id)).one()
+            self.assertEqual(card.preparation_state, "reviewed")
+            self.assertIsNone(db.scalar(select(DebtorCardDraft).where(DebtorCardDraft.source_task_id == company_id)))
+            saved = registry("persons")
+            self.assertIn(f"/debtors/{card.id}\"", saved)
+            self.assertNotIn(f"/tasks/{person_id}?", saved)
+
+        # A previous automatic draft may still own the tentative INN on reprocessing.
+        original = parse([header + "Должник: Макетов Иван Иванович, ИНН 990000000041"])
+        original_id, parent, _ = recognize_kad(original)
+        updated_id, _, _ = recognize_kad(original, parent)
+        with SessionLocal() as db:
+            earlier = db.scalars(select(DebtorCardDraft).where(DebtorCardDraft.source_task_id == original_id)).one()
+            self.assertEqual(earlier.preparation_state, "prepared")
+            pending = registry("persons", status="prepared")
+            self.assertIn(f"/tasks/{updated_id}?", pending)
+            self.assertIn(f'/debtors/{earlier.id}">Предыдущий черновик', pending)
+            self.assertNotIn(f'primary-link" href="http://testserver/debtors/{earlier.id}"', pending)
+
     def test_local_save_exits_to_search_and_keeps_one_card_on_replay_and_duplicate(self):
         first_id = self.make_task()
         self.recognize(first_id)
