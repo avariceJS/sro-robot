@@ -20,9 +20,16 @@ PDF requires manual selection. Multiple visible acts remain explicit choices,
 with title ordering and a local filter. The extension and KAD protocol were
 exercised with synthetic pages, not a live KAD case or browser-store release.
 
-Next: improve review of uncertain fields and support durable batch intake
-with explicit handling of competing acts. Continue to measure unresolved
-cases and distinguish general orders from specific appointment grounds.
+The responsive review workspace now links omissions and uncertain values
+to their fields. Explicit source lookup navigates to the matching mark.
+Only the active connector is visible. The latest selection wins even after
+a slow page response. Synthetic Chromium checks cover both screen sizes,
+address completion and delayed navigation. Keep scanned pages without
+geometry available for manual inspection.
+
+Next: support durable batch intake with explicit handling of competing acts.
+Measure unresolved cases and distinguish general orders from specific
+appointment grounds.
 
 ## Acceptance checklist
 
@@ -31,7 +38,7 @@ cases and distinguish general orders from specific appointment grounds.
   role. Keep the candidate inventory, selection reason and exact PDF identity.
   Explain competing options. A partial chronology or the newest title alone
   cannot establish the intended act.
-- [ ] Review. Legible responsive navigation, search and worklist. Show
+- [x] Review. Legible responsive navigation, search and worklist. Show
   uncertain or conflicting values first with source highlights and corrections
   in context. Keep all other values and the original available for inspection.
 - [ ] One journey. Review the debtor once, reuse a confirmed match and

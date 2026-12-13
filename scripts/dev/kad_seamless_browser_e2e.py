@@ -289,10 +289,7 @@ def inspect_package(directory: Path, *, legacy: bool = False) -> dict[str, objec
 def wait_for_status(page, expected: str, timeout_ms: int = 12000) -> str:
     status = page.locator("#kad-browser-status")
     status.wait_for(state="visible", timeout=timeout_ms)
-    page.wait_for_function(
-        "([selector, marker]) => document.querySelector(selector)?.textContent.includes(marker)",
-        arg=["#kad-browser-status", expected], timeout=timeout_ms,
-    )
+    expect(status).to_contain_text(expected, timeout=timeout_ms)
     return status.inner_text()
 
 
@@ -678,7 +675,9 @@ def main() -> int:
                 else:
                     raise TimeoutError("The browser-selected PDF did not reach the local OCR worker")
                 prod_page.reload(wait_until="domcontentloaded")
-                prod_page.get_by_role("link", name="Открыть назначение", exact=True).wait_for()
+                action = prod_page.locator('#review-form button[name="prepare_assignment"]')
+                expect(action).to_be_visible()
+                expect(action).to_have_text(re.compile(r"^(Сохранить|Подтвердить) и открыть назначение$"))
                 document_menu = prod_page.locator(".review-header-menu")
                 chronology = prod_page.locator("#kad-source-chronology")
                 earlier_pdf = chronology.get_by_role("link", name="Ранее опубликованный акт.pdf")
@@ -696,11 +695,27 @@ def main() -> int:
                 if prod_page.get_by_text("СНИЛС доступен для проверки", exact=False).is_visible():
                     raise AssertionError("Local OCR review should not show instructions for a foreign form")
                 prod_page.locator("#source-image").scroll_into_view_if_needed()
-                prod_page.wait_for_function("() => document.querySelector('#source-image')?.naturalWidth > 0")
+                expect(prod_page.locator("#locate-inn")).to_be_visible()
+                assert prod_page.locator("#source-image").evaluate("image => image.naturalWidth > 0")
                 prod_page.set_viewport_size({"width": 390, "height": 844})
                 assert_no_overflow(prod_page, 390)
                 prod_page.get_by_role("link", name="К распознанным полям").click()
                 prod_page.wait_for_url("**#review-fields")
+                attention = prod_page.locator("#review-attention button:visible")
+                expect(attention).to_have_text(["Адрес"])
+                attention.click()
+                expect(prod_page.locator("#address")).to_be_focused()
+                prod_page.locator("#address").fill("Учебный адрес")
+                expect(attention).to_have_text(["Тип адреса"])
+                prod_page.locator("#address_kind").select_option(index=1)
+                expect(prod_page.locator("#review-attention")).to_be_hidden()
+                prod_page.locator("#address").fill("")
+                prod_page.locator("#address_kind").select_option(index=0)
+                expect(attention).to_have_text(["Адрес"])
+                prod_page.locator("#locate-inn").click()
+                expect(prod_page.locator(".source-image-overlay .is-active").first).to_be_in_viewport()
+                attention.click()
+                expect(prod_page.locator(".source-image-overlay .is-active")).to_have_count(0)
                 prod_page.set_viewport_size({"width": 1280, "height": 800})
                 prod_page.evaluate("window.scrollTo(0, 0)")
             prod_page.screenshot(path=str(evidence / "task-receipt-desktop.png"))

@@ -110,6 +110,7 @@
         imagePane.hidden = false;
         currentPage = page;
         pageCount = count;
+        viewer.dataset.pageCount = String(count);
         label.textContent = `Страница ${currentPage} из ${pageCount}`;
         image.alt = `Страница документа ${currentPage} из ${pageCount}`;
         image.dataset.photoSpread = response.headers.get("X-Photo-Spread") || "0";
@@ -146,6 +147,18 @@
     previousButton.addEventListener("click", () => navigatePage(currentPage - 1));
     nextButton.addEventListener("click", () => navigatePage(currentPage + 1));
     if (sourcePageJump) {
+      viewer.addEventListener("source-page-interrupt", () => {
+        if (!loading || !pageCount) return;
+        // A newer field selection supersedes even a page already decoding.
+        requestId += 1;
+        loading = false;
+        label.textContent = `Страница ${currentPage} из ${pageCount}`;
+        previousButton.disabled = currentPage <= 1;
+        nextButton.disabled = currentPage >= pageCount;
+        retryButton.hidden = true;
+        announcePageAvailability();
+        viewer.dispatchEvent(new Event("source-page-cancel"));
+      });
       viewer.addEventListener("source-page-request", (event) => {
         const page = event.detail;
         if (loading || !Number.isInteger(page) || page < 1 || page > pageCount || page === currentPage) return;
@@ -159,6 +172,7 @@
     viewer.addEventListener("source-documentchange", () => {
       currentPage = 1;
       pageCount = 0;
+      delete viewer.dataset.pageCount;
       loading = false;
       image.removeAttribute("src");
       if (objectUrl) URL.revokeObjectURL(objectUrl);
@@ -215,6 +229,41 @@
     review.addEventListener("input", showApplicableFields);
     debtorKind.addEventListener("change", showApplicableFields);
     showApplicableFields();
+  }
+
+  const attention = document.getElementById("review-attention");
+  if (review && attention) {
+    const links = attention.querySelector("div");
+    const items = Array.from(review.querySelectorAll("[data-review-key]"), row => {
+      const field = document.getElementById(row.dataset.reviewKey);
+      const jump = document.createElement("button");
+      jump.type = "button";
+      jump.textContent = row.dataset.reviewTitle;
+      jump.addEventListener("click", () => {
+        field.focus({preventScroll: true});
+        field.scrollIntoView({block: "nearest"});
+        field.dispatchEvent(new Event("source-reveal", {bubbles: true}));
+      });
+      links.append(jump);
+      return {row, field, jump, initial: field.value};
+    });
+    const updateAttention = () => {
+      let any = false;
+      const address = review.elements.namedItem("address")?.value.trim();
+      for (const {row, field, jump, initial} of items) {
+        const missing = !field.value.trim() && (row.hasAttribute("data-review-important")
+          || (field.name === "address_kind" && address));
+        const uncertain = row.hasAttribute("data-review-uncertain") && field.value === initial;
+        const show = !row.hidden && !field.disabled && Boolean(missing || uncertain);
+        jump.hidden = !show;
+        row.classList.toggle("needs-attention", show);
+        any ||= show;
+      }
+      attention.hidden = !any;
+    };
+    review.addEventListener("input", updateAttention);
+    review.addEventListener("change", updateAttention);
+    updateAttention();
   }
 
   const guardedForms = new Map();

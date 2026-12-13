@@ -1183,12 +1183,132 @@ input[type="checkbox"] {
   background-color: var(--color-blue-50);
   color: var(--color-slate-900);
 }
+.office-record:has(.review-workspace) {
+  border-radius: 14px;
+  padding: clamp(1rem, 1.8vw, 1.75rem);
+}
 .review-fields {
   min-width: 0;
+  font-size: 1rem;
+}
+.review-workspace h2 {
+  font-size: 1.25rem;
+}
+.review-header .review-header-meta, .review-header .badge {
+  font-size: .95rem;
+}
+.review-workspace {
+  column-gap: 1.5rem;
+}
+.review-workspace .review-source {
+  background: #f5f8fb;
+  padding: 1rem;
+  border-radius: 10px;
+  margin: 0;
+}
+.review-source .image-tools {
+  align-items: center;
+  gap: .35rem;
+}
+.review-source .image-tools button {
+  min-width: 2.45rem;
+  height: 2.45rem;
+  padding: 0 .65rem;
+  border-radius: 7px;
+}
+.review-source [data-image-rotate] {
+  font-size: 1.35rem;
+}
+.review-source .source-visibility-toggle {
+  margin-left: auto;
+}
+.review-source [data-page-count="1"] .tiff-page-tools {
+  display: none;
+}
+.review-source .image-preview-viewport {
+  background: #e4eaf0;
+  height: clamp(28rem, calc(100vh - 16rem), 60rem);
+}
+.review-source .source-image-stage {
+  box-shadow: 0 2px 6px #16394e18;
+}
+#review-attention:not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: .4rem 1rem;
+  background: #fff6e2;
+  color: #774408;
+  border-radius: .55rem;
+  padding: .8rem 1rem;
+  margin-bottom: .65rem;
+}
+#review-attention button[hidden], .review-fields .review-locate[hidden] {
+  display: none;
+}
+#review-attention > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .3rem 1rem;
+}
+#review-attention button {
+  background: none;
+  border: 0;
+  padding: .12rem 0;
+  font-weight: 550;
+  color: #794405;
+  text-decoration: underline;
+  text-underline-offset: .2em;
+}
+#review-attention button:hover {
+  color: #392100;
+}
+.review-field.needs-attention :is(input:not([type=hidden]),select):not(:focus) {
+  border-color: #ce9334;
+  background-color: #fffcf4;
+}
+.review-field .field-warning, .review-field small[role=note] {
+  font-size: .925rem;
+}
+.review-field-label label {
+  vertical-align: middle;
+}
+.review-fields .review-locate {
+  background: transparent;
+  padding: .2rem;
+  border: none;
+  color: #446589;
+  vertical-align: middle;
+  line-height: 0;
+  margin-left: .1rem;
+}
+.review-fields .review-locate:hover, .review-fields .review-locate:focus-visible {
+  background: #e4effd;
+  color: #174e92;
 }
 #review-form > .actions {
-  margin-top: calc(var(--spacing) * 3);
+  margin-top: calc(var(--spacing) * 4);
   justify-content: flex-end;
+}
+#review-form > .actions button {
+  font-size: .96rem;
+  border-radius: 8px;
+  padding: .65rem .85rem;
+}
+@media (max-width: 640px) {
+  .review-fields .review-field {
+    grid-template-columns: minmax(0,1fr);
+    gap: .35rem;
+  }
+  .review-fields .review-field-label {
+    padding: 0;
+  }
+  .review-workspace .review-source {
+    padding: .7rem;
+  }
+  .review-source .source-visibility-toggle {
+    margin-left: 0;
+  }
 }
 @media (max-width: 520px) {
   .form-actions > :is(button, .btn), #review-form > .actions > button {
@@ -1247,8 +1367,8 @@ input[type="checkbox"] {
 .field-source-notice {
   display: block;
   margin-top: .25rem;
-  color: #667085;
-  font-size: .75rem;
+  color: #566578;
+  font-size: .9rem;
 }
 .field-source-notice[hidden] {
   display: none;
@@ -1295,9 +1415,7 @@ input[type="checkbox"] {
   }
 }
 .source-pointer-lines line {
-  stroke: #64748b;
-  stroke-width: 1.25;
-  opacity: .48;
+  opacity: 0;
   vector-effect: non-scaling-stroke;
   marker-end: url(#source-pointer-arrow);
 }
@@ -1320,11 +1438,15 @@ input[type="checkbox"] {
   -webkit-tap-highlight-color: transparent;
   stroke: transparent;
 }
-.source-pointer-lines.has-active line:not(.is-active), .source-image-overlay.has-active [data-source-index]:not(.is-active) {
+.source-pointer-lines line.source-pointer-hit:not(.is-active) {
+  pointer-events: none;
+}
+.source-image-overlay.has-active [data-source-index]:not(.is-active) {
   opacity: .16;
 }
 .source-image-overlay [data-source-index].is-active {
   opacity: 1;
+  stroke-width: 2.25;
 }
 .image-tools .source-visibility-toggle {
   display: inline-flex;

@@ -64,6 +64,14 @@
     render();
   }
   function render() {
+    for (const item of fields) {
+      item.stale = item.input.value !== item.marker.dataset.sourceValue;
+      if (item.locate) {
+        item.locate.hidden = !enabled || unavailable || item.stale || !image.naturalWidth ||
+          (!boxesFor(item.marker).length && (!item.sourcePage || item.sourcePage === loadedPage ||
+            item.sourcePage > Number(pageViewer?.dataset?.pageCount || Infinity)));
+      }
+    }
     if (!enabled) {
       imageOverlay?.remove(); imageOverlay = null;
       pointers?.remove(); pointers = null;
@@ -85,7 +93,6 @@
     stage.append(imageOverlay);
     const padding = outlinePadding();
     fields.forEach((item, index) => {
-      item.stale = item.input.value !== item.marker.dataset.sourceValue;
       item.available = false;
       if (item.stale) return;
       const boxes = displayBoxesFor(item.marker);
@@ -157,6 +164,26 @@
     }
   }
   function setHover(item) { if (!enabled) return; hovered = item; setActive(); }
+  function interruptPage() {
+    pendingPin = null;
+    if (pageViewer?.dataset?.sourcePageAvailable === "0") {
+      pageViewer.dispatchEvent(new Event("source-page-interrupt"));
+    }
+  }
+  function revealMark(item, showDocument) {
+    if (!enabled || !item.available || !imageOverlay || item.stale || unavailable) return;
+    const mark = imageOverlay.querySelectorAll(`[data-source-index="${fields.indexOf(item)}"]`)[0];
+    if (!mark) return;
+    const rect = mark.getBoundingClientRect();
+    const clip = viewport?.getBoundingClientRect();
+    if (clip && (rect.top < clip.top || rect.bottom > clip.bottom || rect.left < clip.left || rect.right > clip.right)) {
+      viewport.scrollBy?.((rect.left + rect.right - clip.left - clip.right) / 2,
+        (rect.top + rect.bottom - clip.top - clip.bottom) / 2);
+    }
+    if (showDocument && window.matchMedia?.("(max-width: 1200px)").matches) {
+      viewport?.scrollIntoView({block: "center"});
+    }
+  }
   function togglePin(item) {
     if (!enabled || item.stale || !item.available || unavailable) return false;
     pinned = pinned === item ? null : item;
@@ -173,24 +200,34 @@
     const notice = group?.querySelector("[data-field-source-notice]");
     const sourcePages = pageViewer && new Set(boxesFor(marker, null).map((box) => Number(box.page)));
     const sourcePage = sourcePages?.size === 1 ? sourcePages.values().next().value : null;
-    const item = { marker, input, label, notice, sourcePage, stale: false }; fields.push(item);
+    const locate = document.getElementById("locate-" + input.id);
+    const item = { marker, input, label, locate, notice, sourcePage, stale: false }; fields.push(item);
     marker.dataset.sourceIndex = String(fields.length - 1);
     input.addEventListener("focus", () => setHover(item)); input.addEventListener("blur", () => { hovered = null; setActive(); });
     input.addEventListener("mouseenter", () => setHover(item)); input.addEventListener("mouseleave", () => { hovered = null; setActive(); });
     label?.addEventListener("mouseenter", () => setHover(item)); label?.addEventListener("mouseleave", () => { hovered = null; setActive(); });
-    label?.addEventListener("click", (event) => {
-      if (togglePin(item)) {
+    function reveal(event, toggle = false) {
+      if (!enabled || item.stale || unavailable) return;
+      interruptPage();
+      const explicit = event.type !== "source-reveal";
+      if (item.available) {
+        if (pinned !== item || toggle) togglePin(item);
         pendingPin = null;
         event.preventDefault();
-      } else if (enabled && !item.stale && !unavailable && sourcePage && sourcePage !== loadedPage && pageViewer) {
+        if (pinned === item) revealMark(item, explicit);
+      } else if (sourcePage && sourcePage !== loadedPage && pageViewer) {
         const request = new CustomEvent("source-page-request", { detail: sourcePage, cancelable: true });
         if (!pageViewer.dispatchEvent(request)) {
           pendingPin = item;
+          item.showDocument = explicit;
           event.preventDefault();
-          pageViewer.scrollIntoView({ block: "nearest" });
+          if (explicit) pageViewer.scrollIntoView({ block: "nearest" });
         }
       }
-    });
+    }
+    label?.addEventListener("click", event => reveal(event, true));
+    locate?.addEventListener("click", reveal);
+    input.addEventListener("source-reveal", reveal);
     if (label) label.style.cursor = "pointer";
     input.addEventListener("input", () => {
       item.stale = input.value !== marker.dataset.sourceValue;
@@ -203,6 +240,11 @@
       report(item, item.stale ? "Значение изменено вручную. Источник для него не размечен." : ""); render();
     });
   }
+  workspace?.addEventListener("source-reveal", event => {
+    if (pinned?.input !== event.target) pinned = null;
+    if (pendingPin?.input !== event.target) interruptPage();
+    setActive();
+  });
   visibilityToggle?.addEventListener("click", () => {
     enabled = !enabled;
     visibilityToggle.setAttribute("aria-checked", String(enabled));
@@ -218,9 +260,18 @@
     pinned = pendingPin?.sourcePage === loadedPage && !pendingPin.stale ? pendingPin : null;
     pendingPin = null;
     render();
+    if (pinned) revealMark(pinned, pinned.showDocument);
   });
   image.addEventListener("load", () => { unavailable = false; for (const item of fields) { if (item.previewError) { item.previewError = false; report(item, item.stale ? "Значение изменено вручную. Источник для него не размечен." : ""); } } syncLayout(); });
-  image.addEventListener("error", () => { unavailable = true; pinned = null; hovered = null; imageOverlay?.remove(); imageOverlay = null; pointers?.remove(); pointers = null; for (const item of fields) { item.previewError = !item.stale; if (!item.stale) report(item, "Предпросмотр документа недоступен."); } });
+  image.addEventListener("error", () => {
+    unavailable = true; pinned = null; pendingPin = null; hovered = null;
+    imageOverlay?.remove(); imageOverlay = null; pointers?.remove(); pointers = null;
+    for (const item of fields) {
+      if (item.locate) item.locate.hidden = true;
+      item.previewError = !item.stale;
+      if (!item.stale) report(item, "Предпросмотр документа недоступен.");
+    }
+  });
   if (typeof ResizeObserver === "function" && viewport) new ResizeObserver(syncLayout).observe(viewport);
   workspace?.addEventListener("scroll", render, true);
   stage.addEventListener("transitionend", render);

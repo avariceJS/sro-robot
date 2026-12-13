@@ -273,7 +273,8 @@ test("page navigation and document changes retain unsaved form input", async () 
     addEventListener(name, listener) { listeners[`retry:${name}`] = listener; },
   };
   const viewer = {
-    dataset: { previewUrl: "/tasks/41/document/preview" },
+    dataset: { previewUrl: "/tasks/41/document/preview", sourcePageJump: "" },
+    dispatchEvent(event) { listeners[event.type]?.(event); return !event.defaultPrevented; },
     addEventListener(name, listener) { listeners[name] = listener; },
     querySelector(selector) {
       return {
@@ -306,7 +307,7 @@ test("page navigation and document changes retain unsaved form input", async () 
     AbortSignal,
     Image: class Image {
       async decode() {
-        if (this.src === "blob:page-4") await oldPage;
+        if (this.src === "blob:page-4" || this.src === "blob:page-6") await oldPage;
       }
     },
     fetch: async (url, options) => {
@@ -363,12 +364,22 @@ test("page navigation and document changes retain unsaved form input", async () 
   assert.equal(previous.disabled, true);
   assert.equal(reviewValue.value, "unsaved correction");
   assert.deepEqual(revoked, ["blob:page-1", "blob:page-3"]);
+  const request = page => new CustomEvent("source-page-request", { detail: page, cancelable: true });
+  assert.equal(viewer.dispatchEvent(request(2)), false);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(viewer.dataset.sourcePageAvailable, "0");
+  viewer.dispatchEvent(new Event("source-page-interrupt"));
+  assert.equal(viewer.dataset.sourcePageAvailable, "1");
+  assert.equal(viewer.dispatchEvent(request(3)), false);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(image.dataset.loadedPage, "3");
   const selectedImage = image.src;
   releaseOldPage();
   await new Promise((resolve) => setTimeout(resolve, 0));
   assert.equal(image.src, selectedImage);
-  assert.equal(image.dataset.loadedPage, "1");
-  assert.deepEqual(revoked, ["blob:page-1", "blob:page-3", "blob:page-4"]);
+  assert.equal(image.dataset.loadedPage, "3");
+  assert.equal(viewer.dataset.sourcePageAvailable, "3");
+  assert.deepEqual(revoked, ["blob:page-1", "blob:page-3", "blob:page-5", "blob:page-4", "blob:page-6"]);
 });
 
 test("preview zoom percentage follows plus, minus, reset and limits while preserving rotation", async () => {

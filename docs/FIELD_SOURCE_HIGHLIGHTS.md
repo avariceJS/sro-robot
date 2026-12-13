@@ -17,14 +17,22 @@ PDF OCR does not currently provide the same location coverage as text PDFs.
 The original document remains the authority for review.
 
 Marks are open underlines that follow OCR word baselines, grouped by printed
-line. In the side-by-side layout a connector runs from the final source
-underline to each field label. In the stacked layout the underlines remain
-visible. The address-type selector has no separate pointer. Hovering a
+line. In the side-by-side layout only the active field has a visible
+connector from its final underline. Inactive lines do not intercept clicks.
+In the stacked layout the underlines remain visible. The address-type selector has no separate pointer. Hovering a
 connector, field, or label emphasizes the corresponding source. Clicking a
 connector or label pins that emphasis for the current page. A focused connector
 also responds to Enter and Space. The **Подсветка полей** switch hides or
 restores marks for the current page. Pinning is view-only and never saves a
 task or field.
+
+The review strip links to important omissions and flagged values. After
+entry of an address without a known type, the selector is offered for
+review. Shortcuts focus the field without changing its value or moving
+mobile readers away from the editor. The magnifier explicitly brings a
+mapped source into view. A later selection supersedes pending navigation,
+including a response still decoding. Edited or unavailable sources have no
+magnifier. All fields stay in their original order for keyboard traversal.
 
 Zoom, rotation, scrolling, and resizing recalculate positions. Clipped words do
 not produce off-screen connectors. Editing a value clears its pointer; restoring

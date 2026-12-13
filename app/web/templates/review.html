@@ -432,7 +432,7 @@
   </section>
   {% endif %}
   <section id="review-fields" class="review-fields" aria-labelledby="review-fields-heading" tabindex="-1">
-  <h2 id="review-fields-heading">Распознанные поля</h2>
+  <h2 id="review-fields-heading">{{ 'Данные должника' if task.scenario in ('person_card', 'entity_review') else 'Распознанные поля' }}</h2>
   {% if preparation_reason in ("debtor_role_uncertain", "field_role_uncertain") %}
   <p class="muted" role="status">Роль должника не подтверждена автоматически.</p>
   {% endif %}
@@ -464,6 +464,12 @@
     {% endif %}
     {% if review_intake_query %}<input type="hidden" name="intake" value="{{ review_intake_query }}">{% endif %}
     {% if ocr_review_operation_id %}<input type="hidden" name="ocr_review_operation" value="{{ ocr_review_operation_id }}">{% endif %}
+    {% if form_editable and task.scenario in ('person_card', 'entity_review') %}
+    <nav id="review-attention" aria-label="Поля для сверки" hidden>
+      <strong>Сверить по акту</strong>
+      <div></div>
+    </nav>
+    {% endif %}
     <div class="review-field-list">
         {% set issuing_court = (task.recognized or {}).get('court') or {} %}
         {% if task.scenario == 'person_card' and document_preview_kind == '.pdf' and issuing_court.source == 'act_caption_court' and issuing_court.value and not issuing_court.warning %}
@@ -495,10 +501,18 @@
         {% set warning_id = 'review-warning-' ~ f.attr if notice else '' %}
         {% set company_field = task.scenario == 'entity_review' and f.attr in entity_card_fields.legal_entity %}
         {% set proprietor_field = task.scenario == 'entity_review' and f.attr in entity_card_fields.sole_proprietor %}
-        <div class="review-field"{% if company_field != proprietor_field and not warning_id and not f.source_boxes and not f.required and not f.choices %} data-review-field-kind="{{ 'legal_entity' if company_field else 'sole_proprietor' }}"{% endif %}>
+        <div class="review-field" data-review-key="{{ f.attr }}" data-review-title="{{ f.title }}"
+             {% if f.required or f.attr in ('inn', 'address') %}data-review-important{% endif %}
+             {% if notice or f.evidence_status == 'uncertain' or (f.attr == 'inn' and alternate_inn) %}data-review-uncertain{% endif %}
+             {% if company_field != proprietor_field and not warning_id and not f.source_boxes and not f.required and not f.choices %}data-review-field-kind="{{ 'legal_entity' if company_field else 'sole_proprietor' }}"{% endif %}>
           <div class="review-field-label">
             <label for="{{ f.attr }}">{{ f.title }}{% if f.required %} *{% endif %}</label>
             {% if f.attr != 'address_kind' and f.source_boxes and document_preview_kind in ['.pdf', '.jpg', '.jpeg', '.png', '.heic', '.bmp', '.webp'] %}
+            <button type="button" class="review-locate" id="locate-{{ f.attr }}" aria-label="Показать в документе — {{ f.title }}" title="Показать в документе" hidden>
+              <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
+                <circle cx="8" cy="8" r="5.6"/><path d="m12 12 5 5"/>
+              </svg>
+            </button>
             <span class="field-source-marker" data-field-source-marker="{{ f.attr }}" data-field-source-title="{{ f.title|forceescape }}" data-source-boxes="{{ f.source_boxes|tojson|forceescape }}" data-source-value="{{ f.source_value|default(f.value, true)|forceescape }}" aria-hidden="true"></span>
             <small class="field-source-notice" data-field-source-notice="{{ f.attr }}" role="status" aria-live="polite" hidden></small>
             {% endif %}
@@ -507,7 +521,7 @@
             {% if f.choices %}
             <select name="{{ f.attr }}" id="{{ f.attr }}"{% if warning_id %} aria-describedby="{{ warning_id }}"{% endif %} {% if f.required and not preview_refresh_editable %}required{% endif %} {% if not form_editable %}disabled{% endif %}>
               {% if f.attr == "entity_kind" %}<option value="" {% if not f.value %}selected{% endif %}>Выберите тип должника после сверки</option>{% endif %}
-              {% if f.attr == "address_kind" %}<option value="" {% if not f.value %}selected{% endif %}>Тип не установлен — выберите после сверки</option>{% endif %}
+              {% if f.attr == "address_kind" %}<option value="" {% if not f.value %}selected{% endif %}>Не определён</option>{% endif %}
               {% for value, label in f.choices %}
               <option value="{{ value }}" {% if f.value == value %}selected{% endif %}>{{ label }}</option>
               {% endfor %}

@@ -263,7 +263,7 @@ class ReviewCandidateTemplateTests(unittest.TestCase):
                  warning="Не установлена явная роль должника-физлица"),
             dict(attr="address_kind", title="Тип адреса", value="", required=False,
                  warning="Не установлена явная роль должника-физлица"),
-            dict(attr="last_name", title="Фамилия", value="Макетов", required=True,
+            dict(attr="last_name", title="Фамилия", value="Макетов", required=True, evidence_status="uncertain",
                  warning="Сверьте значение с оригиналом"),
             dict(attr="first_name", title="Имя", value="Анна", required=True,
                  warning="Кандидат OCR; проверьте по оригиналу перед подтверждением."),
@@ -275,6 +275,15 @@ class ReviewCandidateTemplateTests(unittest.TestCase):
             ocr_retry_context=SimpleNamespace(incoming_run=None, outgoing_run=None),
         )
 
+        def flags(key):
+            return rendered.split(f'data-review-key="{key}"', 1)[1].split('>', 1)[0]
+
+        self.assertIn('data-review-uncertain', flags('doc_date'))
+        self.assertIn('data-review-uncertain', flags('last_name'))
+        self.assertIn('data-review-important', flags('address'))
+        self.assertIn('data-review-important', flags('inn'))
+        self.assertNotIn('data-review-important', flags('court'))
+        self.assertNotIn('data-review-uncertain', flags('court'))
         self.assertIn('aria-describedby="review-warning-doc_date"', rendered)
         self.assertIn('id="review-warning-doc_date" class="muted" role="note"', rendered)
         self.assertIn("Распознавание даты расходится при другом масштабе. Проверьте заголовок.", rendered)
