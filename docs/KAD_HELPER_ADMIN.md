@@ -79,10 +79,20 @@ KAD link. An uncertain transfer stays available for receipt reconciliation.
 The browser displays its own debugger-access notice when Chrome or Edge reads a
 PDF response. This notice is expected by the current design; cancelling it stops
 the transfer. Do not instruct staff to bypass browser warnings, access challenges,
-or KAD rate limits. The visible candidate inventory may be incomplete; the helper
-shows that limitation and still requires an employee to choose a candidate. Stop
+or KAD rate limits. The visible candidate inventory may be incomplete. Stop
 and escalate when a candidate is missing or changes, or when an access challenge,
 acquisition failure, or unknown receipt prevents a safe handoff.
+
+Starting with 0.3.5 an employee-bound, ordinary office search without a date
+can inspect one visible PDF automatically. The application opts in explicitly.
+The office retains the incomplete chronology, exact URL, hash and inspection
+reason. A single visible PDF is not evidence that the act is the correct one.
+The worker checks the docket, first-page order caption, printed date, any
+listed date and debtor role before staging internal person and appointment
+drafts. These still require review. Use **Выбрать PDF вручную** for a changed
+file. Multiple visible PDFs, dated searches, explicit reprocessing and standalone
+mode retain manual choice. Title ordering and local filtering never select a PDF.
+Update the office application and OCR workers before activating the helper.
 
 For an older requested date, the helper can follow up to three consecutive
 visible pages in one verified chronology section. It waits for the page's

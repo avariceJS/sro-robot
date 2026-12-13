@@ -104,6 +104,11 @@
       show('PDF уже открывался в этом запуске. Для нового поиска используйте расширение.');
       return;
     }
+    if (job.inspectSingle && P.inspectSingle(job)) {
+      show('Проверяю единственный видимый PDF по содержанию…');
+      await openDocument(candidates[0], true);
+      return;
+    }
     if (job.bridge) {
       show(`В текущей раскрытой хронологии дела ${job.caseNumber} видимых PDF: ${candidates.length}. Полнота списка страниц не подтверждена; проверьте заголовок и дату в сервисе и явно выберите документ для локальной проверки.`);
       return;

@@ -10,6 +10,7 @@ from typing import Literal
 from sqlalchemy import and_, or_, select, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session, aliased
+from sro_robot.core.models import DebtorCard, card_from_fields
 
 from ..db.models import (
     AssignmentDraft,
@@ -149,6 +150,29 @@ def _assert_source_claim_matches(task: Task, source: dict) -> None:
         raise KadSourceConflict("Для выбранного PDF уже есть задание с другим способом сверки даты.")
 
 
+def _inspection_replay(task: Task, source: dict, same_bytes: bool) -> bool:
+    """Reconcile only an identical PDF. A new search never rewrites the original claim."""
+    prior = (task.recognized or {}).get(kad_import.SOURCE_KEY) or {}
+    if source.get("selectionReason") == kad_import.OFFICE_INSPECTION:
+        if not same_bytes:
+            raise KadSourceConflict(
+                "Файл в КАД изменился. В параметрах поиска включите «Выбрать PDF вручную» и сверьте документ."
+            )
+        return prior.get("caseNumber") == source.get("caseNumber")
+    if (not same_bytes or prior.get("selectionReason") != kad_import.OFFICE_INSPECTION
+            or prior.get("caseNumber") != source.get("caseNumber") or not source.get("actDate")):
+        return False
+    # Check the immutable OCR fields, never an employee's possibly edited date.
+    card = card_from_fields(DebtorCard, task.recognized)
+    try:
+        kad_import.check_case(source, card)
+    except kad_import.KadDocumentMismatch:
+        raise KadSourceConflict(
+            "По этому PDF дата не подтверждена. Найдите дело без даты и сверьте исходный документ."
+        ) from None
+    return True
+
+
 def stored_date_retry_source(task: Task) -> dict | None:
     """Only a saved KAD intake with an unresolved act date can be checked locally."""
     if task.status != TaskStatus.failed or task.error not in (
@@ -216,6 +240,8 @@ def begin_import(
     """
     if db.get_bind().dialect.name != "postgresql":
         raise RuntimeError("Cross-employee KAD operation identity requires PostgreSQL")
+    if source.get("selectionReason") == kad_import.OFFICE_INSPECTION and reprocess:
+        raise KadSourceConflict("Для повторного разбора выберите документ вручную")
     identity = source_identity(source)
     metadata_sha256 = kad_import.source_digest(source)
     request_hash = _request_hash(request_key)
@@ -339,13 +365,16 @@ def begin_import(
     if latest is not None:
         latest_task = _task_for_operation(db, latest.operation_id)
         tasks.lock_task_for_update(db, latest_task)
-        corrected_date_check = _corrects_unrecognized_date_claim(latest_task, source)
-        if not corrected_date_check:
-            _assert_source_claim_matches(latest_task, source)
-    if latest is not None and not reprocess and not corrected_date_check:
         operation = db.get(IntakeOperation, latest.operation_id)
         if operation is None:
             raise KadSourceConflict("Операция выбранного PDF недоступна")
+        replay = not reprocess and _inspection_replay(
+            latest_task, source, operation.manifest_sha256 == manifest_sha256,
+        )
+        corrected_date_check = not replay and _corrects_unrecognized_date_claim(latest_task, source)
+        if not replay and not corrected_date_check:
+            _assert_source_claim_matches(latest_task, source)
+    if latest is not None and not reprocess and not corrected_date_check:
         if operation.manifest_sha256 == manifest_sha256:
             task = latest_task
             assert task is not None

@@ -77,7 +77,16 @@ class KadImportProvenanceTests(unittest.TestCase):
                 source_payload(selectedUrl=other_host, candidates=[{"url": other_host, "label": "Act"}])
             )
 
-    def test_employee_must_explicitly_confirm_even_a_single_visible_candidate(self) -> None:
+    def test_single_pdf_inspection_is_distinct_from_verified_selection(self) -> None:
+        source = source_payload(selectionReason=kad_import.OFFICE_INSPECTION)
+        self.assertEqual(kad_import.validate_source(source)["selectionReason"], kad_import.OFFICE_INSPECTION)
+        another = {"url": PDF_URL.replace("act.pdf", "other.pdf"), "label": "Another act"}
+        for changes in ({"actDate": "2026-02-10"}, {"candidates": [*source["candidates"], another]},
+                        {"candidateInventoryComplete": True}):
+            with self.assertRaises(ValueError):
+                kad_import.validate_source({**source, **changes})
+
+    def test_employee_can_explicitly_confirm_a_single_visible_candidate(self) -> None:
         source = kad_import.validate_source(source_payload(selectionReason="employee_selected_visible_document"))
         self.assertEqual(source["selectionReason"], "employee_selected_visible_document")
 
@@ -1007,6 +1016,13 @@ class KadBrowserImportHttpTests(unittest.TestCase):
             files={"file": ("ignored.pdf", file, "application/pdf")},
             headers={"Origin": "http://testserver"},
         )
+
+    def test_inspection_requires_current_employee_and_disallows_automatic_reprocessing(self):
+        source = source_payload(selectionReason=kad_import.OFFICE_INSPECTION)
+        self.assertEqual(self.post(source=source).status_code, 422)
+        self.assertEqual(self.post(source=source, employee=str(self.user.id), reprocess="true").status_code, 422)
+        self.begin_import.assert_not_called()
+        self.assertEqual(self.post(source=source, employee=str(self.user.id)).status_code, 200)
 
     def test_authenticated_import_creates_occurrence_task_and_ocr_intent_only(self) -> None:
         response = self.post()

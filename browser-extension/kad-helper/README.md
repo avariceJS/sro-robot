@@ -1,9 +1,10 @@
 # SRO Robot KAD helper
 
 Manifest V3 extension for the employee's ordinary browser. It searches a case in
-KAD, displays visible chronology titles and dates, requires an explicit employee
-choice, then transfers the selected PDF and source metadata to the authenticated
-office service for server-side OCR and review.
+KAD and transfers a PDF and its original visible chronology to the authenticated
+office service for local review. On an opted-in undated search, 0.3.5 can
+inspect a single visible PDF automatically. Multiple PDFs, dated searches,
+reprocessing and standalone browsing require an explicit choice.
 
 ## Store builds
 

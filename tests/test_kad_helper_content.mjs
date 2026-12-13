@@ -157,7 +157,28 @@ test('worker error stops before search or navigation', async () => {
   assert.match(status.textContent, /Помощник остановлен/);
 });
 
-test('a single PDF still requires an employee click before opening', async () => {
+test('only an opted-in office docket without a date inspects a single visible PDF', async () => {
+  const job = {...docJob, bridge: {serviceTab: 9}, inspectSingle: true, candidateInventoryComplete: false};
+  const run = (changes = {}, options = {}) => runContent({
+    path: '/Card/' + CARD_ID, storedJob: {...job, ...changes}, ...options,
+  });
+  const office = await run();
+  assert.deepEqual(office.messages.map(m => m.type), ['get', 'select', 'acquire']);
+  assert.equal(office.messages[1].automatic, true);
+  assert.equal(office.messages[1].url, PDF);
+  assert.deepEqual(office.assignments, []);
+  for (const changes of [{inspectSingle: false}, {actDate: '2099-01-01'}, {selectedUrl: PDF},
+    {candidates: [...job.candidates, {url: PDF.replace('decision.pdf', 'other.pdf'), label: 'Another'}]}]) {
+    const manual = await run(changes);
+    assert.deepEqual(manual.messages.map(m => m.type), ['get']);
+  }
+  for (const options of [{visibleCandidates: []}, {currentPageState: 'challenge'}, {selectError: true}]) {
+    const blocked = await run({}, options);
+    assert.equal(blocked.messages.some(m => m.type === 'acquire'), false);
+  }
+});
+
+test('a single PDF still requires an employee click in standalone mode', async () => {
   const h = await runContent({path: `/Card/${CARD_ID}`, storedJob: docJob});
   assert.deepEqual(h.messages.map(m => m.type), ['get']);
   const link = h.elements.find(el => el.tagName === 'a');

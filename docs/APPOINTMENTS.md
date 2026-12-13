@@ -32,6 +32,12 @@ debtor from the source task before editing the appointment. The same imported
 source reopens the existing task. The workflow retains uncertain identities
 for employee review and the usual one-action handoff.
 
+An undated search with one visible PDF can also stage these two drafts after
+the application confirms the same docket, a first-page order title and
+printed date in the same text variant, a compatible chronology date when
+present and a role-qualified person. This is general preparation for review.
+It establishes neither an appointment decision nor an external entry.
+
 When no draft was staged, **Создать назначение** on the reviewed KAD person
 card starts the first office assignment with the source PDF, case and act
 date. A completed desktop blank preview preserves that local handoff only

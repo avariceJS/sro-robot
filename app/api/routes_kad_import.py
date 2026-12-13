@@ -18,7 +18,7 @@ from ..db.models import IntakeOperation, IntakeSource, Task, User
 from ..observability import request_id_from_scope
 from ..services import outbox, tasks
 from ..services.artifacts import read_document
-from ..services.kad_import import ACT_DATE_CAPTION_UNVERIFIED, SOURCE_KEY, STORED_PDF_DATE_CHECK, validate_source
+from ..services.kad_import import ACT_DATE_CAPTION_UNVERIFIED, OFFICE_INSPECTION, SOURCE_KEY, STORED_PDF_DATE_CHECK, validate_source
 from ..services import kad_operations
 from ..settings import settings
 from ..workers.queues import QueueUnavailable
@@ -46,6 +46,8 @@ async def import_pdf(request: Request, user: User = Depends(current_user), db: S
         if raw_reprocess not in {"true", "false"}:
             raise HTTPException(422, "Некорректный режим повторной обработки")
         reprocess = raw_reprocess == "true"
+        if source["selectionReason"] == OFFICE_INSPECTION and (reprocess or "employee" not in form):
+            raise HTTPException(422, "Для повторного разбора выберите документ вручную")
         upload = form["file"]
         if not isinstance(upload, UploadFile):
             raise HTTPException(422, "Нужен PDF")

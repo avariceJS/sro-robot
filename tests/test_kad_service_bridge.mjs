@@ -120,6 +120,27 @@ function eligibleJob(binding) {
   };
 }
 
+test('office inspection keeps separate provenance and never offers a racing document click', async () => {
+  const h = await harness({captureImpl: async () => new Uint8Array(PDF_BYTES)});
+  const owner = serviceSender();
+  h.tabs.set(1, {id: 1, url: owner.url});
+  const receive = (type, options = {}) => h.bridge.receive({type, requestId: RUN, employee: '7', ...options}, owner);
+  await receive('bridge-start', {caseNumber: CASE, inspectSingle: true});
+  const binding = h.stored.get('service:1');
+  const key = 'kad:' + binding.tabId;
+  assert.equal(h.stored.get(key).inspectSingle, true);
+  const job = {...eligibleJob({...binding, serviceTab: 1}), inspectSingle: true, selectionReason: 'office_pdf_inspection'};
+  h.stored.set(key, {...job, selectedUrl: undefined});
+  assert.equal((await receive('bridge-status')).phase, 'acquiring');
+  await assert.rejects(receive('bridge-select', {url: PDF_URL}), /invalid_selection/);
+  await assert.rejects(h.bridge.acquire({...job, actDate: '2099-02-10'}, binding.tabId), /invalid_acquisition/);
+  await assert.rejects(h.bridge.acquire({...job, candidates: [...job.candidates, job.candidates[0]]}, binding.tabId), /invalid_acquisition/);
+  h.stored.set(key, await h.bridge.acquire(job, binding.tabId));
+  const result = await receive('bridge-status');
+  assert.equal(result.source.selectionReason, 'office_pdf_inspection');
+  assert.equal(result.source.candidateInventoryComplete, false);
+});
+
 test('service URL accepts exact origins and only the intended task and capability routes', async () => {
   const h = await harness();
   for (const url of [

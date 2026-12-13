@@ -408,6 +408,42 @@ test('a gateway reload notice replaces the generic searching status until the ne
   assert.deepEqual(h.location.assigned, ['/tasks/7']);
 });
 
+test('only an opted-in, employee-bound, undated ordinary search enables single PDF inspection', async () => {
+  for (const mode of ['ordinary', 'dated', 'reprocess', 'manual', 'legacy', 'unbound']) {
+    const h = await harness({employee: mode === 'unbound' ? '' : '7', initialActDate: mode === 'dated' ? '2099-01-01' : ''});
+    h.form.dataset.kadInspectSingle = mode === 'legacy' ? '' : '1';
+    h.form.elements.kad_manual_pick = {checked: mode === 'manual'};
+    h.form.elements.kad_reprocess.checked = mode === 'reprocess';
+    await h.submit();
+    const start = h.messages.find(message => message.type === 'bridge-start');
+    assert.equal(start.inspectSingle === true, mode === 'ordinary', mode);
+  }
+});
+
+test('title ordering and filtering never select an act or change its URL', async () => {
+  const candidates = ['Решение', 'Акт', 'ОПРЕДЕЛЕНИЕ о принятии', 'Отзыв', 'Уведомление'].map((label, index) =>
+    ({url: 'https://kad.arbitr.ru/' + index + '.pdf', label, actDate: '2099-02-0' + (index + 1)}));
+  const h = await harness({bridgeStatus: [
+    {phase: 'documents', caseNumber: CASE, candidates}, {phase: 'stopped', reason: 'Done'},
+  ]});
+  const pending = h.submit();
+  await new Promise(resolve => setTimeout(resolve, 50));
+  const [, filter, count, ...rows] = h.choices.children;
+  assert.equal(rows[0].children[0].children[0].textContent, candidates[2].label);
+  assert.equal(candidates[0].label, 'Решение');
+  for (const value of ['03.02', 'принятии']) {
+    filter.value = value;
+    filter.listeners.input();
+    assert.equal(count.textContent, 'Найдено: 1');
+    assert.equal(rows[0].hidden, false);
+    assert.equal(rows[1].hidden, true);
+  }
+  assert.equal(h.messages.some(message => message.type === 'bridge-select'), false);
+  await rows[0].children[1].listeners.click();
+  assert.equal(h.messages.find(message => message.type === 'bridge-select').url, candidates[2].url);
+  await pending;
+});
+
 test('ambiguous KAD inventory is shown in the local service and explicit selection continues import', async () => {
   const candidates = [
     {url: `${SOURCE.cardUrl.replace('/Card/', '/Kad/PdfDocument/')}/11111111-2222-3333-4444-555555555555/decision.pdf`, label: 'Synthetic decision', actDate: '2024-02-29'},

@@ -180,17 +180,45 @@
       verifyPrintedDate || !result.requestedDate || candidate.actDate === result.requestedDate;
     const otherCount = candidates.filter(candidate => !matchesDate(candidate)).length;
     const intro = document.createElement('p');
-    intro.className = 'mb-3 text-sm leading-6 text-slate-600';
+    intro.className = 'kad-choices-intro';
+    // A title is only a way to order the list. Keep the original inventory
+    // and send the employee's exact URL back for a fresh on-page check.
+    const titledOrder = item => /(?:^|[^а-яё])определение(?:$|[^а-яё])/iu.test(item.label);
+    const prioritize = !result.requestedDate && candidates.length > 1 && candidates.some(titledOrder)
+      && !candidates.every(titledOrder);
+    const ordered = prioritize
+      ? [...candidates].sort((a, b) => Number(titledOrder(b)) - Number(titledOrder(a))) : candidates;
     intro.textContent = verifyPrintedDate
       ? `Дело ${result.caseNumber}. В хронологии нет PDF с указанной датой. Выберите документ для сверки даты на первой странице. При совпадении задание откроется на проверку.`
-      : `Дело ${result.caseNumber}. Выберите акт из открытой хронологии. Тип акта проверьте по оригиналу.`;
+      : `Дело ${result.caseNumber} · Видимых PDF: ${candidates.length}` +
+        (prioritize ? ' · Сначала документы со словом «определение» в названии' : '');
     choices.append(intro);
+    const rows = [];
+    if (ordered.filter(matchesDate).length > 4) {
+      const filter = document.createElement('input');
+      filter.type = 'search';
+      filter.className = 'kad-choices-filter';
+      filter.placeholder = 'Фильтр по названию или дате';
+      filter.setAttribute('aria-label', filter.placeholder);
+      const count = document.createElement('span');
+      count.className = 'kad-choices-count';
+      filter.addEventListener('input', () => {
+        const query = filter.value.trim().toLowerCase();
+        let visible = 0;
+        for (const [row, text] of rows) {
+          row.hidden = !text.includes(query);
+          if (!row.hidden) visible++;
+        }
+        count.textContent = query ? `Найдено: ${visible}` : '';
+      });
+      choices.append(filter, count);
+    }
     const otherDocuments = document.createElement('details');
     const otherSummary = document.createElement('summary');
     otherSummary.className = 'cursor-pointer py-2 text-sm text-slate-700';
     otherSummary.textContent = `PDF без совпадения по дате (${otherCount})`;
     otherDocuments.append(otherSummary);
-    for (const candidate of candidates) {
+    for (const candidate of ordered) {
       const row = document.createElement('article');
       row.className = 'kad-candidate-choice';
       const heading = document.createElement('div');
@@ -207,6 +235,7 @@
       button.type = 'button';
       button.textContent = verifyPrintedDate ? 'Сверить дату по этому PDF' : 'Выбрать этот PDF для распознавания';
       button.disabled = !matchesDate(candidate);
+      if (!button.disabled) rows.push([row, (candidate.label + ' ' + shownDate).toLowerCase()]);
       button.addEventListener('click', async () => {
         if (button.disabled || candidateSelected || candidateError || pending?.cancelRequested) return;
         candidateSelected = true;
@@ -293,7 +322,7 @@
     }
     status.textContent = pending?.cancelRequested ? cancelUnconfirmed : pending
       ? 'Есть незавершённый запуск. Продолжите его, чтобы проверить результат.'
-      : 'Помощник подключён и совместим. После явного выбора PDF он будет передан на локальное распознавание.';
+      : 'Помощник подключён и совместим.';
     form.dataset.kadBridge = 'ready';
     form.dataset.kadActDate = 'ready';
     form.dataset.kadProtocol = '1';
@@ -365,6 +394,8 @@
         save();
         await send('bridge-start', pending.requestId, {
           caseNumber, actDate, ...(verifyPrintedDate ? {verifyPrintedDate} : {}),
+          ...(!actDate && employee && !pending.reprocess && !form.elements.kad_manual_pick?.checked && form.dataset.kadInspectSingle === '1'
+            ? {inspectSingle: true} : {}),
         });
       }
       const deadline = Date.now() + 5 * 60 * 1000;

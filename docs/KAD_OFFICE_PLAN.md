@@ -13,9 +13,16 @@ and keeps acts separate. The worklist emphasizes the docket, act date and
 review action. Coverage includes two staff, repeated recognition and rejection
 in `test_office_docket_lookup_shows_each_act_without_merging_or_changing_receipts`.
 
-Next: qualify selection from actual PDF content and handle multiple plausible
-acts. The helper currently still needs an explicit document choice. Update
-this page at each verified checkpoint.
+Helper 0.3.5 can inspect one visible PDF without an employee click on an
+undated ordinary search. The application checks the printed caption and
+debtor evidence before staging a reviewable person and appointment. A changed
+PDF requires manual selection. Multiple visible acts remain explicit choices,
+with title ordering and a local filter. The extension and KAD protocol were
+exercised with synthetic pages, not a live KAD case or browser-store release.
+
+Next: improve review of uncertain fields and support durable batch intake
+with explicit handling of competing acts. Continue to measure unresolved
+cases and distinguish general orders from specific appointment grounds.
 
 ## Acceptance checklist
 

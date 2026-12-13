@@ -38,6 +38,10 @@
     if (matches.length !== 1) return {error: date ? 'ambiguous_document_date' : 'ambiguous_documents'};
     return {candidate: matches[0], reason: date ? 'unique_act_date' : 'only_visible_document'};
   }
+  function inspectSingle(job) {
+    return job.inspectSingle === true && !!job.bridge && !job.actDate &&
+      job.candidateInventoryComplete === false && job.candidates?.length === 1;
+  }
   function documentSelection(candidates, requestedDate, selectedUrl, automatic, verifyPrintedDate = false) {
     if (automatic) {
       const automaticChoice = automaticDocument(candidates, requestedDate);
@@ -60,5 +64,5 @@
     if (date) params.set('act_date', date);
     return 'https://kad.arbitr.ru/#' + params;
   }
-  globalThis.SroKadProtocol = {normalizeCase, kadURL, cardURL, requestId, actDate, automaticDocument, documentSelection, launchURL};
+  globalThis.SroKadProtocol = {normalizeCase, kadURL, cardURL, requestId, actDate, automaticDocument, inspectSingle, documentSelection, launchURL};
 })();

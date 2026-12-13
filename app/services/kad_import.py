@@ -11,6 +11,7 @@ from sro_robot.core.extract import ACT_CAPTION_DATE_SOURCE
 from sro_robot.core.validators import normalize_case_number
 
 SOURCE_KEY = "_kad_source_v1"
+OFFICE_INSPECTION = "office_pdf_inspection"
 PDF_DATE_CHECK = "employee_selected_for_pdf_date_check"
 STORED_PDF_DATE_CHECK = "employee_rechecked_stored_pdf"
 ACT_DATE_MISMATCH = "Дата акта в PDF не совпала с запросом КАД. Проверьте дату акта и выбранный документ."
@@ -93,9 +94,12 @@ def validate_source(value: dict, *, allow_stored_pdf: bool = False) -> dict:
     selected_candidate = next((item for item in normalized if item["url"] == selected), None)
     if not selected_candidate:
         raise ValueError("invalid_selection")
-    # Visible chronology stability does not prove that the full case inventory
-    # loaded, so the service intake path always requires an employee choice.
-    if reason == STORED_PDF_DATE_CHECK and allow_stored_pdf:
+    # A single visible PDF can enter local inspection. Its legal type and
+    # debtor are unknown until recognition, even if its title looks suitable.
+    if reason == OFFICE_INSPECTION:
+        if requested_date or len(normalized) != 1:
+            raise ValueError("invalid_inspection")
+    elif reason == STORED_PDF_DATE_CHECK and allow_stored_pdf:
         if not requested_date or any(
             item["url"] != selected and item.get("actDate") == requested_date for item in normalized
         ):
@@ -128,6 +132,23 @@ def _literal_on_first_page(field) -> bool:
         and type(variant) is int and variant >= 0
         and type(start) is int and type(end) is int and 0 <= start < end
     )
+
+
+def inspection_caption_matches(source: dict, card) -> bool:
+    """Use only after check_case. Chronology dates never supply a missing PDF date."""
+    caption = (card.doc_type, card.case_number, card.doc_date)
+    if not all(_literal_on_first_page(field) for field in caption):
+        return False
+    if len({field.source_variant for field in caption}) != 1:
+        return False
+    if card.doc_type.value != "определение" or card.doc_date.source != ACT_CAPTION_DATE_SOURCE:
+        return False
+    try:
+        printed = datetime.strptime(card.doc_date.value, "%d.%m.%Y").date().isoformat()
+    except (ValueError, TypeError):
+        return False
+    listed = source["candidates"][0].get("actDate")
+    return not listed or listed == printed
 
 
 def check_case(source: dict | None, card) -> None:

@@ -314,7 +314,7 @@
             </ul>
             <small class="muted">Помощник сохранил видимую часть хронологии КАД.</small>
             <small class="muted">
-              {% if kad_source.selectionReason == 'employee_rechecked_stored_pdf' %}Сотрудник запустил сверку даты по сохранённому PDF.{% elif kad_pdf_date_check %}Сотрудник выбрал PDF для сверки даты.{% elif kad_source.selectionReason == 'employee_selected_visible_document' %}Документ выбрал сотрудник в списке найденных PDF.{% elif kad_source.selectionReason == 'unique_act_date' %}В прежнем импорте был записан автоматический выбор по дате.{% else %}В прежнем импорте был записан выбор единственного видимого PDF.{% endif %}
+              {% if kad_source.selectionReason == 'office_pdf_inspection' %}На момент поиска в открытой хронологии был виден один PDF. Система передала его на сверку.{% elif kad_source.selectionReason == 'employee_rechecked_stored_pdf' %}Сотрудник запустил сверку даты по сохранённому PDF.{% elif kad_pdf_date_check %}Сотрудник выбрал PDF для сверки даты.{% elif kad_source.selectionReason == 'employee_selected_visible_document' %}Документ выбрал сотрудник в списке найденных PDF.{% elif kad_source.selectionReason == 'unique_act_date' %}В прежнем импорте был записан автоматический выбор по дате.{% else %}В прежнем импорте был записан выбор единственного видимого PDF.{% endif %}
             </small>
           </details>
         </div>

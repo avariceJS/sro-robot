@@ -274,12 +274,15 @@ input[type="checkbox"] {
   .kad-search-tools summary, .office-disclosure summary { @apply cursor-pointer font-medium; }
   #kad-candidate-choices:not(:empty) { @apply mt-3 border-t border-slate-200 pt-2; }
   .kad-reprocess-active, .upload-reprocess-active { @apply hidden font-semibold text-blue-800; }
-  #kad-search-options:has(input:checked) .kad-reprocess-active,
+  #kad-search-options:has(input[name=kad_reprocess]:checked) .kad-reprocess-active,
   #upload-options:has(input:checked) .upload-reprocess-active { display: inline; }
   .kad-candidate-choice { @apply flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 py-2.5; }
   .kad-candidate-heading { @apply flex-[1_1_15rem]; min-width: 0; }
-  .kad-candidate-title { @apply m-0 text-sm font-semibold text-slate-900; overflow-wrap: anywhere; }
-  .kad-candidate-date { @apply text-xs text-slate-600; }
+  .kad-choices-intro { @apply mb-3 text-base text-slate-700; }
+  #kad-candidate-choices .kad-choices-filter { @apply mb-3 mr-3 w-full max-w-sm rounded-lg border-slate-300 px-3 py-2 text-base; }
+  .kad-choices-count, .kad-candidate-date { @apply text-slate-600; }
+  .kad-candidate-choice[hidden] { display: none; }
+  .kad-candidate-title { @apply m-0 text-base font-semibold text-slate-900; overflow-wrap: anywhere; }
   .kad-candidate-action { @apply inline-flex rounded-md border-slate-300 bg-white px-3 py-1.5 text-sm font-semibold text-sro-brand hover:bg-blue-50 disabled:cursor-not-allowed; }
   #kad-candidate-choices > .btn-secondary { @apply mt-2 text-sm; }
   .intake-worklist .task-status-filters { @apply mx-4; }

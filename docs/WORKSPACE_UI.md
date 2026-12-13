@@ -3,7 +3,7 @@
 ## Main work areas
 
 The authenticated home page opens KAD act search at `/debtors/intake`. Staff
-enter a docket and optionally an act date, choose the official PDF, and compare the extracted
+enter a docket and optionally an act date, resolve any competing PDFs, and compare the extracted
 fields with the original. **Загрузить PDF с компьютера** opens the upload form
 directly below search. Helper setup is available when the helper needs attention.
 The workspace links to both debtor registries,

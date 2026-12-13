@@ -20,7 +20,7 @@
   {% if local_review_result == 'duplicate' %}
   <p role="status" class="field-warning">Карточка уже есть. Правки сохранены в задании.</p>
   {% endif %}
-  <form id="kad-browser-search" data-kad-verify-pdf-date="1" data-kad-employee="{{ user.id }}" data-kad-import-employee="1" action="{{ url_for('tasks_page') }}" method="get">
+  <form id="kad-browser-search" data-kad-inspect-single="1" data-kad-verify-pdf-date="1" data-kad-employee="{{ user.id }}" data-kad-import-employee="1" action="{{ url_for('tasks_page') }}" method="get">
     {% if kad_retry_case %}<p class="muted">Сверьте номер дела и дату с PDF.</p>{% endif %}
     <div class="kad-search-fields">
       <label for="kad-case-number">Номер дела
@@ -40,6 +40,7 @@
     <div class="kad-search-tools">
       <details id="kad-search-options">
         <summary>Параметры поиска<span class="kad-reprocess-active"> · повторный разбор</span></summary>
+        <label><input type="checkbox" name="kad_manual_pick"> Выбрать PDF вручную</label>
         <label><input type="checkbox" name="kad_reprocess"> Повторно обработать тот же PDF</label>
       </details>
       <a id="kad-helper-setup" href="{{ url_for('kad_helper_page') }}">Настроить помощник</a>

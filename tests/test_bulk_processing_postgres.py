@@ -2967,6 +2967,53 @@ class BulkProcessingPostgresTests(unittest.TestCase):
             self.assertIsNone(assignments.reviewed_debtor_match(db, db.get(Task, other)))
             self.assertIsNone(assignments.person_window_card(db, db.get(Task, other), card.id))
 
+    def test_docket_inspection_stages_only_an_evidenced_order_for_one_debtor(self):
+        from sro_robot.core.extract import parse_file
+        from tests.test_kad_browser_import import source_payload
+
+        number = "А99-91504/2099"
+        text = (
+            f"Арбитражный суд Учебной области\nОПРЕДЕЛЕНИЕ\nДело № {number}\n10 февраля 2099 года\n"
+            f"Должник: Иванов Иван Иванович (ИНН {self.inn})\nУСТАНОВИЛ:\n"
+            "Стороны извещены о судебном заседании. " + "Синтетический текст. " * 10 + "\f"
+        )
+        for variant in ("wrong_date", "wrong_type", "other_page", "no_role", "ok"):
+            with self.subTest(variant=variant):
+                source = source_payload(caseNumber=number, selectionReason=kad_import.OFFICE_INSPECTION)
+                if variant == "wrong_date":
+                    source["candidates"][0]["actDate"] = "2099-02-11"
+                with (
+                    patch("sro_robot.core.ocr._pdf_page_metadata", return_value=(1, [])),
+                    patch("sro_robot.core.ocr.pdf_text_layer", return_value=text),
+                    patch("sro_robot.core.ocr._load_pdf_pages", side_effect=AssertionError("text layer expected")),
+                ):
+                    card = parse_file("synthetic-order.pdf", appointment_caption=True, expected_kad_case=number)
+                if variant == "wrong_type":
+                    card.doc_type.value = "решение"
+                if variant == "other_page":
+                    card.doc_date.source_page = 2
+                if variant == "no_role":
+                    card.fio_raw.source = "ocr"
+                task_id = self.make_task()
+                with session_scope() as db:
+                    task = db.get(Task, task_id)
+                    task.recognized = {kad_import.SOURCE_KEY: kad_import.validate_source(source)}
+                    db.flush()
+                    self.assertTrue(tasks.save_recognized(db, task, card))
+                    self.assertEqual(task.status, TaskStatus.needs_review)
+                    self.assertIsNone(task.approved_by_id)
+                    self.assertNotIn("actDate", task.recognized[kad_import.SOURCE_KEY])
+                    draft = db.scalar(select(AssignmentDraft).where(AssignmentDraft.source_task_id == task_id))
+                    debtor = db.scalar(select(DebtorCardDraft).where(DebtorCardDraft.source_task_id == task_id))
+                    if variant == "ok":
+                        self.assertIsNotNone(debtor)
+                        self.assertEqual(debtor.preparation_state, "prepared")
+                        self.assertEqual(draft.debtor_card_id, debtor.id)
+                        self.assertEqual(draft.values["case_date"], "10.02.2099")
+                    else:
+                        self.assertIsNone(debtor)
+                        self.assertIsNone(draft)
+
     def test_kad_results_appear_in_their_registry_before_confirmation(self):
         from app.db.models import KadSourceRun
         from tests.test_kad_browser_import import source_payload

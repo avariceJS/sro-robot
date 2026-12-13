@@ -156,11 +156,12 @@ async function handle(message, sender) {
     } else if (message.type === 'select') {
       if (job.phase !== 'documents' || P.cardURL(url.href) !== job.cardUrl || !job.candidates.some(item => item.url === message.url)) throw new Error('invalid_selection');
       if (job.selectedUrl) throw new Error('invalid_selection');
-      if (message.automatic === true || job.candidateInventoryComplete !== false) throw new Error('invalid_auto_selection');
-      const selection = P.documentSelection(job.candidates, job.actDate, message.url, false,
+      const inspect = P.inspectSingle(job);
+      if ((message.automatic === true) !== inspect || job.candidateInventoryComplete !== false) throw new Error('invalid_auto_selection');
+      const selection = P.documentSelection(job.candidates, job.actDate, message.url, inspect,
         !!job.bridge && job.verifyPrintedDate === true);
       if (selection.error) throw new Error(selection.error);
-      job = {...job, selectedUrl: message.url, selectionReason: selection.reason};
+      job = {...job, selectedUrl: message.url, selectionReason: inspect ? 'office_pdf_inspection' : selection.reason};
     } else if (message.type === 'acquire') {
       if (P.cardURL(url.href) !== job.cardUrl) throw new Error('invalid_acquisition_page');
       try { job = await SroKadBridge.acquire(job, sender.tab.id); }

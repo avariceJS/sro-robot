@@ -385,6 +385,39 @@ class KadSourceIdentityPostgreSQLTests(unittest.TestCase):
             self.assertEqual(source["reprocessed_from_task_id"], original)
             self.assertEqual(source["run_reason"], "requested_reprocess")
 
+    def test_inspection_replays_verified_dates_and_requires_a_choice_for_changed_bytes(self):
+        inspection = {**self.source(), "selectionReason": kad_import.OFFICE_INSPECTION}
+        first = self.create_run(self.users[0], "1" * 48, inspection)
+        with session_scope() as db:
+            task = db.get(Task, first)
+            task.recognized = {**task.recognized,
+                               "case_number": {"value": inspection["caseNumber"]},
+                               "doc_date": {"value": "10.02.2026"}}
+            task.values = {"doc_date": "11.02.2026"}
+
+        def dated(date):
+            return {**self.source(), "actDate": date,
+                    "candidates": [{**self.source()["candidates"][0], "actDate": date}]}
+
+        self.assertEqual(self.create_run(self.users[1], "2" * 48, dated("2026-02-10")), first)
+        with self.assertRaises(kad_operations.KadSourceConflict):
+            self.create_run(self.users[1], "3" * 48, dated("2026-02-11"))
+        with self.assertRaises(kad_operations.KadSourceConflict):
+            self.create_run(self.users[1], "4" * 48, inspection, reprocess=True)
+        self.assertEqual(self.create_run(self.users[1], "5" * 48, inspection), first)
+        with self.assertRaisesRegex(kad_operations.KadSourceConflict, "изменился"):
+            with session_scope() as db:
+                kad_operations.begin_import(
+                    db, user_id=self.users[1], request_key=self.key_prefix + "6" * 16,
+                    manifest_sha256=tasks.intake_manifest("kad_browser", ["f" * 64]),
+                    source=inspection, reprocess=False,
+                )
+        with SessionLocal() as db:
+            original = db.get(Task, first).recognized[kad_import.SOURCE_KEY]
+            self.assertNotIn("actDate", original)
+            self.assertEqual(original["selectionReason"], kad_import.OFFICE_INSPECTION)
+            self.assertIsNone(kad_operations.newer_review_for_run(db, first))
+
     def test_changed_bytes_for_same_selected_source_create_linked_version(self) -> None:
         original = self.create_run(self.users[0], "7" * 48, self.source())
         with session_scope() as db:

@@ -865,7 +865,7 @@ def save_recognized(db: Session, task: Task, card) -> bool:
     lock_task_for_update(db, task)
     if task.status != TaskStatus.recognizing:
         return False
-    from .kad_import import SOURCE_KEY, check_case, requires_pdf_date_check
+    from .kad_import import OFFICE_INSPECTION, SOURCE_KEY, check_case, inspection_caption_matches, requires_pdf_date_check
     from sro_robot.core.entity_extract import EntityDebtorCard
     source = (task.recognized or {}).get(SOURCE_KEY)
     check_case(source, card)
@@ -901,7 +901,10 @@ def save_recognized(db: Session, task: Task, card) -> bool:
         return True
     route = (task.recognized or {}).get(MIXED_ROUTE_KEY)
     actor_id = getattr(task, "assignee_id", None)
-    if source and source.get("actDate") and type(actor_id) is int:
+    inspected = source and source.get("selectionReason") == OFFICE_INSPECTION
+    if inspected and (task.scenario != "person_card" or not inspection_caption_matches(source, card)):
+        return True
+    if source and (source.get("actDate") or inspected) and type(actor_id) is int:
         # The exact KAD case and act date were checked above. A role-qualified
         # person can now have an internal draft without choosing an existing card.
         from .assignments import prepare_debtor_card_from_ocr, prepare_kad_assignment
@@ -912,7 +915,7 @@ def save_recognized(db: Session, task: Task, card) -> bool:
     elif not appointment_evidence:
         from .assignments import prepare_debtor_card_from_ocr
         prepare_debtor_card_from_ocr(db, task, card)
-    if appointment_evidence:
+    if inspected or appointment_evidence:
         return True
     if (isinstance(route, dict) and route.get("registry") == "assignments"
             and route.get("reason") == "explicit_applicant" and type(actor_id) is int):

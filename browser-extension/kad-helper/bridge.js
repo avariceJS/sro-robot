@@ -68,6 +68,7 @@
       const tab = await api.tabs.create({url: 'about:blank', active: false, windowId: sender.tab.windowId});
       binding = {requestId, tabId: tab.id, origin, ...(employee ? {employee} : {})};
       const job = {requestId, caseNumber, actDate, phase: 'prepared', startedAt: Date.now(),
+                   ...(message.inspectSingle === true && employee && !actDate ? {inspectSingle: true} : {}),
                    ...(verifyPrintedDate ? {verifyPrintedDate} : {}),
                    bridge: {serviceTab: sender.tab.id, origin}};
       try {
@@ -103,7 +104,7 @@
       return {ok: true};
     }
     if (message.type === 'bridge-select') {
-      if (binding.terminalReason || job?.phase !== 'documents' || job.selectedUrl || job.candidateInventoryComplete !== false) throw new Error('invalid_selection');
+      if (binding.terminalReason || job?.phase !== 'documents' || job.selectedUrl || P.inspectSingle(job) || job.candidateInventoryComplete !== false) throw new Error('invalid_selection');
       const selection = P.documentSelection(job.candidates || [], job.actDate, message.url, false, job.verifyPrintedDate);
       if (selection.error) throw new Error(selection.error);
       const response = await api.tabs.sendMessage(binding.tabId, {
@@ -124,8 +125,8 @@
         selectionReason: job.selectionReason, candidateInventoryComplete: false,
         ...(job.actDate ? {actDate: job.actDate} : {})}};
     }
-    const status = {phase: job.selectedUrl && job.phase === 'documents' ? 'acquiring' : job.phase, reason: job.reason};
-    if (job.phase === 'documents' && !job.selectedUrl)
+    const status = {phase: (job.selectedUrl || P.inspectSingle(job)) && job.phase === 'documents' ? 'acquiring' : job.phase, reason: job.reason};
+    if (status.phase === 'documents')
       Object.assign(status, {caseNumber: job.caseNumber, requestedDate: job.actDate || null,
         ...(job.verifyPrintedDate ? {verifyPrintedDate: true} : {}),
         candidateInventoryComplete: false,
@@ -135,9 +136,10 @@
     return status;
   }
   async function acquire(job, tabId) {
-    const selection = P.documentSelection(job.candidates || [], job.actDate, job.selectedUrl, false, job.verifyPrintedDate);
+    const inspect = P.inspectSingle(job);
+    const selection = P.documentSelection(job.candidates || [], job.actDate, job.selectedUrl, inspect, job.verifyPrintedDate);
     if (!job.bridge || job.candidateInventoryComplete !== false || job.phase !== 'documents' || selection.error ||
-        job.selectionReason !== selection.reason)
+        job.selectionReason !== (inspect ? 'office_pdf_inspection' : selection.reason))
       throw new Error('invalid_acquisition');
     const controller = new AbortController();
     controllers.set(tabId, controller);
