@@ -70,7 +70,10 @@ from ..workers.queues import (
 )
 from .deps import current_user
 from .params import DatabaseId, MAX_DATABASE_ID
-from .review_conflicts import review_assignment_context, review_conflict_response, review_recovery_response
+from .review_conflicts import (
+    person_preview_autostart, person_window_available, review_assignment_context,
+    review_conflict_response, review_recovery_response,
+)
 
 router = APIRouter(tags=["tasks"])
 logger = logging.getLogger(__name__)
@@ -1063,6 +1066,7 @@ def task_page(
             "review_token": tasks.review_token(task),
             "preview_token": tasks.preview_token(task) if task.status == TaskStatus.awaiting_preview else "",
             "saved_person_url": saved_person_url,
+            "person_chrome_autostart": person_preview_autostart(request, task, user.id) if person_window_available(task) else "",
             "preview_can_save": False,
             "person_window_active": (
                 getattr(settings, "sro_local_person_window", False) and
@@ -1598,7 +1602,7 @@ def task_chrome_person_preview(
         raise HTTPException(409, task.error or "Подготовка формы остановлена. Проверьте задание.")
     if task.status == TaskStatus.approved and task.approved_by_id == user.id and task.preview_mode == "live_session":
         debtor = db.scalar(select(DebtorCardDraft).where(DebtorCardDraft.source_task_id == task_id))
-        if debtor is None:
+        if debtor is None or debtor.preparation_state != "reviewed":
             debtor = assignments.reviewed_debtor_match(db, task)
         if debtor is not None and debtor.preparation_state == "reviewed":
             prior = db.scalar(select(Task).where(
@@ -1611,22 +1615,25 @@ def task_chrome_person_preview(
                 return _person_preview_response(sro_person_preview.payload(
                     person, target["person_url"], blank=target["blank"],
                 ))
-            try:
-                assignments.admit_person_window(db, task, debtor.id, user.id)
-                db.commit()
-            except assignments.DraftNotReady:
-                # Another attempt can hold Add while exact existing-record
-                # lookup remains available to staff.
-                db.rollback()
-            except (assignments.DraftConflict, tasks.InvalidTaskTransition) as exc:
-                db.rollback()
-                raise HTTPException(409, str(exc)) from exc
-            else:
+            scenario = fields.scenario_of(task)
+            missing = scenario.validate(person) + scenario.live_save_blockers(person)
+            if not missing:
                 try:
-                    enqueue_sro_form_preview(task_id, user.id, open_sro_form=True)
-                except QueueUnavailable as exc:
-                    raise HTTPException(503, "Доставка запроса не подтверждена. Проверьте статус задания.") from exc
-                return _person_preview_response({"pending": True}, 202)
+                    assignments.admit_person_window(db, task, debtor.id, user.id)
+                    db.commit()
+                except assignments.DraftNotReady:
+                    # The unresolved attempt blocks Add; lookup can still show
+                    # an exact existing card without changing the saved act.
+                    db.rollback()
+                except (assignments.DraftConflict, tasks.InvalidTaskTransition) as exc:
+                    db.rollback()
+                    raise HTTPException(409, str(exc)) from exc
+                else:
+                    try:
+                        enqueue_sro_form_preview(task_id, user.id, open_sro_form=True)
+                    except QueueUnavailable as exc:
+                        raise HTTPException(503, "Доставка запроса не подтверждена. Проверьте статус задания.") from exc
+                    return _person_preview_response({"pending": True}, 202)
     try:
         # This branch can only read an existing exact card, including after an
         # uncertain Add. It cannot authorize opening another blank remotely.

@@ -36,7 +36,7 @@ from ..workers.queues import QueueUnavailable, enqueue_sro_form_preview
 from . import routes_assignment_documents, routes_assignment_workday
 from .deps import current_user
 from .params import DatabaseId, MAX_DATABASE_ID
-from .review_conflicts import review_conflict_response, person_window_available
+from .review_conflicts import person_window_available, remember_person_preview, review_conflict_response
 
 
 def _assignment_source_documents(db: Session, source_task_id: int | None) -> list[dict[str, str | int]]:
@@ -376,21 +376,16 @@ async def approve_internal_debtor_card(
         tasks.save_values(db, task, values, user.id, request_id=request_id_from_scope(request.scope))
         tasks.approve(db, task, user.id, request_id=request_id_from_scope(request.scope))
         matching = assignments.reviewed_debtor_match(db, task) if open_sro_form else None
-        card = (
-            matching if matching is not None and matching.source_task_id != task.id
-            else assignments.create_debtor_card_from_task(db, task_id, user.id)
-        )
+        if matching is not None and matching.source_task_id != task.id:
+            card = assignments.person_window_card(db, task, matching.id, lock=True)
+            if card is None:
+                raise assignments.DraftConflict("Реквизиты внутренней карточки и проверенного акта расходятся")
+        else:
+            card = assignments.create_debtor_card_from_task(db, task_id, user.id)
         draft = assignments.create_assignment_draft(
             db, card.id, user.id, source_task_id=task.id,
             initial_status="awaiting_information", office_handoff=True,
         ) if prepare_assignment else None
-        if open_sro_form:
-            person = fields.card_of(task)
-            scenario = fields.scenario_of(task)
-            missing = scenario.validate(person) + scenario.live_save_blockers(person)
-            if missing:
-                raise assignments.DraftNotReady("Для СРОАрбитра проверьте поля: " + ", ".join(missing))
-            assignments.admit_person_window(db, task, card.id, user.id)
         db.commit()
     except assignments.DuplicateDraft:
         # This domain conflict occurs before insertion and leaves the transaction
@@ -418,7 +413,11 @@ async def approve_internal_debtor_card(
     if draft is not None:
         return RedirectResponse(f"/assignments/{draft.id}?created=1", status_code=303)
     if open_sro_form:
-        return _deliver_person_window(task_id, user.id)
+        # The Chrome helper requests the vendor preview after the local
+        # transaction has committed. An unresolved vendor attempt cannot roll
+        # back the reviewed document or the internal card.
+        remember_person_preview(request, task, user.id)
+        return RedirectResponse(f"/tasks/{task_id}?chrome_preview=1", status_code=303)
     return RedirectResponse(f"/debtors/{card.id}?created=1", status_code=303)
 
 

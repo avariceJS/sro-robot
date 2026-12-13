@@ -30,6 +30,7 @@ from app.db.base import get_session
 from app.main import app
 from sro_robot.core.entity_extract import parse_entity
 from sro_robot.core.extract import parse
+from sro_robot.platform import SroError
 from tests.postgres_safety import assert_disposable_postgres
 
 
@@ -815,20 +816,36 @@ class BulkProcessingPostgresTests(unittest.TestCase):
 
         with (
             patch.object(routes_assignments, "person_window_available", return_value=True),
-            patch.object(routes_assignments, "enqueue_sro_form_preview") as enqueue,
+            patch("app.api.routes_tasks.settings.sro_local_person_window", True),
+            patch("app.api.routes_tasks.enqueue_sro_form_preview") as enqueue,
+            patch("app.api.routes_tasks.sro_person_preview.read_existing_form",
+                  side_effect=SroError("Synthetic no match", code="person_preview_no_match")) as lookup,
         ):
             first = self.post_review_form(first_id, tokens[0], overrides={
                 "open_sro_form": "1", "case_number": "А99-99/2099",
             }, user=0)
-            second = self.post_review_form(second_id, tokens[1], overrides={"open_sro_form": "1"}, user=1)
+            enqueue.assert_not_called()
+            first_preview = self.post_review_form(first_id, "", user=0, action="sro-person-preview")
+            second = self.post_review_form(second_id, tokens[1], overrides={
+                "open_sro_form": "1", "case_number": "А99-100/2099",
+            }, user=1)
+            second_preview = self.post_review_form(second_id, "", user=1, action="sro-person-preview")
         self.assertEqual(first.status_code, 303, re.findall(r"<strong>([^<]+)", first.text))
         self.assertEqual(first.headers["location"], f"/tasks/{first_id}?chrome_preview=1")
-        self.assertEqual(second.status_code, 409)
-        self.assertIn("Проверьте результат предыдущей попытки", second.text)
+        self.assertEqual(first_preview.status_code, 202)
+        self.assertEqual(second.status_code, 303)
+        self.assertEqual(second_preview.status_code, 409)
+        self.assertIn("В СРОАрбитре пока не найдена карточка", second_preview.json()["detail"])
+        lookup.assert_called_once()
         enqueue.assert_called_once_with(first_id, self.users[0], open_sro_form=True)
 
         with session_scope() as db:
             first_task = db.get(Task, first_id)
+            second_task = db.get(Task, second_id)
+            self.assertEqual(second_task.status, TaskStatus.approved)
+            self.assertEqual(second_task.values["case_number"], "А99-100/2099")
+            self.assertTrue(tasks.approval_matches(db, second_task))
+            self.assertEqual(second_task.browser_decision, "")
             self.assertEqual(tasks.person_window_debtor_id(first_task), card_id)
             self.assertEqual(assignments.person_window_bound_card(db, first_task).id, card_id)
             self.assertIsNone(db.scalar(select(DebtorCardDraft.id).where(DebtorCardDraft.source_task_id == first_id)))

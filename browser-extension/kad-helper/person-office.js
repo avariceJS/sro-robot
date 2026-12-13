@@ -20,7 +20,7 @@
   const status = panel.querySelector('[role=status]');
   let busy = false;
 
-  async function open(method) {
+  async function open(method, afterLocalSave = false) {
     if (busy) return;
     busy = true;
     button.disabled = true;
@@ -42,7 +42,8 @@
       if (!result?.ok) throw new Error(result?.error || 'Помощник Chrome не открыл форму.');
       status.textContent = 'Форма открыта в новой вкладке для просмотра.';
     } catch (error) {
-      status.textContent = error.message || 'Не удалось открыть форму СРОАрбитра.';
+      const notice = error.message || 'Не удалось открыть форму СРОАрбитра.';
+      status.textContent = afterLocalSave ? 'Данные у нас сохранены. ' + notice : notice;
     } finally {
       if (new URL(location.href).searchParams.has('chrome_preview')) {
         const url = new URL(location.href);
@@ -59,6 +60,7 @@
     status.textContent = '';
     button.onclick = () => open('POST');
     button.disabled = false;
-    if (panel.dataset.sroPersonAutostart === '1') open('GET');
+    if (panel.dataset.sroPersonAutostart === 'start') open('POST', true);
+    if (panel.dataset.sroPersonAutostart === 'poll') open('GET');
   }).catch(() => {});
 })();

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import time
 
 from fastapi import Request
 from fastapi.responses import HTMLResponse
@@ -21,6 +22,35 @@ from ..services.assignments import (
 )
 from ..settings import settings
 from ..web.templates import templates
+
+
+_PERSON_PREVIEW_INTENT = "person_preview_intent"
+
+
+def remember_person_preview(request: Request, task: Task, user_id: int) -> None:
+    session = request.scope.get("session")
+    if session is not None:
+        session[_PERSON_PREVIEW_INTENT] = {
+            "task": task.id,
+            "user": user_id,
+            "review": tasks.review_token(task),
+            "expires": time.time() + 120,
+        }
+
+
+def person_preview_autostart(request: Request, task: Task, user_id: int) -> str:
+    if request.query_params.get("chrome_preview") != "1" or task.approved_by_id != user_id:
+        return ""
+    session = request.scope.get("session", {})
+    intent = session.get(_PERSON_PREVIEW_INTENT)
+    if isinstance(intent, dict) and intent.get("task") == task.id:
+        session.pop(_PERSON_PREVIEW_INTENT)
+        if (intent.get("user") == user_id and intent.get("expires", 0) > time.time()
+                and intent.get("review") == tasks.review_token(task)):
+            return "start"
+    if task.browser_decision in ("open_sro_form", "opening_sro_form", "chrome_ready"):
+        return "poll"
+    return ""
 
 
 def review_conflict_response(

@@ -14,10 +14,12 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.testclient import TestClient
 from fastapi.responses import JSONResponse, PlainTextResponse
 from hypothesis import given, settings, strategies as st
+from starlette.requests import Request
 
 from app.api import routes_assignments
 from app.api import routes_tasks
 from app.api.deps import current_user
+from app.api.review_conflicts import person_preview_autostart, remember_person_preview
 from app.db.base import get_session
 from app.db.models import IntakeSource, TaskStatus
 from app.services import assignments
@@ -768,7 +770,23 @@ class AssignmentDraftRouteTests(unittest.TestCase):
     def tearDown(self):
         self.client.close()
 
-    def test_opening_from_review_commits_the_same_card_before_delivering_sro_preview(self):
+    def test_preview_link_starts_work_once_only_after_an_explicit_combined_save(self):
+        task = SimpleNamespace(
+            id=41, approved_by_id=7, status=TaskStatus.approved, browser_decision="",
+            recognized={}, values={"case_number": "А99-1/2099"}, updated_at=datetime(2099, 1, 1),
+        )
+        request = Request({"type": "http", "query_string": b"chrome_preview=1", "session": {}})
+        self.assertEqual(person_preview_autostart(request, task, 7), "")
+        remember_person_preview(request, task, 7)
+        self.assertEqual(person_preview_autostart(request, task, 7), "start")
+        self.assertEqual(person_preview_autostart(request, task, 7), "")
+        remember_person_preview(request, task, 7)
+        task.values = {"case_number": "А99-2/2099"}
+        self.assertEqual(person_preview_autostart(request, task, 7), "")
+        task.browser_decision = "open_sro_form"
+        self.assertEqual(person_preview_autostart(request, task, 7), "poll")
+
+    def test_opening_from_review_commits_the_card_without_admitting_vendor_work(self):
         order = []
         task = self.db.get.return_value = SimpleNamespace(id=41, scenario="person_card", preview_mode="live_session")
         self.db.commit.side_effect = lambda: order.append("commit")
@@ -781,9 +799,8 @@ class AssignmentDraftRouteTests(unittest.TestCase):
             patch.object(assignments, "admit_person_window") as admit,
             patch.object(assignments, "create_debtor_card_from_task", return_value=SimpleNamespace(id=5)),
             patch.object(assignments, "create_assignment_draft") as create_assignment,
-            patch.object(routes_assignments.fields, "card_of"),
             patch.object(routes_assignments.fields, "scenario_of", return_value=SimpleNamespace(
-                fields=[], validate=lambda card: [], live_save_blockers=lambda card: [],
+                fields=[],
             )),
             patch.object(routes_assignments, "enqueue_sro_form_preview", side_effect=lambda *a, **k: order.append("enqueue")) as enqueue,
         ):
@@ -791,9 +808,9 @@ class AssignmentDraftRouteTests(unittest.TestCase):
                                       data={"review_token": "checked", "open_sro_form": "1"}, follow_redirects=False)
         self.assertEqual(result.status_code, 303)
         self.assertEqual(result.headers["location"], "/tasks/41?chrome_preview=1")
-        self.assertEqual(order, ["commit", "enqueue"])
-        admit.assert_called_once_with(self.db, task, 5, 7)
-        enqueue.assert_called_once_with(41, 7, open_sro_form=True)
+        self.assertEqual(order, ["commit"])
+        admit.assert_not_called()
+        enqueue.assert_not_called()
         create_assignment.assert_not_called()
 
     def test_unknown_save_cannot_be_requeued_or_offer_an_assignment(self):

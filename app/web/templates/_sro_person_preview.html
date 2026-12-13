@@ -1,4 +1,4 @@
-<div data-sro-person-preview="{{ sro_preview_url }}"{% if sro_preview_auto|default(false) %} data-sro-person-autostart="1"{% endif %}>
+<div data-sro-person-preview="{{ sro_preview_url }}"{% if sro_preview_auto|default("") %} data-sro-person-autostart="{{ sro_preview_auto }}"{% endif %}>
   <button type="button" class="btn-secondary" disabled>Заполнить форму СРОАрбитра</button>
   <span role="status">Для открытия в новой вкладке нужен обновлённый помощник Chrome.</span>
 </div>

@@ -94,6 +94,11 @@ outcome can only look up an existing exact record. A manual card or assignment
 with no approved source can preview an existing exact SRO person. Address and
 SNILS stay in the internal card. Use synthetic registries for tests.
 
+The combined review action commits the local approval before Chrome requests
+the SRO preview. A blocked or unsuccessful lookup leaves those local changes
+available. The automatic request comes from that review action, while an
+ordinary task link can only resume polling for work already started.
+
 If an external result is unknown, keep it in reconciliation-required state.
 Use read-only evidence to reconcile the outcome before any retry; do not turn an
 unknown result into success or retryable failure. Never edit an existing SRO

@@ -195,7 +195,7 @@
 
 {% if open_sro_form_available and task.approved_by_id is not none and task.status not in (TaskStatus.needs_review, TaskStatus.rejected) %}
 <div class="panel panel-preview">
-  {% with sro_preview_url = '/tasks/' ~ task.id ~ '/sro-person-preview', sro_preview_auto = request.query_params.get('chrome_preview') == '1' %}
+  {% with sro_preview_url = '/tasks/' ~ task.id ~ '/sro-person-preview', sro_preview_auto = person_chrome_autostart %}
     {% include '_sro_person_preview.html' %}
   {% endwith %}
 </div>
@@ -242,7 +242,7 @@
       id="task-status"
       role="status"
       class="badge"
-      {% if task.status in (TaskStatus.new, TaskStatus.recognizing, TaskStatus.writing, TaskStatus.awaiting_preview) and task.browser_decision != 'chrome_ready' and request.query_params.get('chrome_preview') != '1' %}
+      {% if task.status in (TaskStatus.new, TaskStatus.recognizing, TaskStatus.writing, TaskStatus.awaiting_preview) and task.browser_decision != 'chrome_ready' and not person_chrome_autostart %}
       hx-get="{{ url_for('task_status', task_id=task.id) }}?since={{ task.status.value }}{% if task.status == TaskStatus.awaiting_preview %}&decision={{ task.browser_decision or '' }}{% elif task.browser_decision in ('open_sro_form', 'opening_sro_form') and not task.error %}&sro_pending=1{% endif %}"
       hx-trigger="every 2s"
       hx-swap="innerHTML"
