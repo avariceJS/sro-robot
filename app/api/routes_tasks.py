@@ -396,6 +396,8 @@ def tasks_page(
     # from batch receipts after intake, so no unrelated task worklist is read.
     mixed_upload = request.query_params.get("registry") == "mixed"
     dashboard = {} if mixed_upload else _dashboard_context(db, request)
+    if not request.query_params:
+        dashboard["local_review_result"] = request.scope.get("session", {}).pop("local_review_result", None)
     rejected_id = None if mixed_upload else _positive_dashboard_id(request.query_params.get("rejected"))
     if rejected_id is not None and db.scalar(select(Task.status).where(Task.id == rejected_id)) == TaskStatus.rejected:
         dashboard["rejected_task_id"] = rejected_id

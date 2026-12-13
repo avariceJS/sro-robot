@@ -322,6 +322,12 @@ def _confidence_at_least(field: dict, threshold: float) -> bool:
     return confidence_at_least(field.get("confidence"), threshold)
 
 
+def _return_to_kad(request: Request, *, duplicate: bool = False) -> RedirectResponse:
+    # One-shot feedback for the next search. Never put case or debtor data in the cookie.
+    request.scope.get("session", {})["local_review_result"] = "duplicate" if duplicate else "saved"
+    return RedirectResponse("/debtors/intake", status_code=303)
+
+
 @router.post("/tasks/{task_id}/approve-internal-card", name="approve_internal_debtor_card")
 async def approve_internal_debtor_card(
     request: Request,
@@ -337,6 +343,9 @@ async def approve_internal_debtor_card(
     values = {spec.attr: str(form.get(spec.attr, "") or "") for spec in fields.scenario_of(task).fields}
     prepare_assignment = form.get("prepare_assignment") == "1"
     open_sro_form = form.get("open_sro_form") == "1"
+    save_and_exit = form.get("save_and_exit") == "1"
+    if save_and_exit and (prepare_assignment or open_sro_form):
+        raise HTTPException(409, "Выберите одно действие.")
     if form.get("save_reviewed") == "1":
         raise HTTPException(409, "Обновите страницу для открытия формы СРОАрбитра")
     if open_sro_form and (prepare_assignment or not person_window_available(task)):
@@ -353,6 +362,8 @@ async def approve_internal_debtor_card(
             if existing_card is not None and existing_card.preparation_state == "reviewed":
                 if not prepare_assignment:
                     db.commit()
+                    if save_and_exit:
+                        return _return_to_kad(request)
                     return RedirectResponse(f"/debtors/{existing_card.id}?created=1", status_code=303)
                 existing_assignment = db.scalar(select(AssignmentDraft).where(
                     AssignmentDraft.source_task_id == task_id,
@@ -362,6 +373,9 @@ async def approve_internal_debtor_card(
                 if existing_assignment is not None:
                     db.commit()
                     return RedirectResponse(f"/assignments/{existing_assignment.id}", status_code=303)
+            elif save_and_exit and assignments.person_duplicate_on_replay(db, task):
+                db.commit()
+                return _return_to_kad(request, duplicate=True)
         db.rollback()
         tasks.log_operator_action_not_applied(
             db,
@@ -391,6 +405,8 @@ async def approve_internal_debtor_card(
         # This domain conflict occurs before insertion and leaves the transaction
         # usable. Preserve the employee's corrections and approval for review.
         db.commit()
+        if save_and_exit:
+            return _return_to_kad(request, duplicate=True)
         if open_sro_form:
             remember_person_preview(request, task, user.id)
             return RedirectResponse(f"/tasks/{task_id}?chrome_preview=1", status_code=303)
@@ -413,6 +429,8 @@ async def approve_internal_debtor_card(
     except (ValueError, IntegrityError) as exc:
         db.rollback()
         raise HTTPException(status_code=409, detail="Данные изменились или не готовы. Обновите страницу и проверьте поля") from exc
+    if save_and_exit:
+        return _return_to_kad(request)
     if draft is not None:
         return RedirectResponse(f"/assignments/{draft.id}?created=1", status_code=303)
     if open_sro_form:

@@ -17,11 +17,14 @@
 {% else %}
 <section id="kad-search" class="panel kad-search" aria-labelledby="kad-search-title">
   <h1 id="kad-search-title">Поиск судебного акта в КАД</h1>
+  {% if local_review_result == 'duplicate' %}
+  <p role="status" class="field-warning">Карточка уже есть. Правки сохранены в задании.</p>
+  {% endif %}
   <form id="kad-browser-search" data-kad-verify-pdf-date="1" data-kad-employee="{{ user.id }}" data-kad-import-employee="1" action="{{ url_for('tasks_page') }}" method="get">
     {% if kad_retry_case %}<p class="muted">Сверьте номер дела и дату с PDF.</p>{% endif %}
     <div class="kad-search-fields">
       <label for="kad-case-number">Номер дела
-        <input id="kad-case-number" type="text" name="case_number" value="{{ kad_retry_case }}" placeholder="А40-12345/2026" maxlength="64" required autocomplete="off" class="kad-search-input">
+        <input id="kad-case-number" type="text" name="case_number" value="{{ kad_retry_case }}" placeholder="А40-12345/2026" maxlength="64" required autocomplete="off" class="kad-search-input"{% if local_review_result %} autofocus{% endif %}>
       </label>
       <label for="kad-act-date">Дата акта
         <input id="kad-act-date" type="date" name="act_date" value="{{ kad_retry_date }}" aria-describedby="kad-act-date-help" class="kad-search-input">

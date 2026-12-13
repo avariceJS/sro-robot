@@ -341,7 +341,9 @@ def main() -> int:
         local_save = page.get_by_role("button", name="Сохранить на нашем сайте", exact=True)
         if local_save.count():
             local_save.click()
-            page.wait_for_url("**/debtors/*?created=1")
+            page.wait_for_url(f"{base}/debtors/intake")
+            expect(page.locator("#kad-case-number")).to_be_focused()
+            page.goto(f"{base}/debtors/{prepared_card_id}", wait_until="domcontentloaded")
             page.get_by_role("button", name="Создать назначение", exact=True).click()
             page.wait_for_url("**/assignments/*")
         else:
@@ -520,7 +522,7 @@ def main() -> int:
                 f"csp={preview_headers.get('content-security-policy')!r}, "
                 f"cache={preview_headers.get('cache-control')!r}"
             )
-        manual_button = replay_page.locator('#review-form button[formaction*="approve-internal-card"]:not([name])')
+        manual_button = replay_page.locator('#review-form button[formaction*="approve-internal-card"]:is(:not([name]), [name="save_and_exit"])')
         if manual_button.count() != 1:
             raise AssertionError("Ambiguous scan review did not expose one-action card approval")
         expected = manual_source
@@ -546,9 +548,10 @@ def main() -> int:
             field = replay_page.locator(f'#review-form [name="{name}"]')
             if field.count():
                 field.fill(value)
+        exits_to_kad = manual_button.get_attribute("name") == "save_and_exit"
         manual_button.click()
         try:
-            replay_page.wait_for_url("**/debtors/*?created=1", timeout=10000)
+            replay_page.wait_for_url(f"{base}/debtors/intake" if exits_to_kad else "**/debtors/*?created=1", timeout=10000)
         except PlaywrightTimeoutError as exc:
             raise AssertionError("Manual one-action review did not prepare an internal card") from exc
         with SessionLocal() as db:

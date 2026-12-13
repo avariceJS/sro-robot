@@ -536,7 +536,7 @@
     <div class="actions">
       {% if open_sro_form_available %}
       {% if not matching_debtor %}
-      <button type="submit" formaction="{{ review_action }}" formmethod="post" class="btn-secondary">Сохранить на нашем сайте</button>
+      <button type="submit" formaction="{{ review_action }}" formmethod="post" class="btn-secondary" name="save_and_exit" value="1">Сохранить на нашем сайте</button>
       {% endif %}
       <button type="submit" formaction="{{ review_action }}" formmethod="post" name="open_sro_form" value="1" class="btn-primary" data-sro-person-requires-helper disabled>Создать карточку в СРОАрбитре</button>
       <span class="muted" data-sro-person-helper-status>Обновите помощник Chrome.</span>

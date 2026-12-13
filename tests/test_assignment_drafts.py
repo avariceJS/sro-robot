@@ -786,6 +786,44 @@ class AssignmentDraftRouteTests(unittest.TestCase):
         task.browser_decision = "open_sro_form"
         self.assertEqual(person_preview_autostart(request, task, 7), "poll")
 
+    def test_save_and_exit_returns_to_kad_without_starting_more_work(self):
+        task = self.db.get.return_value = SimpleNamespace(id=41, scenario="person_card")
+        card = SimpleNamespace(id=5, preparation_state="reviewed")
+        self.db.scalar.return_value = card
+        with (
+            patch.object(routes_assignments.tasks, "assert_review_token", side_effect=[None, ValueError(), None]),
+            patch.object(routes_assignments.tasks, "approved_review_replay_matches", return_value=True),
+            patch.object(routes_assignments.tasks, "save_values") as save,
+            patch.object(routes_assignments.tasks, "approve") as approve,
+            patch.object(assignments, "create_debtor_card_from_task", side_effect=[card, assignments.DuplicateDraft()]) as create,
+            patch.object(assignments, "create_assignment_draft") as assignment,
+            patch.object(routes_assignments, "remember_person_preview") as preview,
+        ):
+            for case in ("saved", "replay", "duplicate"):
+                with self.subTest(case=case):
+                    response = self.client.post(
+                        f"/tasks/{task.id}/approve-internal-card",
+                        data={"review_token": "checked", "save_and_exit": "1"}, follow_redirects=False,
+                    )
+                    self.assertEqual(response.status_code, 303)
+                    self.assertEqual(response.headers["location"], "/debtors/intake")
+        self.assertEqual(self.db.commit.call_count, 3)
+        self.assertEqual(save.call_count, 2)
+        self.assertEqual(approve.call_count, 2)
+        self.assertEqual(create.call_count, 2)
+        assignment.assert_not_called()
+        preview.assert_not_called()
+
+    def test_save_and_exit_rejects_mixed_actions_before_saving(self):
+        self.db.get.return_value = SimpleNamespace(id=41, scenario="person_card")
+        for action in ("open_sro_form", "prepare_assignment"):
+            with self.subTest(action=action):
+                response = self.client.post(
+                    "/tasks/41/approve-internal-card", data={"save_and_exit": "1", action: "1"},
+                )
+                self.assertEqual(response.status_code, 409)
+        self.db.commit.assert_not_called()
+
     def test_opening_from_review_commits_the_card_without_admitting_vendor_work(self):
         order = []
         task = self.db.get.return_value = SimpleNamespace(id=41, scenario="person_card", preview_mode="live_session")

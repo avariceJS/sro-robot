@@ -511,6 +511,28 @@ def retire_unreviewed_debtor_preparation(db: Session, task: Task, user_id: int) 
     db.flush()
 
 
+def _other_card_with_inn(db: Session, task_id: int, entity_kind: str, inn: str) -> bool:
+    return db.scalar(
+        select(DebtorCardDraft.id).where(
+            DebtorCardDraft.entity_kind == entity_kind,
+            DebtorCardDraft.inn == inn,
+            DebtorCardDraft.source_task_id.is_distinct_from(task_id),
+        )
+    ) is not None
+
+
+def person_duplicate_on_replay(db: Session, task: Task) -> bool:
+    """Recheck the duplicate outcome under the same locks after an exact approval replay."""
+    if task.scenario != "person_card":
+        return False
+    raw = str(card_of(task).inn.value or "").strip()
+    inn = digits(raw)
+    if not is_digit_presentation(raw) or len(inn) != 12 or len(set(inn)) < 2 or not valid_inn(inn):
+        return False
+    _lock_inn(db, inn)
+    return _other_card_with_inn(db, task.id, "person", inn)
+
+
 def create_debtor_card_from_task(
     db: Session,
     task_id: int,
@@ -592,16 +614,8 @@ def create_debtor_card_from_task(
             db, entity_kind, registry_field, registry_value,
             exclude_card_id=existing_source.id if existing_source is not None else None,
         )
-    if inn:
-        duplicate = db.scalar(
-            select(DebtorCardDraft).where(
-                DebtorCardDraft.entity_kind == entity_kind,
-                DebtorCardDraft.inn == inn,
-                DebtorCardDraft.source_task_id.is_distinct_from(task_id),
-            )
-        )
-        if duplicate is not None:
-            raise DuplicateDraft("possible_inn_duplicate")
+    if inn and _other_card_with_inn(db, task_id, entity_kind, inn):
+        raise DuplicateDraft("possible_inn_duplicate")
 
     if existing_source is not None:
         if existing_source.version != 1:

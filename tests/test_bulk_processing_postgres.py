@@ -2961,6 +2961,35 @@ class BulkProcessingPostgresTests(unittest.TestCase):
             self.assertEqual(rejected.payload["action"], "approve")
             self.assertNotIn(submitted, repr(rejected.payload))
 
+    def test_local_save_exits_to_search_and_keeps_one_card_on_replay_and_duplicate(self):
+        first_id = self.make_task()
+        self.recognize(first_id)
+        with SessionLocal() as db:
+            token = tasks.review_token(db.get(Task, first_id))
+        form = {"save_and_exit": "1", "last_name": "Исправленная"}
+        for _ in range(2):
+            saved = self.post_review_form(first_id, token, form)
+            self.assertEqual(saved.status_code, 303)
+            self.assertEqual(saved.headers["location"], "/debtors/intake")
+
+        duplicate_id = self.make_task()
+        self.recognize(duplicate_id)
+        with SessionLocal() as db:
+            token = tasks.review_token(db.get(Task, duplicate_id))
+        for _ in range(2):
+            duplicate = self.post_review_form(duplicate_id, token, dict(form, last_name="Другая"))
+            self.assertEqual(duplicate.status_code, 303)
+            self.assertEqual(duplicate.headers["location"], "/debtors/intake")
+        changed = self.post_review_form(duplicate_id, token, dict(form, last_name="Новая"))
+        self.assertEqual(changed.status_code, 409)
+        with SessionLocal() as db:
+            card = db.scalars(select(DebtorCardDraft).where(DebtorCardDraft.inn == self.inn)).one()
+            self.assertEqual(card.source_task_id, first_id)
+            self.assertEqual(card.preparation_state, "reviewed")
+            self.assertEqual(card.values["last_name"]["value"], "Исправленная")
+            self.assertEqual(db.get(Task, duplicate_id).values["last_name"], "Другая")
+            self.assertIsNone(db.scalar(select(AssignmentDraft).where(AssignmentDraft.debtor_card_id == card.id)))
+
     def test_combined_approval_response_replay_returns_the_existing_card(self):
         task_id = self.make_task()
         self.recognize(task_id)

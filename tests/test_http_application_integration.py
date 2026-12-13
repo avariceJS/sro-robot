@@ -1231,7 +1231,7 @@ class HTTPApplicationIntegrationTests(unittest.TestCase):
         self.assertNotIn('name="continue_review"', response.text)
         self.assertNotIn("Подтвердить и перейти к следующему", response.text)
         self.assertIn('/tasks/904/approve-internal-card?registry=persons', response.text)
-        self.assertIn('>Сохранить на нашем сайте</button>', response.text)
+        self.assertIn('name="save_and_exit" value="1">Сохранить на нашем сайте</button>', response.text)
         self.assertIn('href="http://testserver/debtors/intake?registry=persons&amp;intake=1&amp;status=needs_review">← К проверке выбранной загрузки</a>', response.text)
         self.assertIn('name="intake" value="1"', response.text)
         self.assertIn("registry=persons", response.text)

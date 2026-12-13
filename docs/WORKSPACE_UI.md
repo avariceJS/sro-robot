@@ -88,7 +88,12 @@ the left and right arrow keys to switch panels locally. Nested editors stay
 closed. The Chrome profile must have its own SROArbitr sign-in. The helper
 does not import server session state.
 
-On a local person review, **Создать карточку в СРОАрбитре** sits next to
+On a local person review, **Сохранить на нашем сайте** returns to the
+empty KAD search with the case number field focused. If a duplicate is
+found, the corrections stay with the reviewed task and the original card
+is unchanged. A conflict requiring correction keeps the review open.
+
+**Создать карточку в СРОАрбитре** sits next to
 the editable fields and commits them first. Only the handoff or a read-only
 view uses the header control. Another employee can still inspect an existing
 record without submitting the editing form. Each separate creation request opens a fresh blank
