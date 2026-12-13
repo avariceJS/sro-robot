@@ -1,0 +1,101 @@
+"""Read-only browser handoff for the official SROArbitr person form."""
+
+from urllib.parse import urljoin
+
+from playwright.sync_api import Error as BrowserError
+
+from sro_robot.core.models import DebtorCard
+from sro_robot.core.morph import guess_sex
+from sro_robot.platform import SroClient, SroError
+from sro_robot.scenarios.person_card import CARD_STATUS, PersonCardScenario
+
+from ..settings import settings
+from . import auth, tasks
+
+
+def existing_target(client: SroClient, card: DebtorCard) -> str | None:
+    """Find one exact registry identity through ordinary read-only search."""
+    if not card.form_inn:
+        return None
+    client.ensure_logged_in()
+    scenario = PersonCardScenario()
+    registry = scenario.registry(client)
+    registry.open()
+    matches = registry.search(card.form_inn)
+    if not matches:
+        return None
+    if len(matches) != 1:
+        raise SroError("Person registry lookup was ambiguous", code="person_card_possible_duplicate")
+    url = urljoin(client.page.url, matches[0].card_url)
+    if not tasks._verified_person_record_url(url):
+        raise SroError("Unexpected person lookup URL", code="person_lookup_invalid")
+    client.goto(url)
+    client.el("inn").wait_for(state="visible")
+    vendor_fio = " ".join(
+        value for key in ("last_name", "first_name", "middle_name")
+        if (value := client.el(key).input_value().strip())
+    )
+    if (client.page.url != url or not client.is_logged_in()
+            or client.el("inn").input_value().strip() != card.form_inn
+            or vendor_fio.casefold() != card.fio.casefold()):
+        raise SroError("Person registry values did not match", code="person_card_possible_duplicate")
+    return url
+
+
+def new_target(client: SroClient, card: DebtorCard, scenario: PersonCardScenario) -> str:
+    """Wait for the identified blank from the single guarded Add postback."""
+    registry = scenario.registry(client)
+    registry.open()
+    if registry.search(card.fio):
+        raise SroError("Person registry match found", code="person_card_possible_duplicate")
+    registry.open()
+    client.arm_owned_person_add()
+    with client.page.expect_response(
+        lambda response: response.request.method == "POST"
+        and response.request.is_navigation_request()
+        and response.request.frame == client.page.main_frame
+        and "/register/person_list.aspx" in response.url,
+        timeout=client.cfg.timeout_ms,
+    ) as add_response:
+        registry.click_add()
+    if not 200 <= add_response.value.status < 400:
+        raise SroError("SRO Add response was not confirmed", code="new_person_identity_unbound")
+    client.page.wait_for_url(tasks._verified_person_record_url, timeout=client.cfg.timeout_ms)
+    if not client.owned_person_add_observed():
+        raise SroError("No matching person Add request was observed", code="new_person_identity_unbound")
+    url = client.page.url
+    client.el("last_name").wait_for(state="visible")
+    scenario._require_blank_new_card(client, url)
+    return url
+
+
+def payload(card: DebtorCard, url: str, *, blank: bool) -> dict:
+    if not tasks._verified_person_record_url(url):
+        raise ValueError("Invalid SRO person card destination")
+    return {
+        "url": url,
+        "blank": blank,
+        "fields": {
+            "last_name": card.last_name.value or "",
+            "first_name": card.first_name.value or "",
+            "middle_name": card.middle_name.value or "",
+            "inn": card.form_inn or "",
+            "comment": card.case_number.value or "",
+            "sex_select": guess_sex(card.middle_name.value or "", card.first_name.value or "") or "",
+            "status_select": CARD_STATUS,
+        },
+    }
+
+
+def read_existing_form(db, user_id: int, person: DebtorCard) -> dict:
+    session = auth.active_external_state(db, user_id, settings.secret_key)
+    if session is None:
+        raise SroError("No current SRO session", code="external_session_expired")
+    try:
+        with SroClient(dry_run=True, prepare_only=True, session_state=session[1]) as client:
+            url = existing_target(client, person)
+    except BrowserError as exc:
+        raise SroError("Could not read the SRO registry", code="person_lookup_invalid") from exc
+    if url is None:
+        raise SroError("No existing person in SRO", code="person_preview_no_match")
+    return payload(person, url, blank=False)

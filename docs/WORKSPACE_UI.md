@@ -80,18 +80,19 @@ without saving. The initiating employee, current preview token and existing
 API/worker/client guards constrain that action. Save is not implied by OCR
 confirmation, internal card approval, appointment creation, preview
 completion, timeout, or a worker request. Do not broaden selectors or bypass
-guards. In the local desktop office, the person OCR review offers **Сохранить на нашем
-сайте** and **Сохранить у нас и открыть СРОАрбитр**. The second choice saves the
-internal card and opens the filled vendor form in a separate Chromium window.
-A verified match reuses the existing internal card without replacing its
-source act. Concurrent or unresolved attempts for that card block a new
-window. The new appointment uses the currently reviewed act.
-The employee uses the vendor's Save control. The worker accepts one matching
-form submission from that control, commits the intent before forwarding it,
-and reads back the identified record. Appointment creation follows verified
-persistence. The window waits up to ten minutes. Address and SNILS stay in the
-internal card. Person-card batch Save is paused. Use synthetic registries for
-development and tests.
+guards. In the local desktop office, Chrome's KAD helper opens one tab for the
+person preview in the employee's current window. The confirmed official form
+loads in the background. After the origin and fields are checked, the helper
+shows the filled form with submission disabled. Use **Заполнить форму СРОАрбитра**
+from a reviewed task, person card or assignment. The Chrome profile must have
+its own SROArbitr sign-in. The helper does not import server session state.
+
+An exact existing SRO person can be previewed even after local work has
+finished. A qualified fresh task can prepare a technical blank once, then
+reopen the exact bound blank. A previous attempt without a known external
+outcome can only look up an existing exact record. A manual card or assignment
+with no approved source can preview an existing exact SRO person. Address and
+SNILS stay in the internal card. Use synthetic registries for tests.
 
 If an external result is unknown, keep it in reconciliation-required state.
 Use read-only evidence to reconcile the outcome before any retry; do not turn an
@@ -105,8 +106,7 @@ record, use Save/Send during testing, or treat a preview as persisted data.
 path while recognition-only mode is active; that path is restricted to review
 and close without saving. `SRO_EXISTING_CARD_TEST_MODE` disables duplicate
 lookup and blocks Save for the existing-card test path. These flags default off
-in application settings. `SRO_LOCAL_PERSON_WINDOW` defaults on for the macOS debug office. It requires a
-desktop session for the preview worker and is disabled in production settings.
+in application settings. `SRO_LOCAL_PERSON_WINDOW` defaults on for the macOS debug office. It enables the Chrome helper handoff and is disabled in production settings.
 Web and worker configuration must agree. Change flags only when work is idle. A flag does not grant authority to save a
 real record or qualify an unverified flow.
 

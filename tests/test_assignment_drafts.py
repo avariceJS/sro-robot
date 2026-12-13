@@ -12,7 +12,7 @@ from urllib.parse import parse_qs, urlsplit
 from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
 from fastapi.testclient import TestClient
-from fastapi.responses import PlainTextResponse
+from fastapi.responses import JSONResponse, PlainTextResponse
 from hypothesis import given, settings, strategies as st
 
 from app.api import routes_assignments
@@ -790,7 +790,7 @@ class AssignmentDraftRouteTests(unittest.TestCase):
             result = self.client.post("/tasks/41/approve-internal-card",
                                       data={"review_token": "checked", "open_sro_form": "1"}, follow_redirects=False)
         self.assertEqual(result.status_code, 303)
-        self.assertEqual(result.headers["location"], "/tasks/41")
+        self.assertEqual(result.headers["location"], "/tasks/41?chrome_preview=1")
         self.assertEqual(order, ["commit", "enqueue"])
         admit.assert_called_once_with(self.db, task, 5, 7)
         enqueue.assert_called_once_with(41, 7, open_sro_form=True)
@@ -803,6 +803,24 @@ class AssignmentDraftRouteTests(unittest.TestCase):
             self.assertEqual(self.client.post("/tasks/41/retry-person-window").status_code, 409)
             self.assertEqual(self.client.post("/tasks/41/saved-person-assignment").status_code, 409)
         enqueue.assert_not_called()
+
+    def test_assignment_preview_uses_selected_debtor_in_applicant_workflow(self):
+        debtor = SimpleNamespace(id=5)
+        draft = SimpleNamespace(
+            debtor_card=debtor, source_role="applicant",
+            source_task=SimpleNamespace(id=41, scenario="person_card"),
+            case_number="А99-1/2099",
+        )
+        self.db.get.return_value = draft
+        with (
+            patch.object(routes_assignments, "_existing_debtor_preview", return_value=JSONResponse({"ok": True})) as preview,
+            patch("app.api.routes_tasks.task_chrome_person_preview") as task_preview,
+        ):
+            response = self.client.post("/assignments/6/sro-person-preview")
+        self.assertEqual(response.status_code, 200)
+        self.assertIs(preview.call_args.args[2], debtor)
+        self.assertEqual(preview.call_args.kwargs["case_number"], draft.case_number)
+        task_preview.assert_not_called()
 
     def test_court_lookup_uses_same_source_fallback_only_for_exact_case_and_act_date(self):
         self.db.get.return_value = SimpleNamespace(values={"_appointment_source_values": {

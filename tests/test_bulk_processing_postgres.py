@@ -823,7 +823,7 @@ class BulkProcessingPostgresTests(unittest.TestCase):
             }, user=0)
             second = self.post_review_form(second_id, tokens[1], overrides={"open_sro_form": "1"}, user=1)
         self.assertEqual(first.status_code, 303, re.findall(r"<strong>([^<]+)", first.text))
-        self.assertEqual(first.headers["location"], f"/tasks/{first_id}")
+        self.assertEqual(first.headers["location"], f"/tasks/{first_id}?chrome_preview=1")
         self.assertEqual(second.status_code, 409)
         self.assertIn("Проверьте результат предыдущей попытки", second.text)
         enqueue.assert_called_once_with(first_id, self.users[0], open_sro_form=True)

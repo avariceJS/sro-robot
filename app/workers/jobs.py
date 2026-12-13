@@ -19,7 +19,7 @@ from ..services import runner
 from ..services import leases
 from ..services import tasks as task_service
 from ..services import auth as auth_service
-from ..services import assignments
+from ..services import assignments, sro_person_preview
 from ..services.sro_account_lock import SroAccountBusy, sro_account_lease
 from ..services.browser_gate import DbReviewGate
 from ..services.fields import card_of
@@ -348,13 +348,21 @@ def _prepare_sro_form_locked(task_id: int, user_id: int, *, open_sro_form: bool 
             dry_run=True,
             prepare_only=True,
             session_state=external_state,
-            operator_save_enabled=open_sro_form,
-            owned_add_required=durable_preview,
-            manual_person_window=open_sro_form,
+            operator_save_enabled=False,
+            owned_add_required=durable_preview or open_sro_form,
         )
         try:
             with client:
                 try:
+                    if open_sro_form:
+                        existing_url = sro_person_preview.existing_target(client, card)
+                        target = existing_url or sro_person_preview.new_target(client, card, scenario)
+                        with session_scope() as db:
+                            current = db.get(Task, task_id)
+                            task_service.complete_person_window_target(
+                                db, current, user_id, target, blank=existing_url is None,
+                            )
+                        return
                     if durable_preview or not test_mode:
                         report = (
                             scenario.preflight(client, card, allow_partial=True)
@@ -399,9 +407,7 @@ def _prepare_sro_form_locked(task_id: int, user_id: int, *, open_sro_form: bool 
                             client, bound_url, bound_baseline,
                         )
                     else:
-                        gate = DbReviewGate(task_id, user_id=user_id, **(
-                            {"external_session_id": external_session_id} if open_sro_form else {}
-                        ))
+                        gate = DbReviewGate(task_id, user_id=user_id)
                         result = scenario.run(client, card, gate=gate)
                 except Exception:
                     # A protected page may redirect to login after the initial

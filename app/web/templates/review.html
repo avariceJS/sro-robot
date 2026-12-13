@@ -193,10 +193,18 @@
 </div>
 {% endif %}
 
+{% if open_sro_form_available and task.approved_by_id is not none and task.status not in (TaskStatus.needs_review, TaskStatus.rejected) %}
+<div class="panel panel-preview">
+  {% with sro_preview_url = '/tasks/' ~ task.id ~ '/sro-person-preview', sro_preview_auto = request.query_params.get('chrome_preview') == '1' %}
+    {% include '_sro_person_preview.html' %}
+  {% endwith %}
+</div>
+{% endif %}
+
 {% if (not recognition_only or manual_sro_preview_enabled|default(false)) and task.status == TaskStatus.writing and task.dry_run and not task.error %}
 <div class="panel panel-preview">
   {% if recognition_only and manual_sro_preview_enabled %}<p>Выполняется ручная подготовка формы СРО и снимков. Сохранение в СРО отключено; после обработки проверьте фотографии формы.</p>
-  {% elif task.browser_decision in ('open_sro_form', 'opening_sro_form') %}<p>{% if request.query_params.get('sro_delivery') == 'unknown' %}Внутренняя карточка сохранена. Доставка запроса в СРОАрбитр пока не подтверждена.{% else %}Карточка сохранена у нас. Открываем заполненную форму в отдельном окне СРОАрбитра.{% endif %}</p>
+  {% elif task.browser_decision in ('open_sro_form', 'opening_sro_form') %}<p>{% if request.query_params.get('sro_delivery') == 'unknown' %}Внутренняя карточка сохранена. Доставка запроса в СРОАрбитр пока не подтверждена.{% else %}Карточка сохранена у нас. Готовим форму для вкладки Chrome.{% endif %}</p>
   {% else %}<p>Робот использует вашу сессию СРО и готовит снимки заполненной формы. Если сессия истекла, войдите в приложение снова. По снимкам можно проверить заполнение формы.</p>{% endif %}
 </div>
 {% endif %}
@@ -234,7 +242,7 @@
       id="task-status"
       role="status"
       class="badge"
-      {% if task.status in (TaskStatus.new, TaskStatus.recognizing, TaskStatus.writing, TaskStatus.awaiting_preview) %}
+      {% if task.status in (TaskStatus.new, TaskStatus.recognizing, TaskStatus.writing, TaskStatus.awaiting_preview) and task.browser_decision != 'chrome_ready' and request.query_params.get('chrome_preview') != '1' %}
       hx-get="{{ url_for('task_status', task_id=task.id) }}?since={{ task.status.value }}{% if task.status == TaskStatus.awaiting_preview %}&decision={{ task.browser_decision or '' }}{% elif task.browser_decision in ('open_sro_form', 'opening_sro_form') and not task.error %}&sro_pending=1{% endif %}"
       hx-trigger="every 2s"
       hx-swap="innerHTML"
@@ -322,7 +330,7 @@
   </p>
   {% endif %}
 
-{% if task.status == TaskStatus.awaiting_preview and (not recognition_only or manual_sro_preview_enabled|default(false)) %}
+{% if task.status == TaskStatus.awaiting_preview and task.browser_decision != 'chrome_ready' and (not recognition_only or manual_sro_preview_enabled|default(false)) %}
   <div class="panel panel-preview" id="sro-preview">
     <h2>{% if task.preview_mode == 'durable_closed' and task.owned_add_state == 'bound' %}Техническая карточка СРО с фотографиями{% else %}Заполненная форма СРОАрбитра{% endif %}</h2>
     <p role="status">
@@ -535,12 +543,13 @@
     <div class="actions">
       {% if open_sro_form_available %}
       {% if matching_debtor %}
-      <button type="submit" formaction="{{ review_action }}" formmethod="post" name="open_sro_form" value="1" class="btn-primary">Использовать карточку и открыть СРОАрбитр</button>
+      <button type="submit" formaction="{{ review_action }}" formmethod="post" name="open_sro_form" value="1" class="btn-primary" data-sro-person-requires-helper disabled>Использовать карточку и открыть СРОАрбитр</button>
       {% else %}
       <button type="submit" formaction="{{ review_action }}" formmethod="post" class="btn-secondary">Сохранить на нашем сайте</button>
-      <button type="submit" formaction="{{ review_action }}" formmethod="post" name="open_sro_form" value="1" class="btn-primary">Сохранить у нас и открыть СРОАрбитр</button>
+      <button type="submit" formaction="{{ review_action }}" formmethod="post" name="open_sro_form" value="1" class="btn-primary" data-sro-person-requires-helper disabled>Сохранить у нас и открыть СРОАрбитр</button>
       <p class="muted">Адрес и СНИЛС сохраняются во внутренней карточке.</p>
       {% endif %}
+      <span data-sro-person-helper-status>Для открытия в новой вкладке нужен обновлённый помощник Chrome.</span>
       {% else %}
       {% if not can_prepare_assignment or assignment_needs_act_check %}{{ confirm_review('btn-secondary' if matching_debtor else 'btn-primary') }}{% endif %}
       {% if can_prepare_assignment %}

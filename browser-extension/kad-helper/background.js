@@ -1,4 +1,4 @@
-if (typeof importScripts === 'function') { importScripts('protocol.js'); importScripts('native-pdf.js'); importScripts('bridge.js'); }
+if (typeof importScripts === 'function') { importScripts('protocol.js', 'native-pdf.js', 'bridge.js', 'person-preview.js'); }
 const P = globalThis.SroKadProtocol;
 const extensionApi = globalThis.browser || globalThis.chrome;
 const TTL = 30 * 60 * 1000;
@@ -178,6 +178,11 @@ async function handle(message, sender) {
 
 extensionApi.runtime.onMessage.addListener((message, sender, reply) => {
   const id = sender.tab?.id;
+  if (message.type === 'person-preview-open' || message.type === 'person-preview-capabilities') {
+    withLock(id, () => globalThis.SroPersonPreview(message, sender)).then(reply, () =>
+      reply({error: 'Не удалось запустить просмотр СРОАрбитра. Обнови помощник Chrome.'}));
+    return true;
+  }
   // Cancellation must reach an in-flight capture before waiting for its tab lock.
   if (message.type === 'stop' && sender.id === extensionApi.runtime.id &&
       Number.isInteger(id) && sender.frameId === 0)

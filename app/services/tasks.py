@@ -1148,6 +1148,20 @@ def person_window_debtor_id(task: Task) -> int | None:
     return card_id if type(card_id) is int and card_id > 0 else None
 
 
+def complete_person_window_target(db: Session, task: Task, user_id: int, url: str, *, blank: bool) -> None:
+    if task is None:
+        raise InvalidTaskTransition("SRO preview task is missing")
+    _lock_expected_status(db, task, (TaskStatus.writing,))
+    if (task.browser_decision != "opening_sro_form" or task.approved_by_id != user_id
+            or not person_window_debtor_id(task) or not approval_matches(db, task)
+            or not _verified_person_record_url(url)):
+        raise InvalidTaskTransition("SRO preview destination is not bound to the task")
+    task.preview_destination = {**task.preview_destination, "person_url": url, "blank": blank}
+    task.browser_decision = "chrome_ready"
+    transition_task_status(task, TaskStatus.awaiting_preview)
+    db.flush()
+
+
 def retry_sro_preview_after_reconciliation(db: Session, task: Task) -> bool:
     """Admit an operator-requested retry only when no form reached preview."""
     lock_task_for_update(db, task)
@@ -2289,6 +2303,7 @@ SRO_PREVIEW_FAILURE_MESSAGES = {
     "new_person_identity_unbound": "Не удалось связать открытую форму СРО с добавлением новой карточки.",
     "new_person_not_blank": "Новая форма СРО содержит данные; заполнение остановлено до внесения изменений.",
     "person_readback_mismatch": "СРО не принял одно из заполненных полей. Проверьте результат подготовки формы.",
+    "person_preview_no_match": "В СРОАрбитре пока не найдена карточка с этим ИНН. Проверьте реестр и результат предыдущей попытки.",
     "person_window_local_card_changed": "Внутренняя карточка изменилась. Открытие формы СРО остановлено до сверки.",
     "person_close_unverified": "Не удалось подтвердить закрытие бланка СРО без сохранения. Проверьте состояние вручную; повтор подготовки заблокирован.",
     "person_owned_drift": "Техническая карточка СРО изменилась после подготовки. Сохранение заблокировано до сверки точного GUID и полей.",
@@ -2344,7 +2359,9 @@ def status_labels(db: Session, task_rows: list[Task]) -> dict[int, str]:
                 else "подготовка формы СРО"
             )
         elif task.status == TaskStatus.awaiting_preview:
-            if task.browser_decision == "close":
+            if task.browser_decision == "chrome_ready":
+                labels[task.id] = "форма готова к просмотру в Chrome"
+            elif task.browser_decision == "close":
                 labels[task.id] = "закрытие формы без записи"
             elif task.browser_decision == "closed":
                 labels[task.id] = "форма закрыта без записи"

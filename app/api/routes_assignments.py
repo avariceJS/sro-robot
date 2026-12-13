@@ -427,7 +427,7 @@ def _deliver_person_window(task_id: int, user_id: int) -> RedirectResponse:
         enqueue_sro_form_preview(task_id, user_id, open_sro_form=True)
     except QueueUnavailable:
         return RedirectResponse(f"/tasks/{task_id}?sro_delivery=unknown", status_code=303)
-    return RedirectResponse(f"/tasks/{task_id}", status_code=303)
+    return RedirectResponse(f"/tasks/{task_id}?chrome_preview=1", status_code=303)
 
 
 @router.post("/tasks/{task_id}/retry-person-window", name="retry_person_window")
@@ -477,6 +477,60 @@ def create_assignment_after_sro_save(
         raise HTTPException(409, str(exc)) from exc
     return RedirectResponse(f"/assignments/{draft.id}", status_code=303)
 
+
+
+def _existing_debtor_preview(db: Session, user: User, debtor: DebtorCardDraft, *, case_number: str | None = None):
+    from sro_robot.core.models import DebtorCard, card_from_fields
+    from sro_robot.platform import SroError
+    from ..services import sro_person_preview
+
+    if (not settings.sro_local_person_window or settings.sro_recognition_only
+            or settings.sro_existing_card_test_mode or debtor.entity_kind != "person"
+            or debtor.preparation_state != "reviewed"):
+        raise HTTPException(409, "Для просмотра нужна проверенная карточка физлица.")
+    person = card_from_fields(DebtorCard, debtor.values)
+    if case_number is not None:
+        person.case_number.value = case_number
+    try:
+        data = sro_person_preview.read_existing_form(db, user.id, person)
+    except SroError as exc:
+        raise HTTPException(409, tasks.SRO_PREVIEW_FAILURE_MESSAGES.get(
+            exc.code, "Не удалось подтвердить карточку в реестре СРОАрбитра.",
+        )) from exc
+    return JSONResponse(data, headers={"Cache-Control": "private, no-store"})
+
+
+@router.post("/debtors/{debtor_id}/sro-person-preview")
+def preview_existing_debtor(
+    debtor_id: DatabaseId,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_session),
+):
+    debtor = db.get(DebtorCardDraft, debtor_id)
+    if debtor is None:
+        raise HTTPException(404, "Карточка не найдена")
+    return _existing_debtor_preview(db, user, debtor)
+
+
+@router.api_route("/assignments/{assignment_id}/sro-person-preview", methods=["GET", "POST"])
+def preview_assignment_debtor(
+    request: Request,
+    assignment_id: DatabaseId,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_session),
+):
+    from .routes_tasks import task_chrome_person_preview
+
+    draft = db.get(AssignmentDraft, assignment_id)
+    if draft is None or draft.debtor_card is None:
+        raise HTTPException(404, "Карточка должника не найдена")
+    source = draft.source_task if draft.source_role == "debtor" else None
+    if (source is not None and source.scenario == "person_card" and source.approved_by_id is not None
+            and source.status != TaskStatus.rejected and tasks.approval_matches(db, source)
+            and draft.case_number == (source.values or {}).get("case_number")
+            and assignments._person_matches_window(source, draft.debtor_card)):
+        return task_chrome_person_preview(request, source.id, user, db)
+    return _existing_debtor_preview(db, user, draft.debtor_card, case_number=draft.case_number)
 
 @router.get("/debtors", name="debtor_cards_page")
 def debtor_cards_page(
@@ -985,7 +1039,7 @@ def _render_debtor_card_page(
             "assignment_request_key": secrets.token_hex(32),
             "sro_existing_card_test_mode": settings.sro_existing_card_test_mode,
             "recognition_only": settings.sro_recognition_only,
-            "local_person_window": getattr(settings, "sro_local_person_window", False),
+            "local_person_window": getattr(settings, "sro_local_person_window", False) and not settings.sro_recognition_only and not settings.sro_existing_card_test_mode,
             "manual_sro_preview_enabled": bool(
                 settings.sro_manual_preview_enabled
                 and card_entity_kind == "person"
@@ -1550,6 +1604,7 @@ def _render_assignment_page(
         {
             "user": user,
             "draft": draft,
+            "local_person_window": getattr(settings, "sro_local_person_window", False) and not settings.sro_recognition_only and not settings.sro_existing_card_test_mode,
             "source_documents": source_documents,
             "source_batch_work_url": source_batch_work_url,
             "membership_packages": membership_packages,

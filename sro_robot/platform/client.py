@@ -98,7 +98,6 @@ class SroClient:
         session_state: bytes | None = None,
         operator_save_enabled: bool = False,
         owned_add_required: bool = False,
-        manual_person_window: bool = False,
     ):
         self.cfg = cfg or Config.load()
         self.dry_run = dry_run
@@ -109,12 +108,6 @@ class SroClient:
         if operator_save_enabled and not prepare_only:
             raise SroError("Operator Save requires guarded preview mode")
         self.operator_save_enabled = operator_save_enabled
-        if manual_person_window and (not operator_save_enabled or owned_add_required or session_state is None):
-            raise SroError("The local person window requires an isolated guarded session")
-        self.manual_person_window = manual_person_window
-        self._commit_manual_save = None
-        self._manual_person_values: dict[str, str] = {}
-        self._manual_submit_token = ""
         self.owned_add_required = owned_add_required
         if owned_add_required and not prepare_only:
             raise SroError("Owned Add requires guarded preview mode")
@@ -172,7 +165,7 @@ class SroClient:
                 self._pw = None
                 raise SroError("Внешняя сессия СРО повреждена; войдите снова.") from exc
             self._browser = self._pw.chromium.launch(
-                headless=not self.manual_person_window, slow_mo=0
+                headless=True, slow_mo=0
             )
             self._ctx = self._browser.new_context(
                 storage_state=state,
@@ -224,9 +217,6 @@ class SroClient:
         if method != "POST" or (target.scheme, target.netloc) != (base.scheme, base.netloc):
             route.abort("blockedbyclient")
             return
-        if self.manual_person_window and request.frame != self.page.main_frame:
-            route.abort("blockedbyclient")
-            return
         values = parse_qs(request.post_data or "", keep_blank_values=True)
         event_targets = values.get("__EVENTTARGET", [])
         event_target = event_targets[0] if len(event_targets) == 1 else ""
@@ -244,21 +234,6 @@ class SroClient:
             exact_save = exact_save and not any(values.get("__EVENTARGUMENT", []))
             if (exact_save and request.frame == self.page.main_frame
                     and (save_target != FIRM_SAVE_TARGET or FIRM_PREVIEW_QUALIFIED)):
-                if self.manual_person_window:
-                    manual_navigation = (
-                        request.is_navigation_request()
-                        and self._manual_submit_token
-                        and values.get("_sro_manual_submit") == [self._manual_submit_token]
-                        and all(values.get(key) == [value] for key, value in self._manual_person_values.items())
-                    )
-                    try:
-                        approved = manual_navigation and self._commit_manual_save()
-                    except Exception:
-                        approved = False
-                    if not approved:
-                        route.abort("blockedbyclient")
-                        return
-                    self._operator_save_used = True
                 # Consume before network: a timeout or uncertain response never
                 # grants another request, including an automatic browser retry.
                 self._operator_save_request_pending = False
@@ -270,7 +245,7 @@ class SroClient:
                 return
         path = target.path.casefold()
         allowed = (
-            not self.manual_person_window and _is_login_post(path, values)
+            _is_login_post(path, values)
         ) or (
             path.endswith("/register/person_list.aspx")
             and event_target == "ctl00$pContent$ctrl_search$BtnSearch"
@@ -278,7 +253,7 @@ class SroClient:
         ) or (
             path.endswith("/register/person_list.aspx")
             and event_target == "ctl00$pContent$BtnAddPerson"
-            and (not (self.owned_add_required or self.manual_person_window) or (
+            and (not self.owned_add_required or (
                 path == "/register/person_list.aspx"
                 and not target.query
                 and request.frame == self.page.main_frame
@@ -288,7 +263,7 @@ class SroClient:
         ) or (
             path.endswith("/register/person_card.aspx")
             and event_target == "ctl00$pContent$BtnItemPersonCancel"
-            and (not (self.owned_add_required or self.manual_person_window) or (
+            and (not self.owned_add_required or (
                 path == "/register/person_card.aspx"
                 and request.url in {self._new_person_form_url, self._owned_person_preview_url}
                 and request.frame == self.page.main_frame
@@ -408,14 +383,8 @@ class SroClient:
         route.abort("blockedbyclient")
 
     def _deliver_person_save(self, route) -> None:
-        options = {}
-        if self.manual_person_window:
-            options["post_data"] = "&".join(
-                pair for pair in route.request.post_data.split("&")
-                if pair != f"_sro_manual_submit={self._manual_submit_token}"
-            )
         try:
-            response = route.fetch(max_redirects=0, max_retries=0, timeout=15_000, **options)
+            response = route.fetch(max_redirects=0, max_retries=0, timeout=15_000)
         except BrowserError:
             route.abort("blockedbyclient")
             return
@@ -692,10 +661,8 @@ class SroClient:
         if not self._person_add_pending or self._person_add_used:
             raise SroError("Owned person Add was not armed after task claim")
 
-    def arm_manual_person_add(self) -> None:
-        if not self.manual_person_window or self._person_add_pending or self._person_add_used:
-            raise SroError("Add is not available in this person window")
-        self._person_add_pending = True
+    def owned_person_add_observed(self) -> bool:
+        return self.owned_add_required and self._person_add_used
 
     def require_owned_firm_add_armed(self) -> None:
         if not self._firm_add_pending or self._firm_add_used:
@@ -956,7 +923,6 @@ class SroClient:
         if (
             not self.operator_save_enabled
             or not self.prepare_only
-            or self.manual_person_window
             or (self.owned_add_required and self._operator_save_url != self._owned_person_form_url)
             or self._operator_save_used
             or self._operator_save_url is None
@@ -978,61 +944,6 @@ class SroClient:
             raise SroError("Результат запроса сохранения СРО неизвестен; повтор запрещён")
         if self._operator_person_redirect_url is not None:
             self.page.goto(self._operator_person_redirect_url, wait_until="domcontentloaded")
-
-    def wait_for_manual_person_save(self, form_url: str, gate, expected: dict[str, str]) -> bool:
-        """Pump browser events while the employee works in the native window."""
-        if not self.manual_person_window or form_url != self._new_person_form_url:
-            raise SroError("Открытая форма СРО не соответствует новой карточке")
-        for key, value in expected.items():
-            field = self.el(key)
-            snapshot = field.evaluate("""field => ({
-                name: field.name, value: field.value, label: field.selectedOptions?.[0]?.textContent.trim()
-            })""")
-            name = snapshot["name"]
-            if (not name or name in self._manual_person_values
-                    or (snapshot.get("label") or snapshot["value"]).strip() != value.strip()):
-                raise SroError("Поля открытой формы СРО изменились перед передачей сотруднику")
-            self._manual_person_values[name] = snapshot["value"]
-        self.arm_operator_person_save(form_url)
-        self._commit_manual_save = gate.commit_manual_save
-        self._manual_submit_token = uuid.uuid4().hex
-        deadline = time.monotonic() + gate.timeout_s
-        try:
-            self.page.locator(PERSON_SAVE_SELECTOR).evaluate("""(button, token) => {
-                const form = button.closest("form");
-                if (!form) throw new Error("Missing person form");
-                const intent = document.createElement("input");
-                intent.type = "hidden";
-                intent.name = "_sro_manual_submit";
-                intent.value = token;
-                let expiry;
-                button.addEventListener("click", event => {
-                    if (!event.isTrusted) return;
-                    form.append(intent);
-                    clearTimeout(expiry);
-                    expiry = setTimeout(() => intent.remove(), 2000);
-                }, true);
-            }""", self._manual_submit_token)
-            self._operator_save_request_pending = True
-            self.page.bring_to_front()
-            while not self._operator_save_used:
-                if self.page.is_closed() or self.page.url != form_url or not gate.pending():
-                    return False
-                if time.monotonic() >= deadline:
-                    gate.expire()
-                    return False
-                try:
-                    self.page.wait_for_timeout(500)
-                except BrowserError:
-                    if not self._operator_save_used and self.page.is_closed():
-                        return False
-                    raise
-            self._read_person_save_response()
-            return True
-        finally:
-            self._operator_save_request_pending = False
-            self._commit_manual_save = None
-            self._manual_submit_token = ""
 
     def arm_operator_firm_save(self, form_url: str) -> None:
         """Bind exactly one operator decision to the fresh, Add-created firm ID."""

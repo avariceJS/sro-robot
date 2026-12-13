@@ -134,7 +134,6 @@ class PersonCardScenario(Scenario):
         owned_flow = on_add is not None or owned_record_url is not None
         has_address = bool((card.address.value or "").strip())
         operator_save = client.prepare_only and getattr(client, "operator_save_enabled", False)
-        manual_window = getattr(client, "manual_person_window", False) is True
         if on_add is not None and gate is not None:
             raise SroError("Owned person Add cannot carry a Save decision", code="person_decision_invalid")
         if (owned_flow and getattr(client, "operator_save_enabled", False)
@@ -167,8 +166,6 @@ class PersonCardScenario(Scenario):
                 client.require_owned_person_add_armed()
             registry = self.registry(client)
             registry.open()
-            if manual_window:
-                client.arm_manual_person_add()
             add_return_url = registry.click_add()
             client.el("last_name").wait_for(state="visible", timeout=client.cfg.timeout_ms)
             client.settle()
@@ -220,27 +217,15 @@ class PersonCardScenario(Scenario):
             result.screenshots.append(str(client.shot("address_filled")))
 
         decision = "close" if client.dry_run or client.prepare_only else "save"
-        if manual_window:
-            expected = {key: value or "" for key, _, value in general}
-            expected.update(sex_select=sex or preview_values[-2], status_select=CARD_STATUS)
-            if gate.publish(result.screenshots) and client.wait_for_manual_person_save(preview_url, gate, expected):
-                decision = "save"
-        elif gate is not None:
+        if gate is not None:
             decision = gate.ask(result.screenshots)
 
         if client.prepare_only and decision != "close" and not (operator_save and decision == "save"):
             raise SroError("Prepare-only mode permits closing without saving only")
 
         if decision != "save":
-            if manual_window and client.page.is_closed():
-                raise SroError(
-                    "Окно закрылось до подтверждения выхода из формы.",
-                    code="person_close_unverified",
-                )
-            # Close discards the filled form fields. An Add-created technical
-            # blank row may remain and is tracked by the owned GUID ledger.
-            if not manual_window or client.page.url == preview_url:
-                client.click_close()
+            # Add can leave a technical blank row; Close discards the fields.
+            client.click_close()
             if client.prepare_only:
                 closed_url = urlsplit(client.page.url)
                 trusted = urlsplit(client.cfg.base_url)
@@ -258,9 +243,7 @@ class PersonCardScenario(Scenario):
             result.message = "Форма заполнена и закрыта; сохранение полей не выполнялось"
             return result
 
-        if manual_window:
-            self._verify_saved_person(client, card, sex, preview_url, expected_inn=form_inn)
-        elif operator_save:
+        if operator_save:
             # The employee approved the screenshot of this exact filled form.
             # Re-read after waiting: stale navigation, session expiry or field
             # drift must consume no browser Save attempt.

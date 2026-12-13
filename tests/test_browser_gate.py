@@ -10,41 +10,6 @@ from app.services import browser_gate
 
 
 class BrowserGateTests(unittest.TestCase):
-    def test_manual_choice_is_committed_only_after_form_is_published(self):
-        order = []
-        task = SimpleNamespace(approved_by_id=7, scenario="person_card")
-        actor = SimpleNamespace(is_active=True)
-        db = MagicMock()
-        db.get.side_effect = lambda model, _key: task if model is browser_gate.Task else actor
-
-        from contextlib import contextmanager
-        @contextmanager
-        def transaction():
-            yield db
-            order.append("committed")
-
-        with (
-            patch.object(browser_gate, "session_scope", side_effect=transaction),
-            patch.object(browser_gate.task_service, "begin_preview"),
-            patch.object(browser_gate.task_service, "preview_token", return_value="snapshot"),
-            patch.object(browser_gate.auth, "active_external_state", return_value=(17, b"synthetic")) as session,
-            patch.object(browser_gate.task_service, "lock_task_for_update"),
-            patch.object(browser_gate.assignments, "person_window_bound_card", return_value=object()) as bound_card,
-            patch.object(browser_gate.task_service, "decide_preview", return_value=True) as decide,
-            patch.object(browser_gate.task_service, "consume_preview_save", return_value=True) as consume,
-        ):
-            gate = browser_gate.DbReviewGate(42, user_id=7, external_session_id=17)
-            self.assertTrue(gate.publish(["synthetic-shot"]))
-            consume.assert_not_called()
-            self.assertTrue(gate.commit_manual_save())
-            self.assertEqual(order, ["committed", "committed"])
-            bound_card.return_value = None
-            self.assertFalse(gate.commit_manual_save())
-            session.return_value = (18, b"synthetic")
-            self.assertFalse(gate.commit_manual_save())
-        decide.assert_called_once_with(db, task, "save", 7, expected_token="snapshot")
-        consume.assert_called_once_with(db, task, 7, "snapshot")
-
     def test_preview_wait_exits_when_another_process_finishes_the_task(self) -> None:
         task = SimpleNamespace(
             id=42,

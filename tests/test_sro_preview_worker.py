@@ -14,6 +14,27 @@ from sro_robot.scenarios.legal_card import FirmScenarioResult
 
 
 class SroPreviewWorkerTests(unittest.TestCase):
+    def test_chrome_handoff_waits_for_the_final_guid_from_add(self):
+        client = MagicMock()
+        scenario = MagicMock()
+        card = SimpleNamespace(fio="Synthetic person")
+        registry = scenario.registry.return_value
+        registry.search.return_value = []
+        registry.click_add.return_value = "https://sroarbitr.sro-service.ru/register/person_list.aspx"
+        target = "https://sroarbitr.sro-service.ru/register/person_card.aspx?id=1e2f1e7a-4a46-4532-b2b9-46d559e7d2ca"
+        client.page.expect_response.return_value.__enter__.return_value.value.status = 302
+        client.owned_person_add_observed.return_value = True
+
+        def finish_navigation(matches, **_options):
+            self.assertTrue(matches(target))
+            client.page.url = target
+
+        client.page.wait_for_url.side_effect = finish_navigation
+        self.assertEqual(jobs.sro_person_preview.new_target(client, card, scenario), target)
+        registry.click_add.assert_called_once_with()
+        scenario._require_blank_new_card.assert_called_once_with(client, target)
+        client.click_save.assert_not_called()
+
     @contextmanager
     def worker(self, *, claim=True, result=None, error=None, test_mode=False,
                durable=False, recognition_only=False, manual_preview=False, local_window=False):
@@ -63,6 +84,9 @@ class SroPreviewWorkerTests(unittest.TestCase):
             mocked(jobs, "session_scope", side_effect=session)
             mocked(jobs, "get_scenario", return_value=scenario)
             mocked(jobs.assignments, "person_window_bound_card", return_value=object())
+            existing_target = mocked(jobs.sro_person_preview, "existing_target", return_value=None)
+            new_target = mocked(jobs.sro_person_preview, "new_target", return_value="https://synthetic.invalid/person")
+            target_ready = mocked(jobs.task_service, "complete_person_window_target")
             card_of = mocked(jobs, "card_of", side_effect=["old-input", "locked-input"])
             mocked(jobs.task_service, "approval_matches", return_value=True)
             claim_mock = mocked(jobs.task_service, "claim_sro_preview", return_value=claim)
@@ -88,7 +112,8 @@ class SroPreviewWorkerTests(unittest.TestCase):
                 gate_factory=gate_factory, revoke=revoke, card_of=card_of,
                 begin_durable=begin_durable,
                 owned_claim=owned_claim, owned_complete=owned_complete,
-                owned_fail=owned_fail,
+                owned_fail=owned_fail, existing_target=existing_target, new_target=new_target,
+                target_ready=target_ready,
             )
 
     def test_claim_loser_never_opens_browser_or_marks_owner_failure(self):
@@ -109,8 +134,11 @@ class SroPreviewWorkerTests(unittest.TestCase):
                     jobs.open_person_window(w.task.id, 17)
                     if admitted:
                         w.claim.assert_called_once_with(w.db, w.task, 17, open_sro_form=True)
-                        w.gate_factory.assert_called_once_with(w.task.id, user_id=17, external_session_id=708)
-                        self.assertTrue(w.factory.call_args.kwargs["manual_person_window"])
+                        w.target_ready.assert_called_once_with(
+                            w.db, w.task, 17, "https://synthetic.invalid/person", blank=True,
+                        )
+                        w.gate_factory.assert_not_called()
+                        self.assertFalse(w.factory.call_args.kwargs["operator_save_enabled"])
                     else:
                         w.factory.assert_not_called()
 
@@ -168,7 +196,7 @@ class SroPreviewWorkerTests(unittest.TestCase):
             w.claim.assert_called_once_with(w.db, w.task, 17)
             w.factory.assert_called_once_with(
                 dry_run=True, prepare_only=True, session_state=b"synthetic-session",
-                operator_save_enabled=False, owned_add_required=False, manual_person_window=False,
+                operator_save_enabled=False, owned_add_required=False,
             )
             w.gate_factory.assert_called_once_with(w.task.id, user_id=17)
             self.assertEqual(w.scenario.run.call_args.args, (w.client, "locked-input"))
@@ -181,7 +209,7 @@ class SroPreviewWorkerTests(unittest.TestCase):
             w.scenario.preflight.assert_not_called()
             w.factory.assert_called_once_with(
                 dry_run=True, prepare_only=True, session_state=b"synthetic-session",
-                operator_save_enabled=False, owned_add_required=False, manual_person_window=False,
+                operator_save_enabled=False, owned_add_required=False,
             )
             w.gate_factory.assert_called_once_with(w.task.id, user_id=17)
             w.scenario.run.assert_called_once()
@@ -194,7 +222,7 @@ class SroPreviewWorkerTests(unittest.TestCase):
             approval.assert_not_called()
             w.factory.assert_called_once_with(
                 dry_run=True, prepare_only=True, session_state=b"synthetic-session",
-                operator_save_enabled=False, owned_add_required=True, manual_person_window=False,
+                operator_save_enabled=False, owned_add_required=True,
             )
             self.assertIn("on_add", w.scenario.run.call_args.kwargs)
             w.gate_factory.assert_not_called()
@@ -252,7 +280,7 @@ class SroPreviewWorkerTests(unittest.TestCase):
             )
             w.factory.assert_called_once_with(
                 dry_run=True, prepare_only=True, session_state=b"synthetic-session",
-                operator_save_enabled=False, owned_add_required=True, manual_person_window=False,
+                operator_save_enabled=False, owned_add_required=True,
             )
 
     def test_durable_preview_without_explicit_new_record_purpose_is_withheld(self):
@@ -302,35 +330,31 @@ class SroPreviewWorkerTests(unittest.TestCase):
                 w.fail.assert_called_once_with(w.db, w.task, 17, failure_code=code)
                 w.revoke.assert_not_called()
 
-    def test_saved_result_is_recorded_without_another_scenario_run(self):
-        result = ScenarioResult(ok=True, saved=True,
-                                record_url="https://synthetic.invalid/register/person_card.aspx?id=123")
-        with self.worker(result=result, local_window=True) as w:
+    def test_existing_official_card_is_used_for_chrome_preview_without_add(self):
+        with self.worker(local_window=True) as w:
             w.task.browser_decision = "open_sro_form"
             w.task.approved_by_id = 17
+            w.existing_target.return_value = "https://synthetic.invalid/existing"
             jobs.open_person_window(w.task.id, 17)
-            w.complete.assert_called_once_with(w.db, w.task, result, 17)
-            w.scenario.run.assert_called_once()
-            w.fail.assert_not_called()
+            w.target_ready.assert_called_once_with(
+                w.db, w.task, 17, "https://synthetic.invalid/existing", blank=False,
+            )
+            w.new_target.assert_not_called()
+            w.scenario.run.assert_not_called()
 
-    def test_exception_after_save_started_is_reconciled_without_retry(self):
-        with self.worker(error=RuntimeError("sensitive synthetic sentinel"), local_window=True) as w:
-            def uncertain_save(*args, **kwargs):
-                w.task.status = TaskStatus.awaiting_preview
-                w.task.browser_decision = "save_started"
-                raise RuntimeError("sensitive synthetic sentinel")
-            w.scenario.run.side_effect = uncertain_save
+    def test_uncertain_add_is_held_without_new_target_retry(self):
+        with self.worker(local_window=True) as w:
             w.task.browser_decision = "open_sro_form"
             w.task.approved_by_id = 17
+            w.new_target.side_effect = SroError("private synthetic sentinel", code="new_person_identity_unbound")
             with self.assertLogs(jobs.logger, level="ERROR") as logs:
-                with self.assertRaises(jobs.SroJobExecutionError) as raised:
+                with self.assertRaises(jobs.SroJobExecutionError) as error:
                     jobs.open_person_window(w.task.id, 17)
-            self.assertNotIn("sensitive synthetic sentinel", str(raised.exception))
-            self.assertNotIn("sensitive synthetic sentinel", " ".join(logs.output))
-            w.fail.assert_called_once_with(w.db, w.task, 17)
-            w.complete.assert_not_called()
-            w.scenario.run.assert_called_once()
-            self.assertEqual(w.task.browser_decision, "save_started")
+            self.assertNotIn("private synthetic sentinel", str(error.exception))
+            self.assertNotIn("private synthetic sentinel", " ".join(logs.output))
+            w.new_target.assert_called_once()
+            w.fail.assert_called_once_with(w.db, w.task, 17, failure_code="new_person_identity_unbound")
+            w.target_ready.assert_not_called()
 
     def test_form_failure_reports_known_reason_without_revoking_valid_login(self):
         error = SroError("sensitive synthetic sentinel", code="new_person_identity_unbound")

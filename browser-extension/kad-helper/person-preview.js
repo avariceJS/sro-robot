@@ -1,0 +1,186 @@
+/* Load the official form in one inactive Chrome tab, then expose an inert preview. */
+(() => {
+  const api = globalThis.chrome;
+  const office = new Set(['http://127.0.0.1:8000', 'http://localhost:8000']);
+  const vendor = 'https://sroarbitr.sro-service.ru';
+  const fields = {
+    last_name: '#ctl00_pContent_TabContainer1_TabPanel1_txt_pn_name_last',
+    first_name: '#ctl00_pContent_TabContainer1_TabPanel1_txt_pn_name_first',
+    middle_name: '#ctl00_pContent_TabContainer1_TabPanel1_txt_pn_name_mid',
+    inn: '#ctl00_pContent_TabContainer1_TabPanel1_txt_id_inn',
+    comment: '#ctl00_pContent_TabContainer1_TabPanel1_txt_pn_comment',
+    sex_select: '#ctl00_pContent_TabContainer1_TabPanel1_dd_pn_sex',
+    status_select: '#ctl00_pContent_TabContainer1_TabPanel1_dd_dic_id',
+  };
+
+  function renderPreview(target, values, selectors, blank) {
+    if (location.href !== target || !document.body?.textContent.includes('Вы вошли как')) return 'waiting';
+    const nodes = Object.fromEntries(Object.entries(selectors).map(([key, selector]) => [key, document.querySelector(selector)]));
+    if (Object.values(nodes).some(node => !node)) return 'waiting';
+    const form = nodes.last_name.closest('form');
+    if (!form || Object.values(nodes).some(node => node.closest('form') !== form)) return 'invalid';
+    if (blank) {
+      if (!['', 'фамилия не указана', '* фамилия не указана'].includes(nodes.last_name.value.trim().toLowerCase())
+          || ['first_name', 'middle_name', 'inn', 'comment'].some(key => nodes[key].value.trim())) return 'mismatch';
+    } else {
+      const sameName = ['last_name', 'first_name', 'middle_name'].every(key =>
+        nodes[key].value.trim().toLowerCase() === values[key].trim().toLowerCase());
+      if (!sameName || !values.inn || nodes.inn.value.trim() !== values.inn) return 'mismatch';
+    }
+
+    // Detach from WebForms before writing any display value. The original form
+    // and its event handlers never receive the preview content.
+    const preview = document.createElement('div');
+    preview.id = form.id;
+    preview.className = form.className;
+    for (const child of form.children) preview.append(child.cloneNode(true));
+    preview.querySelectorAll('script, iframe, object, embed, input[type=hidden], #ctl00_pContent_BtnItemPersonOk')
+      .forEach(node => node.remove());
+    preview.querySelectorAll('*').forEach(node => {
+      for (const name of node.getAttributeNames()) if (name.startsWith('on')) node.removeAttribute(name);
+      if (node instanceof HTMLAnchorElement) node.removeAttribute('href');
+      if (node instanceof HTMLInputElement || node instanceof HTMLTextAreaElement) {
+        node.readOnly = true;
+        if (node instanceof HTMLInputElement && !['text', 'search', 'number'].includes(node.type)) node.disabled = true;
+      }
+      if (node instanceof HTMLSelectElement || node instanceof HTMLButtonElement) node.disabled = true;
+    });
+    for (const [key, selector] of Object.entries(selectors)) {
+      const node = preview.querySelector(selector);
+      if (node instanceof HTMLSelectElement) {
+        if (!values[key]) continue;
+        const option = Array.from(node.options).find(item => item.textContent.trim().toLowerCase() === values[key].toLowerCase());
+        if (!option) return 'mismatch';
+        node.value = option.value;
+      } else {
+        node.value = values[key];
+        if (node.value !== values[key]) return 'mismatch';
+      }
+    }
+    const note = document.createElement('p');
+    note.textContent = 'Предпросмотр из СРО Робота. Данные не отправляются в СРОАрбитр.';
+    note.style.cssText = 'background:#fff8df;color:#402c00;padding:12px;margin:0;font:600 14px sans-serif';
+    document.body.replaceChildren(note, preview);
+    return 'ready';
+  }
+
+  const failures = {
+    login: 'Войди в СРОАрбитр в этом профиле Chrome и снова открой форму из офиса.',
+    mismatch: 'Открытая карточка СРО не совпала с проверенными реквизитами. Показ остановлен.',
+    timeout: 'СРОАрбитр не открыл форму вовремя.',
+  };
+
+  async function open(message, sender) {
+    const source = new URL(sender.url);
+    const target = new URL(message.form?.url);
+    const values = message.form?.fields;
+    if (sender.id !== api.runtime.id || sender.frameId !== 0 || !Number.isInteger(sender.tab?.windowId)
+        || !office.has(source.origin) || !/^\/(tasks|debtors|assignments)\/\d+$/.test(source.pathname)
+        || target.origin !== vendor || target.pathname.toLowerCase() !== '/register/person_card.aspx'
+        || target.username || target.password || target.hash || !/^\?id=[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(target.search)
+        || typeof message.form.blank !== 'boolean'
+        || !values || Object.keys(values).length !== Object.keys(fields).length
+        || Object.keys(fields).some(key => typeof values[key] !== 'string' || values[key].length > 512)) {
+      throw new Error('invalid');
+    }
+    const tab = await api.tabs.create({windowId: sender.tab.windowId, active: false, url: 'about:blank'});
+    const debuggee = {tabId: tab.id};
+    const send = (method, params = {}) => api.debugger.sendCommand(debuggee, method, params);
+    let attached = false;
+    let visible = false;
+    let networkLocked = false;
+    let mainFrameId = null;
+    function detached(source) {
+      if (source.tabId !== tab.id) return;
+      attached = false;
+      cleanup();
+      api.tabs.remove(tab.id).catch(() => {});
+    }
+    function cleanup() {
+      api.debugger.onDetach.removeListener(detached);
+      api.debugger.onEvent.removeListener(intercept);
+    }
+    function intercept(source, method, event) {
+      if (source.tabId !== tab.id || method !== 'Fetch.requestPaused') return;
+      const {url, method: verb} = event.request;
+      let allowed = false;
+      try {
+        allowed = !networkLocked && ['GET', 'HEAD'].includes(verb) && new URL(url).origin === vendor;
+        if (allowed && event.resourceType === 'Document' && url !== target.href) {
+          allowed = false;
+          if (event.frameId === mainFrameId) loginRedirect = true;
+        }
+      } catch {}
+      send(allowed ? 'Fetch.continueRequest' : 'Fetch.failRequest', {
+        requestId: event.requestId, ...(allowed ? {} : {errorReason: 'BlockedByClient'}),
+      }).catch(() => api.tabs.remove(tab.id).catch(() => {}));
+    }
+
+    let loginRedirect = false;
+    try {
+      if (!api.debugger) throw new Error('invalid');
+      await api.debugger.attach(debuggee, '1.3');
+      attached = true;
+      api.debugger.onDetach.addListener(detached);
+      api.debugger.onEvent.addListener(intercept);
+      await send('Network.enable');
+      await send('Network.setBypassServiceWorker', {bypass: true});
+      const {frameTree} = await send('Page.getFrameTree');
+      mainFrameId = frameTree.frame.id;
+      await send('Fetch.enable', {patterns: [{urlPattern: '*'}]});
+      await api.tabs.update(tab.id, {url: target.href});
+      const deadline = Date.now() + 45000;
+      let reason = 'timeout';
+      while (attached && Date.now() < deadline) {
+        if (loginRedirect) {
+          reason = 'login';
+          break;
+        }
+        let response;
+        try {
+          const readiness = await send('Runtime.evaluate', {
+            expression: `document.readyState === 'complete' && location.href === ${JSON.stringify(target.href)}`,
+            returnByValue: true,
+          });
+          if (readiness.result?.value !== true) {
+            await new Promise(resolve => setTimeout(resolve, 300));
+            continue;
+          }
+          networkLocked = true;
+          response = await send('Runtime.evaluate', {
+            expression: `(${renderPreview.toString()})(${[target.href, values, fields, message.form.blank].map(x => JSON.stringify(x)).join(',')})`,
+            returnByValue: true,
+          });
+        } catch { /* The document's execution context is changing during navigation. */ }
+        if (response?.result?.value === 'ready') {
+          await api.tabs.update(tab.id, {active: true});
+          visible = true;
+          return {ok: true};
+        }
+        if (['mismatch', 'invalid'].includes(response?.result?.value)) throw new Error('mismatch');
+        if (response?.result?.value === 'waiting') throw new Error('login');
+        await new Promise(resolve => setTimeout(resolve, 300));
+      }
+      throw new Error(reason);
+    } finally {
+      if (!visible) {
+        cleanup();
+        await api.tabs.remove(tab.id).catch(() => {});
+      }
+    }
+  }
+
+  globalThis.SroPersonPreview = async (message, sender) => {
+    if (message.type === 'person-preview-capabilities') {
+      try {
+        const source = new URL(sender.url);
+        return {ok: sender.id === api.runtime.id && sender.frameId === 0 && !!api.debugger
+          && office.has(source.origin) && /^\/(tasks|debtors|assignments)\/\d+$/.test(source.pathname)};
+      } catch {
+        return {ok: false};
+      }
+    }
+    try { return await open(message, sender); }
+    catch (error) { return {error: failures[error.message] || 'Не удалось открыть безопасный просмотр в Chrome.'}; }
+  };
+})();

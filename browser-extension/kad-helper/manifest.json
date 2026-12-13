@@ -23,6 +23,7 @@
       "protocol.js",
       "native-pdf.js",
       "bridge.js",
+      "person-preview.js",
       "background.js"
     ],
     "service_worker": "background.js"
@@ -63,6 +64,7 @@
       ],
       "js": [
         "protocol.js",
+        "person-office.js",
         "service.js"
       ],
       "run_at": "document_idle",

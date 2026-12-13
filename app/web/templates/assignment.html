@@ -16,6 +16,11 @@
     {% if card_source_id and card_source_id != draft.source_task_id %}· <a href="{{ url_for('task_page', task_id=card_source_id) }}">Задание-источник карточки {{ card_source_id }}</a>{% endif %}
     {% elif card_source_id %}· Карточка подготовлена из задания {{ card_source_id }} (источник назначения не связан)
     {% else %}· Создано из проверенной карточки{% endif %}</p>
+  {% if local_person_window and draft.debtor_card and draft.debtor_card.entity_kind == 'person' and draft.debtor_card.preparation_state == 'reviewed' %}
+  {% with sro_preview_url = '/assignments/' ~ draft.id ~ '/sro-person-preview' %}
+    {% include '_sro_person_preview.html' %}
+  {% endwith %}
+  {% endif %}
   {% if source_batch_work_url %}<p><a href="{{ source_batch_work_url }}">Открыть папку назначений исходной партии</a></p>{% endif %}
   {% if draft.source_role == 'applicant' %}<div class="notice info" role="status"><strong>{% if draft.debtor_card %}Должник выбран сотрудником{% else %}Ожидает выбора должника{% endif %}</strong><span>Заявитель сохранён как источник назначения.{% if not draft.debtor_card %} Выберите проверенную карточку должника перед использованием черновика.{% endif %}{% if not draft.values.get('practitioner') and draft.values.get('workflow_mode') != 'refusal' %} Сведения об арбитражном управляющем пока не указаны.{% endif %}</span></div>{% endif %}
   {% if error == "conflict" %}

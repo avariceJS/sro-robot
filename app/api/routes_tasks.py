@@ -52,7 +52,7 @@ from ..services.tiff_preview import (
     render_tiff_preview,
 )
 from ..services.fields import scenario_of
-from ..services import assignments
+from ..services import assignments, sro_person_preview
 from ..services.assignments import ENTITY_CARD_FIELDS, PREPARATION_KEY, reviewed_debtor_match
 from ..observability import request_id_from_scope
 from ..web.templates import templates
@@ -1556,8 +1556,86 @@ def task_prepare_sro_form(
             exc.error_type,
         )
         raise _queue_unavailable(exc, _server_request_id(request)) from exc
-    return RedirectResponse(f"/tasks/{task_id}", status_code=303)
+    suffix = "?chrome_preview=1" if open_window else ""
+    return RedirectResponse(f"/tasks/{task_id}{suffix}", status_code=303)
 
+
+
+def _person_preview_response(data: dict, status: int = 200) -> JSONResponse:
+    return JSONResponse(data, status_code=status, headers={"Cache-Control": "private, no-store"})
+
+
+@router.api_route("/tasks/{task_id}/sro-person-preview", methods=["GET", "POST"])
+def task_chrome_person_preview(
+    request: Request,
+    task_id: DatabaseId,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_session),
+):
+    from sro_robot.platform import SroError
+
+    task = _require_task(db, task_id)
+    if (task.scenario != "person_card" or not settings.sro_local_person_window
+            or settings.sro_recognition_only or settings.sro_existing_card_test_mode
+            or task.approved_by_id is None or task.status == TaskStatus.rejected
+            or not tasks.approval_matches(db, task)):
+        raise HTTPException(409, "Сначала проверьте данные физлица в задании.")
+    person = fields.card_of(task)
+    if saved_url := tasks.saved_sro_record_url(task):
+        return _person_preview_response(sro_person_preview.payload(person, saved_url, blank=False))
+    if task.browser_decision == "chrome_ready" and task.approved_by_id == user.id:
+        if assignments.person_window_bound_card(db, task) is None:
+            raise HTTPException(409, "Карточка у нас изменилась. Сначала сверьте её с актом.")
+        target = task.preview_destination
+        return _person_preview_response(sro_person_preview.payload(
+            person, target["person_url"], blank=target["blank"],
+        ))
+    if task.status == TaskStatus.writing and task.browser_decision in ("open_sro_form", "opening_sro_form"):
+        if task.error:
+            raise HTTPException(409, task.error)
+        return _person_preview_response({"pending": True}, 202)
+    if request.method == "GET":
+        raise HTTPException(409, task.error or "Подготовка формы остановлена. Проверьте задание.")
+    if task.status == TaskStatus.approved and task.approved_by_id == user.id and task.preview_mode == "live_session":
+        debtor = db.scalar(select(DebtorCardDraft).where(DebtorCardDraft.source_task_id == task_id))
+        if debtor is None:
+            debtor = assignments.reviewed_debtor_match(db, task)
+        if debtor is not None and debtor.preparation_state == "reviewed":
+            prior = db.scalar(select(Task).where(
+                Task.scenario == "person_card", Task.preview_mode == "live_session",
+                Task.browser_decision == "chrome_ready", Task.approved_by_id == user.id,
+                Task.preview_destination["debtor_card_id"].as_integer() == debtor.id,
+            ).order_by(Task.id.desc()).limit(1))
+            if prior is not None and assignments.person_window_card(db, task, debtor.id) is not None:
+                target = prior.preview_destination
+                return _person_preview_response(sro_person_preview.payload(
+                    person, target["person_url"], blank=target["blank"],
+                ))
+            try:
+                assignments.admit_person_window(db, task, debtor.id, user.id)
+                db.commit()
+            except assignments.DraftNotReady:
+                # Another attempt can hold Add while exact existing-record
+                # lookup remains available to staff.
+                db.rollback()
+            except (assignments.DraftConflict, tasks.InvalidTaskTransition) as exc:
+                db.rollback()
+                raise HTTPException(409, str(exc)) from exc
+            else:
+                try:
+                    enqueue_sro_form_preview(task_id, user.id, open_sro_form=True)
+                except QueueUnavailable as exc:
+                    raise HTTPException(503, "Доставка запроса не подтверждена. Проверьте статус задания.") from exc
+                return _person_preview_response({"pending": True}, 202)
+    try:
+        # This branch can only read an existing exact card, including after an
+        # uncertain Add. It cannot authorize opening another blank remotely.
+        data = sro_person_preview.read_existing_form(db, user.id, person)
+    except SroError as exc:
+        raise HTTPException(409, tasks.SRO_PREVIEW_FAILURE_MESSAGES.get(
+            exc.code, "Не удалось подтвердить карточку в реестре СРОАрбитра.",
+        )) from exc
+    return _person_preview_response(data)
 
 @router.post("/tasks/{task_id}/decision", name="task_decision")
 async def task_decision(
