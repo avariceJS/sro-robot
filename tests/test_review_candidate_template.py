@@ -13,6 +13,44 @@ from app.web.templates import templates
 
 
 class ReviewCandidateTemplateTests(unittest.TestCase):
+    def test_one_person_action_uses_edits_or_resumes_the_prepared_form(self):
+        task = SimpleNamespace(
+            id=16, status=TaskStatus.approved, scenario="person_card", document=None,
+            approved_by_id=1, browser_decision="", recognized={},
+        )
+        context = dict(
+            task=task, TaskStatus=TaskStatus, fields=[], user=SimpleNamespace(id=1),
+            request=SimpleNamespace(query_params={"internal_card": "duplicate"}, url=URL("/tasks/16")),
+            url_for=lambda *_args, **_kwargs: URL("/synthetic"),
+            ocr_retry_context=SimpleNamespace(incoming_run=None, outgoing_run=None),
+            internal_card_error="duplicate", open_sro_form_available=True,
+            can_request_blank=True, approval_current=True, review_token="current",
+        )
+        template = templates.env.get_template("review.html")
+        for matched in (None, SimpleNamespace(id=3, display_name="Макетова")):
+            html = template.render(**context, matching_debtor=matched)
+            self.assertEqual(html.count("Создать карточку в СРОАрбитре"), 1)
+            self.assertIn('name="open_sro_form"', html.split('id="review-form"')[1].split('</form>')[0])
+            self.assertNotIn("data-sro-person-preview", html)
+            self.assertNotIn("Адрес появится", html)
+            self.assertNotIn("Откроется новый бланк", html)
+        other = template.render(**(context | {"can_request_blank": False, "user": SimpleNamespace(id=2)}))
+        self.assertIn('data-sro-person-preview="/tasks/16/sro-person-preview"', other)
+        self.assertIn("Просмотр записи в СРОАрбитре", other)
+        self.assertEqual(other.count("Создать карточку в СРОАрбитре"), 1)
+        self.assertNotIn("data-sro-person-autostart", other)
+        for mode in ("start", "poll"):
+            html = template.render(**context, person_chrome_autostart=mode)
+            self.assertEqual(html.count("Создать карточку в СРОАрбитре"), 1)
+            self.assertIn(f'data-sro-person-autostart="{mode}"', html)
+            self.assertNotIn('name="open_sro_form"', html)
+            self.assertNotIn("Каждое нажатие", html)
+        task.status = TaskStatus.awaiting_preview
+        task.browser_decision = "chrome_ready"
+        ready = template.render(**context)
+        self.assertEqual(ready.count("Создать карточку в СРОАрбитре"), 1)
+        self.assertIn('data-sro-person-preview="/tasks/16/sro-person-preview"', ready)
+
     def test_failed_kad_review_returns_to_search_with_the_recognition_reason(self) -> None:
         template_text = (Path(__file__).parents[1] / "app/web/templates/review.html").read_text()
         template = Environment(loader=DictLoader({
@@ -109,7 +147,7 @@ class ReviewCandidateTemplateTests(unittest.TestCase):
         context["task"].status = TaskStatus.approved
         approved = template.render(**context)
         self.assertIn("Открыть назначение по предыдущей версии PDF", approved)
-        self.assertNotIn("Создать отдельный внутренний черновик назначения", approved)
+        self.assertNotIn("Создать черновик назначения", approved)
         context["task"].status = TaskStatus.needs_review
         context["previous_kad_assignment"] = None
         without_previous = template.render(**context)

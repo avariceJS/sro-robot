@@ -47,12 +47,13 @@ def test_applicant_assignment_list_shows_applicant_and_missing_debtor_and_manage
     )
     assert "Заявитель: Иванов Иван" in rendered
     assert "Должник не выбран" in rendered
-    assert "Ожидает сведения об управляющем" in rendered
+    assert 'class="assignment-worklist-meta">Не указан</td>' in rendered
     assert 'href="/upload-batches/abc/work?registry=assignments"' in rendered
 
 
 def test_applicant_assignment_detail_and_revision_render_without_debtor_card():
     environment = _environment()
+    environment.globals["review_asset_versions"] = {"assignment-evidence.js": "1"}
     detail = environment.from_string((TEMPLATES / "assignment.html").read_text())
     rendered = detail.render(
         url_for=_url_for, draft=_draft(), statuses={"draft": "Черновик"}, entity_kinds={},

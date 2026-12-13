@@ -53,6 +53,7 @@
     --font-weight-semibold: 600;
     --font-weight-bold: 700;
     --tracking-tight: -0.025em;
+    --tracking-normal: 0em;
     --radius-sm: 0.25rem;
     --radius-md: 0.375rem;
     --radius-lg: 0.5rem;
@@ -530,6 +531,69 @@ input[type="checkbox"] {
   flex-wrap: wrap;
   gap: calc(var(--spacing) * 2);
 }
+.app-page-heading .result-count {
+  display: inline-block;
+  vertical-align: middle;
+  font-size: var(--text-sm);
+  line-height: var(--tw-leading, var(--text-sm--line-height));
+  --tw-font-weight: var(--font-weight-medium);
+  font-weight: var(--font-weight-medium);
+  --tw-tracking: var(--tracking-normal);
+  letter-spacing: var(--tracking-normal);
+  color: var(--color-slate-600);
+}
+.form-actions, .section-heading, .pagination {
+  flex-wrap: wrap;
+}
+.form-actions > *, .actions > *, .record-links > * {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.form-actions, .actions, .review-header-actions, .record-links, .related-record {
+  :is(button, .btn) {
+    border-radius: var(--radius-md);
+    font-size: var(--text-sm);
+    line-height: var(--tw-leading, var(--text-sm--line-height));
+    --tw-font-weight: var(--font-weight-medium);
+    font-weight: var(--font-weight-medium);
+  }
+  :is(button, .btn):focus-visible {
+    outline-style: var(--tw-outline-style);
+    outline-width: 2px;
+    outline-offset: 2px;
+    outline-color: var(--color-sro-brand);
+  }
+  button:disabled {
+    cursor: not-allowed;
+    opacity: 60%;
+  }
+}
+.related-record, .record-links, [data-sro-person-preview] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: calc(var(--spacing) * 4);
+  row-gap: calc(var(--spacing) * 2);
+  font-size: var(--text-sm);
+  line-height: var(--tw-leading, var(--text-sm--line-height));
+}
+.record-links {
+  margin-bottom: calc(var(--spacing) * 4);
+  border-bottom-style: var(--tw-border-style);
+  border-bottom-width: 1px;
+  border-color: var(--color-slate-200);
+  padding-bottom: calc(var(--spacing) * 3);
+}
+.related-record {
+  justify-content: space-between;
+  padding-block: calc(var(--spacing) * 3);
+}
+.related-record p {
+  margin: 0;
+}
+[data-sro-person-preview] [role="status"]:empty {
+  display: none;
+}
 .app-worklist {
   overflow: hidden;
   border-radius: var(--radius-md);
@@ -548,31 +612,83 @@ input[type="checkbox"] {
   margin: calc(var(--spacing) * 0);
   display: grid;
   align-items: flex-end;
-  gap: calc(var(--spacing) * 3);
+  column-gap: calc(var(--spacing) * 3);
+  row-gap: calc(var(--spacing) * 2);
   border-bottom-style: var(--tw-border-style);
   border-bottom-width: 1px;
   border-color: var(--color-slate-200);
   background-color: var(--color-white);
   padding-inline: calc(var(--spacing) * 4);
   padding-block: calc(var(--spacing) * 3);
-  @media (width >= 40rem) {
-    grid-template-columns: minmax(12rem,1fr) 12rem auto;
+}
+@media (min-width: 720px) {
+  .app-filters {
+    grid-template-columns: minmax(0,1fr) 12rem auto;
   }
+  .app-filters.search-only {
+    grid-template-columns: minmax(0,1fr) auto;
+  }
+  .app-filters > a {
+    grid-row: 1;
+    grid-column: -1;
+    align-self: end;
+  }
+}
+.app-filters > a {
+  padding-block: calc(var(--spacing) * 2.5);
+  font-size: var(--text-sm);
+  line-height: var(--tw-leading, var(--text-sm--line-height));
+}
+.app-filters .outgoing-lookup {
+  grid-column: 1 / -1;
+  display: inline-flex;
+  width: fit-content;
+  align-items: center;
+  gap: calc(var(--spacing) * 2);
+}
+.app-filters .outgoing-lookup input {
+  margin: calc(var(--spacing) * 0);
+  width: calc(var(--spacing) * 4);
+  height: calc(var(--spacing) * 4);
+  flex-shrink: 0;
+}
+.app-worklist > p:not(.app-empty-state) {
+  margin-inline: calc(var(--spacing) * 4);
+}
+.panel > .search-only {
+  border-style: var(--tw-border-style);
+  border-width: 0px;
+  padding: calc(var(--spacing) * 0);
+}
+.app-worklist > .search-only {
+  padding-inline: calc(var(--spacing) * 4);
+  padding-block: calc(var(--spacing) * 3);
+}
+.app-filters.panel {
+  margin-bottom: calc(var(--spacing) * 4);
+}
+.office-record > [data-sro-person-preview] {
+  margin-bottom: calc(var(--spacing) * 4);
+}
+.debtor-worklist .mobile-label {
+  display: none;
 }
 .app-filters label {
   margin-bottom: calc(var(--spacing) * 0);
   max-width: none;
+  min-width: calc(var(--spacing) * 0);
   font-size: var(--text-sm);
   line-height: var(--tw-leading, var(--text-sm--line-height));
   --tw-font-weight: var(--font-weight-medium);
   font-weight: var(--font-weight-medium);
   color: var(--color-gray-700);
 }
-.app-filters input, .app-filters select {
+.app-filters input[type="search"], .app-filters select {
   margin-top: calc(var(--spacing) * 1.5);
   display: block;
   width: 100%;
   max-width: none;
+  min-width: calc(var(--spacing) * 0);
   border-radius: var(--radius-lg);
   border-style: var(--tw-border-style);
   border-width: 1px;
@@ -744,6 +860,19 @@ input[type="checkbox"] {
   --tw-tracking: var(--tracking-tight);
   letter-spacing: var(--tracking-tight);
 }
+.office-record h1, .app-page-heading h1, .office-record .badge {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.office-record .missing-field-list {
+  margin-bottom: calc(var(--spacing) * 4);
+  border-radius: var(--radius-md);
+  background-color: var(--color-slate-50);
+  padding-inline: calc(var(--spacing) * 3);
+  padding-block: calc(var(--spacing) * 2);
+  font-size: var(--text-sm);
+  line-height: var(--tw-leading, var(--text-sm--line-height));
+}
 .review-header {
   margin-bottom: calc(var(--spacing) * 4);
   display: flex;
@@ -758,7 +887,7 @@ input[type="checkbox"] {
 }
 .review-heading {
   min-width: calc(var(--spacing) * 0);
-  flex: 1;
+  flex: auto;
 }
 .review-title {
   display: flex;
@@ -1013,6 +1142,32 @@ input[type="checkbox"] {
 }
 .review-fields {
   min-width: 0;
+}
+#review-form > .actions {
+  margin-top: calc(var(--spacing) * 3);
+  justify-content: flex-end;
+}
+@media (max-width: 520px) {
+  .form-actions > :is(button, .btn), #review-form > .actions > button {
+    width: 100%;
+    text-align: center;
+  }
+  .review-source .section-heading {
+    gap: calc(var(--spacing) * 1);
+  }
+  .review-source .tiff-page-tools {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .review-source .tiff-page-tools [data-tiff-page-label] {
+    grid-column: 1 / -1;
+    grid-row-start: 1;
+  }
+  .review-source .tiff-page-tools button {
+    padding-inline: calc(var(--spacing) * 1);
+    font-size: var(--text-sm);
+    line-height: var(--tw-leading, var(--text-sm--line-height));
+  }
 }
 .review-field {
   display: grid;
@@ -1381,6 +1536,12 @@ input[type="checkbox"] {
   padding-inline: calc(var(--spacing) * 4);
   padding-block: calc(var(--spacing) * 3);
 }
+.upload-panel .drop-zone input {
+  max-width: min(100%, 20rem);
+}
+.drop-selection {
+  overflow-wrap: anywhere;
+}
 .kad-helper-hero {
   display: block;
   border-bottom: 1px solid #1e3a8a;
@@ -1424,6 +1585,13 @@ input[type="checkbox"] {
   .app-content {
     padding: calc(var(--spacing) * 3);
   }
+  .app-page-heading {
+    align-items: flex-start;
+    gap: calc(var(--spacing) * 2);
+  }
+  .app-page-heading .actions {
+    width: 100%;
+  }
   .app-user-bar {
     gap: calc(var(--spacing) * 2);
   }
@@ -1436,12 +1604,12 @@ input[type="checkbox"] {
   }
 }
 @media (max-width: 720px) {
-  :is(.intake-worklist, .assignment-worklist) table,
-  :is(.intake-worklist, .assignment-worklist) tbody {
+  :is(.intake-worklist, .assignment-worklist, .debtor-worklist) table,
+  :is(.intake-worklist, .assignment-worklist, .debtor-worklist) tbody {
     display: block;
     min-width: calc(var(--spacing) * 0);
   }
-  :is(.intake-worklist, .assignment-worklist) thead {
+  :is(.intake-worklist, .assignment-worklist, .debtor-worklist) thead {
     position: absolute;
     width: 1px;
     height: 1px;
@@ -1452,7 +1620,7 @@ input[type="checkbox"] {
     white-space: nowrap;
     border-width: 0;
   }
-  :is(.intake-worklist, .assignment-worklist) tbody tr {
+  :is(.intake-worklist, .assignment-worklist, .debtor-worklist) tbody tr {
     display: grid;
     grid-template-columns: minmax(0,1fr) minmax(0,1.4fr);
     column-gap: calc(var(--spacing) * 3);
@@ -1460,26 +1628,26 @@ input[type="checkbox"] {
     padding-inline: calc(var(--spacing) * 4);
     padding-block: calc(var(--spacing) * 3);
   }
-  :is(.intake-worklist, .assignment-worklist) tbody tr + tr {
+  :is(.intake-worklist, .assignment-worklist, .debtor-worklist) tbody tr + tr {
     border-top-style: var(--tw-border-style);
     border-top-width: 1px;
     border-color: var(--color-slate-200);
   }
-  :is(.intake-worklist, .assignment-worklist) td {
+  :is(.intake-worklist, .assignment-worklist, .debtor-worklist) td {
     border-style: var(--tw-border-style);
     border-width: 0px;
     padding: calc(var(--spacing) * 0);
     overflow-wrap: anywhere;
   }
-  :is(.intake-worklist, .assignment-worklist) td:first-child,
-  :is(.intake-worklist, .assignment-worklist) td:last-child,
+  :is(.intake-worklist, .assignment-worklist, .debtor-worklist) td:first-child,
+  :is(.intake-worklist, .assignment-worklist, .debtor-worklist) td:last-child,
   .intake-worklist td:nth-child(2) {
     grid-column: 1 / -1;
   }
   .intake-worklist.kad-receipts td:last-child {
     grid-column: auto;
   }
-  :is(.intake-worklist, .assignment-worklist) td:first-child {
+  :is(.intake-worklist, .assignment-worklist, .debtor-worklist) td:first-child {
     --tw-font-weight: var(--font-weight-semibold);
     font-weight: var(--font-weight-semibold);
     color: var(--color-slate-900);
@@ -1488,14 +1656,30 @@ input[type="checkbox"] {
     --tw-font-weight: var(--font-weight-normal);
     font-weight: var(--font-weight-normal);
   }
-  :is(.intake-worklist, .assignment-worklist) td:last-child a {
+  :is(.intake-worklist, .assignment-worklist, .debtor-worklist) td:last-child a {
     display: inline-block;
     padding-block: calc(var(--spacing) * 0.5);
   }
   .assignment-worklist tbody tr {
     grid-template-columns: minmax(0,1.4fr) minmax(0,1fr);
   }
-  .assignment-worklist .badge {
+  .debtor-worklist tbody tr {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    row-gap: calc(var(--spacing) * 2);
+  }
+  .debtor-worklist .mobile-label {
+    display: block;
+    font-size: var(--text-xs);
+    line-height: var(--tw-leading, var(--text-xs--line-height));
+    color: var(--color-slate-500);
+  }
+  .debtor-worklist td:nth-child(4) {
+    grid-column: 1 / -1;
+  }
+  .debtor-worklist td:nth-child(6):last-child {
+    grid-column: auto;
+  }
+  .assignment-worklist .badge, .debtor-worklist .badge {
     white-space: normal;
   }
   .assignment-worklist .assignment-worklist-meta {

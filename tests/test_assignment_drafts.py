@@ -1279,11 +1279,11 @@ class AssignmentDraftRouteTests(unittest.TestCase):
         response = self.client.get("/assignments/1")
 
         self.assertEqual(response.status_code, 200)
-        self.assertIn('class="notice info" role="status"', response.text)
-        self.assertIn("Некоторые сведения пока не указаны", response.text)
-        self.assertIn("Показать незаполненные поля", response.text)
-        self.assertIn('<details class="missing-field-list">', response.text)
-        self.assertIn("Арбитражный управляющий", response.text)
+        self.assertIn('<details class="missing-field-list office-disclosure">', response.text)
+        self.assertRegex(response.text, r"<summary>Незаполненные поля \([1-9][0-9]*\)</summary>")
+        missing = response.text.split('class="missing-field-list', 1)[1].split('</details>', 1)[0]
+        self.assertIn("Черновик можно сохранить без этих данных.", missing)
+        self.assertIn("Арбитражный управляющий", missing)
         self.assertNotIn('class="field-warning"><strong>Не заполнено', response.text)
 
     def test_office_draft_opens_missing_required_fields_directly(self):
@@ -1310,7 +1310,7 @@ class AssignmentDraftRouteTests(unittest.TestCase):
                 self.assertIn(f'data-completion-field="practitioner_reference"{practitioner_visibility}><a href="#assignment-practitioner-query"', response.text)
                 self.assertNotIn('href="#assignment-next-hearing"', response.text)
                 self.assertIn('data-completion-field="case_date" hidden><a href="#assignment-case-date"', response.text)
-                self.assertNotIn("Показать незаполненные поля", response.text)
+                self.assertNotIn("Незаполненные поля (", response.text)
         values["_kad_prepared"] = True
         locked = self.client.get("/assignments/1")
         self.assertIn("подтвердите должника и дату акта", locked.text)
@@ -1563,10 +1563,9 @@ class AssignmentDraftRouteTests(unittest.TestCase):
         self.assertEqual(response.text.count('href="http://testserver/debtors/9"'), 1)
         self.assertNotIn("Задание-источник карточки 41", response.text)
         self.assertIn("Исходный документ недоступен", response.text)
-        self.assertIn("СРОАрбитр: не связано", response.text)
-        self.assertIn("Сохранение действует только в СРО-Роботе.", response.text)
+        self.assertEqual(response.text.count("СРОАрбитр: не связано"), 1)
         self.assertIn("Арбитражный управляющий", response.text)
-        self.assertIn("Пустое значение не считается ошибкой", response.text)
+        self.assertIn("Черновик можно сохранить без этих данных.", response.text)
         self.assertIn('id="assignment-edit-form"', response.text)
         self.assertIn("data-unsaved-guard", response.text)
         self.db.get.return_value.debtor_card.source_task_id = 42

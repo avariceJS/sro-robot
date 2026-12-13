@@ -88,8 +88,10 @@ the left and right arrow keys to switch panels locally. Nested editors stay
 closed. The Chrome profile must have its own SROArbitr sign-in. The helper
 does not import server session state.
 
-On a local person review, **Создать карточку в СРОАрбитре** commits the
-reviewed fields first. Each separate employee request opens a fresh blank
+On a local person review, **Создать карточку в СРОАрбитре** sits next to
+the editable fields and commits them first. Only the handoff or a read-only
+view uses the header control. Another employee can still inspect an existing
+record without submitting the editing form. Each separate creation request opens a fresh blank
 from that act, including when a duplicate exists or a prior blank failed.
 An Add may leave an empty vendor row even if Save is never clicked. The
 request does not reuse an old form or update an existing vendor record.

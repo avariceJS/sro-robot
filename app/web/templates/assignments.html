@@ -1,14 +1,8 @@
 {% extends "base.html" %}
 {% block title %}Назначения — СРО-робот{% endblock %}
-{% block head %}
-<style>
-  .assignment-worklist .outgoing-lookup { display: inline-flex; align-items: center; gap: .45rem; margin-top: .55rem; }
-  .assignment-worklist .outgoing-lookup input { display: inline-block; width: auto; margin: 0; padding: 0; }
-</style>
-{% endblock %}
 {% block content %}
 <section class="page-heading app-page-heading">
-  <h1>Назначения</h1>
+  <h1>Назначения <span class="result-count">Всего {{ total }}</span></h1>
   <div class="actions">
     <a class="btn btn-primary" href="/debtors/intake?registry=assignments#kad-search">Найти дело в КАД</a>
     <a class="btn" href="{{ url_for('new_assignment_page') }}">Создать из карточки должника</a>
@@ -25,15 +19,14 @@
 </div>
 {% endif %}
 <div class="panel app-worklist assignment-worklist">
-  <div class="section-heading"><span class="muted">Всего {{ total }}</span></div>
   <form method="get" action="{{ url_for('assignments_page') }}" class="filters app-filters">
     <div>
       <label>Поиск назначения <input type="search" name="q" value="{{ query }}" maxlength="{{ search_max_length }}" placeholder="По исходящему номеру, делу, должнику, управляющему, ИНН или ОГРН/ОГРНИП"></label>
-      <label class="outgoing-lookup"><input type="checkbox" name="exact_outgoing" value="1"{% if exact_outgoing %} checked{% endif %}> Точный исходящий номер</label>
     </div>
     <label>Статус <select name="status"><option value="">Все</option>{% for value, label in statuses.items() %}<option value="{{ value }}" {% if selected_status == value %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
     <button type="submit">Найти</button>
     {% if query or selected_status or exact_outgoing %}<a href="{{ url_for('assignments_page') }}">Сбросить</a>{% endif %}
+    <label class="outgoing-lookup"><input type="checkbox" name="exact_outgoing" value="1"{% if exact_outgoing %} checked{% endif %}> Точный исходящий номер</label>
   </form>
 {% if drafts %}<div class="table-wrap app-table-wrap"><table role="table">
   <thead role="rowgroup">
@@ -59,7 +52,7 @@
         {% if draft.values.get('outgoing_number') %}<small class="block" style="overflow-wrap: anywhere">Исх. {{ draft.values['outgoing_number'] }}</small>{% endif %}
       </td>
       <td role="cell"><span class="badge badge-{{ draft.status }}">{{ statuses.get(draft.status, draft.status) }}</span></td>
-      <td role="cell" class="assignment-worklist-meta">{{ draft.values.get('practitioner') or "—" }}</td>
+      <td role="cell" class="assignment-worklist-meta">{{ draft.values.get('practitioner') or ('Не указан' if draft.source_role == 'applicant' and draft.values.get('workflow_mode') != 'refusal' else '—') }}</td>
       <td role="cell" class="assignment-worklist-meta">{{ draft.updated_at.strftime("%d.%m.%Y %H:%M") }} · {{ draft.updated_by.full_name or draft.updated_by.login }}</td>
       <td role="cell">
         <a href="{{ url_for('assignment_page', assignment_id=draft.id) }}">{{ 'Продолжить заполнение' if saved_assignment and saved_assignment.id == draft.id and incomplete else 'Открыть' }}</a>
@@ -67,8 +60,8 @@
       </td>
     </tr>
     {% endfor %}
-  </tbody></table></div>{% else %}<p class="empty-state app-empty-state">Назначений по выбранным условиям нет.</p>{% endif %}
-  {% if total %}<nav class="pagination" aria-label="Страницы назначений">
+  </tbody></table></div>{% else %}<p class="empty-state app-empty-state">{{ "Назначения не найдены." if query or selected_status or exact_outgoing else "Назначений пока нет." }}</p>{% endif %}
+  {% if pages > 1 %}<nav class="pagination" aria-label="Страницы назначений">
     {% if previous_url %}<a class="btn" rel="prev" href="{{ previous_url }}">← Предыдущие</a>{% endif %}
     <span aria-current="page">Страница {{ page }} из {{ pages }}</span>
     {% if next_url %}<a class="btn" rel="next" href="{{ next_url }}">Следующие →</a>{% endif %}

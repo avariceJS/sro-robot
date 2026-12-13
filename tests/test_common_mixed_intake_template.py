@@ -28,13 +28,15 @@ def test_mixed_registry_entry_renders_upload_only_page():
     rendered = template.render(
         request=SimpleNamespace(query_params={"registry": "mixed"}),
         url_for=_url_for,
+        review_asset_versions={"upload-batch.js": "1"},
         upload_idempotency_key="0" * 48,
         upload_max_files=20,
         upload_max_batch_files=100,
         upload_max_file_bytes=10_000,
         upload_max_batch_bytes=100_000,
     )
-    assert "Загрузить смешанную партию" in rendered
+    assert 'id="document-upload-form"' in rendered
+    assert 'id="kad-browser-search"' not in rendered
     assert "data-mixed-batch=\"true\"" in rendered
     assert "Общая загрузка" in rendered
     assert "Загрузить и подготовить" in rendered
@@ -90,11 +92,12 @@ def test_batch_work_exposes_exact_same_batch_registry_folders():
     assert "Физические лица · 2" in rendered
     assert "Назначения · 1" in rendered
     assert "sample.pdf" in rendered
-    assert "Дополнительно: квитанции загрузки и транспорт" in rendered
+    assert "Квитанции загрузки" in rendered
     assert "05.11.2026 10:13" in rendered
     assert "2026-11-05T" not in rendered
-    assert "при Add" in rendered
-    assert "заполнит эту же карточку" in rendered
+    assert "При подготовке в СРО создаётся пустая карточка с фотографиями." in rendered
+    assert "Данные в неё вносятся при сохранении." in rendered
+    assert "повтор заблокирован до сверки в СРО" in rendered
 
     filtered = template.render(**{**context, "selected_registry": "persons"})
     assert "Папка «Физические лица»" in filtered

@@ -1150,9 +1150,10 @@ def main() -> int:
                 raise AssertionError("Dirty TIFF recovery proposals were not explicitly guarded on navigation")
             page.locator('#debtor-edit-form [name="first_name"]').fill("Анна после правки первого сотрудника")
             if page.locator('#debtor-edit-form button[type="submit"]').all_text_contents() != [
-                "Сохранить и выйти", "Создать назначение", "Открыть результат СРО"
+                "Сохранить и выйти", "Создать назначение"
             ]:
-                raise AssertionError("Person card must expose exactly three office actions")
+                raise AssertionError("A manual draft without a source must expose only save and assignment")
+            expect(page.locator('[data-sro-person-preview], #debtor-edit-form [value="preview"]')).to_have_count(0)
             page.get_by_role("button", name="Сохранить и выйти", exact=True).click()
             page.wait_for_url("**/debtors?registry=persons")
             page.goto(base + f"/debtors/{revision_card_id}", wait_until="networkidle")
@@ -1753,9 +1754,8 @@ def main() -> int:
                 ]:
                     raise AssertionError("Assignment membership did not retain actor-attributed history")
             page.goto(base + f"/assignments/{manual_assignment_id}", wait_until="networkidle")
-            if "не включено сотрудником ни в одну рабочую папку" not in page.locator(
-                'section[aria-labelledby="assignment-case-packages-heading"]'
-            ).inner_text():
+            expect(page.locator("#assignment-edit-form")).to_be_visible()
+            if page.locator('section[aria-labelledby="assignment-case-packages-heading"], #assignment-package-select').count():
                 raise AssertionError("Removed assignment remained linked to a case package")
             page.goto(base + f"/case-packages/{second_package_id}", wait_until="networkidle")
             page.locator('input[type="search"][name="aq"]').fill(f"#{manual_assignment_id}")
@@ -1904,9 +1904,8 @@ def main() -> int:
                 raise AssertionError("Opening a case package discarded unsaved assignment input")
             package_popup.close()
             page.goto(base + f"/assignments/{assignment_id}", wait_until="networkidle")
-            if "не включено сотрудником ни в одну рабочую папку" not in page.locator(
-                'section[aria-labelledby="assignment-case-packages-heading"]'
-            ).inner_text():
+            expect(page.locator("#assignment-edit-form")).to_be_visible()
+            if page.locator('section[aria-labelledby="assignment-case-packages-heading"], #assignment-package-select').count():
                 raise AssertionError("Source task membership was misreported as direct assignment membership")
 
             # Exercise the new read-only assignment revision view with two

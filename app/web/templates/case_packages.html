@@ -3,13 +3,13 @@
 {% block content %}
 <p><a href="{{ url_for('tasks_page') }}#intake-title">← Документы</a></p>
 <div class="page-heading app-page-heading"><h1>Папки дел</h1><a class="btn btn-primary" href="{{ url_for('new_case_package_page') }}">Создать папку</a></div>
-{% if notice %}<p role="status">Папка создана. Добавьте в неё нужные судебные задания.</p>{% endif %}
+{% if notice %}<p role="status">Папка создана.</p>{% endif %}
 <div class="panel app-worklist">
-  <form method="get" action="{{ url_for('case_packages_page') }}" class="form-grid app-filters"><label>Найти папку по названию или номеру дела<input type="search" name="q" maxlength="120" value="{{ query }}"></label><button type="submit">Найти</button></form>
-  {% if packages %}<div class="table-wrap app-table-wrap"><table><thead><tr><th>Папка</th><th>Номер дела для ориентира</th><th>Создал сотрудник</th><th>Создана</th></tr></thead><tbody>
+  <form method="get" action="{{ url_for('case_packages_page') }}" class="filters app-filters search-only"><label>Название или номер дела<input type="search" name="q" maxlength="120" value="{{ query }}"></label><button type="submit">Найти</button></form>
+  {% if packages %}<div class="table-wrap app-table-wrap"><table><thead><tr><th>Папка</th><th>Номер дела</th><th>Создал сотрудник</th><th>Создана</th></tr></thead><tbody>
     {% for package in packages %}<tr><td><a href="{{ url_for('case_package_page', package_id=package.id) }}">{{ package.title }}</a></td><td>{{ package.case_number or "Не указан" }}</td><td>{{ package.created_by.full_name or package.created_by.login }}</td><td>{{ package.created_at.strftime("%d.%m.%Y %H:%M") }}</td></tr>{% endfor %}
-  </tbody></table></div><p class="muted">Всего папок: {{ total }} · Страница {{ page }} из {{ pages }}.</p>
+  </tbody></table></div><p class="muted">Всего папок: {{ total }}{% if pages > 1 %} · Страница {{ page }} из {{ pages }}{% endif %}</p>
   {% if pages > 1 %}<nav aria-label="Страницы папок дел" class="pagination">{% if page > 1 %}<a href="{{ url_for('case_packages_page').include_query_params(q=query, page=page-1) if query else url_for('case_packages_page').include_query_params(page=page-1) }}">← Новее</a>{% endif %}{% if page < pages %}<a href="{{ url_for('case_packages_page').include_query_params(q=query, page=page+1) if query else url_for('case_packages_page').include_query_params(page=page+1) }}">Старее →</a>{% endif %}</nav>{% endif %}
-  {% else %}<p>{% if query %}По запросу папки не найдены.{% else %}Папок пока нет. Создайте папку и вручную добавьте судебные задания, которые нужно рассматривать вместе.{% endif %}</p>{% endif %}
+  {% else %}<p class="app-empty-state">{% if query %}По запросу папки не найдены.{% else %}Папок пока нет.{% endif %}</p>{% endif %}
 </div>
 {% endblock %}

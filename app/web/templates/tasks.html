@@ -18,7 +18,7 @@
 <section id="kad-search" class="panel kad-search" aria-labelledby="kad-search-title">
   <h1 id="kad-search-title">Поиск судебного акта в КАД</h1>
   <form id="kad-browser-search" data-kad-verify-pdf-date="1" data-kad-employee="{{ user.id }}" data-kad-import-employee="1" action="{{ url_for('tasks_page') }}" method="get">
-    {% if kad_retry_case %}<p class="muted">Данные взяты из предыдущего поиска. Сверьте номер дела и дату с PDF перед новым поиском.</p>{% endif %}
+    {% if kad_retry_case %}<p class="muted">Сверьте номер дела и дату с PDF.</p>{% endif %}
     <div class="kad-search-fields">
       <label for="kad-case-number">Номер дела
         <input id="kad-case-number" type="text" name="case_number" value="{{ kad_retry_case }}" placeholder="А40-12345/2026" maxlength="64" required autocomplete="off" class="kad-search-input">
@@ -54,7 +54,7 @@
 <details class="panel upload-panel office-disclosure" id="document-upload"{% if request.query_params.get('resume_batch') or request.query_params.get('retry_kad_upload') %} open{% endif %}>
   <summary id="kad-manual-upload" data-employee="{{ user.id }}">Загрузить PDF с компьютера</summary>
 {% endif %}
-  {% if mixed_upload and not recognition_only %}<p class="muted">Загрузка запускает распознавание и подготовку: для поддерживаемых типов система создаст пустую техническую карточку СРО, заполнит фотографиями и закроет форму. «Сохранить в СРО» сотрудник нажмёт отдельно после проверки.</p>{% else %}<p class="muted">До {{ upload_max_batch_files }} PDF и фотографий за загрузку.</p>{% endif %}
+  {% if mixed_upload and not recognition_only %}<p class="muted">Для поддерживаемых документов система создаст пустую техническую карточку СРО и приложит фотографии. «Сохранить в СРО» сотрудник нажмёт отдельно после проверки.</p>{% else %}<p class="muted">До {{ upload_max_batch_files }} PDF и фотографий за загрузку.</p>{% endif %}
   <form id="document-upload-form" method="post" action="{{ url_for('upload_documents') }}" enctype="multipart/form-data"
         data-mixed-batch="true"
         data-recognition-only="{{ 'true' if recognition_only or not mixed_upload else 'false' }}"
@@ -67,7 +67,7 @@
     <details id="upload-options" class="my-3 text-sm text-slate-700">
       <summary class="cursor-pointer">Параметры загрузки<span class="upload-reprocess-active"> · Повторное OCR включено</span></summary>
       <p class="mt-2"><label class="inline-option"><input type="checkbox" name="new_processing_run"> Создать новые задания OCR для тех же файлов</label><br>
-      <small>Обычно те же файлы открывают прежние задания. Перед повторным OCR сверьте результат предыдущей отправки.</small></p>
+      <small>Сначала проверьте результат предыдущей загрузки.</small></p>
     </details>
     <button type="submit" class="btn-primary">{{ 'Загрузить документы' if mixed_upload and recognition_only else 'Загрузить и подготовить' if mixed_upload else 'Загрузить' }}</button>
     <p id="document-upload-status" role="status" aria-live="polite"></p>

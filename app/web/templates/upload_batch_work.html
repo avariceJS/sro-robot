@@ -2,9 +2,8 @@
 {% block title %}Партия загрузки — СРО-робот{% endblock %}
 {% block content %}
 <p><a href="{{ url_for('tasks_page') }}#document-upload">← К загрузке документов</a></p>
-<section class="page-heading">
+<section class="page-heading app-page-heading">
   <div>
-    <p class="eyebrow">Совместная работа</p>
     <h1>Результаты партии {{ batch.id[:8] }}</h1>
     <p>Принято частей: {{ operations|length }} из {{ batch.chunk_count }}.</p>
   </div>
@@ -30,7 +29,7 @@
 </div>
 {% elif operations %}
 <details class="panel">
-  <summary>Дополнительно: квитанции загрузки и транспорт</summary>
+  <summary>Квитанции загрузки</summary>
   <div class="table-wrap"><table>
   <thead><tr><th>Часть</th><th>Принята</th><th>Сотрудник</th><th>Файлы</th><th>Задания</th></tr></thead>
   <tbody>
@@ -70,9 +69,9 @@
          aria-labelledby="mixed-batch-title">
   <div class="mixed-batch-heading">
     <div><p class="eyebrow">Общая загрузка</p><h2 id="mixed-batch-title">Распределение документов</h2>
-      {% if recognition_only %}<p class="muted">Распознавание и распределение файлов. Проверьте предложенные поля по исходным документам; действия подготовки и сохранения в СРО отключены.</p>
-      {% else %}<p class="muted">Для поддерживаемого типа карточки подготовка создаёт пустую техническую карточку в СРО при Add, заполняет её фотографиями и закрывает форму. После проверки команда «Сохранить в СРО» заполнит эту же карточку.</p>
-      <p class="field-warning" role="note">Сверьте каждое предложенное поле и снимок формы с оригиналом перед сохранением. Для неизвестного исхода Add повтор заблокирован до ручной сверки в СРО.</p>{% endif %}</div>
+      {% if recognition_only %}<p class="muted">Только распознавание. Действия в СРО отключены.</p>
+      {% else %}<p class="muted">При подготовке в СРО создаётся пустая карточка с фотографиями. Данные в неё вносятся при сохранении.</p>
+      <p class="field-warning" role="note">Сверьте поля и снимки с оригиналом. Если результат создания неизвестен, повтор заблокирован до сверки в СРО.</p>{% endif %}</div>
     <p class="mixed-batch-progress" data-mixed-progress role="status" aria-live="polite">Проверяем состояние обработки…</p>
   </div>
   <div data-mixed-content aria-live="polite"></div>
@@ -111,15 +110,14 @@
 {% if missing_chunks %}
 <div class="panel" role="status">
   <h2>Ожидают загрузки</h2>
-  <p>Эти части пока не приняты и не имеют заданий. Продолжение выберет именно эту партию; перед отправкой предоставьте полный исходный набор файлов в исходном порядке.</p>
+  <p>Для продолжения выберите все исходные файлы в прежнем порядке.</p>
   <ul>{% for chunk in missing_chunks %}<li>Часть {{ chunk.index + 1 }}</li>{% endfor %}</ul>
   <a class="btn-secondary" href="{{ url_for('tasks_page').include_query_params(resume_batch=batch.id) }}#document-upload">Продолжить эту партию</a>
 </div>
 {% else %}
 <details class="panel">
-  <summary>Дополнительно: повторить локальную обработку</summary>
-  <h2>Запустить повторную локальную обработку</h2>
-  <p>Создастся отдельный план. Задания появятся только после выбора полного исходного набора файлов и явной отправки на странице загрузки. Прежние задания и история сохраняются.</p>
+  <summary>Повторная обработка</summary>
+  <p>Загрузите заново все исходные файлы. Прежние задания и история сохранятся.</p>
   <form id="batch-reprocess-form" data-parent-id="{{ batch.id }}" action="{{ url_for('reprocess_upload_batch', batch_id=batch.id) }}" method="post">
     <input type="hidden" name="request_key" id="batch-reprocess-key" value="">
     <button type="submit" class="btn-secondary" disabled>Повторить обработку</button>

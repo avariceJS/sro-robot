@@ -3,24 +3,16 @@
 {% block title %}История загрузок — СРО-робот{% endblock %}
 {% block content %}
 <p><a href="{{ url_for('tasks_page') }}">← К заданиям</a> · <a href="{{ url_for('intake_history_page').include_query_params(source='kad') }}">Мои поступления из КАД</a></p>
-<form method="post" action="{{ url_for('intake_history_page') }}" class="panel form-grid">
-  <label for="intake-filename-search">Найти загрузку по имени файла</label>
-  <div class="form-row">
+<header class="app-page-heading"><h1>История загрузок</h1></header>
+<form method="post" action="{{ url_for('intake_history_page') }}" class="panel filters app-filters search-only">
+  <label for="intake-filename-search">Найти загрузку по имени файла
     <input id="intake-filename-search" name="filename" type="search" maxlength="255"
       value="{{ filename_query }}" autocomplete="off" placeholder="Часть исходного имени">
-    <input type="hidden" name="page" value="1">
-    <button type="submit" class="btn-primary">Найти</button>
-    {% if filename_query %}<a class="btn" href="{{ url_for('intake_history_page') }}">Сбросить</a>{% endif %}
-  </div>
-  <small class="muted">Поиск проверяет исходные имена принятых файлов и не включает текст документа.</small>
+  </label>
+  <input type="hidden" name="page" value="1">
+  <button type="submit" class="btn-primary">Найти</button>
+  {% if filename_query %}<a href="{{ url_for('intake_history_page') }}">Сбросить</a>{% endif %}
 </form>
-<section class="page-heading">
-  <div>
-    <p class="eyebrow">Совместная работа</p>
-    <h1>История загрузок</h1>
-    <p>Принятые загрузки общих документов. Откройте точную часть загрузки, чтобы продолжить работу с её заданиями.</p>
-  </div>
-</section>
 {% if recovery_state == "queued" %}
 <div class="panel" role="status">Повторная доставка подтверждена для {{ recovery_queued }} заданий. Проверьте их текущие состояния ниже.</div>
 {% elif recovery_state == "pending" %}

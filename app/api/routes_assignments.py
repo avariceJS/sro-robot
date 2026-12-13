@@ -1012,6 +1012,7 @@ def _render_debtor_card_page(
             "assignment_total": assignment_total,
             "assignment_page": assignment_page,
             "assignment_pages": assignment_pages,
+            "assignment_status_labels": assignments.ASSIGNMENT_STATUSES,
             "assignment_previous_url": assignment_previous_url,
             "assignment_next_url": assignment_next_url,
             "revision_total": revision_total,

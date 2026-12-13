@@ -62,7 +62,7 @@
   {% for key, label in [('case_date', 'Дата акта'), ('arbitration_court', 'Арбитражный суд'), ('outgoing_number', 'Исходящий номер'), ('protocol_number', 'Номер протокола'), ('protocol_item_number', 'Порядковый номер в протоколе'), ('protocol_date', 'Дата протокола'), ('next_hearing', 'Дата следующего заседания'), ('practitioner_reference', 'Арбитражный управляющий')] %}
     {% if not draft.values.get(key) and (mode != 'refusal' or key not in ['next_hearing', 'practitioner_reference']) %}{% set _ = missing.append(label) %}{% endif %}
   {% endfor %}
-  {% if missing %}<div class="notice info" role="status"><strong>Некоторые сведения пока не указаны ({{ missing|length }})</strong><span>Пустое значение не считается ошибкой при сохранении черновика.</span><details class="missing-field-list"><summary>Показать незаполненные поля</summary><ul>{% for label in missing %}<li>{{ label }}</li>{% endfor %}</ul></details></div>{% endif %}
+  {% if missing %}<details class="missing-field-list office-disclosure"><summary>Незаполненные поля ({{ missing|length }})</summary><p class="muted">Черновик можно сохранить без этих данных.</p><ul>{% for label in missing %}<li>{{ label }}</li>{% endfor %}</ul></details>{% endif %}
   {% endif %}
   {% if draft.source_role == 'applicant' and not draft.debtor_card_id %}
   <form id="applicant-debtor-bind" method="post" action="{{ bind_debtor_url }}">
@@ -94,7 +94,6 @@
       {% if draft.source_role == 'applicant' %}
       <div id="applicant-debtor-picker" data-options-url="{{ debtor_options_url }}" aria-labelledby="applicant-debtor-picker-title">
         <h3 id="applicant-debtor-picker-title">Выбрать проверенную карточку должника</h3>
-        <p class="muted">Связь выполняется только после вашего выбора и сохраняет заявителя как источник назначения.</p>
         {% set debtor_name = source_values.get('debtor_name') or '' %}
         <label for="applicant-debtor-query">ФИО, наименование или ИНН должника</label><input id="applicant-debtor-query" form="applicant-debtor-bind" type="search" maxlength="120" value="{{ debtor_name if debtor_name|length <= 120 else '' }}" autocomplete="off">
         <button type="button" id="applicant-debtor-search">Найти проверенные карточки</button>
@@ -175,7 +174,7 @@
       {% endif %}</dd>{% endif %}{% endfor %}
     </dl></details>{% endif %}
     {% if not draft.source_task_id %}
-    <p class="muted">У назначения нет явно связанного исходного задания. Документ карточки должника не используется как основание этого назначения.</p>
+    <p class="muted">Документ карточки должника не используется как основание назначения.</p>
     {% elif not source_documents %}
     <p class="muted">Исходный документ недоступен. Обновите карточку задания или проверьте поступление.</p>
     {% else %}
@@ -198,7 +197,6 @@
   <section class="assignment-package-evidence panel" aria-labelledby="assignment-package-evidence-heading"
     data-documents-url-template="{{ url_for('assignment_case_package_documents', assignment_id=draft.id, package_id=0) }}">
     <h2 id="assignment-package-evidence-heading">Документы рабочей папки для сверки</h2>
-    <p class="muted">Выберите папку, куда это назначение включено явно, затем задание. Сверка не заполняет и не сохраняет поля назначения.</p>
     <label for="assignment-package-select">Рабочая папка</label>
     <select id="assignment-package-select">
       <option value="">Выберите папку</option>
@@ -226,12 +224,12 @@
   {% if printing_plan %}<ul id="assignment-printing-plan">{% for item in printing_plan %}<li data-print-form="{{ item.id }}">{{ item.label }}</li>{% endfor %}</ul>{% else %}<p>Сохраните назначение, чтобы проверить состав комплекта.</p>{% endif %}
   {% if draft.values.get('workflow_mode') != 'refusal' %}<p class="muted">К комплекту также нужно приложить действующее согласие выбранного управляющего по делу.</p>{% endif %}
 </section>
-<section{% if membership_packages %} class="panel"{% endif %} aria-labelledby="assignment-case-packages-heading">
-  <h2 id="assignment-case-packages-heading"{% if not membership_packages %} class="sr-only"{% endif %}>Папки дела</h2>
-  {% if membership_packages %}
+{% if membership_packages %}
+<section class="panel" aria-labelledby="assignment-case-packages-heading">
+  <h2 id="assignment-case-packages-heading">Папки дела</h2>
   <ul>{% for package in membership_packages %}<li><a href="{{ url_for('case_package_page', package_id=package.id) }}" target="_blank" rel="noopener">{{ package.title }}{% if package.case_number %} · {{ package.case_number }}{% endif %}</a></li>{% endfor %}</ul>
-  {% else %}<p class="muted">Это назначение не включено сотрудником ни в одну рабочую папку.</p>{% endif %}
 </section>
+{% endif %}
 {% if sro_assignment_list_url %}
 <section class="panel" aria-labelledby="sro-assignment-heading">
   <h2 id="sro-assignment-heading">Создание назначения в СРОАрбитре</h2>
@@ -239,7 +237,7 @@
   <a class="btn" href="{{ sro_assignment_list_url }}" target="_blank" rel="noopener noreferrer">Открыть назначения в СРОАрбитре</a>
 </section>
 {% else %}
-<p class="muted"><strong>СРОАрбитр: не связано</strong> · Сохранение действует только в СРО-Роботе.</p>
+<p class="muted">СРОАрбитр: не связано</p>
 {% endif %}
 <details class="panel office-disclosure"{% if revision_previous_url %} open{% endif %}>
   <summary>История изменений</summary>
