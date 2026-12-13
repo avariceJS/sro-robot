@@ -3333,7 +3333,10 @@ class BulkProcessingPostgresTests(unittest.TestCase):
     def test_kad_verified_save_keeps_separate_card_assignment_action(self):
         self.check_kad_person_assignment(preview=True, saved=True)
 
-    def check_kad_person_assignment(self, *, preview, saved=False):
+    def test_kad_blank_direct_handoff_is_bound_to_the_original_review_and_debtor(self):
+        self.check_kad_person_assignment(preview=True, direct=True)
+
+    def check_kad_person_assignment(self, *, preview, saved=False, direct=False):
         from tests.test_kad_browser_import import source_payload
 
         task_id = self.make_task()
@@ -3352,6 +3355,7 @@ class BulkProcessingPostgresTests(unittest.TestCase):
             card = db.scalar(select(DebtorCardDraft).where(DebtorCardDraft.source_task_id == task_id))
             self.assertIsNone(db.scalar(select(AssignmentDraft.id).where(AssignmentDraft.source_task_id == task_id)))
             if preview:
+                before_blank = assignments.kad_blank_assignment_token(task, card)
                 tasks.request_person_blank(db, task, actor, card.id)
                 key = tasks.person_blank_request(task)
                 self.assertTrue(tasks.claim_sro_preview(db, task, actor, open_sro_form=True, blank_request=key))
@@ -3371,10 +3375,29 @@ class BulkProcessingPostgresTests(unittest.TestCase):
                       for name in assignments.ENTITY_CARD_FIELDS["person"]}
             action = dict(action="assignment", request_key=os.urandom(32).hex(),
                           source_review_token=tasks.review_token(task))
-        first = self.post_person_card_action(card_id, version, values, **action)
-        self.assertEqual(first.status_code, 303)
-        replay = self.post_person_card_action(card_id, version, values, **action)
-        self.assertEqual(replay.headers["location"], first.headers["location"])
+        if direct:
+            with SessionLocal() as db:
+                task = db.get(Task, task_id)
+                card = db.get(DebtorCardDraft, card_id)
+                self.assertTrue(before_blank)
+                self.assertEqual(assignments.kad_blank_assignment_token(task, card), before_blank)
+                with self.assertRaises(assignments.DraftNotReady):
+                    assignments.assignment_after_blank(db, task, card_id + 1, actor, before_blank)
+                with self.assertRaises(assignments.DraftConflict):
+                    assignments.assignment_after_blank(db, task, card_id, actor, "")
+                assignments.update_debtor_card(db, card_id, actor, version, values, confirm=True)
+                with self.assertRaises(assignments.DraftConflict):
+                    assignments.assignment_after_blank(db, task, card_id, actor, before_blank)
+            with session_scope() as db:
+                task = db.get(Task, task_id)
+                first = assignments.assignment_after_blank(db, task, card_id, actor, before_blank)
+                replay = assignments.assignment_after_blank(db, task, card_id, actor, before_blank)
+                self.assertEqual(first.id, replay.id)
+        else:
+            first = self.post_person_card_action(card_id, version, values, **action)
+            self.assertEqual(first.status_code, 303)
+            replay = self.post_person_card_action(card_id, version, values, **action)
+            self.assertEqual(replay.headers["location"], first.headers["location"])
         with SessionLocal() as db:
             draft = db.execute(select(AssignmentDraft).where(AssignmentDraft.debtor_card_id == card_id)).scalar_one()
             if saved:

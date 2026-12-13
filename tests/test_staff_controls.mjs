@@ -447,3 +447,45 @@ test("the browser's initial field values and card actions do not count as edits"
   beforeUnload(edited);
   assert.equal(edited.prevented, true);
 });
+
+test("SRO transfer copies only the chosen saved value and blocks stale fields", async () => {
+  const handlers = {};
+  const number = { tagName: "INPUT", type: "text", value: "17/99", defaultValue: "17/99" };
+  const form = {
+    dataset: {}, elements: [number],
+    addEventListener(name, fn) { handlers[name] = fn; },
+  };
+  const warning = {}, status = {}, writes = [];
+  const row = { querySelector: key => ({ textContent: key === "th" ? "Исходящий номер" : "17/99" }) };
+  const button = { closest: () => row, addEventListener(name, fn) { handlers.copy = fn; } };
+  const transfer = {
+    querySelector: () => status, querySelectorAll: () => [button],
+    addEventListener(name, fn) { handlers.guard = fn; },
+  };
+  const document = {
+    getElementById: id => ({
+      "assignment-transfer": transfer, "assignment-transfer-unsaved": warning, "assignment-edit-form": form,
+    })[id],
+    querySelectorAll: () => [], addEventListener() {},
+  };
+  const navigator = { clipboard: { writeText: async value => writes.push(value) } };
+  const source = await readFile(new URL("../app/web/static/staff-controls.js", import.meta.url), "utf8");
+  vm.runInNewContext(source, { document, navigator, window: { addEventListener() {} } });
+  assert.equal(transfer.hidden, false);
+  assert.equal(button.hidden, false);
+  await handlers.copy({});
+  assert.deepEqual(writes, ["17/99"]);
+  number.value = "18/99";
+  const event = { preventDefault() { this.defaultPrevented = true; } };
+  handlers.guard(event);
+  await handlers.copy(event);
+  assert.equal(transfer.hidden, true);
+  assert.equal(warning.hidden, false);
+  assert.deepEqual(writes, ["17/99"]);
+  number.value = number.defaultValue;
+  handlers.input();
+  assert.equal(transfer.hidden, false);
+  navigator.clipboard.writeText = async () => { throw new Error("blocked"); };
+  await handlers.copy({});
+  assert.match(status.textContent, /вручную/);
+});

@@ -1039,6 +1039,7 @@ def task_page(
     saved_person_url = tasks.saved_sro_record_url(task) if task.scenario == "person_card" else None
     if saved_person_url and internal_card is None:
         saved_person_url = None
+    autostart = person_preview_autostart(request, task, user.id) if person_window_available(task) else ""
     return templates.TemplateResponse(
         request,
         "review.html",
@@ -1070,7 +1071,9 @@ def task_page(
             "saved_person_url": saved_person_url,
             "can_request_blank": (person_window_available(task) and getattr(task, "approved_by_id", None) == user.id
                                   and tasks.can_request_person_blank(task, user.id)),
-            "person_chrome_autostart": person_preview_autostart(request, task, user.id) if person_window_available(task) else "",
+            "person_chrome_autostart": autostart,
+            "kad_blank_token": (assignments.kad_blank_assignment_token(task, internal_card)
+                                if autostart or getattr(task, "browser_decision", "") == "chrome_ready" else ""),
             "preview_can_save": False,
             "person_window_active": (
                 getattr(settings, "sro_local_person_window", False) and

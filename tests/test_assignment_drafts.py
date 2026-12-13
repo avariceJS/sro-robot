@@ -1109,7 +1109,7 @@ class AssignmentDraftRouteTests(unittest.TestCase):
             (TaskStatus.approved, "reviewed", {"last_name": " Макетов "}, True, "Открыть заполненную форму СРОАрбитра"),
             (TaskStatus.approved, "reviewed", {"address": "Другой адрес"}, True, "Открыть заполненную форму СРОАрбитра"),
             (TaskStatus.approved, "prepared", {}, True, "Открыть заполненную форму СРОАрбитра"),
-            (TaskStatus.needs_review, "reviewed", {}, False, "Открыть результат СРО"),
+            (TaskStatus.needs_review, "reviewed", {}, False, "Сверить с заданием"),
         ):
             with self.subTest(status=status, reviewed=reviewed, overrides=overrides, approval_matches=approval_matches):
                 values = {"last_name": "Макетов", "first_name": "Иван", "case_number": "А99-1/2099", **overrides}
@@ -1615,7 +1615,9 @@ class AssignmentDraftRouteTests(unittest.TestCase):
     def test_completed_assignment_can_open_the_external_list_without_creating_a_record(self):
         self.db.get.return_value = SimpleNamespace(
             id=5, debtor_card_id=9, source_task_id=None, case_number="А99-123/2026",
-            status="ready_for_review", version=1, values={},
+            status="ready_for_review", version=1, values={
+                "workflow_mode": "normal", "practitioner": "Макетов А. Б.", "outgoing_number": "17/99",
+            },
             debtor_card=SimpleNamespace(display_name="Synthetic debtor", source_task_id=None),
         )
         expected = 'href="https://sroarbitr.sro-service.ru/register/assignment_list.aspx"'
@@ -1624,8 +1626,17 @@ class AssignmentDraftRouteTests(unittest.TestCase):
             self.assertEqual(response.status_code, 200)
             self.assertIn(expected, response.text)
             self.assertNotIn("/register/assignment_card.aspx", response.text)
+            table = response.text.split('id="assignment-transfer"')[1].split('</section>')[0]
+            for value in ("А99-123/2026", "Synthetic debtor", "Макетов А. Б.", "17/99"):
+                self.assertIn(f'data-transfer-value>{value}</td>', table)
+            self.db.get.return_value.values["workflow_mode"] = "refusal"
+            refusal = self.client.get("/assignments/5").text.split('id="assignment-transfer"')[1].split('</section>')[0]
+            self.assertIn("Отказ", refusal)
+            self.assertNotIn("Макетов", refusal)
             with patch.object(routes_assignments.settings, "sro_recognition_only", True):
-                self.assertNotIn(expected, self.client.get("/assignments/5").text)
+                blocked = self.client.get("/assignments/5").text
+                self.assertNotIn(expected, blocked)
+                self.assertNotIn('id="assignment-transfer"', blocked)
 
     def test_manual_assignment_does_not_use_debtor_card_source_as_evidence(self):
         self.db.get.return_value = SimpleNamespace(

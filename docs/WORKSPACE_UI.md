@@ -52,8 +52,11 @@ registry. The back link is the navigation action.
 
 ## Appointment drafts
 
-In the OCR review, **Подтвердить и подготовить назначение** confirms the
-debtor card and immediately opens the assignment linked to that card and act.
+In desktop KAD person review, **Сохранить и открыть назначение** confirms
+the debtor and opens the assignment for that act, including a staged draft.
+Expand **Назначение по этому акту** and check the operative part when the
+assignment basis was not recognized. Other reviews offer **Подтвердить и
+подготовить назначение** where applicable.
 The assignment waits for office data and can be resumed from the assignment
 list. **Сохранить черновик** saves partial data and returns to **Назначения**,
 where **Продолжить заполнение** reopens the saved record. **Завершить
@@ -106,7 +109,7 @@ empty KAD search with the case number field focused. If a duplicate is
 found, the corrections stay with the reviewed task and the original card
 is unchanged. A conflict requiring correction keeps the review open.
 
-**Создать карточку в СРОАрбитре** sits next to
+**Открыть бланк СРОАрбитра** sits next to
 the editable fields and commits them first. Only the handoff or a read-only
 view uses the header control. Another employee can still inspect an existing
 record without submitting the editing form. Each separate creation request opens a fresh blank

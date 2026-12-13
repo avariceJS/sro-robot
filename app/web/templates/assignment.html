@@ -17,7 +17,7 @@
     {% elif card_source_id %}· Карточка подготовлена из задания {{ card_source_id }} (источник назначения не связан)
     {% else %}· Создано из проверенной карточки{% endif %}</p>
   {% if local_person_window and draft.debtor_card and draft.debtor_card.entity_kind == 'person' and draft.debtor_card.preparation_state == 'reviewed' %}
-  {% with sro_preview_url = '/assignments/' ~ draft.id ~ '/sro-person-preview' %}
+  {% with sro_preview_url = '/assignments/' ~ draft.id ~ '/sro-person-preview', preview_action = 'Просмотр карточки должника в СРОАрбитре' %}
     {% include '_sro_person_preview.html' %}
   {% endwith %}
   {% endif %}
@@ -45,6 +45,36 @@
   {% set region = form_values.get('workflow_region', draft.values.get('workflow_region', 'standard')) or 'standard' %}
   {% set edit_status = form_values.get('status', draft.status) %}
   {% set can_finish = draft.values.get('_office_handoff') and draft.status != 'ready_for_review' %}
+  {% if sro_assignment_list_url %}
+  <section id="assignment-transfer" aria-label="Перенос назначения в СРОАрбитр">
+    <div class="record-links">
+      <a class="btn btn-primary" href="{{ sro_assignment_list_url }}" target="_blank" rel="noopener noreferrer">Открыть назначения в СРОАрбитре</a>
+      <span class="muted">Сначала проверьте, есть ли дело {{ draft.case_number }} в реестре.</span>
+    </div>
+    <details class="office-disclosure">
+      <summary>Реквизиты для ручного переноса</summary>
+      {% set saved = draft.values %}
+      <div class="table-wrap"><table><tbody>
+      {% for label, value in [
+        ('Номер дела', draft.case_number), ('Дата акта', saved.get('case_date')),
+        ('Суд', saved.get('arbitration_court')), ('Должник', draft.debtor_card.display_name),
+        ('ИНН должника', draft.debtor_card.inn), ('Заявитель', saved.get('applicant')),
+        ('Решение', 'Отказ' if mode == 'refusal' else 'Назначение'),
+        ('Арбитражный управляющий', saved.get('practitioner') if mode != 'refusal' else ''),
+        ('Дата назначения АУ', saved.get('practitioner_appointment_date') if mode != 'refusal' else ''),
+        ('Следующее заседание', saved.get('next_hearing') if mode != 'refusal' else ''),
+        ('Исходящий номер', saved.get('outgoing_number')), ('Номер протокола', saved.get('protocol_number')),
+        ('Пункт протокола', saved.get('protocol_item_number')), ('Дата протокола', saved.get('protocol_date'))
+      ] if value %}
+        <tr><th scope="row">{{ label }}</th><td data-transfer-value>{{ value }}</td>
+        <td><button type="button" class="btn-secondary" data-transfer-copy aria-label="Скопировать поле «{{ label }}»" hidden>Копировать</button></td></tr>
+      {% endfor %}
+      </tbody></table></div>
+      <p role="status" data-transfer-status></p>
+    </details>
+  </section>
+  <p id="assignment-transfer-unsaved" role="status" hidden>Сохраните изменения перед переносом в СРОАрбитр.</p>
+  {% endif %}
   {% if completion_fields %}
   {% set required_controls = {'case_number': 'assignment-case-number', 'case_date': 'assignment-case-date', 'arbitration_court': 'assignment-court', 'outgoing_number': 'assignment-outgoing-number', 'protocol_number': 'assignment-protocol-number', 'protocol_item_number': 'assignment-protocol-item', 'protocol_date': 'assignment-protocol-date', 'practitioner_reference': 'assignment-practitioner-query'} %}
   <div id="assignment-missing-notice" class="notice info" aria-labelledby="assignment-missing-heading"{% if not missing_completion_fields %} hidden{% endif %}>
@@ -230,13 +260,7 @@
   <ul>{% for package in membership_packages %}<li><a href="{{ url_for('case_package_page', package_id=package.id) }}" target="_blank" rel="noopener">{{ package.title }}{% if package.case_number %} · {{ package.case_number }}{% endif %}</a></li>{% endfor %}</ul>
 </section>
 {% endif %}
-{% if sro_assignment_list_url %}
-<section class="panel" aria-labelledby="sro-assignment-heading">
-  <h2 id="sro-assignment-heading">Создание назначения в СРОАрбитре</h2>
-  <p>Проверьте дело {{ draft.case_number }} в реестре. Если назначения ещё нет, заполните форму по сохранённым данным и сохраните её в СРОАрбитре.</p>
-  <a class="btn" href="{{ sro_assignment_list_url }}" target="_blank" rel="noopener noreferrer">Открыть назначения в СРОАрбитре</a>
-</section>
-{% else %}
+{% if not sro_assignment_list_url and not draft.values.get('_office_handoff') %}
 <p class="muted">СРОАрбитр: не связано</p>
 {% endif %}
 <details class="panel office-disclosure"{% if revision_previous_url %} open{% endif %}>

@@ -40,6 +40,12 @@ in-progress or failed blank requires resolution first. The desktop preview
 does not confirm an SROArbitr save. Staff can complete the entire internal
 workflow without opening a blank.
 
+On the KAD desktop the direct action submits current review edits with
+the approval. For a Chrome blank with no staged assignment, the return
+action binds the reviewed source, approver, debtor and revision across
+the preview status change. The server locks and rechecks the completed
+blank and its exact original card. Changed records require fresh review.
+
 If the approved act matches one reviewed debtor by validated identifiers, the
 review shows that card and lets staff start the assignment from the current
 act. The server rechecks the approval snapshot and debtor identifiers during
@@ -400,7 +406,10 @@ hearing capture modes are mutually exclusive.
 
 From a ready reviewed appointment, **Открыть назначения в СРОАрбитре** opens
 the native registry. Staff check the case there and create and save the record
-in SROArbitr. The office retains the local draft and does not issue an Add or
+in SROArbitr. **Реквизиты для ручного переноса** offers individual saved
+values for explicit copying. Unsaved edits hide the transfer controls.
+Refusals omit practitioner and hearing information.
+The office retains the local draft and does not issue an Add or
 Save request. Automatic assignment creation still requires qualification of
 the Add form, mapped fields and verified saved-record identity. Reconcile any
 unknown outcome before repeating the action.

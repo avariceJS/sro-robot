@@ -104,6 +104,14 @@ input[type="checkbox"] {
   .review-title .badge { @apply rounded-md bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-700; }
   .review-header-meta { @apply mt-1.5 mb-0 flex flex-wrap gap-x-4 gap-y-1 text-sm text-slate-600; overflow-wrap: anywhere; }
   .review-header-actions { @apply relative flex max-w-full flex-wrap items-center gap-2 text-sm; }
+  .review-header-actions:has([data-sro-person-autostart] button:disabled) [data-after-preview] { display: none; }
+  #assignment-transfer { @apply mb-4 rounded-lg border border-slate-200 bg-slate-50 p-3; }
+  #assignment-transfer summary { @apply mt-2 cursor-pointer text-sm font-medium; }
+  #assignment-transfer table { @apply mt-2 bg-white text-sm; }
+  #assignment-transfer th { @apply text-left; }
+  #assignment-transfer td[data-transfer-value] { overflow-wrap: anywhere; white-space: pre-wrap; }
+  #assignment-transfer td:last-child { @apply text-right; }
+  #assignment-transfer [role=status]:empty { display: none; }
   .review-header-actions .btn { @apply rounded-md px-3 py-1.5 font-medium text-slate-700 hover:bg-slate-50; }
   .review-header-menu > summary { display: list-item; list-style-position: inside; }
   .review-header-menu-content {

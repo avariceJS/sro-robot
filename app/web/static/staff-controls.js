@@ -233,6 +233,42 @@
     }
   }
 
+  const transfer = document.getElementById("assignment-transfer");
+  if (transfer) {
+    const form = document.getElementById("assignment-edit-form");
+    const warning = document.getElementById("assignment-transfer-unsaved");
+    const status = transfer.querySelector("[data-transfer-status]");
+    const refresh = () => {
+      const dirty = form.dataset.unsavedInitiallyDirty === "true" || hasUnsavedChanges(form);
+      transfer.hidden = dirty;
+      warning.hidden = !dirty;
+      if (dirty) status.textContent = "";
+      return !dirty;
+    };
+    form.addEventListener("input", refresh);
+    form.addEventListener("change", refresh);
+    window.addEventListener("pageshow", refresh);
+    transfer.addEventListener("click", (event) => {
+      if (!refresh()) event.preventDefault();
+    }, true);
+    refresh();
+    if (navigator.clipboard?.writeText) {
+      for (const button of transfer.querySelectorAll("[data-transfer-copy]")) {
+        button.hidden = false;
+        button.addEventListener("click", async (event) => {
+          if (event.defaultPrevented) return;
+          const row = button.closest("tr");
+          try {
+            await navigator.clipboard.writeText(row.querySelector("[data-transfer-value]").textContent.trim());
+            status.textContent = "Скопировано поле «" + row.querySelector("th").textContent + "».";
+          } catch {
+            status.textContent = "Выделите значение в таблице и скопируйте вручную.";
+          }
+        });
+      }
+    }
+  }
+
   const outgoingCopy = document.getElementById("assignment-outgoing-copy");
   if (outgoingCopy && navigator.clipboard?.writeText) {
     const form = outgoingCopy.form;

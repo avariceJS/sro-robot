@@ -13,6 +13,45 @@ from app.web.templates import templates
 
 
 class ReviewCandidateTemplateTests(unittest.TestCase):
+    def test_kad_save_and_open_uses_the_review_form_even_when_chrome_is_available(self):
+        task = SimpleNamespace(
+            id=16, status=TaskStatus.needs_review, scenario="person_card", document=None,
+            approved_by_id=None, browser_decision="", recognized={"_kad_source_v1": {
+                "provider": "kad.arbitr.ru", "caseNumber": "А99-123/2099", "candidates": [],
+            }},
+        )
+        context = dict(
+            task=task, TaskStatus=TaskStatus, fields=[], user=SimpleNamespace(id=1),
+            request=SimpleNamespace(query_params={}, url=URL("/tasks/16")),
+            url_for=lambda *_args, **_kwargs: URL("/synthetic"),
+            ocr_retry_context=SimpleNamespace(incoming_run=None, outgoing_run=None),
+            open_sro_form_available=True, review_token="current",
+        )
+        template = templates.env.get_template("review.html")
+        for staged in (None, SimpleNamespace(id=9, values={"_kad_prepared": True})):
+            html = template.render(**context, internal_assignment=staged)
+            form = html.split('id="review-form"')[1].split('</form>')[0]
+            self.assertEqual(form.count('name="prepare_assignment"'), 1)
+            self.assertIn("Сохранить и открыть назначение", form)
+            self.assertEqual(form.count('name="save_and_exit"'), 1)
+            self.assertEqual(form.count('name="open_sro_form"'), 1)
+            self.assertNotIn(">Открыть назначение</a>", html)
+            if not staged:
+                self.assertIn("резолютивную часть", form)
+        for linked in (dict(previous_kad_assignment=8), dict(internal_assignment=SimpleNamespace(id=9, values={})),
+                       dict(review_conflict=True), dict(matching_debtor=SimpleNamespace(id=5))):
+            self.assertNotIn('name="prepare_assignment"', template.render(**context, **linked))
+        task.status = TaskStatus.approved
+        task.approved_by_id = 1
+        duplicate = template.render(**context, approval_current=True, internal_card_error="duplicate")
+        self.assertIn("Выбрать карточку для назначения", duplicate)
+        self.assertNotIn('name="prepare_assignment"', duplicate)
+        starting = template.render(**context, approval_current=True, internal_card=SimpleNamespace(id=2),
+                                   person_chrome_autostart="start", kad_blank_token="reviewed")
+        self.assertIn('name="kad_blank_token" value="reviewed"', starting)
+        self.assertIn("data-after-preview", starting)
+        self.assertNotIn("Создать черновик назначения", starting)
+
     def test_one_person_action_uses_edits_or_resumes_the_prepared_form(self):
         task = SimpleNamespace(
             id=16, status=TaskStatus.approved, scenario="person_card", document=None,
@@ -29,7 +68,7 @@ class ReviewCandidateTemplateTests(unittest.TestCase):
         template = templates.env.get_template("review.html")
         for matched in (None, SimpleNamespace(id=3, display_name="Макетова")):
             html = template.render(**context, matching_debtor=matched)
-            self.assertEqual(html.count("Создать карточку в СРОАрбитре"), 1)
+            self.assertEqual(html.count("Открыть бланк СРОАрбитра"), 1)
             self.assertIn('name="open_sro_form"', html.split('id="review-form"')[1].split('</form>')[0])
             self.assertNotIn("data-sro-person-preview", html)
             self.assertNotIn("Адрес появится", html)
@@ -37,18 +76,18 @@ class ReviewCandidateTemplateTests(unittest.TestCase):
         other = template.render(**(context | {"can_request_blank": False, "user": SimpleNamespace(id=2)}))
         self.assertIn('data-sro-person-preview="/tasks/16/sro-person-preview"', other)
         self.assertIn("Просмотр записи в СРОАрбитре", other)
-        self.assertEqual(other.count("Создать карточку в СРОАрбитре"), 1)
+        self.assertEqual(other.count("Открыть бланк СРОАрбитра"), 1)
         self.assertNotIn("data-sro-person-autostart", other)
         for mode in ("start", "poll"):
             html = template.render(**context, person_chrome_autostart=mode)
-            self.assertEqual(html.count("Создать карточку в СРОАрбитре"), 1)
+            self.assertEqual(html.count("Открыть бланк СРОАрбитра"), 1)
             self.assertIn(f'data-sro-person-autostart="{mode}"', html)
             self.assertNotIn('name="open_sro_form"', html)
             self.assertNotIn("Каждое нажатие", html)
         task.status = TaskStatus.awaiting_preview
         task.browser_decision = "chrome_ready"
         ready = template.render(**context)
-        self.assertEqual(ready.count("Создать карточку в СРОАрбитре"), 1)
+        self.assertEqual(ready.count("Открыть бланк СРОАрбитра"), 1)
         self.assertIn('data-sro-person-preview="/tasks/16/sro-person-preview"', ready)
 
     def test_failed_kad_review_returns_to_search_with_the_recognition_reason(self) -> None:

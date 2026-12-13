@@ -834,6 +834,35 @@ def _kad_person_preview(task: Task | None) -> bool:
     )
 
 
+def kad_blank_assignment_token(task: Task, debtor: DebtorCardDraft | None) -> str:
+    """Bind the page shown before Chrome starts to the same reviewed act and card.
+
+    The preview changes status and updated_at, so the editable review token
+    cannot survive this transition. This token is only for local assignments.
+    """
+    if (not is_kad_person_source(task) or debtor is None or debtor.source_task_id != task.id
+            or debtor.preparation_state != "reviewed" or debtor.entity_kind != "person"
+            or not task.approved_by_id):
+        return ""
+    snapshot = [task.id, task.document_id, task.approved_by_id, task.recognized, task.values,
+                debtor.id, debtor.version]
+    return hashlib.sha256(json.dumps(snapshot, sort_keys=True, default=str).encode()).hexdigest()
+
+
+def assignment_after_blank(db: Session, task: Task, debtor_id: int, actor: int, token: str) -> AssignmentDraft:
+    task_service.lock_task_for_update(db, task)
+    if (not _kad_person_preview(task) or task_service.person_window_debtor_id(task) != debtor_id
+            or not task_service.approval_matches(db, task)):
+        raise DraftNotReady("Сверьте бланк и проверенную карточку")
+    debtor = person_window_card(db, task, debtor_id, lock=True)
+    if not token or token != kad_blank_assignment_token(task, debtor):
+        raise DraftConflict("Карточка или исходный акт изменились")
+    return create_assignment_draft(
+        db, debtor_id, actor, source_task_id=task.id,
+        initial_status="awaiting_information", office_handoff=True,
+    )
+
+
 def _check_pending_blank(task: Task | None) -> None:
     if not is_kad_person_source(task) or not task_service.person_blank_request(task):
         return

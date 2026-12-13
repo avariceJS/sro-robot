@@ -1388,6 +1388,15 @@ async def link_assignment_to_debtor(
     task = db.get(Task, task_id)
     if task is None:
         raise HTTPException(status_code=404, detail="Задание не найдено")
+    form = await request.form(max_files=0, max_fields=2)
+    if "kad_blank_token" in form:
+        try:
+            draft = assignments.assignment_after_blank(db, task, debtor_id, user.id, str(form["kad_blank_token"]))
+            db.commit()
+        except (assignments.DraftConflict, assignments.DraftNotReady, IntegrityError):
+            db.rollback()
+            return RedirectResponse(f"/tasks/{task_id}?assignment_review=refresh", status_code=303)
+        return RedirectResponse(f"/assignments/{draft.id}", status_code=303)
     appointment_review = task.status == TaskStatus.needs_review and bool(assignments.appointment_source_fields(task))
     if not appointment_review and (task.status != TaskStatus.approved or not tasks.approval_matches(db, task)):
         raise HTTPException(status_code=409, detail="Сначала проверьте и подтвердите исходное задание")
@@ -1406,7 +1415,6 @@ async def link_assignment_to_debtor(
         if _confidence_at_least(court_field, 0.7):
             source_court = str(court_field["value"]).strip()
     try:
-        form = await request.form(max_files=0, max_fields=2)
         reuse_reviewed_debtor = form.get("reuse_reviewed_debtor") == "1"
         source_options = {}
         if appointment_review or reuse_reviewed_debtor:

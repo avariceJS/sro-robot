@@ -182,7 +182,11 @@
   {% endif %}
 </div>
 {% endif %}
-{% if task.status == TaskStatus.approved and approval_current and not internal_assignment and not previous_kad_assignment and not matching_debtor %}
+{% if request.query_params.get("assignment_review") == "refresh" %}
+<p class="field-warning" role="alert">Назначение не создано. Проверьте состояние бланка и актуальные данные карточки.</p>
+{% endif %}
+{% set unresolved_kad_card = kad_source and open_sro_form_available and approval_current and not internal_card and not matching_debtor %}
+{% if task.status == TaskStatus.approved and approval_current and not internal_assignment and not previous_kad_assignment and not matching_debtor and not (kad_source and open_sro_form_available and internal_card) %}
 <div class="panel">
   {% if internal_card and internal_card.preparation_state == "reviewed" %}
   <form method="post" action="{{ url_for('link_assignment_to_debtor', task_id=task.id, debtor_id=internal_card.id).include_query_params(**({'registry': request.query_params.get('registry')} if request.query_params.get('registry') else {})) }}">
@@ -263,12 +267,18 @@
       {% if task.document %}<a class="btn" href="{{ url_for('task_document', task_id=task.id) }}">Скачать оригинал</a>{% endif %}
       {% if internal_card and task.status == TaskStatus.rejected and internal_card.preparation_state == 'prepared' %}
       <a class="btn" href="{{ url_for('debtor_card_page', debtor_id=internal_card.id) }}">Данные отклонённого документа</a>
-      {% elif internal_assignment and not saved_person_url %}
-      <a class="btn" href="{{ url_for('assignment_page', assignment_id=internal_assignment.id) }}">Открыть назначение</a>
+      {% elif internal_assignment and not saved_person_url and not (internal_assignment.values|default({})).get('_kad_prepared') %}
+      <a class="btn" href="{{ url_for('assignment_page', assignment_id=internal_assignment.id) }}"{% if person_chrome_autostart %} data-after-preview{% endif %}>Открыть назначение</a>
       {% elif previous_kad_assignment %}
       <a class="btn" href="{{ url_for('assignment_page', assignment_id=previous_kad_assignment) }}">Открыть назначение по предыдущей версии PDF</a>
       {% elif internal_card %}
       <a class="btn" href="{{ url_for('debtor_card_page', debtor_id=internal_card.id) }}">Карточка должника</a>
+      {% if kad_blank_token and not internal_assignment and not review_editable %}
+      <form method="post" action="{{ url_for('link_assignment_to_debtor', task_id=task.id, debtor_id=internal_card.id) }}"{% if person_chrome_autostart %} data-after-preview{% endif %}>
+        <input type="hidden" name="kad_blank_token" value="{{ kad_blank_token }}">
+        <button type="submit" class="btn-primary">Создать назначение по акту</button>
+      </form>
+      {% endif %}
       {% endif %}
       {% if kad_source %}
       <details id="review-document-menu" class="review-header-menu">
@@ -344,7 +354,7 @@
       {% elif task.preview_mode == 'durable_closed' and task.scenario == 'person_card' %}Для физлиц пакетное сохранение отключено. Здесь доступны снимки подготовленной карточки.
       {% elif task.preview_mode == 'durable_closed' and task.owned_add_state == 'bound' %}Техническая карточка уже создана и закрыта; фотографии заполнены. Проверьте роль, каждое предложенное поле и снимки по оригиналу. Нажатие «Сохранить в СРО» подтвердит эту проверку и заполнит ту же карточку без нового Add.
       {% elif recognition_only and manual_sro_preview_enabled %}Проверьте снимки заполненной формы. Сохранение в СРО отключено; закройте форму без сохранения.
-      {% elif person_window_active %}Если открыто окно СРОАрбитра, проверьте данные и нажмите «Сохранить» в нём.
+      {% elif person_window_active %}Проверьте данные в открытой форме СРОАрбитра.
       {% else %}Проверьте снимки заполненной формы.
       {% endif %}
     </p>
@@ -543,7 +553,16 @@
       {% if not matching_debtor %}
       <button type="submit" formaction="{{ review_action }}" formmethod="post" class="btn-secondary" name="save_and_exit" value="1">Сохранить на нашем сайте</button>
       {% endif %}
-      <button type="submit" formaction="{{ review_action }}" formmethod="post" name="open_sro_form" value="1" class="btn-primary" data-sro-person-requires-helper disabled>Создать карточку в СРОАрбитре</button>
+      {% if kad_source and can_prepare_assignment and not unresolved_kad_card %}
+      {% if assignment_needs_act_check %}
+      <details class="office-disclosure">
+        <summary>Назначение по этому акту</summary>
+        <p>Проверьте резолютивную часть PDF. Основание для назначения не распознано.</p>
+      {% endif %}
+      <button type="submit" formaction="{{ review_action }}" formmethod="post" name="prepare_assignment" value="1" class="btn-primary">Сохранить и открыть назначение</button>
+      {% if assignment_needs_act_check %}</details>{% endif %}
+      {% endif %}
+      <button type="submit" formaction="{{ review_action }}" formmethod="post" name="open_sro_form" value="1" class="btn-secondary" data-sro-person-requires-helper disabled>Открыть бланк СРОАрбитра</button>
       <span class="muted" data-sro-person-helper-status>Обновите помощник Chrome.</span>
       {% else %}
       {% if not can_prepare_assignment or assignment_needs_act_check %}{{ confirm_review('btn-secondary' if matching_debtor else 'btn-primary') }}{% endif %}

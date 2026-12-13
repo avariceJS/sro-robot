@@ -932,6 +932,45 @@ input[type="checkbox"] {
   font-size: var(--text-sm);
   line-height: var(--tw-leading, var(--text-sm--line-height));
 }
+.review-header-actions:has([data-sro-person-autostart] button:disabled) [data-after-preview] {
+  display: none;
+}
+#assignment-transfer {
+  margin-bottom: calc(var(--spacing) * 4);
+  border-radius: var(--radius-lg);
+  border-style: var(--tw-border-style);
+  border-width: 1px;
+  border-color: var(--color-slate-200);
+  background-color: var(--color-slate-50);
+  padding: calc(var(--spacing) * 3);
+}
+#assignment-transfer summary {
+  margin-top: calc(var(--spacing) * 2);
+  cursor: pointer;
+  font-size: var(--text-sm);
+  line-height: var(--tw-leading, var(--text-sm--line-height));
+  --tw-font-weight: var(--font-weight-medium);
+  font-weight: var(--font-weight-medium);
+}
+#assignment-transfer table {
+  margin-top: calc(var(--spacing) * 2);
+  background-color: var(--color-white);
+  font-size: var(--text-sm);
+  line-height: var(--tw-leading, var(--text-sm--line-height));
+}
+#assignment-transfer th {
+  text-align: left;
+}
+#assignment-transfer td[data-transfer-value] {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+#assignment-transfer td:last-child {
+  text-align: right;
+}
+#assignment-transfer [role=status]:empty {
+  display: none;
+}
 .review-header-actions .btn {
   border-radius: var(--radius-md);
   padding-inline: calc(var(--spacing) * 3);
