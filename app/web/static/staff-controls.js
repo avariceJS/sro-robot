@@ -1,6 +1,14 @@
 (function () {
   "use strict";
 
+  const navToggle = document.getElementById("app-nav-toggle");
+  if (navToggle) {
+    navToggle.hidden = false;
+    navToggle.addEventListener("click", () => {
+      navToggle.setAttribute("aria-expanded", String(navToggle.getAttribute("aria-expanded") !== "true"));
+    });
+  }
+
   const receiptTimes = document.querySelectorAll("time[data-local-time]");
   if (receiptTimes.length) {
     const format = new Intl.DateTimeFormat("ru-RU", {

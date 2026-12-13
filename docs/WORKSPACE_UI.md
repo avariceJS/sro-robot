@@ -3,7 +3,7 @@
 ## Main work areas
 
 The authenticated home page opens KAD act search at `/debtors/intake`. Staff
-enter a docket and act date, choose the official PDF, and compare the extracted
+enter a docket and optionally an act date, choose the official PDF, and compare the extracted
 fields with the original. **Загрузить PDF с компьютера** opens the upload form
 directly below search. Helper setup is available when the helper needs attention.
 The workspace links to both debtor registries,
@@ -12,6 +12,12 @@ internal records. Appointment drafts are separate records: debtor-linked drafts
 reference a selected reviewed card, while applicant-role source drafts can await explicit
 debtor selection. Creating or editing either internal object does not write to
 SROArbitr.
+
+A complete docket triggers a read-only lookup in the shared KAD worklist.
+The office shows up to five matches, with current acts first and earlier
+reviewed work marked **Ранее**. The links never attach a new act to a debtor
+or create an assignment. The search stays available if the lookup fails.
+The personal intake history remains scoped to the employee's own receipts.
 
 KAD is the primary intake path. Both registries list pending KAD reviews
 above existing cards, using the destination stored during recognition.

@@ -52,6 +52,17 @@ def source_identity(source: dict) -> str:
     return hashlib.sha256(material).hexdigest()
 
 
+def latest_completed_run_clause():
+    """Keep the current review visible until a later run of this PDF has finished."""
+    newer = aliased(KadSourceRun)
+    next_task = aliased(Task)
+    return ~select(newer.id).join(next_task, next_task.id == newer.task_id).where(
+        next_task.status.not_in((TaskStatus.new, TaskStatus.recognizing, TaskStatus.failed)),
+        newer.source_identity_sha256 == KadSourceRun.source_identity_sha256,
+        newer.generation > KadSourceRun.generation,
+    ).exists()
+
+
 def newer_review_for_run(db: Session, task_id: int) -> int | None:
     newer = aliased(KadSourceRun)
     return db.scalar(

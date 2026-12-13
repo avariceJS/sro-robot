@@ -7,6 +7,64 @@
   const button = form.querySelector('button[type="submit"]');
   const status = document.querySelector('#kad-browser-status');
   const setup = document.querySelector('#kad-helper-setup');
+  const docket = form.elements.case_number;
+  const previous = document.querySelector('#kad-case-work');
+  function normalizedDocket() {
+    const value = docket.value.replace(/\s+/g, '').replace(/^№/, '').toUpperCase()
+      .replace(/^A/, 'А').replace(/[‐‑‒–—−]/g, '-');
+    return /^А\d{1,3}-\d+\/\d{4}$/.test(value) ? value : '';
+  }
+  if (docket && previous) {
+    let timer, lookup;
+    function link(path, id, label) {
+      const a = document.createElement('a');
+      a.href = '/' + path + '/' + id;
+      a.textContent = label;
+      return a;
+    }
+    async function findWork(number, signal) {
+      try {
+        const response = await fetch('/debtors/intake/case-work', {
+          method: 'POST', credentials: 'same-origin', redirect: 'error', signal,
+          body: new URLSearchParams({case_number: number, employee: form.dataset.kadEmployee}),
+        });
+        if (!response.ok) return;
+        const {matches, more} = await response.json();
+        if (signal.aborted || normalizedDocket() !== number || !matches.length) return;
+        const title = document.createElement('strong');
+        title.textContent = more ? 'Работа по этому делу · показано 5 записей' : 'Уже в работе по этому делу';
+        previous.replaceChildren(title);
+        for (const match of matches) {
+          const row = document.createElement('div');
+          const label = '№' + match.task + (match.date ? ' · ' + match.date : '');
+          const act = match.previous ? 'Ранее · ' + label : link('tasks', match.task, label);
+          const info = document.createElement('span');
+          info.textContent = [match.participant, match.status].filter(Boolean).join(' · ');
+          row.append(act, info);
+          if (match.card) row.append(link('debtors', match.card, 'Карточка'));
+          if (match.assignment) row.append(link('assignments', match.assignment,
+            'Назначение · ' + match.assignment_status.toLowerCase()));
+          previous.append(row);
+        }
+        previous.hidden = false;
+      } catch { /* Optional local lookup must never interrupt the KAD request. */ }
+    }
+    function scheduleLookup() {
+      clearTimeout(timer);
+      lookup?.abort();
+      previous.hidden = true;
+      previous.replaceChildren();
+      const number = normalizedDocket();
+      if (!number) return;
+      lookup = new AbortController();
+      timer = setTimeout(findWork, 250, number, lookup.signal);
+    }
+    docket.addEventListener('input', scheduleLookup);
+    docket.addEventListener('change', () => {
+      if (normalizedDocket()) docket.value = normalizedDocket();
+    });
+    window.addEventListener('pageshow', scheduleLookup);
+  }
   if (status && setup) {
     const showSetup = () => { setup.hidden = status.dataset.state === 'ready'; };
     showSetup();
@@ -89,6 +147,7 @@
   if (button && !(form.dataset.kadProtocol === '1' && form.dataset.kadBridge === 'ready')) button.disabled = true;
   // Run before legacy form listeners; no search starts without the current handshake.
   document.addEventListener('submit', event => {
+    if (event.target === form && docket && normalizedDocket()) docket.value = normalizedDocket();
     if (event.target !== form || form.dataset.kadProtocol === '1' && form.dataset.kadBridge === 'ready') return;
     event.preventDefault();
     event.stopImmediatePropagation();

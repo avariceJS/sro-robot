@@ -268,7 +268,7 @@ def main() -> int:
             raise AssertionError("Review worklist did not include the pending synthetic documents")
         if status_filter.locator('[aria-current="page"]').inner_text() != f"Нужна проверка ({review_count})":
             raise AssertionError("Review count and selected filter must be shown together")
-        status_filter.get_by_role("link", name="Карточка проверена (0)", exact=True).wait_for()
+        expect(status_filter.get_by_role("link", name="Карточка проверена (0)", exact=True)).to_have_count(0)
         status_filter.get_by_role("link", name=f"Все ({expected_task_count})", exact=True).wait_for()
         filter_rows = status_filter.get_by_role("link").evaluate_all(
             "links => new Set(links.map(link => Math.round(link.getBoundingClientRect().top))).size"
@@ -278,7 +278,8 @@ def main() -> int:
         args.screenshot_dir.joinpath("dashboard.png").parent.mkdir(parents=True, exist_ok=True)
         page.screenshot(path=str(args.screenshot_dir / "dashboard.png"), full_page=True)
 
-        prepared_rows = page.locator("tbody tr").filter(has_text="Подготовлена, требуется проверка")
+        prepared_rows = page.locator('tbody tr[data-card-state="prepared"]')
+        expect(prepared_rows.first.locator('[data-state="needs_review"]')).to_be_visible()
         target_row = prepared_rows.first
         source_filename = target_row.locator("td").first.inner_text().splitlines()[0].strip()
         source_item = next(item for item in selected if item["filename"] == source_filename)

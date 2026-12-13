@@ -3,7 +3,7 @@
 {% set mixed_upload = registry == 'mixed' %}
 {% set registry_title = 'Общая загрузка документов' if mixed_upload else {'persons':'Физические лица', 'organizations':'Юридические лица, ИП', 'assignments':'Назначения'}.get(registry, 'Физические лица') %}
 {% set registry_url = '/debtors' if mixed_upload else '/assignments' if registry == 'assignments' else '/debtors?registry=' ~ registry %}
-{% block title %}{{ registry_title }} — Заполнение по документам — СРО-робот{% endblock %}
+{% block title %}{{ registry_title if mixed_upload else 'Поиск в КАД' }} — СРО-робот{% endblock %}
 {% block extra_head %}
 {% if not mixed_upload %}
 <script src="{{ url_for('static', path='kad-page-location.js') }}?v={{ review_asset_versions['kad-page-location.js'] }}"></script>
@@ -16,7 +16,7 @@
 {% if recognition_only %}<p role="status" class="notice info">Документы обрабатываются локально. Подготовка карточек и действия в СРО отключены.</p>{% endif %}
 {% else %}
 <section id="kad-search" class="panel kad-search" aria-labelledby="kad-search-title">
-  <h1 id="kad-search-title">Поиск судебного акта в КАД</h1>
+  <h1 id="kad-search-title">Поиск судебного акта</h1>
   {% if local_review_result == 'duplicate' %}
   <p role="status" class="field-warning">Карточка уже есть. Правки сохранены в задании.</p>
   {% endif %}
@@ -24,13 +24,14 @@
     {% if kad_retry_case %}<p class="muted">Сверьте номер дела и дату с PDF.</p>{% endif %}
     <div class="kad-search-fields">
       <label for="kad-case-number">Номер дела
-        <input id="kad-case-number" type="text" name="case_number" value="{{ kad_retry_case }}" placeholder="А40-12345/2026" maxlength="64" required autocomplete="off" class="kad-search-input"{% if local_review_result %} autofocus{% endif %}>
+        <input id="kad-case-number" type="text" name="case_number" value="{{ kad_retry_case }}" placeholder="А40-12345/2026" maxlength="64" required autocomplete="off" spellcheck="false" class="kad-search-input"{% if local_review_result or not request.query_params %} autofocus{% endif %}>
       </label>
-      <label for="kad-act-date">Дата акта
+      <label for="kad-act-date">Дата акта <span class="muted">по желанию</span>
         <input id="kad-act-date" type="date" name="act_date" value="{{ kad_retry_date }}" aria-describedby="kad-act-date-help" class="kad-search-input">
       </label>
       <button type="submit" class="btn-primary">Найти дело в КАД</button>
     </div>
+    <div id="kad-case-work" aria-live="polite" hidden></div>
     <p id="kad-act-date-help" class="sr-only">Дата на первой странице акта. Можно вставить в формате ДД.ММ.ГГГГ. Без даты будут показаны видимые документы дела.</p>
     <p id="kad-browser-status" data-state="checking" role="status" aria-live="polite" class="kad-search-status">Подключаем помощник КАД…</p>
     <p id="kad-manual-search" hidden><a href="https://kad.arbitr.ru/" target="_blank" rel="noopener noreferrer">Открыть КАД вручную</a></p>

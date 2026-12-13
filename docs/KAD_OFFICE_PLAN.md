@@ -1,0 +1,55 @@
+# From a docket to a prepared appointment
+
+The staff member enters a case number, checks evidence where necessary,
+supplies office decisions and proceeds to the next case. Measure elapsed
+time and manual edits. A completed local draft, an open external form and a
+verified registry entry are distinct outcomes.
+
+## Current iteration
+
+Delivered locally on develop: the search workspace normalizes pasted dockets,
+looks up shared KAD work, distinguishes earlier reviewed work after a rerun
+and keeps acts separate. The worklist emphasizes the docket, act date and
+review action. Coverage includes two staff, repeated recognition and rejection
+in `test_office_docket_lookup_shows_each_act_without_merging_or_changing_receipts`.
+
+Next: qualify selection from actual PDF content and handle multiple plausible
+acts. The helper currently still needs an explicit document choice. Update
+this page at each verified checkpoint.
+
+## Acceptance checklist
+
+- [ ] Docket only. Normalize pasted numbers. Select automatically only on
+  evidence from the source act, including the docket, act type and debtor
+  role. Keep the candidate inventory, selection reason and exact PDF identity.
+  Explain competing options. A partial chronology or the newest title alone
+  cannot establish the intended act.
+- [ ] Review. Legible responsive navigation, search and worklist. Show
+  uncertain or conflicting values first with source highlights and corrections
+  in context. Keep all other values and the original available for inspection.
+- [ ] One journey. Review the debtor once, reuse a confirmed match and
+  carry the verified act into the appointment. Preserve separate refusal and
+  standard paths, employee choices, save-and-exit and next-case navigation.
+- [ ] SROArbitr. Prepare the appointment from the reviewed local draft.
+  Verify field ownership and WebForms postbacks on isolated fixtures.
+  Keep ambiguous outcomes separate from success. No external Save, Send,
+  assignment Add, existing-record edit or bypass of write guards.
+- [ ] Batch. Paste a list, validate it, retain order and durable per-employee
+  progress, use bounded ordinary KAD requests, pause on challenges, resume
+  after interruption and reconcile unknown receipts before retrying.
+- [ ] Reuse. Surface existing work across staff for a docket. Prevent duplicate
+  debtors and assignments under concurrent requests. Different acts for one
+  person remain distinct. A matching docket is navigation only. Fresh person
+  blanks on repeated explicit requests remain a temporary local test exception.
+- [ ] Measurement. Report observed elapsed times, reviewed field corrections,
+  unchanged reviews, automatic selections, ready assignments and reasons for
+  manual intervention. Specify denominators and missing data. Exclude replay
+  double counting and do not infer staff hours saved from elapsed time.
+
+## Verification
+
+Use synthetic acts, disposable PostgreSQL and browser tests with external
+writes blocked. Check keyboard navigation, narrow and desktop screens,
+two employees, repeated PDF, new act, ambiguous or stale identity, and
+interrupted processing. Publish reviewed stages to develop. Record live
+external qualification and deployment separately from local verification.

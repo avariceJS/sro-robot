@@ -147,6 +147,78 @@ class KadSourceIdentityPostgreSQLTests(unittest.TestCase):
             kad_operations.complete_import(db, decision, task, user_id)
             return task.id
 
+    def test_office_docket_lookup_shows_each_act_without_merging_or_changing_receipts(self) -> None:
+        owner, colleague = self.users
+        number = "А98-" + str(uuid.uuid4().int % 10**12) + "/2099"
+
+        def act(index):
+            source = {**self.source(str(uuid.uuid4())), "caseNumber": number}
+            return self.create_run(owner, str(index) * 48, source)
+
+        first, second, corrected = [act(i) for i in range(1, 4)]
+        old = self.create_run(owner, "4" * 48, {**self.source(), "caseNumber": number})
+        latest = self.create_run(owner, "5" * 48, {**self.source(), "caseNumber": number}, reprocess=True)
+        with session_scope() as db:
+            for task_id in (first, second, corrected, old, latest):
+                task = db.get(Task, task_id)
+                self.assertTrue(tasks.claim_unleased_task(db, task))
+                tasks.transition_task_status(task, TaskStatus.needs_review)
+                task.case_number = number
+                task.values = {"doc_date": "11.02.2099"}
+            db.get(Task, corrected).values = {"case_number": "А98-99/2098"}
+            db.get(Task, first).values = {"case_number": number.replace("А", "a").replace("-", " – ")}
+            card = DebtorCardDraft(display_name="Synthetic", source_task_id=first,
+                                   preparation_state="reviewed", created_by_id=owner, updated_by_id=owner)
+            db.add(card)
+            db.flush()
+            draft = AssignmentDraft(debtor_card_id=card.id, source_task_id=first,
+                                    case_number=number, created_by_id=owner, updated_by_id=owner)
+            db.add(draft)
+            db.flush()
+            card_id, draft_id = card.id, draft.id
+        app.dependency_overrides[current_user] = lambda: SimpleNamespace(id=colleague)
+        try:
+            client = TestClient(app)
+            def lookup(docket, actor=colleague):
+                return client.post("/debtors/intake/case-work", headers={"Origin": "http://testserver"},
+                                   data={"case_number": docket, "employee": actor})
+
+            response = lookup("№ " + number.replace("А", "a").replace("-", " – "))
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.headers["cache-control"], "no-store")
+            matches = response.json()["matches"]
+            self.assertEqual([row["task"] for row in matches], [latest, second, first])
+            self.assertEqual(matches[0]["date"], "11.02.2099")
+            self.assertIsNone(matches[0]["assignment"])
+            self.assertEqual((matches[2]["card"], matches[2]["assignment"]), (card_id, draft_id))
+            self.assertNotIn("selectedUrl", response.text)
+            self.assertEqual(lookup(number, owner).status_code, 409)
+            self.assertEqual(lookup(number[:-1]).status_code, 422)
+            self.assertEqual(lookup(number.replace("2099", "2098")).json()["matches"], [])
+            with session_scope() as db:
+                previous = DebtorCardDraft(display_name="Previous", source_task_id=old,
+                                           preparation_state="reviewed", created_by_id=owner, updated_by_id=owner)
+                db.add(previous)
+                db.flush()
+                archived = AssignmentDraft(debtor_card_id=previous.id, source_task_id=old,
+                                           case_number=number, created_by_id=owner, updated_by_id=owner)
+                db.add(archived)
+                db.flush()
+                earlier = (previous.id, archived.id)
+            for rejected in (False, True):
+                if rejected:
+                    with session_scope() as db:
+                        tasks.transition_task_status(db.get(Task, latest), TaskStatus.rejected)
+                results = lookup(number).json()["matches"]
+                self.assertEqual(latest in [row["task"] for row in results], not rejected)
+                historical, = [row for row in results if row["previous"]]
+                self.assertEqual(historical["task"], old)
+                self.assertEqual((historical["card"], historical["assignment"]), earlier)
+        finally:
+            app.dependency_overrides.pop(current_user, None)
+        with SessionLocal() as db:
+            self.assertEqual(bulk.personal_kad_history_page(db, colleague, 1)["acts"], [])
+
     def test_same_kad_act_replays_across_staff_but_other_act_in_same_case_does_not(self) -> None:
         first = self.create_run(self.users[0], "1" * 48, self.source())
         replay = self.create_run(

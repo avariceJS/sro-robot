@@ -56,6 +56,7 @@ from ..services import assignments, sro_person_preview
 from ..services.assignments import ENTITY_CARD_FIELDS, PREPARATION_KEY, reviewed_debtor_match
 from ..observability import request_id_from_scope
 from ..web.templates import templates
+from sro_robot.core.validators import normalize_case_number
 from sro_robot.core.ocr import (
     OFFICE_PHOTO_FORMATS,
     IMAGE_SUFFIXES,
@@ -384,6 +385,21 @@ async def task_restore_review_proposals(
         operation_ids=operation_ids,
         ocr_review_operation_id=ocr_review_operation_id,
     )
+
+
+@router.post("/debtors/intake/case-work")
+def kad_case_work(
+    case_number: str = Form(..., max_length=64),
+    employee: int = Form(...),
+    user: User = Depends(current_user),
+    db: Session = Depends(get_session),
+):
+    if employee != user.id:
+        raise HTTPException(409, "Учётная запись изменилась")
+    number = normalize_case_number(case_number)
+    if not re.fullmatch(r"А[0-9]{1,3}-[0-9]+/[0-9]{4}", number):
+        raise HTTPException(422, "Проверьте номер дела")
+    return JSONResponse(bulk.kad_case_work(db, number), headers={"Cache-Control": "no-store"})
 
 
 @router.get("/debtors/intake", name="tasks_page")

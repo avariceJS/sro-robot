@@ -17,13 +17,14 @@ from ..db.models import (
     IntakeOperation,
     IntakeSource,
     KadImportRequestReceipt,
+    KadSourceRun,
     OcrRetryRun,
     Task,
     TaskStatus,
     User,
 )
-from . import fields, kad_import, ocr_retries, outbox, tasks
-from .assignments import PREPARATION_KEY
+from . import fields, kad_import, kad_operations, ocr_retries, outbox, tasks
+from .assignments import ASSIGNMENT_STATUSES, PREPARATION_KEY
 from .ocr_provenance import local_ocr_task_eligibility
 
 PAGE_SIZE = 50
@@ -33,6 +34,13 @@ INTAKE_HISTORY_PAGE_SIZE = 50
 UPLOAD_INTAKE_SOURCES = (IntakeSource.upload, IntakeSource.batch)
 OCR_ATTEMPTS_PER_PAGE = 20
 OCR_RETRY_REVIEW_PAGE_SIZE = 25
+
+
+def _act_date(task: Task) -> str:
+    if "doc_date" in (task.values or {}):
+        return task.values["doc_date"] or ""
+    date_field = (task.recognized or {}).get("doc_date")
+    return (date_field.get("value") or "") if isinstance(date_field, dict) else ""
 
 
 def bulk_task_context(
@@ -128,6 +136,7 @@ def bulk_task_context(
         preparation = (task.recognized or {}).get(PREPARATION_KEY) or {}
         task_rows.append({
             "task": task, "summary": fields.summary(task), "status_ru": labels[task.id],
+            "act_date": _act_date(task),
             "can_reject": task.status in tasks.REJECTABLE_TASK_STATUSES,
             "internal_card_id": card_id, "internal_card_state": card_state,
             "assignment_id": assignment_id,
@@ -301,6 +310,48 @@ def intake_history_page(db: Session, page: int = 1, filename_query: str = "") ->
         "total": total,
         "filename_query": filename_query,
     }
+
+
+def kad_case_work(db: Session, number: str) -> dict:
+    """Navigation to shared office work only. Never infer identity from a docket."""
+    limit = 5
+    source = Task.recognized[kad_import.SOURCE_KEY]
+
+    def normalized(column):
+        compact = func.regexp_replace(column, r"\s+", "", "g")
+        return func.translate(func.ltrim(compact, "№"), "aAа–—", "ААА--")
+
+    current = kad_operations.latest_completed_run_clause().label("current_run")
+    # Older OCR attempts are not additional acts. Retain links to work that
+    # was already reviewed, without attaching those records to the new PDF.
+    reviewed = DebtorCardDraft.preparation_state == "reviewed"
+    reused = AssignmentDraft.debtor_card_id.is_not(None) & DebtorCardDraft.id.is_(None)
+    rows = db.execute(
+        select(Task, DebtorCardDraft.id, AssignmentDraft.id, AssignmentDraft.status, current)
+        .outerjoin(KadSourceRun, KadSourceRun.task_id == Task.id)
+        .outerjoin(DebtorCardDraft, DebtorCardDraft.source_task_id == Task.id)
+        .outerjoin(AssignmentDraft, and_(
+            AssignmentDraft.source_task_id == Task.id, normalized(AssignmentDraft.case_number) == number,
+        ))
+        .where(
+            Task.case_number == number,
+            Task.status.not_in((TaskStatus.new, TaskStatus.recognizing, TaskStatus.rejected, TaskStatus.failed)),
+            current | reviewed | reused,
+            source["provider"].astext == "kad.arbitr.ru", source["caseNumber"].astext == number,
+            normalized(func.coalesce(Task.values["case_number"].astext, Task.case_number)) == number,
+        )
+        .order_by(current.desc(), Task.created_at.desc(), Task.id.desc()).limit(limit + 1)
+    ).all()
+    labels = tasks.status_labels(db, [row[0] for row in rows[:limit]])
+    matches = []
+    for task, card_id, assignment_id, state, is_current in rows[:limit]:
+        matches.append({
+            "task": task.id, "date": _act_date(task), "previous": not is_current,
+            "participant": fields.summary(task), "status": labels[task.id],
+            "card": card_id, "assignment": assignment_id,
+            "assignment_status": ASSIGNMENT_STATUSES.get(state, ""),
+        })
+    return {"matches": matches, "more": len(rows) > limit}
 
 
 def personal_kad_history_page(db: Session, user_id: int, page: int) -> dict:

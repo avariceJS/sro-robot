@@ -31,7 +31,7 @@ from ..db.models import (
 )
 from ..services import assignment_documents, assignments
 from ..services import case_packages
-from ..services import tasks, fields, kad_import
+from ..services import tasks, fields, kad_import, kad_operations
 from ..observability import request_id_from_scope
 from ..web.templates import templates
 from ..workers.queues import QueueUnavailable, enqueue_sro_form_preview
@@ -563,8 +563,6 @@ def _kad_registry_reviews(db, registry: str, query: str):
     """Use the persisted OCR destination until the source has its own internal card."""
     person = registry == "persons"
     route = Task.recognized[tasks.MIXED_ROUTE_KEY]
-    newer = aliased(KadSourceRun)
-    next_task = aliased(Task)
     reviews = select(Task).outerjoin(KadSourceRun, KadSourceRun.task_id == Task.id).where(
         Task.status == TaskStatus.needs_review,
         Task.scenario == ("person_card" if person else "entity_review"),
@@ -572,11 +570,7 @@ def _kad_registry_reviews(db, registry: str, query: str):
         route["registry"].astext == registry,
         route["subject_kind"].astext.in_(("person",) if person else ("legal_entity", "sole_proprietor")),
         ~select(DebtorCardDraft.id).where(DebtorCardDraft.source_task_id == Task.id).exists(),
-        ~select(newer.id).join(next_task, next_task.id == newer.task_id).where(
-            next_task.status.not_in((TaskStatus.new, TaskStatus.recognizing, TaskStatus.failed)),
-            newer.source_identity_sha256 == KadSourceRun.source_identity_sha256,
-            newer.generation > KadSourceRun.generation,
-        ).exists(),
+        kad_operations.latest_completed_run_clause(),
     )
     if not query:
         return reviews

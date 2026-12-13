@@ -14,13 +14,12 @@
   <nav class="task-status-filters" aria-label="Фильтр статуса заданий">
     {% for status, label in [('', 'Все'), ('needs_review', 'Нужна проверка'), ('queued', 'В очереди'), ('processing', 'Обрабатывается'), ('prepared', 'Карточка проверена'), ('failed', 'Ошибка'), ('other', 'Другие статусы')] %}
     {% set count = counts[status or 'total'] %}
-    {% if status != 'other' or count or status_filter == status %}
+    {% if count or status_filter == status or not status %}
     <a id="task-dashboard-filter-{{ status or 'all' }}" href="{{ filter_url.include_query_params(status=status) if status else filter_url }}"{% if status_filter == status %} aria-current="page"{% endif %}>{{ label }} ({{ count }})</a>
     {% endif %}
     {% endfor %}
   </nav>
   {% endif %}
-  {% if counts.assignment_drafts %}<p class="muted worklist-note">Черновики назначений · {{ counts.assignment_drafts }}</p>{% endif %}
   {% if oldest_queued_age_seconds is not none %}
   <p class="muted worklist-note" role="status">Самое старое задание ожидает обработки
     {% if oldest_queued_age_seconds >= 86400 %}{{ oldest_queued_age_seconds // 86400 }} дн.
@@ -34,9 +33,9 @@
   <div class="table-wrap app-table-wrap"><table role="table">
     <thead role="rowgroup">
       <tr role="row">
-        <th scope="col" role="columnheader">Документ</th>
+        <th scope="col" role="columnheader">Дело и документ</th>
         <th scope="col" role="columnheader">Участник</th>
-        <th scope="col" role="columnheader">Номер дела</th>
+        <th scope="col" role="columnheader">Дата акта</th>
         <th scope="col" role="columnheader">Статус</th>
         <th scope="col" role="columnheader"><span class="sr-only">Действия</span></th>
       </tr>
@@ -45,14 +44,19 @@
       {% for row in task_rows %}
       {% set intake_item = row.task.intake_item %}
       {% set source = intake_item.source.value if intake_item else row.task.document.source.value %}
-      <tr role="row">
+      <tr role="row" data-card-state="{{ row.internal_card_state or '' }}">
         <td role="cell">
-          {{ intake_item.filename if intake_item else row.task.document.filename }}
-          <div class="muted text-xs">{{ {'kad': 'КАД', 'upload': 'Загрузка файла', 'batch': 'Партия файлов', 'mailbox': 'Почта', 'folder': 'Папка'}.get(source, 'Источник не указан') }}</div>
+          {% if source == 'kad' %}
+            <strong>{{ row.task.case_number or (row.task.recognized or {}).get('_kad_source_v1', {}).get('caseNumber') or 'Документ КАД' }}</strong>
+            <div class="document-origin">КАД · №{{ row.task.id }}</div>
+          {% else %}
+            {{ intake_item.filename if intake_item else row.task.document.filename }}
+            <div class="document-origin">{{ row.task.case_number or {'upload': 'Загрузка файла', 'batch': 'Партия файлов', 'mailbox': 'Почта', 'folder': 'Папка'}.get(source, 'Источник не указан') }}</div>
+          {% endif %}
         </td>
         <td role="cell">{{ row.summary or "—" }}</td>
-        <td role="cell">{{ row.task.case_number or "—" }}</td>
-        <td role="cell"><span class="status">{{ row.status_ru }}</span></td>
+        <td role="cell">{{ row.act_date or "—" }}</td>
+        <td role="cell"><span class="status" data-state="{{ row.task.status.value }}">{{ row.status_ru }}</span></td>
         <td role="cell">
           <div class="task-row-links">
             <a class="primary-link" id="task-dashboard-open-{{ row.task.id }}" href="{{ url_for('task_page', task_id=row.task.id).include_query_params(**({'registry': request.query_params.get('registry')} if request.query_params.get('registry') else {})).include_query_params(intake=intake_query) if intake_query else url_for('task_page', task_id=row.task.id).include_query_params(**({'registry': request.query_params.get('registry')} if request.query_params.get('registry') else {})) }}">{{ 'Открыть' if row.task.status == 'rejected' else 'Проверить' }}</a>
@@ -64,7 +68,7 @@
             {% if row.assignment_id %}<a href="{{ url_for('assignment_page', assignment_id=row.assignment_id) }}">Назначение</a>{% endif %}
             {% if row.can_reject %}<a class="muted" href="{{ url_for('task_confirm_reject', task_id=row.task.id).include_query_params(from_list='1', **worklist_query) }}">Отклонить…</a>{% endif %}
           </div>
-          {% if row.internal_card_id and row.internal_card_state == "prepared" %}<small>Подготовлена, требуется проверка</small>
+          {% if row.internal_card_id and row.internal_card_state == "prepared" and row.task.status != "needs_review" %}<small>Подготовлена, требуется проверка</small>
           {% elif row.internal_card_id and row.internal_card_state == "reviewed" %}<small>Проверена сотрудником</small>{% endif %}
         </td>
       </tr>
