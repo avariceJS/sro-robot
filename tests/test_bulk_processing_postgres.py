@@ -30,7 +30,6 @@ from app.db.base import get_session
 from app.main import app
 from sro_robot.core.entity_extract import parse_entity
 from sro_robot.core.extract import parse
-from sro_robot.scenarios.base import ScenarioResult
 from tests.postgres_safety import assert_disposable_postgres
 
 
@@ -836,21 +835,19 @@ class BulkProcessingPostgresTests(unittest.TestCase):
             card = db.get(DebtorCardDraft, card_id)
             self.assertEqual((card.source_task_id, card.version), (original_id, original_version))
             self.assertTrue(tasks.claim_sro_preview(db, first_task, self.users[0], open_sro_form=True))
-            tasks.begin_preview(db, first_task, ["synthetic-form"], self.users[0])
-            preview = tasks.preview_token(first_task)
-            self.assertTrue(tasks.decide_preview(db, first_task, "save", self.users[0], expected_token=preview))
-            self.assertTrue(tasks.consume_preview_save(db, first_task, self.users[0], preview))
-            self.assertTrue(tasks.complete_sro_preview(db, first_task, ScenarioResult(
-                ok=True, saved=True,
-                record_url="https://sroarbitr.sro-service.ru/register/person_card.aspx?id=f06d201d-24f2-4f87-9379-8c268f52d137",
-            ), self.users[0]))
-        response = self.post_review_form(first_id, "", user=0, action="saved-person-assignment")
-        self.assertEqual(response.status_code, 303)
+            url = "https://sroarbitr.sro-service.ru/register/person_card.aspx?id=f06d201d-24f2-4f87-9379-8c268f52d137"
+            tasks.complete_person_window_target(db, first_task, self.users[0], url, blank=True)
+            self.assertEqual(first_task.status, TaskStatus.awaiting_preview)
+            self.assertEqual(first_task.browser_decision, "chrome_ready")
+            self.assertIsNone(tasks.saved_sro_record_url(first_task))
+        with patch("app.api.routes_tasks.settings.sro_local_person_window", True):
+            response = self.post_review_form(first_id, "", user=0, action="sro-person-preview")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["url"], url)
+        self.assertEqual(response.json()["fields"]["comment"], "А99-99/2099")
         with SessionLocal() as db:
             draft = db.scalar(select(AssignmentDraft).where(AssignmentDraft.source_task_id == first_id))
-            self.assertEqual(draft.debtor_card_id, card_id)
-            self.assertEqual(draft.case_number, "А99-99/2099")
-            self.assertEqual(draft.values["arbitration_court"], "")
+            self.assertIsNone(draft)
 
     def test_ocr_prepares_internal_card_without_implying_assignment_intent(self):
         operation_id = self.make_operation()

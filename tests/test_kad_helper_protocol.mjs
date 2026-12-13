@@ -23,6 +23,7 @@ async function harness({browserOnly = false, withImportScripts = true, nativeCap
   const protocolSource = await readFile(new URL('protocol.js', ROOT), 'utf8');
   const nativeSource = await readFile(new URL('native-pdf.js', ROOT), 'utf8');
   const bridgeSource = await readFile(new URL('bridge.js', ROOT), 'utf8');
+  const personPreviewSource = await readFile(new URL('person-preview.js', ROOT), 'utf8');
   const extensionApi = {
     runtime: {
       id: 'synthetic-extension-id',
@@ -77,10 +78,17 @@ async function harness({browserOnly = false, withImportScripts = true, nativeCap
   };
   sandbox[browserOnly ? 'browser' : 'chrome'] = extensionApi;
   const context = vm.createContext(sandbox);
-  if (withImportScripts) context.importScripts = file => {
-    const source = file === 'protocol.js' ? protocolSource : file === 'native-pdf.js' ? nativeSource : file === 'bridge.js' ? bridgeSource : null;
-    if (!source) throw new Error('unexpected_import');
-    vm.runInContext(source, context, { filename: file });
+  const scripts = {
+    'protocol.js': protocolSource,
+    'native-pdf.js': nativeSource,
+    'bridge.js': bridgeSource,
+    'person-preview.js': personPreviewSource,
+  };
+  if (withImportScripts) context.importScripts = (...files) => {
+    for (const file of files) {
+      if (!Object.hasOwn(scripts, file)) throw new Error('unexpected_import');
+      vm.runInContext(scripts[file], context, {filename: file});
+    }
   };
   else {
     vm.runInContext(protocolSource, context, { filename: 'protocol.js' });
@@ -282,12 +290,22 @@ test('Firefox MV3 background scripts work without importScripts and with browser
   assert.equal(h.stored.get('kad:1').phase, 'card');
 });
 
+test('Chrome reports person preview support only on local office record pages', async () => {
+  const h = await harness();
+  h.extensionApi.debugger = {};
+  const message = {type: 'person-preview-capabilities'};
+  const office = h.sender(1, {url: 'http://127.0.0.1:8000/assignments/17'});
+  assert.equal((await h.send(message, office)).ok, true);
+  assert.equal((await h.send(message, {...office, frameId: 2})).ok, false);
+  assert.equal((await h.send(message, {...office, url: 'https://other.invalid/tasks/17'})).ok, false);
+});
+
 test('extension manifest declares compatible dual MV3 background formats and the Chrome debugger permission', async () => {
   const manifest = JSON.parse(await readFile(new URL('manifest.json', ROOT), 'utf8'));
   assert.equal(manifest.version, '0.3.1');
   assert.equal(manifest.minimum_chrome_version, '121');
   assert.equal(manifest.browser_specific_settings.gecko.strict_min_version, '128');
-  assert.deepEqual(manifest.background.scripts, ['protocol.js', 'native-pdf.js', 'bridge.js', 'background.js']);
+  assert.deepEqual(manifest.background.scripts, ['protocol.js', 'native-pdf.js', 'bridge.js', 'person-preview.js', 'background.js']);
   assert.equal(manifest.background.service_worker, 'background.js');
   assert.deepEqual(manifest.permissions, ['storage', 'debugger']);
   assert.deepEqual(manifest.host_permissions, [
