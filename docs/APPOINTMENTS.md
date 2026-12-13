@@ -32,6 +32,14 @@ debtor from the source task before editing the appointment. The same imported
 source reopens the existing task. The workflow retains uncertain identities
 for employee review and the usual one-action handoff.
 
+When no draft was staged, **Создать назначение** on the reviewed KAD person
+card starts the first office assignment with the source PDF, case and act
+date. A completed desktop blank preview preserves that local handoff only
+while the approved values, bound card and debtor details still match. An
+in-progress or failed blank requires resolution first. The desktop preview
+does not confirm an SROArbitr save. Staff can complete the entire internal
+workflow without opening a blank.
+
 If the approved act matches one reviewed debtor by validated identifiers, the
 review shows that card and lets staff start the assignment from the current
 act. The server rechecks the approval snapshot and debtor identifiers during

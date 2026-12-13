@@ -795,7 +795,9 @@ def assignment_from_other_intake(db: Session, task: Task, debtor_id: int) -> Ass
         return None
     if len(matches) != 1:
         raise DraftConflict("Для этого PDF уже есть несколько назначений. Сверьте их в реестре.")
-    if task.status != TaskStatus.approved and not (
+    preview = (_kad_person_preview(task) and task_service.person_window_debtor_id(task) == debtor_id
+               and task_service.approval_matches(db, task))
+    if task.status != TaskStatus.approved and not preview and not (
             getattr(task, "scenario", None) == "person_card" and task_service.saved_sro_record_url(task)):
         raise DraftConflict("Подтвердите реквизиты акта, чтобы открыть существующее назначение.")
     draft, prior = matches[0]
@@ -813,6 +815,32 @@ def assignment_from_other_intake(db: Session, task: Task, debtor_id: int) -> Ass
     ):
         raise DraftConflict("Для этого PDF уже есть назначение. Сверьте прежнее назначение и реквизиты акта.")
     return draft
+
+
+def is_kad_person_source(task: Task | None) -> bool:
+    source = (getattr(task, "recognized", None) or {}).get(kad_import.SOURCE_KEY)
+    return bool(isinstance(source, dict) and source.get("provider") == "kad.arbitr.ru"
+                and task.scenario == "person_card")
+
+
+def _kad_person_preview(task: Task | None) -> bool:
+    # A detached blank preserves the local approval. It supplies no Save receipt.
+    return bool(
+        is_kad_person_source(task) and task.status == TaskStatus.awaiting_preview
+        and task.browser_decision == "chrome_ready" and task.approved_by_id is not None
+        and task_service.can_request_person_blank(task, task.approved_by_id)
+        and task_service.person_blank_request(task) and task_service.person_window_debtor_id(task)
+        and task.preview_destination.get("blank") is True
+    )
+
+
+def _check_pending_blank(task: Task | None) -> None:
+    if not is_kad_person_source(task) or not task_service.person_blank_request(task):
+        return
+    if task_service.person_window_in_progress(task):
+        raise DraftNotReady("Дождитесь открытия бланка СРО и обновите страницу назначения")
+    if task.browser_decision == "preview_failed":
+        raise DraftNotReady("Бланк СРО не открылся. Сверьте результат в СРОАрбитре перед продолжением")
 
 
 def create_assignment_draft(
@@ -856,10 +884,11 @@ def create_assignment_draft(
         and (task_service.person_window_debtor_id(source_task) or
              (debtor.id if debtor.source_task_id == source_task.id else None)) == debtor.id
     )
+    preview_source = office_handoff and _kad_person_preview(source_task)
     if office_handoff:
-        if source_task is None or (source_task.status != TaskStatus.approved and not saved_person_source):
+        if source_task is None or (source_task.status != TaskStatus.approved and not (saved_person_source or preview_source)):
             raise DraftNotReady("Нужна проверенная карточка должника по этому акту")
-        if saved_person_source:
+        if saved_person_source or preview_source:
             check_assignment_debtor(db, source_task, debtor, staged_kad_review=False)
         if debtor.source_task_id != source_task.id and not saved_person_source:
             if source_review_token != task_service.review_token(source_task):
@@ -894,9 +923,10 @@ def create_assignment_draft(
         )
         if appointment_review and source_review_token != task_service.review_token(source_task):
             raise DraftConflict("Исходное задание изменилось; проверьте акт и повторите выбор должника")
-        if not appointment_review and ((source_task.status != TaskStatus.approved and not (saved_durable or saved_person_source)) or not task_service.approval_matches(db, source_task)):
+        eligible = source_task.status == TaskStatus.approved or saved_durable or saved_person_source or preview_source
+        if not appointment_review and (not eligible or not task_service.approval_matches(db, source_task)):
             raise DraftNotReady("Сначала проверьте и подтвердите исходное задание")
-        if source_task.status == TaskStatus.approved or appointment_review or saved_person_source:
+        if source_task.status == TaskStatus.approved or appointment_review or saved_person_source or preview_source:
             # The debtor lock also serializes separate receipts of these exact bytes.
             existing = assignment_from_other_intake(db, source_task, debtor.id)
             if existing is not None:
@@ -1133,8 +1163,13 @@ def create_assignment_draft_once(
                 task_service.assert_review_token(db, source_task, source_review_token)
             except ValueError as exc:
                 raise DraftConflict("Исходное задание изменилось. Проверьте актуальные данные") from exc
+            if is_kad_person_source(source_task):
+                _check_pending_blank(source_task)
+                if ((source_task.status != TaskStatus.approved and not _kad_person_preview(source_task))
+                        or not task_service.approval_matches(db, source_task)):
+                    raise DraftNotReady("Сначала подтвердите актуальные данные в исходном задании КАД")
         saved_card = update_debtor_card(db, debtor_id, user_id, expected_version, values, confirm=True)
-        if source_task is not None:
+        if source_task is not None and not _kad_person_preview(source_task):
             sync_card_to_approved_task(db, saved_card, source_task, user_id, request_id)
     source_options = {}
     if source_task is not None:
@@ -1147,6 +1182,8 @@ def create_assignment_draft_once(
             ),
             "source_court": assignment_prefill_preview(source_card.values.get("court") or {})["value"],
         }
+        if is_kad_person_source(source_task):
+            source_options.update(office_handoff=True, initial_status="awaiting_information")
     assignment = create_assignment_draft(db, debtor_id, user_id, **source_options)
     receipt = db.get(AssignmentCreateRequest, request_hash)
     receipt.assignment_id = assignment.id
@@ -1501,9 +1538,12 @@ def check_assignment_source(db: Session, source: Task | None, case_number: str, 
     from_kad = isinstance(kad_source, dict) and kad_source.get("provider") == "kad.arbitr.ru"
     if not from_kad and values.get(_KAD_SOURCE_REVIEW) is not True:
         return
+    _check_pending_blank(source)
     saved_person = bool(values.get(_OFFICE_HANDOFF) is True and task_service.saved_sro_record_url(source)
                         and source.scenario == "person_card")
-    if source is None or (source.status != TaskStatus.approved and not saved_person) or not task_service.approval_matches(db, source):
+    preview = values.get(_OFFICE_HANDOFF) is True and _kad_person_preview(source)
+    if (source is None or (source.status != TaskStatus.approved and not (saved_person or preview))
+            or not task_service.approval_matches(db, source)):
         raise DraftNotReady("Сначала подтвердите актуальные данные в исходном задании КАД")
     reviewed = source.values or {}
     if case_number != reviewed.get("case_number") or values.get("case_date") != reviewed.get("doc_date"):
@@ -1515,6 +1555,14 @@ def check_assignment_debtor(
 ) -> None:
     if debtor is None or debtor.preparation_state != "reviewed":
         raise DraftNotReady("Подтвердите связанную карточку должника перед завершением назначения")
+    if _kad_person_preview(source):
+        reviewed = card_of(source)
+        fields = {name: getattr(reviewed, name).value for name in DEBTOR_CARD_FIELDS}
+        if (source.id != debtor.source_task_id or task_service.person_window_debtor_id(source) != debtor.id
+                or not _person_matches_window(source, debtor)
+                or not submitted_card_values_match(debtor, fields)):
+            raise DraftNotReady("Данные карточки расходятся с проверенным актом КАД. Сверьте исходное задание.")
+        return
     if source is not None and (staged_kad_review or (
             getattr(source, "scenario", None) == "person_card" and task_service.saved_sro_record_url(source))):
         reviewed_card = card_of(source)
@@ -1599,11 +1647,11 @@ def update_assignment_draft(
     staged_kad_review = current_values.get(_KAD_SOURCE_REVIEW) is True
     if staged_kad_review:
         normalized_values[_KAD_SOURCE_REVIEW] = True
-    if status == "ready_for_review":
-        check_assignment_source(db, source, normalized_case, normalized_values)
     office_handoff = current_values.get(_OFFICE_HANDOFF) is True
     if office_handoff:
         normalized_values[_OFFICE_HANDOFF] = True
+    if status == "ready_for_review":
+        check_assignment_source(db, source, normalized_case, normalized_values)
     mode = normalized_values["workflow_mode"] or current_values.get("workflow_mode", "")
     if normalized_values["practitioner_reference"] and not mode:
         mode = "normal"

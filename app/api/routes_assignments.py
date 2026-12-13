@@ -1272,7 +1272,9 @@ def _perform_person_card_action(request, db, user, card, version, values, action
     approved_source = bool(source_task is not None and source_task.status == TaskStatus.approved
                            and tasks.approval_matches(db, source_task))
     if action == "assignment":
-        linked_task = source_task if approved_source else None
+        # A verified SRO save keeps its dedicated handoff. Never sync that record as an editable approval.
+        local_kad = assignments.is_kad_person_source(source_task) and not tasks.saved_sro_record_url(source_task)
+        linked_task = source_task if approved_source or local_kad else None
         if linked_task is not None and db.scalar(
             select(AssignmentDraft).where(AssignmentDraft.source_task_id == linked_task.id)
         ) is not None:

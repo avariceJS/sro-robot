@@ -3324,6 +3324,99 @@ class BulkProcessingPostgresTests(unittest.TestCase):
             self.assertEqual(draft.values["case_date"], "14.10.2099")
             self.assertEqual(draft.status, "awaiting_information")
 
+    def test_kad_assignment_from_person_card_after_local_save(self):
+        self.check_kad_person_assignment(preview=False)
+
+    def test_kad_assignment_from_person_card_after_blank_preview(self):
+        self.check_kad_person_assignment(preview=True)
+
+    def test_kad_verified_save_keeps_separate_card_assignment_action(self):
+        self.check_kad_person_assignment(preview=True, saved=True)
+
+    def check_kad_person_assignment(self, *, preview, saved=False):
+        from tests.test_kad_browser_import import source_payload
+
+        task_id = self.make_task()
+        actor = self.users[0]
+        with session_scope() as db:
+            db.get(Task, task_id).recognized = {
+                kad_import.SOURCE_KEY: kad_import.validate_source(source_payload(caseNumber="А99-12345/2099"))
+            }
+        self.assertTrue(self.recognize(task_id))
+        with SessionLocal() as db:
+            token = tasks.review_token(db.get(Task, task_id))
+        response = self.post_review_form(task_id, token, {"save_and_exit": "1"}, user=0)
+        self.assertEqual(response.status_code, 303)
+        with session_scope() as db:
+            task = db.get(Task, task_id)
+            card = db.scalar(select(DebtorCardDraft).where(DebtorCardDraft.source_task_id == task_id))
+            self.assertIsNone(db.scalar(select(AssignmentDraft.id).where(AssignmentDraft.source_task_id == task_id)))
+            if preview:
+                tasks.request_person_blank(db, task, actor, card.id)
+                key = tasks.person_blank_request(task)
+                self.assertTrue(tasks.claim_sro_preview(db, task, actor, open_sro_form=True, blank_request=key))
+                tasks.complete_person_window_target(
+                    db, task, actor,
+                    "https://sroarbitr.sro-service.ru/register/person_card.aspx?id=f06d201d-24f2-4f87-9379-8c268f52d137",
+                    blank=True, blank_request=key,
+                )
+                if saved:
+                    task.browser_decision = "saved"
+                    task.dry_run = False
+                    task.record_url = task.preview_destination["person_url"]
+                    db.flush()
+                    self.assertTrue(tasks.saved_sro_record_url(task))
+            card_id, version = card.id, card.version
+            values = {name: str((card.values.get(name) or {}).get("value") or "")
+                      for name in assignments.ENTITY_CARD_FIELDS["person"]}
+            action = dict(action="assignment", request_key=os.urandom(32).hex(),
+                          source_review_token=tasks.review_token(task))
+        first = self.post_person_card_action(card_id, version, values, **action)
+        self.assertEqual(first.status_code, 303)
+        replay = self.post_person_card_action(card_id, version, values, **action)
+        self.assertEqual(replay.headers["location"], first.headers["location"])
+        with SessionLocal() as db:
+            draft = db.execute(select(AssignmentDraft).where(AssignmentDraft.debtor_card_id == card_id)).scalar_one()
+            if saved:
+                self.assertIsNone(draft.source_task_id)
+                self.assertTrue(tasks.saved_sro_record_url(db.get(Task, task_id)))
+                return
+            self.assertEqual(draft.source_task_id, task_id)
+            self.assertEqual(draft.status, "awaiting_information")
+            self.assertEqual(draft.values["case_date"], "14.10.2099")
+            self.assertTrue(draft.values["_office_handoff"])
+            draft_id, version, case = draft.id, draft.version, draft.case_number
+        completion = {
+            "case_date": "14.10.2099", "arbitration_court": "Арбитражный суд",
+            "workflow_mode": "refusal", "outgoing_number": "2099-001",
+            "protocol_number": "45", "protocol_item_number": "1", "protocol_date": "16.10.2099",
+        }
+        if preview:
+            with SessionLocal() as db:
+                tasks.request_person_blank(db, db.get(Task, task_id), actor, card_id)
+                with self.assertRaisesRegex(assignments.DraftNotReady, "Дождитесь открытия"):
+                    assignments.update_assignment_draft(db, draft_id, actor, version, case, completion, "ready_for_review")
+            with SessionLocal() as db:
+                card = db.get(DebtorCardDraft, card_id)
+                assignments.update_debtor_card(
+                    db, card_id, actor, card.version, {**values, "address": "Изменённый адрес"}, confirm=True,
+                )
+                with self.assertRaisesRegex(assignments.DraftNotReady, "расходятся"):
+                    assignments.update_assignment_draft(db, draft_id, actor, version, case, completion, "ready_for_review")
+            with SessionLocal() as db:
+                db.get(Task, task_id).browser_decision = "save_unknown"
+                db.flush()
+                with self.assertRaisesRegex(assignments.DraftNotReady, "подтвердите"):
+                    assignments.update_assignment_draft(db, draft_id, actor, version, case, completion, "ready_for_review")
+        with session_scope() as db:
+            done = assignments.update_assignment_draft(db, draft_id, actor, version, case, completion, "ready_for_review")
+            self.assertEqual(done.status, "ready_for_review")
+            task = db.get(Task, task_id)
+            self.assertIsNone(tasks.saved_sro_record_url(task))
+            if preview:
+                self.assertEqual(task.browser_decision, "chrome_ready")
+                self.assertEqual(task.status, TaskStatus.awaiting_preview)
+
     def test_kad_office_handoff_requires_verified_case_and_date_when_finished(self):
         task_id = self.make_task()
         card_id = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
