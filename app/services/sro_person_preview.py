@@ -7,7 +7,7 @@ from playwright.sync_api import Error as BrowserError
 from sro_robot.core.models import DebtorCard
 from sro_robot.core.morph import guess_sex
 from sro_robot.platform import SroClient, SroError
-from sro_robot.scenarios.person_card import CARD_STATUS, PersonCardScenario
+from sro_robot.scenarios.person_card import ADDRESS_KIND_OPTIONS, CARD_STATUS, PersonCardScenario
 
 from ..settings import settings
 from . import auth, tasks
@@ -74,7 +74,7 @@ def new_target(client: SroClient, card: DebtorCard, scenario: PersonCardScenario
 def payload(card: DebtorCard, url: str, *, blank: bool) -> dict:
     if not tasks._verified_person_record_url(url):
         raise ValueError("Invalid SRO person card destination")
-    return {
+    result = {
         "url": url,
         "blank": blank,
         "fields": {
@@ -87,6 +87,12 @@ def payload(card: DebtorCard, url: str, *, blank: bool) -> dict:
             "status_select": CARD_STATUS,
         },
     }
+    if blank and (line := " ".join((card.address.value or "").split())):
+        result["address"] = {
+            "line": line,
+            "label": ADDRESS_KIND_OPTIONS.get(card.address_kind.value, "Адрес должника"),
+        }
+    return result
 
 
 def read_existing_form(db, user_id: int, person: DebtorCard) -> dict:

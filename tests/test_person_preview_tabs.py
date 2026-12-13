@@ -5,17 +5,32 @@ import unittest
 
 from playwright.sync_api import sync_playwright
 
+from app.services.sro_person_preview import payload
+from sro_robot.core.models import DebtorCard, Field
 from sro_robot.platform.pages import PERSON_SELECTORS
 
 
 class PersonPreviewTabsTests(unittest.TestCase):
+    def test_only_a_blank_gets_the_reviewed_address(self):
+        url = "https://sroarbitr.sro-service.ru/register/person_card.aspx?id=1e2f1e7a-4a46-4532-b2b9-46d559e7d2ca"
+        card = DebtorCard(address=Field(" Тестовая область,\n  ул. Макетная, д. 5 "), address_kind=Field("registration"))
+        self.assertNotIn("address", payload(card, url, blank=False))
+        self.assertEqual(payload(card, url, blank=True)["address"], {
+            "line": "Тестовая область, ул. Макетная, д. 5", "label": "Адрес регистрации",
+        })
+        card.address_kind = Field()
+        self.assertEqual(payload(card, url, blank=True)["address"]["label"], "Адрес должника")
+        card.address = Field(source_excerpt="Фрагмент без подтверждения")
+        self.assertNotIn("address", payload(card, url, blank=True))
+
     def test_tab_click_and_keyboard_keep_fields_without_postback(self):
         source = (Path(__file__).resolve().parents[1] / "browser-extension/kad-helper/person-preview.js").read_text()
         # Expose the same self-contained renderer passed to Chrome's Runtime.evaluate.
         source = source.replace("  const failures = {", """
           globalThis.showPreview = () => renderPreview(location.href,
             {last_name: 'Макетова', first_name: 'Анна', middle_name:'', inn:'', comment:'',
-             sex_select:'', status_select:''}, fields, true);
+             sex_select:'', status_select:''}, fields, true,
+             {line:'г. Тест, ул. Макетная, д. 5', label:'Фактический адрес'});
           const failures = {""")
         root = "ctl00_pContent_TabContainer1"
         main, contacts = root + "_TabPanel1", root + "_TabPanel5"
@@ -41,7 +56,11 @@ class PersonPreviewTabsTests(unittest.TestCase):
                 </div>
                 <div id="{main}" class="ajax__tab_panel">{inputs}{selects}</div>
                 <div id="{contacts}" class="ajax__tab_panel" style="visibility:hidden;display:none">
-                  <button>Добавить</button><div hidden>Редактор адреса</div>
+                  <button>Добавить</button><div hidden>Редактор адреса
+                    <input id="{PERSON_SELECTORS['addr_street'][1:]}">
+                    <input id="{PERSON_SELECTORS['addr_city'][1:]}">
+                  </div>
+                  <input id="{contacts}_ctrl_contact1_txt_ct_site_post_address">
                 </div>
               </div><button id="ctl00_pContent_BtnItemPersonOk">Сохранить</button></form>
             """)
@@ -54,6 +73,12 @@ class PersonPreviewTabsTests(unittest.TestCase):
             self.assertEqual(tab.evaluate("n => getComputedStyle(n).cursor"), "pointer")
             self.assertTrue(page.get_by_text("Добавить").is_disabled())
             self.assertFalse(page.get_by_text("Редактор адреса").is_visible())
+            street = page.locator(PERSON_SELECTORS["addr_street"])
+            self.assertTrue(street.is_visible())
+            self.assertFalse(street.is_editable())
+            self.assertEqual(page.get_by_label("Фактический адрес").input_value(), "г. Тест, ул. Макетная, д. 5")
+            self.assertEqual(page.locator(PERSON_SELECTORS["addr_city"]).input_value(), "")
+            self.assertEqual(page.locator("#" + contacts + "_ctrl_contact1_txt_ct_site_post_address").input_value(), "")
             tab.press("ArrowLeft")
             self.assertTrue(page.locator("#" + main).is_visible())
             self.assertFalse(page.locator("#" + contacts).is_visible())

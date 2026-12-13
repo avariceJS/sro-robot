@@ -13,7 +13,7 @@
     status_select: '#ctl00_pContent_TabContainer1_TabPanel1_dd_dic_id',
   };
 
-  function renderPreview(target, values, selectors, blank) {
+  function renderPreview(target, values, selectors, blank, address) {
     if (location.href !== target || !document.body?.textContent.includes('Вы вошли как')) return 'waiting';
     const nodes = Object.fromEntries(Object.entries(selectors).map(([key, selector]) => [key, document.querySelector(selector)]));
     if (Object.values(nodes).some(node => !node)) return 'waiting';
@@ -56,6 +56,20 @@
         node.value = values[key];
         if (node.value !== values[key]) return 'mismatch';
       }
+    }
+    // Surface the cloned Street input inline without opening the nested
+    // editor. The public website's postal address is a different field.
+    if (blank && address) {
+      const contacts = preview.querySelector('#ctl00_pContent_TabContainer1_TabPanel5');
+      const street = contacts?.querySelector('#ctl00_pContent_TabContainer1_TabPanel5_ctrl_contact1_TabContainer1_TabPanel1_txt_addr_street');
+      if (!(street instanceof HTMLInputElement) || street.type !== 'text' || street.value) return 'address';
+      const label = document.createElement('label');
+      label.htmlFor = street.id;
+      label.textContent = address.label;
+      street.value = address.line;
+      if (street.value !== address.line) return 'address';
+      street.style.cssText = 'display:block;width:100%;box-sizing:border-box;margin-bottom:12px';
+      contacts.prepend(label, street);
     }
     // The WebForms tab handlers were detached with the form. Switch only
     // the main person sections. Nested editors stay closed.
@@ -115,6 +129,7 @@
   }
 
   const failures = {
+    address: 'Не удалось найти пустое поле адреса в разделе «Контакты».',
     login: 'Войди в СРОАрбитр в этом профиле Chrome и снова открой форму из офиса.',
     mismatch: 'Открытая карточка СРО не совпала с проверенными реквизитами. Показ остановлен.',
     timeout: 'СРОАрбитр не открыл форму вовремя.',
@@ -124,11 +139,15 @@
     const source = new URL(sender.url);
     const target = new URL(message.form?.url);
     const values = message.form?.fields;
+    const address = message.form?.address ?? null;
     if (sender.id !== api.runtime.id || sender.frameId !== 0 || !Number.isInteger(sender.tab?.windowId)
         || !office.has(source.origin) || !/^\/(tasks|debtors|assignments)\/\d+$/.test(source.pathname)
         || target.origin !== vendor || target.pathname.toLowerCase() !== '/register/person_card.aspx'
         || target.username || target.password || target.hash || !/^\?id=[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(target.search)
         || typeof message.form.blank !== 'boolean'
+        || (address !== null && (!message.form.blank
+          || typeof address.line !== 'string' || !address.line.trim() || address.line.length > 2048
+          || typeof address.label !== 'string' || !address.label.trim() || address.label.length > 64))
         || !values || Object.keys(values).length !== Object.keys(fields).length
         || Object.keys(fields).some(key => typeof values[key] !== 'string' || values[key].length > 512)) {
       throw new Error('invalid');
@@ -198,7 +217,7 @@
           }
           networkLocked = true;
           response = await send('Runtime.evaluate', {
-            expression: `(${renderPreview.toString()})(${[target.href, values, fields, message.form.blank].map(x => JSON.stringify(x)).join(',')})`,
+            expression: `(${renderPreview.toString()})(${[target.href, values, fields, message.form.blank, address].map(x => JSON.stringify(x)).join(',')})`,
             returnByValue: true,
           });
         } catch { /* The document's execution context is changing during navigation. */ }
@@ -207,6 +226,7 @@
           visible = true;
           return {ok: true};
         }
+        if (response?.result?.value === 'address') throw new Error('address');
         if (['mismatch', 'invalid'].includes(response?.result?.value)) throw new Error('mismatch');
         if (response?.result?.value === 'waiting') throw new Error('login');
         await new Promise(resolve => setTimeout(resolve, 300));

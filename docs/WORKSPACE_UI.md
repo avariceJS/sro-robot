@@ -93,9 +93,12 @@ reviewed fields first. Each separate employee request opens a fresh blank
 from that act, including when a duplicate exists or a prior blank failed.
 An Add may leave an empty vendor row even if Save is never clicked. The
 request does not reuse an old form or update an existing vendor record.
-Concurrent clicks during preparation share the active request. Helper 0.3.3
+Concurrent clicks during preparation share the active request. Helper 0.3.4
 binds polling to that request. Queue redelivery cannot authorize a second
-Add. Address and SNILS stay internal. Use synthetic registries for tests.
+Add. On a blank, Contacts shows the reviewed address in one line in the
+detached Street input. The nested editor stays closed, the website publication
+field stays untouched and SNILS stays internal. This preview does not exercise
+vendor address parsing or persistence. Use synthetic registries for tests.
 
 The debtor and assignment preview buttons retain their existing lookup and
 reuse rules. The automatic request comes from the explicit review action, while an

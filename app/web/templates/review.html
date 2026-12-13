@@ -547,8 +547,8 @@
       {% else %}
       <button type="submit" formaction="{{ review_action }}" formmethod="post" class="btn-secondary">Сохранить на нашем сайте</button>
       <button type="submit" formaction="{{ review_action }}" formmethod="post" name="open_sro_form" value="1" class="btn-primary" data-sro-person-requires-helper disabled>Создать карточку в СРОАрбитре</button>
-      <p class="muted">Адрес и СНИЛС сохраняются во внутренней карточке.</p>
       {% endif %}
+      <p class="muted">Адрес появится одной строкой в разделе «Контакты». СНИЛС останется во внутренней карточке.</p>
       <small>Откроется новый бланк. Робот не нажимает «Сохранить» в СРОАрбитре.</small>
       <span data-sro-person-helper-status>Для открытия в новой вкладке нужен обновлённый помощник Chrome.</span>
       {% else %}
