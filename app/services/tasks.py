@@ -1514,6 +1514,12 @@ def _preview_snapshot_matches(db: Session, task: Task, user_id: int, token: str)
             return False
     if durable or (getattr(task, "preview_destination", None) or {}).get("submission"):
         from .artifacts import read_screenshot
+        if not durable and task.scenario == "person_card":
+            from .fields import card_of
+
+            expected_count = 2 if (card_of(task).address.value or "").strip() else 1
+            if len(task.screenshots) != expected_count:
+                return False
         hashes = getattr(task, "preview_screenshot_sha256", None)
         if not isinstance(hashes, list) or len(hashes) != len(task.screenshots):
             return False
@@ -2385,6 +2391,7 @@ SRO_PREVIEW_FAILURE_MESSAGES = {
     "new_person_identity_unbound": "Не удалось связать открытую форму СРО с добавлением новой карточки.",
     "new_person_not_blank": "Новая форма СРО содержит данные; заполнение остановлено до внесения изменений.",
     "person_readback_mismatch": "СРО не принял одно из заполненных полей. Проверьте результат подготовки формы.",
+    "person_address_review_unavailable": "Не удалось показать адресный раздел формы СРО. Проверьте состояние открытой формы.",
     "person_preview_no_match": "В СРОАрбитре пока не найдена карточка с этим ИНН. Проверьте реестр и результат предыдущей попытки.",
     "person_window_local_card_changed": "Внутренняя карточка изменилась. Открытие формы СРО остановлено до сверки.",
     "person_close_unverified": "Не удалось подтвердить закрытие бланка СРО без сохранения. Проверьте состояние вручную; повтор подготовки заблокирован.",

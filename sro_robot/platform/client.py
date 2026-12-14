@@ -493,12 +493,13 @@ class SroClient:
                     self._browser = None
                     self._pw = None
 
-    def shot(self, name: str) -> Path:
+    def shot(self, name: str, *, element: Locator | None = None) -> Path:
         if not re.fullmatch(r"[a-z0-9_]{1,32}", name):
             raise SroError("Invalid screenshot label")
         self._shot_counter += 1
         path = self.cfg.out_dir / f"{self._shot_session}_{self._shot_counter:02d}_{name}.png"
-        screenshot = self.page.screenshot(full_page=True)
+        screenshot = (self.page.screenshot(full_page=True) if element is None
+                      else element.screenshot(timeout=self.cfg.timeout_ms))
         flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
         descriptor = os.open(path, flags, 0o600)
         try:

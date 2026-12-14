@@ -1,4 +1,4 @@
-"""Private, durable screenshot creation without a real browser."""
+"""Private screenshot storage and cropped browser previews on synthetic forms."""
 
 import os
 from pathlib import Path
@@ -6,9 +6,15 @@ import stat
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
+
+from PIL import Image
+from playwright.sync_api import sync_playwright
 
 from sro_robot.platform.client import SroClient
+from sro_robot.platform.errors import SroError
+from sro_robot.platform.firm_address import PERSON_ADDRESS_FIELD_KEYS, person_address_review_shot
+from sro_robot.platform.pages import PERSON_SELECTORS
 
 
 class SroScreenshotStorageTests(unittest.TestCase):
@@ -30,6 +36,73 @@ class SroScreenshotStorageTests(unittest.TestCase):
                 client.shot("../outside")
             client.page.screenshot.assert_not_called()
             self.assertEqual(os.listdir(directory), [])
+
+    def test_preview_crops_both_forms_without_touching_live_address_controls(self):
+        url = "https://synthetic.invalid/register/person_card.aspx?id=01234567-89ab-cdef-0123-456789012345"
+        keys = (*PERSON_ADDRESS_FIELD_KEYS.values(), "addr_country", "addr_box")
+        controls = "".join(
+            f'<tr><td>{key}</td><td><input type="text" id="{PERSON_SELECTORS[key][1:]}"></td></tr>'
+            for key in keys
+        )
+        source = f"""
+            <header style="height:140px">Unrelated navigation</header>
+            <div id="{PERSON_SELECTORS['person_general_panel'][1:]}" style="width:440px;height:120px">
+                <input value="Synthetic person">
+            </div>
+            <form method="post"><div hidden id="{PERSON_SELECTORS['person_address_panel'][1:]}">
+                <table><tr><td>Тип адреса</td><td><select id="{PERSON_SELECTORS['address_kind_select'][1:]}">
+                    <option>Фактический адрес</option><option>Адрес регистрации</option>
+                </select></td></tr>{controls}</table>
+                <button>Сохранить</button><input type="hidden" name="__VIEWSTATE" value="synthetic-state">
+            </div></form>
+        """
+        with TemporaryDirectory() as output, sync_playwright() as pw:
+            browser = pw.chromium.launch()
+            page = browser.new_page(viewport={"width": 1600, "height": 950})
+            page.route(url, lambda route: route.fulfill(body=source, content_type="text/html; charset=utf-8"))
+            page.goto(url)
+            requests = []
+            page.on("request", lambda request: requests.append(request.method))
+            client = SroClient(
+                cfg=SimpleNamespace(base_url=url, out_dir=Path(output), timeout_ms=1500, selectors={}),
+                prepare_only=True, owned_add_required=True,
+            )
+            client.page = page
+            client._new_person_form_url = url
+            client.register_selectors(PERSON_SELECTORS)
+            general = client.shot("person_general_review", element=client.el("person_general_panel"))
+            with Image.open(general) as image:
+                self.assertEqual(image.size, (440, 120))
+
+            address = "Синтетический адрес с длинной строкой для проверки переноса без обрезки"
+            original_shot = client.shot
+
+            def inspect_shot(name, *, element):
+                copy = element.page
+                self.assertEqual(copy.url, "about:blank")
+                self.assertEqual(copy.locator("form, button, input[type=hidden]").count(), 0)
+                self.assertEqual(copy.locator(PERSON_SELECTORS["addr_street"]).input_value(), address)
+                self.assertEqual(copy.locator("option:checked").inner_text(), "Адрес регистрации")
+                self.assertTrue(copy.locator("textarea").is_visible())
+                return original_shot(name, element=element)
+
+            with patch.object(client, "shot", side_effect=inspect_shot):
+                shot = person_address_review_shot(client, address, "registration")
+            with Image.open(shot) as image:
+                self.assertEqual(image.width, 760)
+                self.assertLess(image.height, 700)
+            self.assertEqual(client.el("addr_street").input_value(), "")
+            self.assertEqual(client.el("address_kind_select").locator("option:checked").text_content(),
+                             "Фактический адрес")
+            self.assertFalse(client.el("person_address_panel").is_visible())
+            self.assertFalse(client._person_address_add_used)
+            self.assertEqual(len(browser.contexts), 1)
+            page.locator(PERSON_SELECTORS["addr_street"]).evaluate("input => input.remove()")
+            with self.assertRaises(SroError) as caught:
+                person_address_review_shot(client, address, "registration")
+            self.assertEqual(caught.exception.code, "person_address_review_unavailable")
+            self.assertEqual(requests, [])
+            browser.close()
 
 
 if __name__ == "__main__":

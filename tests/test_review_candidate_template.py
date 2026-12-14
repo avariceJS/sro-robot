@@ -4,6 +4,7 @@ import unittest
 from unittest.mock import MagicMock, patch
 
 from jinja2 import DictLoader, Environment
+from playwright.sync_api import sync_playwright
 from starlette.datastructures import URL
 
 from app.db.models import TaskStatus
@@ -13,6 +14,45 @@ from app.web.templates import templates
 
 
 class ReviewCandidateTemplateTests(unittest.TestCase):
+    def test_person_preview_album_moves_between_two_cropped_images(self):
+        root = Path(__file__).parents[1] / "app/web/static"
+        task = SimpleNamespace(
+            id=16, status=TaskStatus.awaiting_preview, scenario="person_card", document=None,
+            approved_by_id=1, browser_decision="", preview_mode="live_session", recognized={},
+            screenshots=["general.png", "address.png"], preview_destination={"submission": "test", "mode": "manual"},
+        )
+        html = templates.env.get_template("review.html").render(
+            task=task, TaskStatus=TaskStatus, fields=[], user=SimpleNamespace(id=1),
+            request=SimpleNamespace(query_params={}, url=URL("/tasks/16")),
+            url_for=lambda *_args, **_kwargs: URL("/synthetic"),
+            ocr_retry_context=SimpleNamespace(incoming_run=None, outgoing_run=None),
+            submission_has_address=True, preview_can_save=True,
+        )
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch()
+            page = browser.new_page(offline=True)
+            page.set_content(html)
+            page.add_style_tag(path=root / "app.css")
+            page.add_script_tag(path=root / "staff-controls.js")
+            album = page.locator("[data-sro-shot-album]")
+            main, address = (album.locator("[data-shot-slide]").nth(i) for i in range(2))
+            previous = album.get_by_role("button", name="Предыдущий снимок")
+            next_shot = album.get_by_role("button", name="Следующий снимок")
+            self.assertTrue(main.is_visible())
+            self.assertFalse(address.is_visible())
+            self.assertEqual(previous.get_attribute("aria-disabled"), "true")
+            next_shot.click()
+            self.assertTrue(address.is_visible())
+            self.assertFalse(main.is_visible())
+            next_shot.press("ArrowLeft")
+            self.assertTrue(main.is_visible())
+            next_shot.click()
+            previous.click()
+            self.assertTrue(main.is_visible())
+            self.assertFalse(address.is_visible())
+            self.assertTrue(page.get_by_role("button", name="Сохранить в СРОАрбитре").is_visible())
+            browser.close()
+
     def test_kad_save_and_open_uses_the_review_form_even_when_chrome_is_available(self):
         task = SimpleNamespace(
             id=16, status=TaskStatus.needs_review, scenario="person_card", document=None,

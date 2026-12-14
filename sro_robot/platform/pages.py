@@ -31,6 +31,8 @@ PERSON_SELECTORS: dict[str, str] = {
     "add_button": "#ctl00_pContent_BtnAddPerson",
     "close_button": "#ctl00_pContent_BtnItemPersonCancel",
 
+    "person_general_panel": "#ctl00_pContent_TabContainer1_TabPanel1",
+    "person_address_panel": "#ctl00_pContent_TabContainer1_TabPanel5_ctrl_contact1_TabContainer1_TabPanel1",
     "last_name": "#ctl00_pContent_TabContainer1_TabPanel1_txt_pn_name_last",
     "first_name": "#ctl00_pContent_TabContainer1_TabPanel1_txt_pn_name_first",
     "middle_name": "#ctl00_pContent_TabContainer1_TabPanel1_txt_pn_name_mid",

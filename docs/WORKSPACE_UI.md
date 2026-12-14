@@ -127,7 +127,12 @@ without saving. The initiating employee, current preview token and existing
 API/worker/client guards constrain that action. Save is not implied by OCR
 confirmation, internal card approval, appointment creation, preview
 completion, timeout, or a worker request. Do not broaden selectors or bypass
-guards. In the local desktop office, Chrome's KAD helper opens one tab for the
+guards. The server person preview shows a cropped general form first and, if an
+address is present, a second image in the same album. Use the arrows to switch.
+The address image is an offline copy of the vendor panel filled with the
+values prepared for the subsequent Save.
+
+In the local desktop office, Chrome's KAD helper opens one tab for the
 person preview in the employee's current window. The confirmed official form
 loads in the background. After the origin and fields are checked, the helper
 shows the filled form with submission disabled. Click a main section or use

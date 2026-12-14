@@ -40,6 +40,29 @@
     }
   }
 
+  for (const album of document.querySelectorAll("[data-sro-shot-album]")) {
+    const slides = [...album.querySelectorAll("[data-shot-slide]")];
+    const [previous, next] = album.querySelectorAll("[data-shot-step]");
+    const title = album.querySelector("[data-shot-title]");
+    let active = 0;
+    function show(index) {
+      active = Math.max(0, Math.min(slides.length - 1, index));
+      slides.forEach((slide, i) => { slide.hidden = i !== active; });
+      title.textContent = slides[active].dataset.shotSlide;
+      previous.setAttribute("aria-disabled", String(active === 0));
+      next.setAttribute("aria-disabled", String(active === slides.length - 1));
+    }
+    previous.addEventListener("click", () => show(active - 1));
+    next.addEventListener("click", () => show(active + 1));
+    album.addEventListener("keydown", event => {
+      if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+      event.preventDefault();
+      show(active + (event.key === "ArrowRight" ? 1 : -1));
+    });
+    show(0);
+    album.querySelector("[data-shot-controls]").hidden = false;
+  }
+
   const navToggle = document.getElementById("app-nav-toggle");
   if (navToggle) {
     navToggle.hidden = false;

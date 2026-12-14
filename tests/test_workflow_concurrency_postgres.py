@@ -2656,6 +2656,8 @@ class WorkflowConcurrencyPostgreSQLTests(unittest.TestCase):
             patch.object(person_submission, "read_screenshot", return_value=b"synthetic"),
             patch("app.services.artifacts.read_screenshot", return_value=b"synthetic"),
             patch.object(jobs.sro_person_preview, "existing_target", return_value=None) as lookup,
+            patch("sro_robot.scenarios.person_card.person_address_review_shot",
+                  return_value="synthetic://preview/person_address_review"),
             patch("sro_robot.scenarios.person_card.verify_person_address_blank"),
             patch("sro_robot.scenarios.person_card.save_person_address", return_value={"row_count": "1"}) as child,
             patch("sro_robot.scenarios.person_card.verify_saved_person_address") as readback,
@@ -2716,10 +2718,18 @@ class WorkflowConcurrencyPostgreSQLTests(unittest.TestCase):
                         with session_scope() as db:
                             digest = tasks.preview_token(db.get(Task, task_id))
                         payload = {"decision": "close" if outcome == "close" else "save", "preview_token": digest}
-                        self.assertIn('value="save"', http.get(path).text)
+                        preview = http.get(path).text
+                        self.assertIn('value="save"', preview)
+                        self.assertIn('data-sro-shot-album', preview)
+                        self.assertLess(preview.index('data-shot-slide="Основная форма"'),
+                                        preview.index('data-shot-slide="Адрес для переноса в СРОАрбитр"'))
                         actor.id += 1
                         self.assertEqual(http.post(path + "/decision", data=payload).status_code, 409)
                         actor.id -= 1
+                        if outcome == "manual":
+                            with patch("app.services.artifacts.read_screenshot", side_effect=lambda image:
+                                       b"changed" if image.endswith("person_address_review") else b"synthetic"):
+                                self.assertEqual(http.post(path + "/decision", data=payload).status_code, 409)
                         self.assertEqual(http.post(path + "/decision", data=payload).status_code, 303)
                         self.assertEqual(http.post(path + "/decision", data=payload).status_code, 409)
                     return False

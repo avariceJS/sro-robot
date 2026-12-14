@@ -13,6 +13,7 @@ from ..core.validators import digits
 from ..platform import SroClient, SroError
 from ..platform import client as client_module
 from ..platform.firm_address import (
+    person_address_review_shot,
     preview_person_address,
     save_person_address,
     verify_person_address_blank,
@@ -241,7 +242,16 @@ class PersonCardScenario(Scenario):
         self._verify_general_fields(client, card, sex, expected_inn=form_inn)
         preview_url = client.page.url
         preview_values = self._general_field_snapshot(client)
-        result.screenshots.append(str(client.shot("general_filled")))
+        if submission:
+            result.screenshots.append(str(client.shot(
+                "person_general_review", element=client.el("person_general_panel"),
+            )))
+            if has_address:
+                result.screenshots.append(person_address_review_shot(
+                    client, card.address.value, card.address_kind.value or "",
+                ))
+        else:
+            result.screenshots.append(str(client.shot("general_filled")))
 
         if has_address and owned_flow and not getattr(client, "operator_save_enabled", False):
             address_filled, address_shot = preview_person_address(
@@ -316,7 +326,8 @@ class PersonCardScenario(Scenario):
         result.saved = True
         result.record_url = client.page.url
         result.message = "Карточка создана"
-        result.screenshots.append(str(client.shot("saved")))
+        if not submission:
+            result.screenshots.append(str(client.shot("saved")))
         return result
 
     @staticmethod

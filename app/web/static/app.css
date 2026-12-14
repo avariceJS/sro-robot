@@ -1513,6 +1513,23 @@ input[type="checkbox"] {
   border: 1px solid var(--border);
   border-radius: 4px;
 }
+.shots [hidden] {
+  display: none;
+}
+.shot-album-controls {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: .75rem;
+  max-width: 760px;
+}
+.shot-album-controls button {
+  min-width: 2.75rem;
+}
+.shots[data-sro-shot-album] a {
+  width: fit-content;
+  max-width: min(100%, 760px);
+}
 .missing-field-list {
   margin-top: .2rem;
 }

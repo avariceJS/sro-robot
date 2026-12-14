@@ -188,9 +188,14 @@ request can be redelivered. A list search must finish before reading the results
 Name and action links may share one GUID. An exact identification by full name
 and INN leads to that existing card without editing it. Ambiguity stops Add.
 
-Manual mode shows the server browser screenshot in Office for up to ten minutes.
+Manual mode shows up to two cropped screenshots in Office for ten minutes. The
+album opens on the actual filled general panel. When the card has an address,
+the second image uses a read-only copy of the vendor address panel in an offline
+browser context. It displays the selected address type and the same mapped values
+the Save adapter will enter. The live nested editor is not opened for the image.
 The employee can close or approve. Automatic mode requests Save after readback.
-Both verify the source, employee session, debtor version, form URL and screenshot.
+Both verify the source, employee session, debtor version, form URL and screenshots.
+A person submission with a reviewed address requires both images for Save.
 Opening a form may allocate a blank even on cancellation. The nested address
 editor is used only after the committed Save claim, on the same fresh GUID.
 An uncertain result requires reconciliation without replay. The controlled

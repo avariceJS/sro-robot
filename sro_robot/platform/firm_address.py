@@ -307,6 +307,94 @@ def preview_person_address(client, raw: str, address_kind: str) -> tuple[dict[st
     return preview_address(client, raw, address_kind, profile=_PERSON)
 
 
+def person_address_review_shot(client, raw: str, address_kind: str) -> str:
+    """Photograph the vendor editor copy without opening or submitting the live editor."""
+    _require_owned_preview(client, _PERSON)
+    label = _address_label(raw, address_kind, _PERSON)
+    values = address_field_values(raw, profile=_PERSON)
+    fields = (*_PERSON.fields.values(), _PERSON.country, _PERSON.box)
+    panel = client.el("person_address_panel")
+    if not panel.count():
+        raise SroError("SRO address review editor is unavailable", code="person_address_review_unavailable")
+    html = panel.evaluate(
+        """(panel, {type, label, fields}) => {
+            const copy = panel.cloneNode(true);
+            const select = copy.querySelector(type);
+            if (!(select instanceof HTMLSelectElement)) return '';
+            const choices = [...select.options].filter(option =>
+                option.textContent.trim().toLowerCase() === label.toLowerCase());
+            const selected = choices.length === 1 ? choices[0]
+                : choices.find(option => option.selected);
+            if (!selected) return '';
+            for (const option of select.options) option.toggleAttribute('selected', option === selected);
+            const controls = new Set([select]);
+            for (const [selector, value] of fields) {
+                const field = copy.querySelector(selector);
+                if (!(field instanceof HTMLInputElement) || field.type !== 'text'
+                    || (field.maxLength >= 0 && value.length > field.maxLength)) return '';
+                field.setAttribute('value', value);
+                controls.add(field);
+                if (field.size < value.length) {
+                    // Long unsplit addresses must be readable in the still image.
+                    const multiline = document.createElement('textarea');
+                    multiline.textContent = value;
+                    multiline.setAttribute('aria-label', field.getAttribute('aria-label') || '');
+                    multiline.id = field.id;
+                    field.replaceWith(multiline);
+                    controls.add(multiline);
+                }
+            }
+            const layout = new Set(['DIV', 'TABLE', 'TBODY', 'THEAD', 'TFOOT', 'TR', 'TD', 'TH',
+                'COL', 'COLGROUP', 'SPAN', 'LABEL', 'FIELDSET', 'LEGEND', 'P', 'BR', 'B', 'STRONG',
+                'INPUT', 'SELECT', 'OPTION', 'OPTGROUP', 'TEXTAREA']);
+            const attributes = new Set(['id', 'for', 'type', 'value', 'selected', 'label',
+                'colspan', 'rowspan', 'span', 'aria-label']);
+            for (const node of copy.querySelectorAll('*')) {
+                if (!layout.has(node.tagName)
+                    || (node.matches('input,select,textarea') && !controls.has(node))) {
+                    node.remove();
+                    continue;
+                }
+                for (const attr of node.getAttributeNames()) {
+                    if (!attributes.has(attr)) node.removeAttribute(attr);
+                }
+                if (controls.has(node)) {
+                    if (node === select) node.disabled = true;
+                    else node.readOnly = true;
+                }
+            }
+            if ([...copy.querySelectorAll('input,select,textarea')].length !== fields.length + 1) return '';
+            return copy.innerHTML;
+        }""",
+        {
+            "type": client.sel(_PERSON.type_select), "label": label,
+            "fields": [[client.sel(key), values.get(key, "")] for key in fields],
+        },
+        timeout=client.cfg.timeout_ms,
+    )
+    if not html:
+        raise SroError("SRO address review editor is unavailable", code="person_address_review_unavailable")
+    page = client.page.context.browser.new_page(
+        offline=True, java_script_enabled=False, service_workers="block",
+        viewport={"width": 840, "height": 700},
+    )
+    try:
+        page.set_content("""<!doctype html><meta charset="utf-8">
+            <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; form-action 'none'">
+            <style>
+                body { margin: 0; font: 16px system-ui, sans-serif; color: #141414; }
+                main { box-sizing: border-box; width: min(100%, 760px); padding: 14px; background: white; }
+                table { width: 100%; }
+                td { padding: 3px; }
+                input, select, textarea { box-sizing: border-box; width: 100%; min-width: 0;
+                    color: inherit; background: white; font: inherit; opacity: 1; }
+                textarea { field-sizing: content; overflow-wrap: anywhere; min-height: 2em; }
+            </style><main>""" + html + "</main>")
+        return str(client.shot("person_address_review", element=page.locator("main")))
+    finally:
+        page.close()
+
+
 def verify_person_no_address_change(client, baseline: int) -> None:
     verify_no_address_change(client, baseline, profile=_PERSON)
 

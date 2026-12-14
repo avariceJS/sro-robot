@@ -95,7 +95,9 @@ class SyntheticSroFormAdapter:
         self.values[key] = value
         self.events.append(f"select:{key}")
 
-    def shot(self, name: str) -> str:
+    def shot(self, name: str, *, element=None) -> str:
+        if name == "person_general_review":
+            assert element.key == "person_general_panel"
         return f"synthetic://preview/{name}"
 
     def click_close(self) -> None:
