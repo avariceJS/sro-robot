@@ -94,7 +94,11 @@
   {% endif %}
 </section>
 {% endif %}
-{% if internal_card_error == "duplicate" %}
+{% if related_kad_task %}
+<p class="notice info" role="status">Этот документ КАД уже обрабатывали.
+  <a href="{{ url_for('task_page', task_id=related_kad_task) }}">Сверить с другой версией</a>
+</p>
+{% elif internal_card_error == "duplicate" %}
 {% if task.status == TaskStatus.approved and approval_current and task.scenario == 'person_card' and manual_sro_preview_enabled|default(false) %}
 <section class="panel" aria-labelledby="confirmed-preview-heading">
   <h2 id="confirmed-preview-heading">Данные подтверждены</h2>
@@ -106,7 +110,7 @@
 <p class="field-warning" role="alert">{% if open_sro_form_available %}Карточка с таким ИНН уже есть.{% else %}Карточка с такими реквизитами уже существует. Проверьте её в реестре.{% endif %}</p>
 {% endif %}
 {% endif %}
-{% if preparation_reason == "possible_duplicate" %}
+{% if preparation_reason == "possible_duplicate" and not (related_kad_task or previous_kad_assignment or matching_debtor or internal_card_error) %}
 <p class="field-warning" role="status">Возможный дубль: проверьте карточки перед подтверждением.</p>
 {% endif %}
 {% if ocr_retry_context.incoming_run %}
@@ -186,7 +190,7 @@
 <p class="field-warning" role="alert">Назначение не создано. Проверьте состояние бланка и актуальные данные карточки.</p>
 {% endif %}
 {% set unresolved_kad_card = kad_source and open_sro_form_available and approval_current and not internal_card and not matching_debtor %}
-{% if task.status == TaskStatus.approved and approval_current and not internal_assignment and not previous_kad_assignment and not matching_debtor and not (kad_source and open_sro_form_available and internal_card) %}
+{% if task.status == TaskStatus.approved and approval_current and not internal_assignment and not previous_kad_assignment and not related_kad_task and not matching_debtor and not (kad_source and open_sro_form_available and internal_card) %}
 <div class="panel">
   {% if internal_card and internal_card.preparation_state == "reviewed" %}
   <form method="post" action="{{ url_for('link_assignment_to_debtor', task_id=task.id, debtor_id=internal_card.id).include_query_params(**({'registry': request.query_params.get('registry')} if request.query_params.get('registry') else {})) }}">
@@ -436,7 +440,7 @@
   {% if preparation_reason in ("debtor_role_uncertain", "field_role_uncertain") %}
   <p class="muted" role="status">Роль должника не подтверждена автоматически.</p>
   {% endif %}
-  {% if appointment_source_available|default(false) and not internal_assignment and not previous_kad_assignment %}
+  {% if appointment_source_available|default(false) and not internal_assignment and not previous_kad_assignment and not related_kad_task %}
   <p><a href="{{ url_for('new_assignment_page').include_query_params(task_id=task.id) }}">Выбрать проверенную карточку для назначения</a></p>
   {% endif %}
   {% if hearing_before_act|default(false) %}
@@ -557,7 +561,7 @@
     {% if review_editable %}
     {% set debtor_review = task.scenario in ('person_card', 'entity_review') %}
     {% set review_action = (url_for('approve_internal_debtor_card', task_id=task.id) if debtor_review else url_for('task_approve', task_id=task.id)).include_query_params(**review_query) %}
-    {% set can_prepare_assignment = debtor_review and not matching_debtor and not previous_kad_assignment and (not internal_assignment or (internal_assignment.values|default({})).get('_kad_prepared')) %}
+    {% set can_prepare_assignment = debtor_review and not matching_debtor and not previous_kad_assignment and not related_kad_task and (not internal_assignment or (internal_assignment.values|default({})).get('_kad_prepared')) %}
     {% set assignment_needs_act_check = can_prepare_assignment and kad_source and not internal_assignment and not appointment_source_available|default(false) %}
     {% macro confirm_review(button_class) -%}
     <button type="submit" formaction="{{ review_action }}" formmethod="post" class="{{ button_class }}">{{ "Подтвердить только карточку" if debtor_review else "Подтвердить" }}</button>

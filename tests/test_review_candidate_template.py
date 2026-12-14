@@ -46,6 +46,12 @@ class ReviewCandidateTemplateTests(unittest.TestCase):
         duplicate = template.render(**context, approval_current=True, internal_card_error="duplicate")
         self.assertIn("Выбрать карточку для назначения", duplicate)
         self.assertNotIn('name="prepare_assignment"', duplicate)
+        sibling = template.render(**context, approval_current=True, internal_card_error="duplicate",
+                                  related_kad_task=42, preparation_reason="possible_duplicate")
+        self.assertIn("Сверить с другой версией", sibling)
+        self.assertNotIn("Выбрать карточку для назначения", sibling)
+        self.assertNotIn("Карточка с таким ИНН уже есть", sibling)
+        self.assertNotIn('name="prepare_assignment"', sibling)
         starting = template.render(**context, approval_current=True, internal_card=SimpleNamespace(id=2),
                                    person_chrome_autostart="start", kad_blank_token="reviewed")
         self.assertIn('name="kad_blank_token" value="reviewed"', starting)

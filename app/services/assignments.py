@@ -35,6 +35,7 @@ from ..db.models import (
     Event,
     IntakeItem,
     IntakeSource,
+    KadSourceRun,
     Task,
     TaskStatus,
 )
@@ -223,6 +224,54 @@ def _checked_case_number(value: str) -> str:
 
 
 PREPARATION_KEY = "_internal_preparation_v1"
+
+
+def _other_kad_work(
+    db: Session, task: Task, *, lock: bool = True,
+) -> list[tuple[Task, DebtorCardDraft | None, AssignmentDraft | None]]:
+    """Find work on either side of this run, scoped to the selected KAD occurrence."""
+    if not getattr(task, "intake_item_id", None):
+        return []
+    identity = db.scalar(select(KadSourceRun.source_identity_sha256).where(KadSourceRun.task_id == task.id))
+    if not identity:
+        return []
+    if lock:
+        # Import takes its source lock before the task. Use a separate lock here
+        # after task/card locks, and read sibling tasks without locking their rows.
+        key = hashlib.sha256(("kad-office:" + identity).encode()).digest()
+        db.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": int.from_bytes(key[:8], "big", signed=True)})
+    rows = db.execute(
+        select(Task, DebtorCardDraft, AssignmentDraft)
+        .join(KadSourceRun, KadSourceRun.task_id == Task.id)
+        .outerjoin(DebtorCardDraft, DebtorCardDraft.source_task_id == Task.id)
+        .outerjoin(AssignmentDraft, AssignmentDraft.source_task_id == Task.id)
+        .where(KadSourceRun.source_identity_sha256 == identity, Task.id != task.id,
+               or_(DebtorCardDraft.id.is_not(None), AssignmentDraft.id.is_not(None)))
+        .execution_options(populate_existing=True)
+    ).all()
+    result = []
+    for prior, card, draft in rows:
+        if prior.status == TaskStatus.rejected:
+            if card and card.preparation_state == "prepared" and not card.inn:
+                card = None
+            if draft and draft.values.get("_kad_source_rejected") and draft.values.get(_KAD_PREPARED):
+                draft = None
+            if (draft and draft.source_role == "applicant" and draft.debtor_card_id is None
+                    and draft.version == 1 and draft.status == "awaiting_information"):
+                draft = None
+        if card or draft:
+            result.append((prior, card, draft))
+    return result
+
+
+def kad_work_for_review(db: Session, task: Task) -> int | None:
+    """Navigation only. A shared selection does not prove a debtor match."""
+    matches = _other_kad_work(db, task, lock=False)
+    if len(matches) == 1:
+        prior, _, _ = matches[0]
+        if prior.case_number and prior.case_number == task.case_number:
+            return prior.id
+    return None
 
 
 def _lock_inn(db: Session, inn: str | None) -> None:
@@ -427,6 +476,8 @@ def prepare_debtor_card_from_ocr(db: Session, task: Task, card) -> DebtorCardDra
         ))
         if duplicate is not None:
             metadata.update(reason="possible_duplicate", possible_card_id=duplicate.id)
+        elif _other_kad_work(db, task):
+            metadata.update(reason="possible_duplicate")
         else:
             prepared = DebtorCardDraft(
                 entity_kind="person", display_name=card.fio, inn=inn,
@@ -443,13 +494,15 @@ def prepare_debtor_card_from_ocr(db: Session, task: Task, card) -> DebtorCardDra
     return None
 
 
-def prepare_kad_assignment(db: Session, task: Task, debtor: DebtorCardDraft) -> AssignmentDraft:
+def prepare_kad_assignment(db: Session, task: Task, debtor: DebtorCardDraft) -> AssignmentDraft | None:
     """Stage office work from the same exact act and newly prepared debtor."""
     existing = db.scalar(select(AssignmentDraft).where(AssignmentDraft.source_task_id == task.id))
     if existing is not None:
         if existing.debtor_card_id != debtor.id or existing.source_role != "debtor":
             raise DraftConflict("Исходный документ уже связан с другим назначением")
         return existing
+    if _other_kad_work(db, task):
+        return None
     proposal = appointment_source_fields(task)
     act_date = debtor.values["doc_date"]["value"]
     named_debtor = proposal.get("debtor_name")
@@ -513,16 +566,20 @@ def _other_card_with_inn(db: Session, task_id: int, entity_kind: str, inn: str) 
     ) is not None
 
 
-def person_duplicate_on_replay(db: Session, task: Task) -> bool:
+def debtor_duplicate_on_replay(db: Session, task: Task) -> bool:
     """Recheck the duplicate outcome under the same locks after an exact approval replay."""
+    if task.scenario == "entity_review":
+        return bool(_other_kad_work(db, task))
     if task.scenario != "person_card":
         return False
     raw = str(card_of(task).inn.value or "").strip()
+    if not raw:
+        return bool(_other_kad_work(db, task))
     inn = digits(raw)
     if not is_digit_presentation(raw) or len(inn) != 12 or len(set(inn)) < 2 or not valid_inn(inn):
         return False
     _lock_inn(db, inn)
-    return _other_card_with_inn(db, task.id, "person", inn)
+    return _other_card_with_inn(db, task.id, "person", inn) or bool(_other_kad_work(db, task))
 
 
 def create_debtor_card_from_task(
@@ -607,6 +664,8 @@ def create_debtor_card_from_task(
         )
     if inn and _other_card_with_inn(db, task_id, entity_kind, inn):
         raise DuplicateDraft("possible_inn_duplicate")
+    if existing_source is None and _other_kad_work(db, task):
+        raise DuplicateDraft("possible_kad_duplicate")
 
     if existing_source is not None:
         if existing_source.version != 1:
@@ -771,8 +830,10 @@ def person_window_bound_card(db: Session, task: Task, *, lock: bool = False) -> 
     return person_window_card(db, task, card_id, lock=lock) if type(card_id) is int else None
 
 
-def assignment_from_other_intake(db: Session, task: Task, debtor_id: int) -> AssignmentDraft | None:
-    """Find the existing assignment when staff received the same PDF through both channels."""
+def assignment_from_other_intake(
+    db: Session, task: Task, debtor_id: int, *, lock: bool = False,
+) -> AssignmentDraft | None:
+    """Reuse only a verified act across KAD runs or a KAD and upload receipt."""
     item = getattr(task, "intake_item", None)
     uploads = (IntakeSource.upload, IntakeSource.batch)
     if item is None or item.source not in (*uploads, IntakeSource.kad):
@@ -789,6 +850,16 @@ def assignment_from_other_intake(db: Session, task: Task, debtor_id: int) -> Ass
             IntakeItem.source.in_(other_sources),
         ).limit(2)
     ).all()
+    if item.source == IntakeSource.kad:
+        matches = list(matches)
+        for prior, card, draft in _other_kad_work(db, task, lock=lock):
+            if card and card.id != debtor_id:
+                raise DraftConflict("По этому акту КАД уже есть другая карточка. Сверьте должника.")
+            if draft:
+                if (draft.debtor_card_id != debtor_id or draft.source_role != "debtor"
+                        or prior.document_id != task.document_id):
+                    raise DraftConflict("По этому акту КАД уже есть назначение. Сверьте документ и должника.")
+                matches.append((draft, prior))
     if not matches:
         return None
     if len(matches) != 1:
@@ -799,6 +870,20 @@ def assignment_from_other_intake(db: Session, task: Task, debtor_id: int) -> Ass
             getattr(task, "scenario", None) == "person_card" and task_service.saved_sro_record_url(task)):
         raise DraftConflict("Подтвердите реквизиты акта, чтобы открыть существующее назначение.")
     draft, prior = matches[0]
+    if lock:
+        # A concurrent editor can own the prior task and be waiting for our
+        # debtor. Do not wait, or trust the earlier unlocked approval snapshot.
+        current = db.execute(
+            select(AssignmentDraft, Task).join(Task, Task.id == AssignmentDraft.source_task_id)
+            .where(AssignmentDraft.id == draft.id, Task.id == prior.id,
+                   AssignmentDraft.debtor_card_id == debtor_id, AssignmentDraft.source_role == "debtor",
+                   Task.document_id == task.document_id)
+            .with_for_update(read=True, skip_locked=True, of=(Task, AssignmentDraft))
+            .execution_options(populate_existing=True)
+        ).one_or_none()
+        if current is None:
+            raise DraftConflict("Назначение или исходный акт изменяются. Обновите страницу для сверки.")
+        draft, prior = current
     current_values, prior_values = task.values or {}, prior.values or {}
     docket = normalize_case_number(str(current_values.get("case_number") or ""))
     act_date = str(current_values.get("doc_date") or "").strip()
@@ -953,11 +1038,10 @@ def create_assignment_draft(
         eligible = source_task.status == TaskStatus.approved or saved_durable or saved_person_source or preview_source
         if not appointment_review and (not eligible or not task_service.approval_matches(db, source_task)):
             raise DraftNotReady("Сначала проверьте и подтвердите исходное задание")
-        if source_task.status == TaskStatus.approved or appointment_review or saved_person_source or preview_source:
-            # The debtor lock also serializes separate receipts of these exact bytes.
-            existing = assignment_from_other_intake(db, source_task, debtor.id)
-            if existing is not None:
-                return existing
+        # The debtor lock also serializes separate receipts of these exact bytes.
+        existing = assignment_from_other_intake(db, source_task, debtor.id, lock=True)
+        if existing is not None:
+            return existing
     source_fields = debtor.values or {}
     case_field = source_fields.get("case_number") or {}
     court_field = source_fields.get("court") or {}
@@ -1080,6 +1164,8 @@ def create_applicant_assignment_draft(
         if existing.source_role != "applicant":
             raise DraftConflict("Исходный документ уже связан с другим видом назначения")
         return existing
+    if _other_kad_work(db, task):
+        raise DuplicateDraft("possible_kad_duplicate")
     initial_values = _new_assignment_values()
     initial_values["applicant"] = name.strip()
     proposal = appointment_source_fields(task)
@@ -1105,11 +1191,27 @@ def create_applicant_assignment_draft(
     return draft
 
 
+def _check_unbound_kad_applicant(db: Session, assignment_id: int) -> None:
+    # Serialize the first edit with rejection, before taking the draft lock.
+    # A rejected untouched applicant may have been superseded by a rerun.
+    status = db.execute(
+        select(Task.status).join(KadSourceRun, KadSourceRun.task_id == Task.id)
+        .join(AssignmentDraft, AssignmentDraft.source_task_id == Task.id)
+        .where(AssignmentDraft.id == assignment_id, AssignmentDraft.source_role == "applicant",
+               AssignmentDraft.debtor_card_id.is_(None), AssignmentDraft.version == 1,
+               AssignmentDraft.status == "awaiting_information")
+        .with_for_update(of=Task, read=True)
+    ).scalar_one_or_none()
+    if status == TaskStatus.rejected:
+        raise DraftNotReady("Исходное задание КАД отклонено. Откройте актуальную версию документа.")
+
+
 def bind_applicant_assignment_debtor(
     db: Session, assignment_id: int, debtor_card_id: int, user_id: int,
     expected_version: int,
 ) -> AssignmentDraft:
     """Bind an explicitly chosen reviewed debtor without rewriting source role."""
+    _check_unbound_kad_applicant(db, assignment_id)
     draft = db.scalar(select(AssignmentDraft).where(AssignmentDraft.id == assignment_id)
                       .with_for_update().execution_options(populate_existing=True))
     if draft is None or draft.source_role != "applicant":
@@ -1625,6 +1727,7 @@ def update_assignment_draft(
     outgoing_confirmation: str = "",
 ) -> AssignmentDraft:
     source = None
+    _check_unbound_kad_applicant(db, assignment_id)
     if status == "ready_for_review":
         source = lock_assignment_completion_source(db, assignment_id)
     assignment = db.scalar(

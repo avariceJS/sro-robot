@@ -3,6 +3,14 @@
 `AssignmentDraft` is a separate record linked to a reviewed
 `DebtorCardDraft`. Several acts may concern the same debtor or case.
 The exact source task is the idempotency key for a source-linked appointment.
+For KAD, staff working on different runs of one selection also serialize
+creation by the selected PDF occurrence. Reopening across runs requires the
+same document, chosen card, docket, act date and current approvals. An edit
+in progress on the earlier act or appointment requires fresh review. Another
+selection in the same case remains independent, even with identical bytes.
+An unresolved source without identifiers offers a link for comparison only.
+Rejected tentative debtor work and untouched rejected applicant drafts can
+yield to a new run. The old records remain available for history.
 
 ## From uploaded act to pending assignment
 

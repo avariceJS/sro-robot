@@ -376,7 +376,7 @@ async def approve_internal_debtor_card(
                 if existing_assignment is not None:
                     db.commit()
                     return RedirectResponse(f"/assignments/{existing_assignment.id}", status_code=303)
-            elif save_and_exit and assignments.person_duplicate_on_replay(db, task):
+            elif save_and_exit and assignments.debtor_duplicate_on_replay(db, task):
                 db.commit()
                 return _return_to_kad(request, duplicate=True)
         db.rollback()

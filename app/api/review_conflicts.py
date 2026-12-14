@@ -19,6 +19,7 @@ from ..services.assignments import (
     DraftConflict,
     appointment_source_fields,
     assignment_from_other_intake,
+    kad_work_for_review,
 )
 from ..settings import settings
 from ..web.templates import templates
@@ -173,6 +174,10 @@ def review_assignment_context(db, task, current_fields, matching_debtor=None):
     appointment_source_available = task.status == TaskStatus.needs_review and bool(appointment_source_fields(task))
     matching_assignment = None
     matching_assignment_conflict = ""
+    related_kad_task = None
+    if (isinstance(kad_source, dict) and assignment is None and previous_assignment is None
+            and matching_debtor is None and task.status in (TaskStatus.needs_review, TaskStatus.approved)):
+        related_kad_task = kad_work_for_review(db, task)
     if matching_debtor is not None and assignment is None and previous_assignment is None:
         try:
             matching_assignment = assignment_from_other_intake(db, task, matching_debtor.id)
@@ -182,6 +187,7 @@ def review_assignment_context(db, task, current_fields, matching_debtor=None):
         "open_sro_form_available": person_window_available(task),
         "internal_assignment": assignment,
         "previous_kad_assignment": previous_assignment,
+        "related_kad_task": related_kad_task,
         "matching_assignment": matching_assignment,
         "matching_assignment_conflict": matching_assignment_conflict,
         "appointment_source_available": appointment_source_available,

@@ -49,9 +49,15 @@ replacement of WebForms controls and separate zero, one, multiple and
 unconfirmed results. The native blank remains unqualified. See
 [appointment boundaries](APPOINTMENTS.md#external-sroarbitr-boundary).
 
-Next: verify cross-employee reuse across concurrent approvals and processing
-generations. Keep competing acts explicit and distinguish general orders
-from specific appointment grounds.
+Concurrent staff actions across reprocessing runs now share a guard for the
+selected KAD occurrence. Two approvals without identifiers cannot create two
+source cards. A competing version can lead to the earlier work for comparison.
+Only one current, compatible assignment for the exact document and chosen
+debtor may be reused. See `tests/test_kad_source_identity.py` for two-session
+races, competing edits and rejection recovery.
+
+Next: close the return path to KAD search after an appointment. Keep competing
+acts explicit and distinguish general orders from specific appointment grounds.
 
 ## Acceptance checklist
 
@@ -73,7 +79,7 @@ from specific appointment grounds.
 - [x] Batch. Paste a list, validate it, retain order and durable per-employee
   progress, use bounded ordinary KAD requests, pause on challenges, resume
   after interruption and reconcile unknown receipts before retrying.
-- [ ] Reuse. Surface existing work across staff for a docket. Prevent duplicate
+- [x] Reuse. Surface existing work across staff for a docket. Prevent duplicate
   debtors and assignments under concurrent requests. Different acts for one
   person remain distinct. A matching docket is navigation only. Fresh person
   blanks on repeated explicit requests remain a temporary local test exception.

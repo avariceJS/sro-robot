@@ -12,6 +12,7 @@ from unittest.mock import patch
 from alembic.runtime.migration import MigrationContext
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select
+from sro_robot.core.validators import valid_inn
 
 from app.api.deps import current_user
 from app.db.base import SessionLocal, engine, session_scope
@@ -407,6 +408,120 @@ class KadSourceIdentityPostgreSQLTests(unittest.TestCase):
             draft.version += 1
             db.flush()
             self.assertEqual(kad_operations.previous_assignment_for_run(db, second, case), draft.id)
+
+    def _approve_entity_run(self, db, actor, task_id, fields):
+        task = db.get(Task, task_id)
+        self.assertTrue(tasks.claim_unleased_task(db, task))
+        task.scenario = "entity_review"
+        tasks.transition_task_status(task, TaskStatus.needs_review)
+        task.case_number = self.source()["caseNumber"]
+        task.values = {**fields, "entity_kind": "legal_entity", "case_number": self.source()["caseNumber"],
+                       "doc_date": "10.02.2026", "court": "Арбитражный суд Учебной области"}
+        db.flush()
+        tasks.approve(db, task, actor)
+
+    def test_staff_racing_two_kad_generations_share_one_assignment_but_distinct_acts_do_not(self):
+        owner, colleague = self.users
+        source = self.source()
+        first = self.create_run(owner, "1" * 48, source)
+        second = self.create_run(colleague, "2" * 48, source, reprocess=True)
+        other = self.create_run(colleague, "3" * 48, self.source(str(uuid.uuid4())))
+        prefix = f"99{first % 10000000:07d}"
+        inn = next(prefix + digit for digit in "0123456789" if valid_inn(prefix + digit))
+        fields = {"legal_name": "ООО «Учебная организация»", "inn": inn}
+        with session_scope() as db:
+            card = assignments.create_manual_debtor_card(db, owner, "legal_entity")
+            assignments.update_debtor_card(db, card.id, owner, card.version, fields, confirm=True)
+            card_id = card.id
+            for actor, task_id in ((owner, first), (colleague, second), (colleague, other)):
+                self._approve_entity_run(db, actor, task_id, fields)
+
+        barrier = threading.Barrier(2)
+        def create(actor, task_id):
+            with session_scope() as db:
+                token = tasks.review_token(db.get(Task, task_id))
+                if task_id != other:
+                    barrier.wait(timeout=5)
+                draft = assignments.create_assignment_draft(
+                    db, card_id, actor, source_task_id=task_id, office_handoff=True,
+                    source_review_token=token, initial_status="awaiting_information",
+                )
+                return draft.id, draft.source_task_id, draft.created_by_id
+
+        with ThreadPoolExecutor(2) as pool:
+            one, two = pool.map(create, self.users, (first, second))
+        self.assertEqual(one, two)
+        self.assertIn(one[1:], {(first, owner), (second, colleague)})
+        self.assertNotEqual(create(colleague, other)[0], one[0])
+        losing_task = second if one[1] == first else first
+        for model, record_id in ((Task, one[1]), (AssignmentDraft, one[0])):
+            with session_scope() as editor, session_scope() as db:
+                editor.scalar(select(model).where(model.id == record_id).with_for_update())
+                with self.assertRaisesRegex(assignments.DraftConflict, "изменяются"):
+                    assignments.assignment_from_other_intake(db, db.get(Task, losing_task), card_id, lock=True)
+        with session_scope() as db:
+            self.assertEqual(db.scalar(select(func.count()).select_from(AssignmentDraft).where(
+                AssignmentDraft.source_task_id.in_([first, second, other]),
+            )), 2)
+
+    def test_concurrent_generations_without_inn_cannot_create_competing_debtors(self):
+        first = self.create_run(self.users[0], "1" * 48, self.source())
+        second = self.create_run(self.users[1], "2" * 48, self.source(), reprocess=True)
+        with session_scope() as db:
+            for actor, task_id in zip(self.users, (first, second)):
+                self._approve_entity_run(db, actor, task_id, {"legal_name": "ООО «Учебная организация»"})
+        barrier = threading.Barrier(2)
+        def create(actor, task_id):
+            with session_scope() as db:
+                barrier.wait(timeout=5)
+                try:
+                    return assignments.create_debtor_card_from_task(db, task_id, actor).id
+                except assignments.DuplicateDraft:
+                    return None
+
+        with ThreadPoolExecutor(2) as pool:
+            results = list(pool.map(create, self.users, (first, second)))
+        self.assertEqual(results.count(None), 1)
+        with session_scope() as db:
+            loser, winner = (first, second) if results[0] is None else (second, first)
+            self.assertEqual(assignments.kad_work_for_review(db, db.get(Task, loser)), winner)
+            self.assertTrue(assignments.debtor_duplicate_on_replay(db, db.get(Task, loser)))
+            self.assertFalse(assignments.debtor_duplicate_on_replay(db, db.get(Task, winner)))
+            self.assertIsNone(assignments.reviewed_debtor_match(db, db.get(Task, loser)))
+            self.assertEqual(db.scalar(select(func.count()).select_from(DebtorCardDraft).where(
+                DebtorCardDraft.source_task_id.in_([first, second]),
+            )), 1)
+
+    def test_rejected_unedited_applicant_allows_rerun_without_reactivating_old_work(self):
+        actor = self.users[0]
+        first = self.create_run(actor, "1" * 48, self.source())
+        second = self.create_run(actor, "2" * 48, self.source(), reprocess=True)
+        # A committed applicant forbids downgrade in the shared restore drill.
+        with SessionLocal() as db:
+            task = db.get(Task, first)
+            self.assertTrue(tasks.claim_unleased_task(db, task))
+            tasks.transition_task_status(task, TaskStatus.needs_review)
+            task.case_number = self.source()["caseNumber"]
+            draft = AssignmentDraft(
+                source_task_id=first, source_role="applicant", case_number=task.case_number,
+                status="awaiting_information", values={"applicant": "Synthetic Applicant"},
+                created_by_id=actor, updated_by_id=actor,
+            )
+            db.add(draft)
+            db.flush()
+            draft_id = draft.id
+            self._approve_entity_run(db, actor, second, {"legal_name": "ООО «Учебная организация»"})
+            with self.assertRaises(assignments.DuplicateDraft):
+                assignments.create_debtor_card_from_task(db, second, actor)
+            tasks.reject(db, task, actor)
+            db.flush()
+            card = assignments.create_debtor_card_from_task(db, second, actor)
+            with self.assertRaisesRegex(assignments.DraftNotReady, "отклонено"):
+                assignments.bind_applicant_assignment_debtor(db, draft_id, card.id, actor, 1)
+            with self.assertRaisesRegex(assignments.DraftNotReady, "отклонено"):
+                assignments.update_assignment_draft(db, draft_id, actor, 1, "", {}, "draft")
+            self.assertEqual(db.get(AssignmentDraft, draft_id).version, 1)
+            db.rollback()
 
     def test_finishing_a_kad_assignment_rechecks_the_reused_debtor_after_an_edit(self) -> None:
         source = self.source()

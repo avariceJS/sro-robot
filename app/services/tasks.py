@@ -921,8 +921,12 @@ def save_recognized(db: Session, task: Task, card) -> bool:
             and route.get("reason") == "explicit_applicant" and type(actor_id) is int):
         # The OCR transaction creates only an internal, reviewable draft.
         # Source-task uniqueness makes worker redelivery replay-safe.
-        from .assignments import create_applicant_assignment_draft
-        create_applicant_assignment_draft(db, task.id, actor_id)
+        from .assignments import DuplicateDraft, create_applicant_assignment_draft
+        try:
+            create_applicant_assignment_draft(db, task.id, actor_id)
+        except DuplicateDraft:
+            # Another generation already has work. Leave the new act for review.
+            return True
     return True
 
 
