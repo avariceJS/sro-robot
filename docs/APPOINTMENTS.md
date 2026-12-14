@@ -199,10 +199,11 @@ A person submission with a reviewed address requires both images for Save.
 After a close or a preparation failure, the approving employee can continue
 using the same technical form. Office binds this request to the previous
 snapshot and the original GUID, and the worker checks the general fields and
-address rows before filling. Resumed reviews always require a manual Save
-decision. An uncertain Save remains held for reconciliation.
+address rows before filling. Resumed reviews require a manual Save decision
+and a fresh check of the empty record immediately before applying it.
+An uncertain Save remains held for reconciliation.
 Opening a form may allocate a blank even on cancellation. The nested address
-editor is used only after the committed Save claim, on the same fresh GUID.
+editor is used only after the committed Save claim, on the same technical GUID.
 An uncertain result requires reconciliation without replay. The controlled
 tests use a synthetic vendor. No real Save was used for qualification.
 This path does not submit an appointment or operate the numbered print dialog.

@@ -224,28 +224,8 @@ class PersonCardScenario(Scenario):
                     on_add(add_return_url, baseline)
 
         form_inn = card.form_inn
-
-        general = [
-            ("last_name", "Фамилия", card.last_name.value),
-            ("first_name", "Имя", card.first_name.value),
-            ("middle_name", "Отчество", card.middle_name.value),
-            ("inn", "ИНН", form_inn),
-            ("comment", "Комментарий", card.case_number.value),
-        ]
-        for key, title, value in general:
-            if value and client.fill(key, value):
-                result.filled[title] = value
-
         sex = guess_sex(card.middle_name.value or "", card.first_name.value or "")
-        if sex:
-            try:
-                client.select_by_text("sex_select", sex)
-                result.filled["Пол"] = sex
-            except SroError:
-                pass
-
-        client.select_by_text("status_select", CARD_STATUS)
-        result.filled["Статус"] = CARD_STATUS
+        result.filled.update(self._fill_general_fields(client, card, sex, form_inn))
         self._verify_general_fields(client, card, sex, expected_inn=form_inn)
         preview_url = client.page.url
         preview_values = self._general_field_snapshot(client)
@@ -318,11 +298,22 @@ class PersonCardScenario(Scenario):
             self._verify_general_fields(client, card, sex, expected_inn=form_inn)
             if self._general_field_snapshot(client) != preview_values:
                 raise SroError("Форма СРО изменилась после просмотра; сохранение не выполнено")
+            if resume_record_url is not None:
+                # The stored record may have changed while awaiting approval.
+                self.verify_owned_blank_after_close(
+                    client, resume_record_url, resume_baseline, check_address=False,
+                )
+                self._verify_resume_address_and_general(client, resume_record_url, resume_baseline)
+                self._fill_general_fields(client, card, sex, form_inn)
+                self._verify_general_fields(client, card, sex, expected_inn=form_inn)
+                if self._general_field_snapshot(client) != preview_values:
+                    raise SroError("Форма СРО изменилась после просмотра; сохранение не выполнено")
             address_receipt = None
             if has_address and (owned_flow or submission):
                 # The task's one-shot save_started claim precedes this child
                 # write. Any uncertain child or main Save must remain held.
-                verify_person_address_blank(client)
+                if resume_record_url is None:
+                    verify_person_address_blank(client)
                 address_receipt = save_person_address(
                     client, card.address.value, card.address_kind.value or "",
                 )
@@ -346,6 +337,32 @@ class PersonCardScenario(Scenario):
             result.screenshots.append(str(client.shot("saved")))
         return result
 
+    @staticmethod
+    def _fill_general_fields(client: SroClient, card: DebtorCard, sex: str | None,
+                             form_inn: str) -> dict[str, str]:
+        filled: dict[str, str] = {}
+        general = [
+            ("last_name", "Фамилия", card.last_name.value),
+            ("first_name", "Имя", card.first_name.value),
+            ("middle_name", "Отчество", card.middle_name.value),
+            ("inn", "ИНН", form_inn),
+            ("comment", "Комментарий", card.case_number.value),
+        ]
+        for key, title, value in general:
+            if value and client.fill(key, value):
+                filled[title] = value
+
+        if sex:
+            try:
+                client.select_by_text("sex_select", sex)
+                filled["Пол"] = sex
+            except SroError:
+                pass
+
+        client.select_by_text("status_select", CARD_STATUS)
+        filled["Статус"] = CARD_STATUS
+        return filled
+
     def _reopen_empty_submission(self, client: SroClient, form_url: str) -> dict[str, str]:
         target = urlsplit(form_url)
         if (not self._is_verified_person_record_url(form_url, urlsplit(client.cfg.base_url))
@@ -359,11 +376,15 @@ class PersonCardScenario(Scenario):
         client.settle()
         baseline = self._blank_baseline(client)
         client.bind_resumed_person_preview(form_url)
-        verify_person_address_blank(client)
-        # Address read-back uses the Contacts tab. Reopen General by GET
-        # and recheck the baseline before entering any fields.
-        self.verify_owned_blank_after_close(client, form_url, baseline, check_address=False)
+        self._verify_resume_address_and_general(client, form_url, baseline)
         return baseline
+
+    def _verify_resume_address_and_general(self, client: SroClient, form_url: str,
+                                           baseline: dict[str, str] | None) -> None:
+        verify_person_address_blank(client)
+        # Address read-back uses Contacts. Reopen General by GET and
+        # recheck the baseline before entering any fields.
+        self.verify_owned_blank_after_close(client, form_url, baseline, check_address=False)
 
     @staticmethod
     def _verify_general_fields(client: SroClient, card: DebtorCard, sex: str | None,

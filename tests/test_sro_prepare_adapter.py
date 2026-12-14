@@ -251,6 +251,62 @@ class SroPrepareAdapterTests(unittest.TestCase):
             )
         self.assertFalse(any(event.startswith("fill:") for event in nonblank.events + address.events))
 
+    def test_resumed_save_rechecks_stored_blank_after_approval(self):
+        card = self.card()
+        card.address = Field("Синтетический адрес", 1.0, "synthetic")
+        card.address_kind = Field("actual", 1.0, "synthetic")
+        for stored_change in ("general", "address", None):
+            with self.subTest(stored_change=stored_change):
+                adapter = OperatorSaveAdapter(saved_url=RESUME_URL)
+                adapter.operator_save_enabled = False
+                get = adapter.goto
+                checked_addresses = []
+
+                def rehydrate(path: str) -> None:
+                    get(path)
+                    if adapter.operator_save_enabled and not adapter.saved_snapshot and stored_change == "general":
+                        adapter.values["first_name"] = "Updated elsewhere"
+
+                def verify_address(client):
+                    checked_addresses.append(client.page.url)
+                    self.assertFalse(client.values.get("first_name"))
+                    if client.operator_save_enabled and stored_change == "address":
+                        raise SroError("Owned SRO card already has an address")
+
+                def approve(shots):
+                    self.assertEqual(len(shots), 2)
+                    self.assertEqual(adapter.values["inn"], card.form_inn)
+                    self.assertEqual(checked_addresses, [RESUME_URL])
+                    adapter.operator_save_enabled = True
+                    adapter.bind_owned_person_form(RESUME_URL)
+                    return "save"
+
+                adapter.goto = rehydrate
+                with (
+                    patch.object(person_card_module, "verify_person_address_blank", side_effect=verify_address),
+                    patch.object(person_card_module, "person_address_review_shot",
+                                 return_value="synthetic://preview/address"),
+                    patch.object(person_card_module, "save_person_address", return_value={"receipt": "address"}) as child,
+                    patch.object(person_card_module, "verify_saved_person_address"),
+                ):
+                    if stored_change:
+                        with self.assertRaises(SroError):
+                            PersonCardScenario().run(
+                                adapter, card, SimpleNamespace(ask=approve),
+                                submission=True, resume_record_url=RESUME_URL,
+                            )
+                        child.assert_not_called()
+                        self.assertNotIn("operator_save", adapter.events)
+                    else:
+                        result = PersonCardScenario().run(
+                            adapter, card, SimpleNamespace(ask=approve),
+                            submission=True, resume_record_url=RESUME_URL,
+                        )
+                        child.assert_called_once()
+                        self.assertEqual(adapter.events.count("operator_save"), 1)
+                        self.assertEqual(checked_addresses, [RESUME_URL, RESUME_URL])
+                        self.assertEqual(result.record_url, RESUME_URL)
+
     def test_resume_client_promotes_only_bound_guid_without_faking_add(self):
         client = SroClient(
             cfg=SimpleNamespace(base_url="https://synthetic.invalid/default.aspx"),
