@@ -214,3 +214,34 @@ if (packageUpload) {
 
   packageUpload.hidden = false;
 }
+
+const numbered = document.getElementById("eligibility-print");
+if (numbered) {
+  numbered.addEventListener("submit", async event => {
+    event.preventDefault();
+    const button = numbered.querySelector("button");
+    if (button.disabled) return;
+    const status = numbered.querySelector('[role="status"]');
+    const body = {
+      scope: numbered.dataset.scope, version: numbered.dataset.version,
+      first: numbered.elements.first.valueAsNumber, copies: numbered.elements.copies.valueAsNumber,
+    };
+    button.disabled = true;
+    status.textContent = "Проверяем управляющего и получаем сведения…";
+    try {
+      const response = await fetch(numbered.action, {
+        method: "POST", credentials: "same-origin", redirect: "error",
+        headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+        signal: AbortSignal.timeout(240000),
+      });
+      const payload = await response.json();
+      if (response.ok && payload.result === "received") {
+        window.location.reload();
+        return;
+      }
+      status.textContent = typeof payload.detail === "string" ? payload.detail : "Сверьте комплект и результат печати.";
+    } catch {
+      status.textContent = "Ответ не получен. Не повторяйте печать. Сверьте комплект и СРОАрбитр.";
+    }
+  });
+}

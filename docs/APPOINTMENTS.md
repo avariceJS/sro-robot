@@ -164,11 +164,14 @@ identified, use its existing print menu and upload the originals manually.
 A present file for the current document scope remains in the package.
 
 The print menu distinguishes candidate and refusal forms and lists one shared
-cover for Krasnodar, Dagestan and Arkhangelsk. From the eligibility slot in the
-office package, open the selected practitioner's card, matched by name and
-registry number. In SROArbitr use the **СРО** tab, the registration-row print
-control, and **информация о соответствии_1л**. Staff choose the first number and
-copy count in SROArbitr and attach the downloaded statement for review.
+cover for Krasnodar, Dagestan and Arkhangelsk. For a completed candidate, enter the allocated
+first number and copy count in the eligibility slot. These are separate from
+the outgoing document number. A single registration row, verified name and
+register number, exact template **информация о соответствии_1л** and matching
+posted values are required. The server imports the returned original and
+prepares a PDF for review. A direct download and an explicit same-site
+export link are supported. Keep the card link and manual upload for operator
+reconciliation. Never repeat a numbered request with an unknown outcome.
 Add the signed consent separately.
 
 Current files can be downloaded directly in the package, including pending files
@@ -454,8 +457,7 @@ A candidate needs comparison of the debtor and act. Multiple results require
 manual review. An empty response, redirect, partial update, changed filter
 or inconsistent count cannot establish absence. A zero result is specific
 to that list search and grants no creation authority. Offline Chromium covers
-these boundaries in `tests/test_assignment_print.py`. Live compatibility
-with the operator's current list and search response remains unverified.
+these boundaries in `tests/test_assignment_print.py`. The empty search response has also been checked in a staff session.
 
 **Открыть реестр назначений** opens the list for manual verification, including
 legacy ready entries whose saved bindings cannot support the automatic check.
@@ -463,12 +465,38 @@ legacy ready entries whose saved bindings cannot support the automatic check.
 The debtor comes from the linked card, the applicant from the assignment and
 the practitioner number from the matching catalogue reference. Refusals omit
 practitioner and hearing information. Unsaved edits hide the prepared controls.
-The paper outgoing number remains an office reference. Its external selector
-and the event-date controls have no qualified write mapping.
-The office retains the local draft and does not issue an Add or
-Save request. Automatic assignment creation still requires qualification of
-the Add form, mapped fields and verified saved-record identity. Reconcile any
-unknown outcome before repeating the action.
+### Binding and submitting an assignment
+
+The separate **Проверить связи** control on a saved, completed assignment
+resolves the native selector IDs. A label alone is insufficient. Verify the
+debtor against the card name and INN, the court against the unique firm
+lookup and the manager against their person card and registry number.
+Check the document direction and number in the linked document card.
+The outgoing document must already exist. **№ исходящий** is distinct from
+the registration number. Require the exact debtor on a **Должник:** line in
+the annotation plus a matching INN or docket. Reject conflicting INNs and dockets. An optional incoming
+document requires the corresponding check. Partial lists, ambiguous matches
+and unsupported additional fields need manual processing.
+
+Manual mode displays the saved values in Office after the read-only check.
+A ten-minute confirmation binds the employee, session, saved scope and
+resolved choices. Automatic mode requires an explicit submission click.
+Both paths repeat the lookup, use the native selector postbacks on a fresh
+Add redirect only, compare the posted values including hidden GUIDs and
+verify the saved URL, fields and identities in a second browser context.
+A matching existing assignment is reported separately and never edited.
+SROArbitr may leave a blank record even if Save failed. A committed
+`assignment_sro_effect` claim prevents repeating Add by assignment, docket
+or outgoing record. The same table reserves overlapping print numbers.
+Unconfirmed operations require read-only reconciliation in the registry.
+Do not reset receipts to retry.
+
+Remote read-only checks covered the empty search, court, debtor, manager,
+outgoing field mapping and registration dialog. Add, selection postbacks,
+Save and numbered export delivery have synthetic coverage only. No live
+write or numbered print has been used for verification. See
+`tests/test_assignment_binding.py`, `sro_robot/platform/assignment_binding.py`
+and `sro_robot/platform/eligibility_print.py`.
 
 Implementation lives in `app/api/routes_assignments.py`,
 `app/services/assignments.py`, `app/api/routes_assignment_documents.py`,

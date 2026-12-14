@@ -1,0 +1,357 @@
+"""Offline WebForms transport. No credentials, real records or network access."""
+
+from dataclasses import replace
+from html import escape
+import json
+from types import SimpleNamespace
+import unittest
+from unittest.mock import Mock, patch
+from urllib.parse import urlencode
+
+from playwright.sync_api import sync_playwright
+from sqlalchemy.exc import IntegrityError
+
+from app.services import assignment_submission as submission
+from app.services.assignment_documents import DocumentError
+from sro_robot.platform import assignment_binding as native, eligibility_print as printing
+from sro_robot.platform.assignment_print import _form_fields
+from sro_robot.platform.errors import SroError
+
+
+DOCKET = "А99-123/2099"
+VALUES = dict(workflow_mode="normal", protocol_number="17", protocol_item_number="2",
+              protocol_date="08.01.2099", case_date="06.01.2099", comments="Тест\nстрока")
+GUID = "11111111-2222-3333-4444-555555555555"
+ADD = native._ORIGIN + native._CARD
+URL = ADD + "?id=" + GUID
+PERSON = URL.replace("assignment_card", "person_card")
+
+
+class BindingTests(unittest.TestCase):
+    def setUp(self):
+        self.bindings = tuple(
+            native.Binding(control, f"q{idx}", f"Участник {idx}", str(idx) + GUID[1:])
+            for idx, control in enumerate(native._CONTEXTS, 2) if control != "ctrl_selector1"
+        )
+        self.fields = native.assignment_fields(DOCKET, VALUES)
+
+    def test_exact_identity_and_document_evidence(self):
+        self.assertEqual(native._rows([json.dumps(dict(First="Суд", Second=GUID))]), [("Суд", GUID)])
+        for rows in ([dict(First="text", Second=GUID)] * 20, [{}], ["{}"], [dict(First="x", Second=native._EMPTY)]):
+            with self.assertRaises(SroError):
+                native._rows(rows)
+        valid = "Должник: Тестов Иван\r\nДело " + DOCKET
+        self.assertTrue(native._document_debtor(valid, "Тестов Иван", "0", DOCKET))
+        self.assertTrue(native._document_debtor("Должник: Тестов Иван\nИНН: 111 111 111 111",
+                                                "Тестов Иван", "111111111111", DOCKET))
+        for bad in (valid + "\nИНН:\u00a0111111111111", valid + "\nИНН — 111111111111",
+                    valid + "\nИНН:\n111111111111", "Должник: Тестов Иван", valid + "\nИНН: 111 111 111 111", valid + "\nИНН: 111111111111", valid + "\nА99-999/2099", valid + "\nДолжник: Другой",
+                    "Должник:", "Должник: Тестов Иван Иванович"):
+            self.assertFalse(native._document_debtor(bad, "Тестов Иван", "0", DOCKET))
+        self.assertEqual(native._number("№ 0012"), "0012")
+        self.assertNotEqual(native._number("№ 0012"), "12")
+
+    def test_claim_and_preview_are_not_replayable_for_changed_bindings_or_staff(self):
+        scope = "a" * 64
+        token = submission.preview(scope, 1, 2, self.bindings)
+        with patch("app.services.assignment_submission.time.time", return_value=9999999999):
+            with self.assertRaises(DocumentError):
+                submission.preview(scope, 1, 2, self.bindings, token)
+        changed = (replace(self.bindings[0], guid=GUID), *self.bindings[1:])
+        for user, session, bindings in [(2, 2, self.bindings), (1, 3, self.bindings), (1, 2, changed)]:
+            with self.assertRaises(DocumentError):
+                submission.preview(scope, user, session, bindings, token)
+        first = submission.print_keys(1, 41, 3)
+        self.assertTrue(set(first) & set(submission.print_keys(2, 43, 2)))
+        self.assertFalse(set(first) & set(submission.print_keys(2, 44, 2)))
+        db = Mock()
+        db.commit.side_effect = IntegrityError(None, None, Exception())
+        with self.assertRaises(DocumentError):
+            submission.claim(db, first, "eligibility", 1, 2, scope)
+        db.rollback.assert_called_once()
+
+    def test_incomplete_or_denied_resolution_never_opens_add(self):
+        client = native.AssignmentBindingClient(b"{}")
+        client.page = Mock()
+        client._result, client.candidate = "not_found", None
+        with self.assertRaises(SroError):
+            client._open(ADD)
+        with self.assertRaises(SroError):
+            client.create(lambda step: True)
+        client._resolved = self.bindings, self.fields
+        with self.assertRaises(SroError):
+            client.create(lambda step: False)
+        with self.assertRaises(SroError):
+            client.create(lambda step: True)
+        client.page.goto.assert_not_called()
+
+    def test_save_rejects_mismatched_hidden_id_wrong_target_and_replay(self):
+        client = native.AssignmentBindingClient(b"{}")
+        client.page = SimpleNamespace(url=URL, main_frame=object())
+        client._owned = URL
+        expected = native._expected(self.bindings, self.fields)
+        client._action = native._SAVE, expected
+        fields = {k: v for k, v in expected.items() if v is not None}
+        fields["__EVENTTARGET"] = native._SAVE
+        for changes in ({"__EVENTTARGET": "other"}, {self.bindings[0].hidden: GUID},
+                        {"ctl00$BtnAdd": "1"}, {"__EVENTTARGET": [native._SAVE, native._SAVE]}, {}, {}):
+            route = Mock()
+            route.request = SimpleNamespace(
+                url=URL, frame=client.page.main_frame, is_navigation_request=lambda: True, method="POST",
+                headers={"content-type": "application/x-www-form-urlencoded"},
+                post_data_buffer=urlencode({**fields, **changes}, doseq=True).encode(),
+            )
+            route.fetch.return_value = SimpleNamespace(status=200, headers={})
+            pending = client._action
+            client._guard_prepare_only_request(route)
+            self.assertEqual(route.fetch.call_count, int(not changes and bool(pending)))
+
+    def _html(self, posted):
+        html = ['<meta charset="utf-8">Вы вошли как Тест<form method="post" enctype="multipart/form-data">',
+                '<input type="hidden" name="__EVENTTARGET">']
+        for k, value in self.fields.items():
+            if isinstance(value, bool):
+                html.append(f'<input type="checkbox" name="{k}">')
+            else:
+                html.append(f'<textarea name="{k}"></textarea>')
+        for control, context in native._CONTEXTS.items():
+            base = native._PREFIX + control
+            k = native._PANEL + control + "$h_in_doc"
+            guid = posted.get(k, [native._EMPTY])[0]
+            html.append(f'''<input id="{base}_txt_in_doc" oninput="lookup('{base}','{context}',this.value)">
+            <input id="{base}_h_in_doc" name="{k}" type="hidden" value="{escape(guid)}">
+            <div id="{base}_xDiv"></div>''')
+        html.append(f"""<a id="ctl00_pContent_BtnItemAssignmentOk"
+          href="javascript:__doPostBack('{native._SAVE}','')">Сохранить</a></form>""")
+        html.append("""<script>function __doPostBack(target){
+          document.forms[0].elements.__EVENTTARGET.value=target;document.forms[0].submit()
+        }
+        async function lookup(base,contextKey,prefixText){
+          const res=await fetch('/register/webservice.asmx/GetCompletionList',{
+            method:'POST',headers:{'Content-Type':'application/json'},
+            body:JSON.stringify({prefixText,count:20,contextKey})});
+          const row=(await res.json()).d[0];
+          const item=document.createElement('li');
+          item.textContent=row.First;
+          item.onclick=()=>{document.getElementById(base+'_h_in_doc').value=row.Second;
+                            __doPostBack(base+'_h_in_doc')};
+          document.getElementById(base+'_xDiv').append(item)
+        }</script>""")
+        return "".join(html)
+
+    def test_offline_browser_only_owned_new_form_uses_selected_ids_and_one_save(self):
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch()
+            page = browser.new_page(offline=True, service_workers="block")
+            page.set_default_timeout(3000)
+            client = native.AssignmentBindingClient(b"{}")
+            client.page = page
+            client._result, client.candidate = "not_found", None
+            client._resolved = self.bindings, self.fields
+            events = []
+
+            def handle(route):
+                req = route.request
+
+                def fetch(**kwargs):
+                    headers, status, body = {}, 200, ""
+                    if req.url == ADD:
+                        events.append("GET Add")
+                        status, headers = 302, {"location": URL}
+                    elif req.url == native._LOOKUP:
+                        row = next(b for b in self.bindings if b.query == req.post_data_json["prefixText"])
+                        body = json.dumps(dict(d=[dict(First=row.label, Second=row.guid)]))
+                    elif req.url == URL:
+                        fields = _form_fields(req.headers.get("content-type", ""), req.post_data_buffer)
+                        if fields:
+                            events.append(fields["__EVENTTARGET"][0])
+                        body = self._html(fields)
+                    return SimpleNamespace(status=status, headers=headers, body=body)
+
+                def deliver(response=None, **kwargs):
+                    if response:
+                        route.fulfill(content_type="text/html", body=response.body)
+                    else:
+                        route.fulfill(**kwargs)
+                client._guard_prepare_only_request(SimpleNamespace(
+                    request=req, abort=route.abort, fetch=fetch, fulfill=deliver,
+                ))
+
+            page.route("**/*", handle)
+            self.assertEqual(client.create(lambda step: events.append(step) is None), URL)
+            self.assertEqual(events, ["add", "GET Add", *(native._PREFIX + b.control + "_h_in_doc"
+                                                           for b in self.bindings), "save", native._SAVE])
+            with self.assertRaises(SroError):
+                client.create(lambda step: True)
+            browser.close()
+
+    def test_registration_number_must_be_in_the_reviewed_column(self):
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch()
+            page = browser.new_page(offline=True, service_workers="block")
+            client = printing.EligibilityPrintClient(b"{}")
+            client.page = page
+            link = (f'<a id="{printing._ROOT}lvRegister_ctrl0_BtnPrint" '
+                    f'href="javascript:__doPostBack(\'{printing._ROW}\',\'\')">Печать</a>')
+            cells = ["", "", "", "77", "42", "", "", "", "", "", "", link]
+            page.set_content("<table><tr><th>№</th></tr><tr><td></td><td></td><td></td>"
+                             "<td>Номер в реестре</td></tr><tr><td>" + "</td><td>".join(cells) + "</td></tr></table>")
+            client._registration_row("42")
+            with self.assertRaises(SroError):
+                client._registration_row("77")
+            browser.close()
+
+    def test_printer_only_claims_the_mapped_numbered_post_once(self):
+        client = printing.EligibilityPrintClient(b"{}")
+        client.page = SimpleNamespace(url=PERSON, main_frame=object())
+        authorize = Mock(return_value=True)
+        expected = {printing._FORM + key: value for key, value in dict(
+            txt_start_num="45", txt_qty="1", hidden_PrintReg_id=GUID, dd_doc_type="template",
+        ).items()}
+        client._print = (PERSON, expected, authorize, 100)
+        fields = {**expected, "__EVENTTARGET": printing._TARGET}
+        for change in ({printing._FORM + "txt_qty": "2"}, {printing._FORM + "txt_start_num": "46"},
+                       {printing._FORM + "hidden_PrintReg_id": native._EMPTY}, {"__EVENTTARGET": native._SAVE},
+                       {}, {}):
+            route = Mock()
+            route.request = SimpleNamespace(
+                url=PERSON, frame=client.page.main_frame, method="POST",
+                headers={"content-type": "application/x-www-form-urlencoded"},
+                post_data_buffer=urlencode({**fields, **change}).encode(),
+            )
+            route.fetch.return_value = SimpleNamespace(status=200, headers={}, body=lambda: b"%PDF-1.6")
+            client._guard_prepare_only_request(route)
+            if change:
+                route.fetch.assert_not_called()
+                authorize.assert_not_called()
+        authorize.assert_called_once()
+        self.assertEqual(client._file[1], b"%PDF-1.6")
+        route.abort.assert_called_once()
+
+    def test_print_redirect_follows_only_the_returned_file_and_no_further_redirect(self):
+        client = printing.EligibilityPrintClient(b"{}")
+        client.page = Mock()
+        export = native._ORIGIN + "/register/gf.ashx?file=synthetic.docx&delete=y"
+        for unsafe in (ADD, "", export.replace("https://", "https://other.invalid/"), export + "&other=y"):
+            with self.assertRaises(SroError):
+                client._receive(SimpleNamespace(status=302, headers={"location": unsafe}), PERSON, 100)
+        fetch = client.page.context.request.get
+        fetch.assert_not_called()
+        fetch.return_value = SimpleNamespace(status=302, url=export, headers={"location": ADD})
+        with self.assertRaises(SroError):
+            client._receive(SimpleNamespace(status=302, headers={"location": export}), PERSON, 100)
+        fetch.assert_called_once_with(export, max_redirects=0, max_retries=0, timeout=20_000)
+
+
+class SubmissionTests(unittest.TestCase):
+    def setUp(self):
+        from app.api import routes_assignment_documents as routes
+        self.routes = routes
+        self.db = Mock()
+        self.user = SimpleNamespace(id=1, sro_login="synthetic", is_active=True)
+        self.db.get.return_value = self.user
+        self.db.scalar.return_value = None
+        self.db.execute.return_value.rowcount = 3
+        self.scope = "a" * 64
+        self.manager = {"name": "Управляющий Тест", "registry_number": "1"}
+        self.draft = SimpleNamespace(
+            status="ready_for_review", values=dict(VALUES, practitioner=self.manager["name"],
+            practitioner_reference="synthetic", arbitration_court="Суд", outgoing_number="15"),
+            debtor_card=SimpleNamespace(display_name="Должник", inn="123456789047", entity_kind="person"),
+        )
+        self.patch(routes, "sro_account_lease")
+        self.patch(routes.person_submission, "enabled").return_value = True
+        self.patch(routes.auth, "active_external_state").return_value = (1, b"synthetic")
+        self.patch(routes, "_require_assignment").return_value = self.draft
+        self.patch(routes.documents, "registry_preparation").return_value = SimpleNamespace(
+            scope=self.scope, docket=DOCKET)
+        self.patch(submission, "resolve_practitioner").return_value = self.manager
+        self.patch(submission, "valid_inn").return_value = True
+        self.browser = self.patch(routes, "AssignmentBindingClient")
+        self.writer, self.reader = Mock(), Mock()
+        self.writer.candidate = None
+        self.writer.resolve.return_value = self.reader.resolve.return_value = (
+            native.Binding("ctrl_selector2", "15", "№ 15", GUID),
+        )
+        self.browser.return_value.__enter__.return_value = self.writer
+
+    def patch(self, obj, key):
+        helper = patch.object(obj, key)
+        self.addCleanup(helper.stop)
+        return helper.start()
+
+    def submit(self, action, token=""):
+        request = self.routes.BindingRequest(scope=self.scope, action=action, token=token)
+        return self.routes.assignment_bindings(1, request, self.user, self.db)
+
+    def test_manual_requires_preview_then_fresh_readback_before_success(self):
+        result = self.submit("check")
+        self.assertEqual(result["result"], "ready")
+        self.writer.create.assert_not_called()
+        self.db.commit.assert_not_called()
+        with self.assertRaises(self.routes.HTTPException):
+            self.submit("save")
+        self.browser.return_value.__enter__.side_effect = [self.writer, self.reader]
+
+        def save(authorize):
+            self.assertTrue(authorize("add"))
+            self.db.commit.assert_called_once()
+            self.assertTrue(authorize("save"))
+            return URL
+
+        self.writer.create.side_effect = save
+        self.assertEqual(self.submit("save", result["token"]), {"result": "saved"})
+        self.reader.verify_saved.assert_called_once_with(owned=URL)
+        self.assertEqual(self.db.commit.call_count, 2)
+
+    def test_existing_or_inactive_never_adds_and_lost_save_does_not_confirm(self):
+        self.user.is_active = False
+        with self.assertRaises(self.routes.HTTPException):
+            self.submit("auto")
+        self.browser.assert_not_called()
+        self.user.is_active = True
+        self.writer.candidate = URL
+        self.assertEqual(self.submit("auto"), {"result": "existing"})
+        self.writer.create.assert_not_called()
+        self.writer.candidate = None
+
+        def lost(authorize):
+            self.assertTrue(authorize("add"))
+            raise SroError("sensitive")
+
+        self.writer.create.side_effect = lost
+        with self.assertRaises(self.routes.HTTPException) as stopped:
+            self.submit("auto")
+        self.assertNotIn("sensitive", stopped.exception.detail)
+        self.db.commit.assert_called_once()
+        self.db.execute.assert_not_called()
+        self.db.scalar.return_value = "reserved"
+        with self.assertRaises(self.routes.HTTPException):
+            self.submit("check")
+
+    def test_numbered_receipt_and_file_share_commit_and_refuse_stale_catalogue(self):
+        routes = self.routes
+        browser = self.patch(routes, "EligibilityPrintClient")
+        self.patch(routes, "_require_current")
+        self.patch(routes, "_file").return_value = None
+        manager = self.patch(routes, "resolve_practitioner")
+        manager.return_value = self.manager
+        self.patch(routes, "_start_upload").return_value = (DOCKET, 1, {})
+        self.patch(routes.documents, "prepare_document").return_value = SimpleNamespace(
+            original_docx=None, pdf=b"test", filename="test.pdf", case_check="manual")
+        request = routes.NumberedRequest(scope=self.scope, first=41, copies=2, version="0")
+
+        def issue(*args):
+            self.assertTrue(args[4]())
+            self.db.commit.assert_called_once()
+            return "test.pdf", b"test"
+
+        browser.return_value.__enter__.return_value.download_numbered.side_effect = issue
+        self.assertEqual(routes.receive_eligibility(1, request, self.user, self.db), {"result": "received"})
+        self.db.execute.assert_called_once()
+        self.assertEqual(self.db.commit.call_count, 2)
+        self.db.reset_mock()
+        manager.side_effect = [self.manager, None]
+        with self.assertRaises(routes.HTTPException):
+            routes.receive_eligibility(1, request, self.user, self.db)
+        self.db.commit.assert_not_called()

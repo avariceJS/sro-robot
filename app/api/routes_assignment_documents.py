@@ -1,5 +1,7 @@
 """Authenticated court document preparation for one internal assignment."""
 
+from contextlib import contextmanager
+from typing import Literal
 from datetime import datetime, timezone
 from io import BytesIO
 from pathlib import Path
@@ -24,9 +26,13 @@ from sro_robot.core.validators import normalize_case_number
 from sro_robot.platform.assignment_print import (
     PRINT_FORMS, AssignmentPrintClient, AssignmentRegistryClient, PractitionerCardClient,
 )
+from sro_robot.platform.assignment_binding import AssignmentBindingClient
+from sro_robot.platform.eligibility_print import EligibilityPrintClient
 from sro_robot.platform.errors import SroError
 
 from ..services import assignment_documents as documents, auth
+from ..services import assignment_submission as submission, person_submission
+from ..services.sro_account_lock import SroAccountBusy, sro_account_lease
 from ..services.assignment_catalog import resolve_practitioner
 from ..services.assignments import lock_assignment_completion_source
 from ..services.pdf_preview import render_pdf_preview
@@ -150,6 +156,7 @@ def assignment_documents_page(
         "files": files,
         "originals": {kind for kind, file in files.items() if Path(file.filename).suffix.casefold() == ".docx"},
         "forms_ready": "consent" in plan and all(state == "reviewed" for kind, _, state in rows if kind != "consent"),
+        "numbered_enabled": person_submission.enabled() and draft.status == "ready_for_review",
         "eligibility_scope": next((slot["scope"] for slot in upload_slots if slot["kind"] == "eligibility"), None),
         "sro_slots": [
             slot for slot in upload_slots if slot["kind"] in PRINT_FORMS
@@ -200,6 +207,189 @@ def check_assignment_registry(
         return JSONResponse({"result": result}, headers={"Cache-Control": "no-store"})
     finally:
         _sro_print_slots.release()
+
+
+class BindingRequest(RegistryCheck):
+    action: Literal["check", "save", "auto"]
+    token: str = Field(default="", max_length=75)
+
+
+class NumberedRequest(RegistryCheck):
+    version: str = Field(pattern=r"^[0-9]{1,10}$")
+    first: int = Field(strict=True, ge=1, le=999999999)
+    copies: int = Field(strict=True, ge=1, le=50)
+
+
+def _active_staff(db, user_id, login):
+    staff = db.get(User, user_id, populate_existing=True)
+    if (not person_submission.enabled() or not staff or not staff.is_active or not login.strip()
+            or staff.sro_login != login):
+        raise HTTPException(403, "Недоступно сохранение в СРОАрбитре.")
+    external = auth.active_external_state(db, user_id, settings.secret_key)
+    if not external:
+        raise HTTPException(401, "Войдите заново для подключения к СРОАрбитру.")
+    return external
+
+
+@contextmanager
+def _exclusive_sro(db, user):
+    user_id, login = user.id, user.sro_login
+    session_id, state = _active_staff(db, user_id, login)
+    db.rollback()
+    if not _sro_print_slots.acquire(blocking=False):
+        raise HTTPException(503, "СРОАрбитр занят. Повторите позже.")
+    try:
+        def current():
+            if _active_staff(db, user_id, login)[0] != session_id:
+                raise HTTPException(409, "Сеанс СРОАрбитра изменился. Обновите страницу.")
+        with sro_account_lease(user_id, shared=False, wait_s=3):
+            yield user_id, session_id, state, current
+    except SroAccountBusy:
+        raise HTTPException(503, "Идёт другая операция СРОАрбитра. Дождитесь её завершения.") from None
+    finally:
+        _sro_print_slots.release()
+
+
+@router.post("/bindings", name="assignment_bindings")
+def assignment_bindings(
+    assignment_id: DatabaseId,
+    selection: BindingRequest,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_session),
+):
+    if selection.action == "save" and not selection.token:
+        raise HTTPException(409, "Сначала проверьте связи назначения.")
+    with _exclusive_sro(db, user) as (actor, session, state, current):
+        started = False
+
+        def snapshot():
+            draft = _require_assignment(db, assignment_id, lock=True)
+            current()
+            prepared = documents.registry_preparation(db, draft)
+            if prepared.scope != selection.scope:
+                raise documents.DocumentError("Данные назначения изменились. Обновите страницу.")
+            return submission.snapshot(draft, prepared.docket)
+
+        try:
+            data = snapshot()
+            db.rollback()
+            with AssignmentBindingClient(state) as client:
+                bindings = client.resolve(**data)
+                if client.candidate:
+                    client.verify_saved(owned=client.candidate)
+                    if snapshot() != data:
+                        raise documents.DocumentError("Изменились реквизиты назначения.")
+                    return {"result": "existing"}
+                token = submission.preview(selection.scope, actor, session, bindings, selection.token)
+                if selection.action == "check":
+                    if snapshot() != data:
+                        raise documents.DocumentError("Изменились реквизиты назначения.")
+                    submission.check_available(db, submission.create_keys(assignment_id, data, bindings))
+                    return {"result": "ready", "token": token}
+                keys = submission.create_keys(assignment_id, data, bindings)
+
+                def authorize(step):
+                    nonlocal started
+                    if snapshot() != data:
+                        raise documents.DocumentError("Изменились реквизиты назначения.")
+                    submission.preview(selection.scope, actor, session, bindings, token)
+                    if step == "add" and not started:
+                        submission.claim(db, keys, "assignment", assignment_id, actor, selection.scope)
+                        started = True
+                        return True
+                    return step == "save" and started
+
+                owned = client.create(authorize)
+                db.rollback()
+            with AssignmentBindingClient(state) as reader:
+                if bindings != reader.resolve(**data):
+                    raise SroError("Изменились связи назначения.")
+                reader.verify_saved(owned=owned)
+            if snapshot() != data:
+                raise documents.DocumentError("Изменились реквизиты назначения.")
+            submission.confirm(db, keys, "assignment", assignment_id, actor, selection.scope)
+            db.commit()
+            return {"result": "saved"}
+        except (SroError, BrowserError, OSError, documents.DocumentError, SQLAlchemyError, HTTPException) as exc:
+            db.rollback()
+            if started:
+                raise HTTPException(409, "Результат не подтверждён. Не создавайте назначение повторно. "
+                                    "Сверьте реестр и проверьте связи ещё раз.") from None
+            if isinstance(exc, HTTPException):
+                raise
+            if isinstance(exc, (SroError, documents.DocumentError)):
+                raise HTTPException(409, str(exc)) from None
+            raise HTTPException(502, "Не удалось сверить назначение с СРОАрбитром.") from None
+
+
+@router.post("/eligibility/print", name="receive_eligibility")
+def receive_eligibility(
+    assignment_id: DatabaseId,
+    selection: NumberedRequest,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_session),
+):
+    kind = "eligibility"
+    if selection.first + selection.copies - 1 > 999999999:
+        raise HTTPException(422, "Проверьте последний номер экземпляра.")
+    with _exclusive_sro(db, user) as (actor, _, state, current):
+        started = False
+
+        def checked_manager():
+            draft = _require_assignment(db, assignment_id, lock=True)
+            current()
+            file = _file(db, assignment_id, kind)
+            _require_current(db, draft, kind, selection.scope, selection.version, file)
+            if file and file.scope_digest == selection.scope:
+                raise HTTPException(409, "Сведения уже есть в комплекте.")
+            manager = resolve_practitioner(draft.values.get("practitioner_reference", ""))
+            if (draft.status != "ready_for_review" or draft.values.get("workflow_mode") != "normal"
+                    or not manager or not (manager.get("registry_number") or "").strip("0")
+                    or manager["name"] != draft.values.get("practitioner")):
+                raise HTTPException(409, "Завершите назначение с проверенным управляющим.")
+            return manager
+
+        manager = checked_manager()
+        db.rollback()
+        keys = submission.print_keys(assignment_id, selection.first, selection.copies)
+
+        def authorize():
+            nonlocal started
+            if started or checked_manager() != manager:
+                return False
+            submission.claim(db, keys, "eligibility", assignment_id, actor, selection.scope)
+            started = True
+            return checked_manager() == manager
+
+        try:
+            with EligibilityPrintClient(state) as client:
+                filename, content = client.download_numbered(
+                    manager["name"], manager["registry_number"], selection.first, selection.copies,
+                    authorize, documents.MAX_FILE_BYTES,
+                )
+            db.rollback()
+            if not started:
+                raise SroError("Печать не подтверждена.")
+            start = _start_upload(db, user, assignment_id, kind, selection.scope, selection.version, filename, content)
+            if not start:
+                raise documents.DocumentError("Состав комплекта изменился.")
+            case_number, _, particulars = start
+            prepared = documents.prepare_document(filename, content, kind, case_number, **particulars)
+            if checked_manager() != manager:
+                raise documents.DocumentError("Изменился управляющий.")
+            submission.confirm(db, keys, "eligibility", assignment_id, actor, selection.scope)
+            _save_upload(db, actor, assignment_id, kind, selection.scope, selection.version, prepared)
+            return {"result": "received"}
+        except (SroError, BrowserError, OSError, documents.DocumentError, SQLAlchemyError, HTTPException) as exc:
+            db.rollback()
+            if started:
+                raise HTTPException(409, "Проверьте комплект и результат печати в СРОАрбитре. "
+                                    "Не запрашивайте номера повторно. Если файла нет, загрузите его вручную.") from None
+            if isinstance(exc, HTTPException):
+                raise
+            if isinstance(exc, (SroError, documents.DocumentError)):
+                raise HTTPException(409, str(exc)) from None
+            raise HTTPException(502, "Не удалось открыть форму печати в СРОАрбитре.") from None
 
 
 @router.post("/from-sro", name="receive_assignment_forms")

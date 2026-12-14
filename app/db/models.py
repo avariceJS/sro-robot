@@ -621,6 +621,20 @@ class AssignmentDraft(Base):
     )
 
 
+class AssignmentSroEffect(Base):
+    """The claim survives process failure even when no response is received."""
+
+    __tablename__ = "assignment_sro_effect"
+
+    key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    assignment_id: Mapped[int] = mapped_column(ForeignKey("assignment_draft.id"))
+    user_id: Mapped[int] = mapped_column(ForeignKey("user.id"))
+    scope: Mapped[str] = mapped_column(String(64))
+    operation: Mapped[str] = mapped_column(String(24))
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
 class AssignmentDocument(Base):
     """Current official file and staff review for one slot in a court package."""
 

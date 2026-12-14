@@ -329,11 +329,18 @@
     const status = transfer.querySelector("[data-transfer-status]");
     const check = document.getElementById("assignment-registry-check");
     const result = document.getElementById("assignment-registry-result");
+    const controls = document.getElementById("assignment-sro-bindings");
+    const confirmSave = document.getElementById("assignment-confirm");
+    const feedback = document.getElementById("assignment-bind-status");
+    let proof = "";
     let revision = 0;
     let stale = false;
     const clearCheck = () => {
       revision++;
       if (result) result.textContent = "";
+      proof = "";
+      if (confirmSave) confirmSave.hidden = true;
+      if (feedback) feedback.textContent = "";
     };
     const refresh = () => {
       const dirty = form.dataset.unsavedInitiallyDirty === "true" || hasUnsavedChanges(form);
@@ -356,7 +363,8 @@
       check.hidden = false;
       check.addEventListener("click", async (event) => {
         if (event.defaultPrevented || check.disabled || !refresh()) return;
-        const current = ++revision;
+        clearCheck();
+        const current = revision;
         check.disabled = true;
         result.textContent = "Проверяем номер дела…";
         const messages = new Map([
@@ -390,6 +398,54 @@
           check.disabled = false;
         }
       });
+    }
+    if (controls && confirmSave && feedback) {
+      const auto = document.getElementById("assignment-auto-save");
+      const prepare = document.getElementById("assignment-bind");
+      const details = transfer.querySelector("details");
+      controls.hidden = false;
+      auto.checked = false;
+      auto.addEventListener("change", () => {
+        clearCheck();
+        prepare.textContent = auto.checked ? "Проверить и сохранить в СРОАрбитре" : "Проверить связи";
+      });
+      const submit = async (event, action) => {
+        if (event.defaultPrevented || prepare.disabled || check.disabled || !refresh()) return;
+        if (action === "save" && !proof) return;
+        const token = action === "save" ? proof : "";
+        clearCheck();
+        const current = revision;
+        prepare.disabled = auto.disabled = check.disabled = true;
+        feedback.textContent = action === "check" ? "Сверяем участников и документы…" : "Сверяем данные и сохраняем назначение. Дождитесь ответа…";
+        try {
+          const response = await fetch(prepare.dataset.url, {
+            method: "POST", credentials: "same-origin", redirect: "error",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ scope: check.dataset.scope, action, token }),
+            signal: AbortSignal.timeout(300000),
+          });
+          const payload = await response.json();
+          if (current !== revision || !refresh()) return;
+          if (!response.ok) {
+            feedback.textContent = typeof payload.detail === "string" ? payload.detail : "Проверьте результат в реестре.";
+          } else if (action === "check" && payload.result === "ready" && payload.token) {
+            proof = payload.token;
+            details.open = true;
+            confirmSave.hidden = false;
+            feedback.textContent = "Связи подтверждены. Сверьте реквизиты ниже и подтвердите сохранение в течение 10 минут.";
+          } else if (payload.result === "saved" || payload.result === "existing") {
+            feedback.textContent = payload.result === "saved" ? "Назначение сохранено и проверено в СРОАрбитре." : "Назначение уже есть в СРОАрбитре. Реквизиты и связи совпадают.";
+          } else {
+            feedback.textContent = "Результат не подтверждён. Сверьте дело в реестре.";
+          }
+        } catch {
+          if (current === revision) feedback.textContent = "Не удалось получить ответ. Сверьте реестр перед дальнейшими действиями.";
+        } finally {
+          prepare.disabled = auto.disabled = check.disabled = false;
+        }
+      };
+      prepare.addEventListener("click", event => submit(event, auto.checked ? "auto" : "check"));
+      confirmSave.addEventListener("click", event => submit(event, "save"));
     }
     if (navigator.clipboard?.writeText) {
       for (const button of transfer.querySelectorAll("[data-transfer-copy]")) {

@@ -212,6 +212,9 @@ def registry_preparation(db: Session, draft: AssignmentDraft) -> RegistryPrepara
             ("Номер протокола", values.get("protocol_number")),
             ("Пункт протокола", values.get("protocol_item_number")),
             ("Дата протокола", values.get("protocol_date")),
+            ("Публикация", "Да"), ("Архив", "Да" if mode == "refusal" else "Нет"),
+            ("Комментарий", values.get("comments")), ("Аннотация", values.get("annotation")),
+            ("Кредиторы", values.get("creditors")),
         ],
         "Делопроизводство": [
             ("Входящий номер", values.get("incoming_number")),
