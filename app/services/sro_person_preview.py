@@ -37,13 +37,17 @@ def existing_target(client: SroClient, card: DebtorCard, *, before_add: bool = F
                     or client.el("search_input").input_value().strip() != query
                     or not client.el("add_button").is_visible()):
                 raise SroError("Unconfirmed person search", code="person_lookup_invalid")
-            targets = set(client.page.locator(client.sel("result_links")).evaluate_all(
+            targets = set(client.page.locator("a[href*='person_card.aspx?' i]").evaluate_all(
                 "(links) => links.map(link => link.href)"
             ))
             if targets:
                 break
+            # A missing selector or a partial list cannot establish absence.
+            count = client.page.locator("#ctl00_pContent_txt_cnt")
+            if count.count() != 1 or " ".join(count.inner_text().split()) != "Нет записей":
+                raise SroError("Person registry did not confirm absence", code="person_lookup_invalid")
     else:
-        targets = {urljoin(client.page.url, hit.card_url) for hit in registry.search(card.form_inn)}
+        targets = [urljoin(client.page.url, hit.card_url) for hit in registry.search(card.form_inn)]
     if not targets:
         return None
     if len(targets) != 1:

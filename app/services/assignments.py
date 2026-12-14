@@ -1310,14 +1310,23 @@ def create_assignment_draft_once(
                 task_service.assert_review_token(db, source_task, source_review_token)
             except ValueError as exc:
                 raise DraftConflict("Исходное задание изменилось. Проверьте актуальные данные") from exc
-            if is_kad_person_source(source_task):
+            if submitted_person_source(source_task):
+                if source_task.browser_decision not in ("existing_found", "closed", "expired", "preview_failed", "saved"):
+                    raise DraftNotReady("Сначала проверьте результат операции в СРОАрбитре.")
+                current = person_window_bound_card(db, source_task, lock=True)
+                if (current is None or current.id != debtor_id or current.version != expected_version
+                        or not submitted_card_values_match(current, values)):
+                    raise DraftConflict("Карточка изменилась после подготовки формы. Сверьте данные с заданием.")
+                check_assignment_debtor(db, source_task, current, staged_kad_review=False)
+            elif is_kad_person_source(source_task):
                 _check_pending_blank(source_task)
                 if ((source_task.status != TaskStatus.approved and not _kad_person_preview(source_task))
                         or not task_service.approval_matches(db, source_task)):
                     raise DraftNotReady("Сначала подтвердите актуальные данные в исходном задании КАД")
-        saved_card = update_debtor_card(db, debtor_id, user_id, expected_version, values, confirm=True)
-        if source_task is not None and not _kad_person_preview(source_task):
-            sync_card_to_approved_task(db, saved_card, source_task, user_id, request_id)
+        if not submitted_person_source(source_task):
+            saved_card = update_debtor_card(db, debtor_id, user_id, expected_version, values, confirm=True)
+            if source_task is not None and not _kad_person_preview(source_task):
+                sync_card_to_approved_task(db, saved_card, source_task, user_id, request_id)
     source_options = {}
     if source_task is not None:
         source_card = db.get(DebtorCardDraft, debtor_id)
@@ -1329,7 +1338,7 @@ def create_assignment_draft_once(
             ),
             "source_court": assignment_prefill_preview(source_card.values.get("court") or {})["value"],
         }
-        if is_kad_person_source(source_task):
+        if is_kad_person_source(source_task) or submitted_person_source(source_task):
             source_options.update(office_handoff=True, initial_status="awaiting_information")
     assignment = create_assignment_draft(db, debtor_id, user_id, **source_options)
     receipt = db.get(AssignmentCreateRequest, request_hash)

@@ -2749,8 +2749,21 @@ class WorkflowConcurrencyPostgreSQLTests(unittest.TestCase):
                         self.assertEqual(adapter.events.count("operator_save"), 1)
                         child.assert_called_once_with(adapter, "г. Тестовый, ул. Примерная, д. 1", "registration")
                         readback.assert_called_once()
+                if outcome in ("existing", "close"):
+                    with session_scope() as db:
+                        task = db.get(Task, task_id)
+                        debtor = assignments.person_window_bound_card(db, task)
+                        debtor_path = f"/debtors/{debtor.id}"
+                        post = {key: (debtor.values.get(key) or {}).get("value") or ""
+                                for key in assignments.DEBTOR_CARD_FIELDS}
+                        post.update(action="assignment", version=str(debtor.version),
+                                    request_key=os.urandom(32).hex(), source_review_token=tasks.review_token(task))
+                    created = http.post(debtor_path, data=post)
+                    self.assertEqual(created.status_code, 303)
                 response = http.post(path + "/saved-person-assignment")
                 self.assertEqual(response.status_code, 303, response.text)
+                if outcome in ("existing", "close"):
+                    self.assertEqual(response.headers["location"], created.headers["location"])
 
     def test_simultaneous_sro_preparation_claims_have_one_winner(self) -> None:
         task_id = self._synthetic_writing_person_task()

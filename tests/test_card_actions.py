@@ -127,6 +127,29 @@ class PersonCardActionRouteTests(unittest.TestCase):
         self.assertEqual(create.call_args.kwargs["source_review_token"], "review-token")
         self.db.commit.assert_called_once()
 
+    def test_server_preview_goes_to_mode_selection_before_any_browser_job(self):
+        card = _person_card(state="reviewed")
+        task = _person_task()
+        self.db.get.side_effect = [card, task]
+        with (patch.object(routes_assignments.settings, "sro_local_person_window", False),
+              patch.object(routes_assignments.settings, "sro_recognition_only", False),
+              patch.object(routes_assignments.settings, "sro_existing_card_test_mode", False),
+              patch.object(routes_assignments.tasks, "lock_task_for_update"),
+              patch.object(routes_assignments.tasks, "approval_matches", return_value=True),
+              patch.object(routes_assignments.tasks, "assert_review_token"),
+              patch.object(assignments, "update_debtor_card", return_value=card),
+              patch.object(assignments, "sync_card_to_approved_task") as sync,
+              patch.object(routes_tasks, "task_prepare_sro_form") as preview):
+            response = self.client.post("/debtors/5", data={
+                "version": "3", "action": "preview", "source_review_token": "review-token", **_person_values(),
+            }, follow_redirects=False)
+        self.assertEqual(response.status_code, 303)
+        self.assertEqual(response.headers["location"], "/tasks/55#sro-submission")
+        sync.assert_called_once()
+        self.db.commit.assert_called_once()
+        preview.assert_not_called()
+
+    @patch.object(routes_assignments.settings, "sro_local_person_window", True)
     def test_approved_preview_saves_and_syncs_before_delegating_to_native_preview(self):
         card = _person_card(state="draft")
         task = _person_task()

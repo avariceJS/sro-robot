@@ -52,12 +52,18 @@ class SroPreviewWorkerTests(unittest.TestCase):
             controls[key].input_value.return_value = value
         response = client.page.expect_navigation.return_value.__enter__.return_value.value
         response.request.method, response.status, response.url = "POST", 200, listing
-        client.page.locator.return_value.evaluate_all.side_effect = [[], [person, person]]
+        client.page.locator.return_value.evaluate_all.side_effect = [[], [person, person], []]
+        client.page.locator.return_value.count.return_value = 1
+        client.page.locator.return_value.inner_text.return_value = "Нет записей"
         client.goto.side_effect = lambda url: setattr(client.page, "url", url)
         with patch.object(jobs.sro_person_preview.PersonCardScenario, "registry"):
             self.assertEqual(jobs.sro_person_preview.existing_target(client, card, before_add=True), person)
             self.assertEqual(controls["search_button"].click.call_count, 2)
             client.page.url = listing
+            controls["search_input"].input_value.side_effect = [card.form_inn]
+            client.page.locator.return_value.inner_text.return_value = "Найдено 1 записей"
+            with self.assertRaises(SroError):
+                jobs.sro_person_preview.existing_target(client, card, before_add=True)
             response.status = 500
             with self.assertRaises(SroError):
                 jobs.sro_person_preview.existing_target(client, card, before_add=True)
