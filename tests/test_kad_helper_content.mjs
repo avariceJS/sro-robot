@@ -276,6 +276,19 @@ test('resumed searching state does not repeat search or navigate', async () => {
   assert.match(status.textContent, /Предыдущий запуск завершён или прерван/);
 });
 
+test('a PDF retry needs the same plain error page, never a disguised challenge', async () => {
+  const h = await runContent({path: new URL(PDF).pathname, currentPageState: 'gateway-unavailable'});
+  const check = {type: 'pdf-retry-check', url: h.location.href, status: 503};
+  h.document.documentElement = {outerHTML: '<h1>503 Service Unavailable</h1>'};
+  assert.equal((await h.deliver(check)).retry, true);
+  assert.equal((await h.deliver({...check, url: PDF + '?different'})).retry, false);
+  for (const marker of ['Request blocked', 'Forbidden', 'qrator', 'DDoS-Guard', 'captcha']) {
+    h.document.documentElement.outerHTML = '<h1>503 Service Unavailable</h1>' + marker;
+    assert.equal((await h.deliver(check)).retry, false);
+  }
+  assert.deepEqual(h.reloads, []);
+});
+
 test('only an incomplete recognizable form can reload once before Find', async () => {
   const options = {hash: launchHash, searchError: 'search-controls', shell: true};
   const first = await runContent(options);

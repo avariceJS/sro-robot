@@ -27,12 +27,18 @@
   async function get(key) { return (await api.storage.session.get(key))[key]; }
   async function cleanup(serviceTab, binding, keepTab = false) {
     controllers.get(binding.tabId)?.abort();
+    const active = acquisitions.get(binding.tabId);
     await globalThis.SroKadWithLock(binding.tabId, async () => {
       buffers.delete(binding.tabId);
       controllers.delete(binding.tabId);
       acquisitions.delete(binding.tabId);
       await api.storage.session.remove([serviceKey(serviceTab), kadKey(binding.tabId)]);
     });
+    if (active?.keepTab) return;
+    if (!keepTab && active?.retry) {
+      const tab = await api.tabs.get(binding.tabId).catch(() => null);
+      if (tab?.status !== 'complete' || tab.pendingUrl || !globalThis.SroKadNativePdf.ownsDocument(tab.url, active.selectedUrl)) return;
+    }
     if (!keepTab) await api.tabs.remove(binding.tabId).catch(() => {});
   }
   async function showOpeningPage(tabId) {
@@ -146,6 +152,10 @@
         ...(job.actDate ? {actDate: job.actDate} : {})}};
     }
     const status = {phase: (job.selectedUrl || P.inspectSingle(job)) && job.phase === 'documents' ? 'acquiring' : job.phase, reason: job.reason};
+    if (job.pdfFailed) status.pdfFailed = true;
+    const active = acquisitions.get(binding.tabId);
+    if (status.phase === 'acquiring' && active?.requestId === job.requestId && active.retry)
+      status.notice = 'КАД временно недоступен. Жду выдачу выбранного PDF…';
     if (status.phase === 'documents')
       Object.assign(status, {caseNumber: job.caseNumber, requestedDate: job.actDate || null,
         ...(job.verifyPrintedDate ? {verifyPrintedDate: true} : {}),
@@ -163,6 +173,46 @@
       status.notice = 'КАД временно недоступен. Обновляю страницу…';
     return status;
   }
+  const PDF_RETRY_DELAYS = [2000, 6000];
+  async function captureSelected(job, tabId, active, signal) {
+    let failure;
+    async function canNavigate() {
+      const proof = await api.tabs.sendMessage(tabId, {
+        type: 'pdf-retry-check', url: failure.gatewayUrl, status: failure.httpStatus,
+      }, {frameId: 0});
+      if (!proof?.retry || signal.aborted) return false;
+      const owner = await api.tabs.get(job.bridge.serviceTab);
+      const binding = await get(serviceKey(job.bridge.serviceTab));
+      const tab = await api.tabs.get(tabId);
+      return !signal.aborted && serviceURL(owner.url) === job.bridge.origin &&
+        binding?.tabId === tabId && binding.requestId === job.requestId &&
+        !binding.importStarted && !binding.terminalReason &&
+        tab.status === 'complete' && !tab.pendingUrl && tab.url === failure.gatewayUrl;
+    }
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await globalThis.SroKadNativePdf.capture({tabId, url: job.selectedUrl, signal,
+          ...(failure ? {canNavigate} : {})});
+      } catch (error) {
+        if (error.message === 'pdf_retry_cancelled') {
+          active.keepTab = true;
+          throw failure || new Error('acquisition_cancelled');
+        }
+        if (error.message !== 'pdf_http' || !error.gatewayUrl || attempt >= PDF_RETRY_DELAYS.length) throw error;
+        active.retry = true;
+        failure = error;
+        await new Promise(resolve => setTimeout(resolve, PDF_RETRY_DELAYS[attempt]));
+        if (signal.aborted) throw new Error('acquisition_cancelled');
+        // Check before attaching and again immediately before navigating.
+        if (!await canNavigate().catch(() => false)) {
+          active.keepTab = true;
+          throw error;
+        }
+        // Start from the chosen public link only. Never replay a form, rerun
+        // Find or retry an import. The browser handles any new KAD handoff.
+      }
+    }
+  }
   async function acquire(job, tabId) {
     const inspect = P.inspectSingle(job);
     const selection = P.documentSelection(job.candidates || [], job.actDate, job.selectedUrl, inspect, job.verifyPrintedDate);
@@ -171,10 +221,11 @@
       throw new Error('invalid_acquisition');
     const controller = new AbortController();
     controllers.set(tabId, controller);
-    acquisitions.set(tabId, {requestId: job.requestId, cardUrl: job.cardUrl});
+    const active = {requestId: job.requestId, cardUrl: job.cardUrl, selectedUrl: job.selectedUrl};
+    acquisitions.set(tabId, active);
     const owner = await api.tabs.get(job.bridge.serviceTab);
     if (controller.signal.aborted || serviceURL(owner.url) !== job.bridge.origin) throw new Error('service_left');
-    const bytes = await globalThis.SroKadNativePdf.capture({tabId, url: job.selectedUrl, signal: controller.signal});
+    const bytes = await captureSelected(job, tabId, active, controller.signal);
     if (bytes.length > MAX) throw new Error('pdf_too_large');
     if (new TextDecoder().decode(bytes.slice(0, 5)) !== '%PDF-') throw new Error('not_pdf');
     let binary = '';

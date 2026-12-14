@@ -96,8 +96,8 @@ async function captureWithSession(session, url, {signal} = {}) {
       if (result.errorText && result.errorText !== 'net::ERR_ABORTED') throw Error('pdf_navigation');
     }}};
   const context = vm.createContext({chrome, URL, Uint8Array, atob, setTimeout, clearTimeout});
-  vm.runInContext(fs.readFileSync(path.join(REPO, 'browser-extension/kad-helper/native-pdf.js'), 'utf8'), context,
-    {filename: 'native-pdf.js'});
+  for (const filename of ['protocol.js', 'native-pdf.js'])
+    vm.runInContext(fs.readFileSync(path.join(REPO, 'browser-extension/kad-helper', filename), 'utf8'), context, {filename});
   try {
     const bytes = await context.SroKadNativePdf.capture({tabId, url, signal});
     return {bytes: Buffer.from(bytes), finalURL};

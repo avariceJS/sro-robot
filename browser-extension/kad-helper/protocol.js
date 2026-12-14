@@ -2,6 +2,14 @@
 (() => {
   const CASE = /^[АA]\d{1,3}-\d+\/\d{4}$/i;
   const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
+  const CHALLENGE_MARKERS = [
+    'captcha', 'ddos.guard', 'ddos-guard', 'js.challenge', 'challenge-platform',
+    '__js_p_', 'qrator', 'access denied', 'request blocked', 'request denied', 'forbidden', 'unauthorized',
+  ];
+
+  function accessMarker(lower) {
+    return CHALLENGE_MARKERS.some(marker => lower.includes(marker));
+  }
   function normalizeCase(value) {
     if (typeof value !== 'string') throw new Error('invalid_case');
     const result = value.trim().toUpperCase().replace(/^A/, 'А');
@@ -64,5 +72,5 @@
     if (date) params.set('act_date', date);
     return 'https://kad.arbitr.ru/#' + params;
   }
-  globalThis.SroKadProtocol = {normalizeCase, kadURL, cardURL, requestId, actDate, automaticDocument, inspectSingle, documentSelection, launchURL};
+  globalThis.SroKadProtocol = {accessMarker, normalizeCase, kadURL, cardURL, requestId, actDate, automaticDocument, inspectSingle, documentSelection, launchURL};
 })();

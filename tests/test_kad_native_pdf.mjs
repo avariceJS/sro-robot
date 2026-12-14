@@ -58,6 +58,7 @@ async function harness({available = true, updateFails = false, filterFails = fal
   };
   sandbox.browser = api;
   const context = vm.createContext(sandbox);
+  vm.runInContext(await readFile(new URL('protocol.js', ROOT), 'utf8'), context, {filename: 'protocol.js'});
   vm.runInContext(await readFile(new URL('native-pdf.js', ROOT), 'utf8'), context, {filename: 'native-pdf.js'});
   return {capture: context.SroKadNativePdf.capture, before, headers, redirects, errors, filters, updates, timers};
 }
@@ -413,6 +414,7 @@ async function chromiumHarness({updateFails = false, attachFails = false} = {}) 
   };
   sandbox.browser = api;
   const context = vm.createContext(sandbox);
+  vm.runInContext(await readFile(new URL('protocol.js', ROOT), 'utf8'), context, {filename: 'protocol.js'});
   vm.runInContext(await readFile(new URL('native-pdf.js', ROOT), 'utf8'), context, {filename: 'native-pdf.js'});
   return {
     capture: context.SroKadNativePdf.capture, commands, updates, bodies, timers, listeners,
@@ -455,6 +457,63 @@ test('pre-aborted signals and navigation failures reject without leaks', async (
   const failing = await harness({updateFails: true});
   await assert.rejects(failing.capture({tabId: 7, url: PDF_URL}), /pdf_navigation/);
   assert.equal(failing.headers.size + failing.redirects.size + failing.errors.size, 0);
+});
+
+test('only temporary document errors without access or delay headers admit a retry', async () => {
+  for (const [status, header, retry] of [
+    [500, null, true], [502, null, true], [503, null, true], [504, null, true],
+    [503, 'Retry-After', false], [503, 'cf-mitigated', false], [502, 'WWW-Authenticate', false],
+    [404, null, false], [206, null, false], [403, null, false], [429, null, false],
+  ]) {
+    const check = error => {
+      assert.equal(error.gatewayUrl, retry ? PDF_URL : undefined);
+      if (![403, 429].includes(status)) assert.equal(error.httpStatus, status);
+      assert.equal(JSON.stringify(error).includes('SYNTHETIC-SECRET'), false);
+      return true;
+    };
+    const ff = await harness();
+    const pending = ff.capture({tabId: 7, url: PDF_URL});
+    begin(ff);
+    ff.headers.fire(details({statusCode: status,
+      responseHeaders: header ? [{name: header, value: 'SYNTHETIC-SECRET'}] : []}));
+    await assert.rejects(pending, check);
+    const chrome = await chromiumHarness();
+    const capture = chrome.capture({tabId: 7, url: PDF_URL});
+    await chromiumReady(chrome);
+    chrome.fire('Network.requestWillBeSent', chromiumRequest());
+    chrome.fire('Network.responseReceived', chromiumResponse({response: {
+      status, headers: header ? {[header]: 'SYNTHETIC-SECRET'} : {},
+    }}));
+    await assert.rejects(capture, check);
+  }
+});
+
+test('PDF navigation respects cancellation while attaching and a late ownership change', async () => {
+  const chrome = await chromiumHarness();
+  const controller = new AbortController();
+  const pending = chrome.capture({tabId: 7, url: PDF_URL, signal: controller.signal});
+  controller.abort();
+  await assert.rejects(pending, /aborted/);
+  assert.equal(chrome.updates.length, 0);
+  for (const h of [await chromiumHarness(), await harness()]) {
+    await assert.rejects(h.capture({tabId: 7, url: PDF_URL, canNavigate: async () => false}), /pdf_retry_cancelled/);
+    assert.equal(h.updates.length, 0);
+  }
+});
+
+test('a concurrent document cannot satisfy a PDF capture awaiting final ownership', async () => {
+  for (const h of [await chromiumHarness(), await harness()]) {
+    let release, checking;
+    const entered = new Promise(resolve => { checking = resolve; });
+    const canNavigate = () => new Promise(resolve => { release = resolve; checking(); });
+    const pending = h.capture({tabId: 7, url: PDF_URL, canNavigate});
+    await entered;
+    if (h.fire) h.fire('Network.requestWillBeSent', chromiumRequest());
+    else begin(h);
+    release(true);
+    await assert.rejects(pending, /pdf_retry_cancelled/);
+    assert.equal(h.updates.length, 0);
+  }
 });
 
 test('chromium capture reads only the owned document body and ignores posted secrets', async () => {

@@ -4,12 +4,18 @@
   const MAX_BYTES = 25 * 1024 * 1024;
   const MAX_HANDOFF_BYTES = 128 * 1024;
   const TIMEOUT_MS = 60000;
+  function httpFailure(status, headers, url) {
+    const error = new Error('pdf_http');
+    if (Number.isInteger(status) && status >= 100 && status <= 599) error.httpStatus = status;
+    const names = Array.isArray(headers) ? headers.map(header => header.name) : Object.keys(headers || {});
+    // Only the validated document response can admit a new navigation. Never
+    // propagate headers, cookies, POST data or the error body to the office.
+    if ([500, 502, 503, 504].includes(status) &&
+        !names.some(name => /^(retry-after|www-authenticate|cf-mitigated)$/i.test(name)))
+      error.gatewayUrl = url;
+    return error;
+  }
   const PDF_MAGIC = [0x25, 0x50, 0x44, 0x46, 0x2d];
-  const CHALLENGE_MARKERS = [
-    'captcha', 'ddos.guard', 'ddos-guard', 'js.challenge', 'challenge-platform',
-    '__js_p_', 'qrator', 'access denied', 'request blocked', 'request denied', 'forbidden', 'unauthorized',
-  ];
-
   function selectedPdfURL(raw) {
     let url;
     try { url = new URL(raw); } catch { throw new Error('invalid_pdf_url'); }
@@ -73,13 +79,13 @@
       const end = Math.min(bytes.length, offset + 4096);
       for (let index = offset; index < end; index++) text += String.fromCharCode(bytes[index]);
       const lower = text.toLowerCase();
-      if (CHALLENGE_MARKERS.some(marker => lower.includes(marker))) return true;
+      if (globalThis.SroKadProtocol.accessMarker(lower)) return true;
       carry = lower.slice(-32);
     }
     return false;
   }
 
-  function captureFirefox({tabId, url: rawUrl, signal} = {}) {
+  function captureFirefox({tabId, url: rawUrl, signal, canNavigate} = {}) {
     if (!api?.webRequest?.filterResponseData || !api?.webRequest?.onBeforeRequest ||
         !api?.webRequest?.onHeadersReceived || !api?.webRequest?.onBeforeRedirect ||
         !api?.webRequest?.onErrorOccurred || !api?.tabs?.update) {
@@ -96,6 +102,7 @@
       let postRequestId = null;
       let expectedUrl = selected.href;
       let getResponse = null;
+      let navigating = false;
       let postResponse = null;
       let getTerminal = false;
       let postTerminal = false;
@@ -141,7 +148,7 @@
         clearResponse(postResponse);
         getResponse = null;
         postResponse = null;
-        reject(new Error(reason));
+        reject(reason instanceof Error ? reason : new Error(reason));
       }
       function collect(response) {
         const bytes = new Uint8Array(response.size);
@@ -184,7 +191,7 @@
         let text = '';
         for (const byte of bytes) text += String.fromCharCode(byte);
         const combined = response.scanTail + text.toLowerCase();
-        if (CHALLENGE_MARKERS.some(marker => combined.includes(marker))) { fail('pdf_html_challenge'); return false; }
+        if (globalThis.SroKadProtocol.accessMarker(combined)) { fail('pdf_html_challenge'); return false; }
         response.scanTail = combined.slice(-32);
         return true;
       }
@@ -256,6 +263,7 @@
       }
       function onBeforeRequest(details) {
         if (!matchesTabFrame(details)) return;
+        if (!navigating) { fail('pdf_retry_cancelled'); return; }
         if (!matchesExpectedURL(details.url)) {
           fail('pdf_navigation_mismatch');
           return;
@@ -292,14 +300,12 @@
           }
           if (status === 401 || status === 403) { fail('challenge'); return; }
           if (status === 429) { fail('rate-limited'); return; }
-          if (!(status >= 200 && status < 300)) { fail('pdf_http'); return; }
-          if (response.method === 'POST' && status !== 200) { fail('pdf_http'); return; }
+          if (status !== 200) { fail(httpFailure(status, details.responseHeaders, details.url)); return; }
           response.contentType = String((details.responseHeaders || []).find(h => String(h.name).toLowerCase() === 'content-type')?.value || '')
             .split(';', 1)[0].trim().toLowerCase();
           if (response.contentType === 'text/html') {
             if (response.method === 'POST') { fail('pdf_mime'); return; }
             if (response.method !== 'GET' || details.url !== expectedUrl || !details.url.includes('/Document/Pdf/')) { fail('pdf_html'); return; }
-            if (status !== 200) { fail('pdf_http'); return; }
             response.kind = 'html';
             phase = 'await_post';
             return;
@@ -346,7 +352,14 @@
         api.webRequest.onBeforeRedirect.addListener(onBeforeRedirect, requestFilter);
         api.webRequest.onErrorOccurred.addListener(onErrorOccurred, requestFilter);
         signal?.addEventListener('abort', onAbort, {once: true});
-        api.tabs.update(tabId, {url: selected.href}).catch(() => fail('pdf_navigation'));
+        const navigate = allowed => {
+          if (settled || signal?.aborted) return;
+          if (!allowed) return fail('pdf_retry_cancelled');
+          navigating = true;
+          api.tabs.update(tabId, {url: selected.href}).catch(() => fail('pdf_navigation'));
+        };
+        if (canNavigate) canNavigate().then(navigate, () => fail('pdf_retry_cancelled'));
+        else navigate(true);
       } catch { fail('pdf_capture'); }
     });
   }
@@ -357,7 +370,7 @@
   // continued with only its interception id. No URL, header, body, or post data
   // is sent back. maxPostDataSize 0 keeps form values such as token/hash out of
   // the Network event. Requests are not modified or replayed.
-  function captureChromium({tabId, url: rawUrl, signal} = {}) {
+  function captureChromium({tabId, url: rawUrl, signal, canNavigate} = {}) {
     if (!api?.debugger?.attach || !api?.debugger?.sendCommand || !api?.debugger?.onEvent || !api?.tabs?.update) {
       return Promise.reject(new Error('native_pdf_unavailable'));
     }
@@ -373,6 +386,7 @@
       let getRequestId = null;
       let postRequestId = null;
       let getRecord = null;
+      let navigating = false;
       let postRecord = null;
       let getTerminal = false;
       let postTerminal = false;
@@ -396,7 +410,7 @@
         if (settled) return;
         settled = true;
         detach();
-        reject(new Error(reason));
+        reject(reason instanceof Error ? reason : new Error(reason));
       }
       function succeed(bytes) {
         if (settled) return;
@@ -468,8 +482,7 @@
         }
         if (status === 401 || status === 403) { fail('challenge'); return; }
         if (status === 429) { fail('rate-limited'); return; }
-        if (!(status >= 200 && status < 300)) { fail('pdf_http'); return; }
-        if (record.method === 'POST' && status !== 200) { fail('pdf_http'); return; }
+        if (status !== 200) { fail(httpFailure(status, response.headers, response.url)); return; }
         const mime = String(response.mimeType || '').split(';', 1)[0].trim().toLowerCase();
         record.mime = mime;
         if (mime === 'text/html') {
@@ -564,6 +577,11 @@
       }
       function onEvent(source, method, params) {
         if (source?.tabId !== tabId) return;
+        if (!navigating) {
+          if (method === 'Fetch.requestPaused') void continuePaused(params.requestId);
+          if (method === 'Network.requestWillBeSent' && params.type === 'Document') fail('pdf_retry_cancelled');
+          return;
+        }
         chain = chain.then(async () => {
           if (method === 'Fetch.requestPaused') { await onPaused(params || {}); return; }
           if (settled) return;
@@ -580,20 +598,24 @@
 
       api.debugger.onEvent.addListener(onEvent);
       api.debugger.onDetach.addListener(onDetach);
+      signal?.addEventListener('abort', onAbort, {once: true});
       let stage = 'attach';
       api.debugger.attach({tabId}, '1.3').then(() => {
+        if (settled) return api.debugger.detach({tabId}).catch(() => {});
         stage = 'enable';
         return api.debugger.sendCommand({tabId}, 'Network.enable', {
           maxPostDataSize: 0,
           maxResourceBufferSize: MAX_BYTES,
           maxTotalBufferSize: MAX_BYTES,
         });
-      }).then(() => api.debugger.sendCommand({tabId}, 'Fetch.enable', {
+      }).then(() => !settled && api.debugger.sendCommand({tabId}, 'Fetch.enable', {
         patterns: [{urlPattern: 'https://kad.arbitr.ru/*', resourceType: 'Document', requestStage: 'Response'}],
-      }).catch(() => {})).then(() => {
+      }).catch(() => {})).then(async () => {
         if (settled) return;
+        if (canNavigate && !await canNavigate().catch(() => false)) return fail('pdf_retry_cancelled');
+        if (settled || signal?.aborted) return;
         stage = 'navigate';
-        signal?.addEventListener('abort', onAbort, {once: true});
+        navigating = true;
         return api.tabs.update(tabId, {url: selected.href});
       }).catch(() => fail(signal?.aborted ? 'aborted' : stage === 'navigate' ? 'pdf_navigation' : 'pdf_capture'));
     });
@@ -605,5 +627,9 @@
     return Promise.reject(new Error('native_pdf_unavailable'));
   }
 
-  globalThis.SroKadNativePdf = {capture};
+  function ownsDocument(raw, original) {
+    try { return responsePdfURL(raw, selectedPdfURL(original)) === raw; }
+    catch { return false; }
+  }
+  globalThis.SroKadNativePdf = {capture, ownsDocument};
 })();

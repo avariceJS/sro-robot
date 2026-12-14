@@ -11,10 +11,13 @@ to the authenticated office service. The browser retains an encrypted plan
 and recovery markers in office site storage, with no PDF bytes. Restore in
 the same browser profile. Accepted rows are checked against office receipts.
 
-Version 0.3.7 opens a local progress page while KAD loads. The helper can
+The helper opens a local progress page while KAD loads. It can
 refresh an incomplete search form once before Find. A slow result gets
-its own 75-second window. On timeout, check the retained KAD tab before
-starting a new request. The helper never repeats Find for the same run.
+its own 75-second window. The helper never repeats Find for the same run.
+
+Version 0.3.8 can recover the selected PDF after a confirmed temporary
+server error. It revisits the same public link at most twice. It does
+not replay browser form data or retry an office import.
 
 ## Store builds
 

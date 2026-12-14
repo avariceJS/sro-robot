@@ -48,7 +48,7 @@ const stopReasons = {
   pdf_duplicate_response: 'КАД вернул повторный ответ PDF. Передача остановлена.',
   pdf_network: 'Браузер не смог получить PDF: ошибка сетевого запроса.',
   pdf_timeout: 'Истекло время получения PDF. Повтор автоматически не выполнялся.',
-  pdf_http: 'Сервер КАД вернул ошибку при получении PDF.',
+  pdf_http: 'КАД не выдал полный PDF. Распознавание не запущено.',
   pdf_post_redirect: 'Выдача PDF перенаправлена на другой запрос. Передача остановлена.',
   pdf_redirect: 'КАД перенаправил PDF на неподтверждённый адрес.',
   pdf_navigation_mismatch: 'Вкладка перешла на другой адрес во время получения PDF. Передача остановлена.',
@@ -75,7 +75,7 @@ const stopReasons = {
   not_pdf: 'Ответ КАД не содержит PDF-документ.',
   pdf_too_large: 'PDF превышает допустимый размер.',
   helper_state: 'Потеряна связь с состоянием запуска помощника.',
-  timeout: 'КАД не подтвердил результат за 75 секунд. Проверьте открытую вкладку КАД. Повторного запроса не было.',
+  timeout: 'КАД не подтвердил результат за 75 секунд. Документ не получен.',
   'search-controls': 'Форма поиска КАД не загрузилась. Номер дела не отправлен.',
   'search-button': 'Кнопка «Найти» недоступна. Номер дела не отправлен.',
   'search-filter': 'КАД не закрепил номер в фильтре. Кнопка «Найти» не нажималась.',
@@ -182,7 +182,10 @@ async function handle(message, sender) {
       try { job = await SroKadBridge.acquire(job, sender.tab.id); }
       catch (error) {
         const code = Object.hasOwn(stopReasons, error?.message) ? error.message : 'helper_state';
-        job = {...job, phase: 'stopped', reason: stopReasons[code]};
+        const reason = code === 'pdf_http' && Number.isInteger(error.httpStatus)
+          ? `КАД не выдал полный PDF (HTTP ${error.httpStatus}). Распознавание не запущено.`
+          : stopReasons[code];
+        job = {...job, phase: 'stopped', reason, pdfFailed: true};
         await extensionApi.storage.session.set({[key]: job});
         throw error;
       }

@@ -20,6 +20,7 @@ async function harness({
   browserAvailable = true,
   userAgent = '',
   navigationFails = false,
+  schedule = setTimeout,
 } = {}) {
   const stored = new Map();
   const tabs = new Map();
@@ -79,10 +80,10 @@ async function harness({
   const sandbox = {
     URL, URLSearchParams, Date, Map, Promise, Error, Number, Array, String,
     RegExp, Object, Uint8Array, TextDecoder, AbortController,
-    setTimeout, clearTimeout, btoa,
+    setTimeout: schedule, clearTimeout, btoa,
     navigator: {userAgent},
     SroKadWithLock: withLock,
-    SroKadNativePdf: {capture: captureImpl},
+    SroKadNativePdf: {capture: captureImpl, ownsDocument: (url, original) => url === original},
   };
   sandbox.chrome = extensionApi;
   const context = vm.createContext(sandbox);
@@ -137,6 +138,49 @@ function eligibleJob(binding) {
     cardUrl: CARD,
   };
 }
+
+test('only the selected PDF retries and the office receives at most one ready result', async () => {
+  for (const mode of ['recover', 'persistent', 'takeover', 'cancel', 'blocked', 'late-navigation', 'same-url']) {
+    const calls = [], delays = [];
+    const h = await harness({
+      schedule(fn, ms) {
+        delays.push(ms);
+        if (mode === 'cancel') h.bridge.cancel(id, RUN, CARD);
+        if (mode === 'takeover') h.tabs.get(id).url = 'https://example.test/';
+        fn();
+      },
+      captureImpl: async ({url, canNavigate}) => {
+        if (mode === 'same-url' && canNavigate) throw new Error('pdf_retry_cancelled');
+        if (mode === 'late-navigation' && canNavigate) h.tabs.get(id).url = 'https://example.test/';
+        if (canNavigate && !await canNavigate()) throw new Error('pdf_retry_cancelled');
+        calls.push(url);
+        if (mode === 'recover' && calls.length === 2) return PDF_BYTES;
+        throw Object.assign(new Error('pdf_http'), {gatewayUrl: PDF_URL, httpStatus: 503});
+      },
+    });
+    const binding = await started(h);
+    const id = binding.tabId;
+    const job = eligibleJob({...binding, serviceTab: 1});
+    h.stored.set(`kad:${id}`, job);
+    h.tabs.get(id).url = PDF_URL;
+    h.extensionApi.tabs.sendMessage = async (target, message) => {
+      assert.equal(target, id);
+      assert.equal(message.url, PDF_URL);
+      return {retry: mode !== 'blocked'};
+    };
+    const acquiring = h.bridge.acquire(job, id);
+    if (mode === 'recover') {
+      const ready = await acquiring;
+      assert.equal(ready.phase, 'ready');
+      assert.equal(ready.requestId, RUN);
+      assert.equal(ready.selectedUrl, PDF_URL);
+    } else await assert.rejects(acquiring, /pdf_http|acquisition_cancelled/);
+    assert.deepEqual(delays, mode === 'persistent' ? [2000, 6000] : [2000]);
+    assert.deepEqual(calls, Array(mode === 'recover' ? 2 : mode === 'persistent' ? 3 : 1).fill(PDF_URL));
+    await h.bridge.receive({type: 'bridge-finish', requestId: RUN}, serviceSender());
+    assert.equal(h.tabs.has(id), ['takeover', 'late-navigation', 'blocked', 'same-url'].includes(mode));
+  }
+});
 
 test('office inspection keeps separate provenance and never offers a racing document click', async () => {
   const h = await harness({captureImpl: async () => new Uint8Array(PDF_BYTES)});

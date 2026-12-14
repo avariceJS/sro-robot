@@ -117,7 +117,7 @@ class KadHelperDistributionTests(unittest.TestCase):
         with ZipFile(BytesIO(raw)) as archive:
             self.assertEqual(set(archive.namelist()), set(FILES))
             manifest = json.loads(archive.read('manifest.json'))
-            self.assertEqual(manifest['version'], '0.3.7')
+            self.assertEqual(manifest['version'], '0.3.8')
             self.assertEqual(manifest['permissions'], ['storage', 'debugger'])
             self.assertIn('http://localhost/*', manifest['host_permissions'])
 

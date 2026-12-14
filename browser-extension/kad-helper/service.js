@@ -412,7 +412,11 @@
         if (pending.cancelRequested) break;
         if (candidateError) throw candidateError;
         if (result.phase === 'ready') break;
-        if (result.phase === 'stopped') throw new Error(result.reason || 'КАД не подтвердил документ. Поиск остановлен.');
+        if (result.phase === 'stopped') {
+          const error = new Error(result.reason || 'КАД не подтвердил документ. Поиск остановлен.');
+          error.pdfFailed = result.pdfFailed;
+          throw error;
+        }
         if (result.phase === 'documents') {
           status.textContent = 'Выберите судебный акт ниже.';
           showCandidateChoices(result);
@@ -497,7 +501,7 @@
       } else if (pending && !pending.cancelRequested) {
         await send('bridge-finish', pending.requestId).catch(() => {});
         pending = null; save();
-        if (manualSearch) manualSearch.hidden = false;
+        if (manualSearch) manualSearch.hidden = error.pdfFailed === true;
         if (form.elements.kad_reprocess) form.elements.kad_reprocess.disabled = false;
       }
     } finally {

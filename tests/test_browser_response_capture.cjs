@@ -24,6 +24,23 @@ class Session extends EventEmitter {
   }
 }
 
+test('the offline adapter checks the browser HTML handoff for access blocks', async () => {
+  const session = new EventEmitter();
+  const url = URL.replace('/Kad/PdfDocument/', '/Document/Pdf/');
+  session.send = async method => {
+    if (method === 'Network.getResponseBody') return {body: '<p>Request blocked</p>', base64Encoded: false};
+    if (method === 'Page.navigate') {
+      const request = {type: 'Document', frameId: 'main', requestId: 'n1'};
+      session.emit('Network.requestWillBeSent', {...request, request: {url: URL, method: 'GET'}});
+      session.emit('Network.requestWillBeSent', {...request, request: {url, method: 'GET'}, redirectResponse: {url: URL, status: 302}});
+      session.emit('Network.responseReceived', {...request, response: {url, status: 200, mimeType: 'text/html'}});
+      session.emit('Network.loadingFinished', {requestId: 'n1', encodedDataLength: 22});
+    }
+    return {};
+  };
+  await assert.rejects(captureWithSession(session, URL), /pdf_html_challenge/);
+});
+
 test('maintained observer returns original bytes and continues only interception id', async () => {
   const session = new Session(), result = await captureWithSession(session, URL);
   assert.deepEqual(result.bytes, PDF); assert.equal(result.finalURL, URL);

@@ -276,7 +276,7 @@ def inspect_package(directory: Path, *, legacy: bool = False) -> dict[str, objec
         # real page's update-required branch without substituting a fake bridge.
         manifest["version"] = "0.2.12"
         manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    if manifest.get("version") != ("0.2.12" if legacy else "0.3.7"):
+    if manifest.get("version") != ("0.2.12" if legacy else "0.3.8"):
         raise AssertionError("Packaged helper version did not match the expected production pin")
     if manifest.get("host_permissions") != ["https://kad.arbitr.ru/*", OFFICE_ORIGIN + "/*"]:
         raise AssertionError("Store package includes a host other than canonical office and KAD origins")
@@ -327,6 +327,7 @@ def main() -> int:
     unexpected_requests: list[str] = []
     app_statuses: list[int] = []
     fixture_counts = {"search": 0, "card": 0, "pdf": 0}
+    pdf_gateway_failures = 0
     gateway_loads = 0
     gateway_unavailable = False
     console_errors: list[str] = []
@@ -353,7 +354,7 @@ def main() -> int:
     }
 
     app_routes = (
-        "/", "/debtors/intake", "/kad-helper", "/tasks/", "/assignments/",
+        "/", "/debtors/intake", "/debtors/intake/case-work", "/kad-helper", "/tasks/", "/assignments/",
         "/upload-batches", "/upload-batches/",
         "/kad-helper/",
         "/static/", "/assets/", "/health", "/ready",
@@ -366,7 +367,7 @@ def main() -> int:
 
     def make_interceptor(pdf_bytes: bytes):
         def intercept(route) -> None:
-            nonlocal gateway_loads
+            nonlocal gateway_loads, pdf_gateway_failures
             request = route.request
             parsed = urlsplit(request.url)
             if parsed.scheme in {"http", "https"} and parsed.hostname == "sro-office.ru":
@@ -419,6 +420,10 @@ def main() -> int:
                     fixture_counts["card"] += 1
                     route.fulfill(status=200, content_type="text/html; charset=utf-8", body=card_fixture())
                 elif parsed.path == SELECTED_PDF_PATH:
+                    if not pdf_gateway_failures:
+                        pdf_gateway_failures += 1
+                        route.fulfill(status=503, content_type="text/html", body="<h1>503 Service Unavailable</h1>")
+                        return
                     fixture_counts["pdf"] += 1
                     route.fulfill(status=200, content_type="application/pdf", body=pdf_bytes,
                                   headers={"content-disposition": 'inline; filename="selected-act.pdf"'})
@@ -520,6 +525,8 @@ def main() -> int:
                 raise AssertionError("A pasted court date should become the exact helper request date")
             manual_search = prod_page.get_by_role("link", name="Открыть КАД вручную", exact=True)
             expect(manual_search).to_be_hidden()
+            # Start the focus check from the employee tab, not Chromium's startup tab.
+            prod_page.bring_to_front()
             with prod_context.expect_page() as opened_kad:
                 submit.click()
             candidates = prod_page.locator("#kad-candidate-choices")
@@ -559,7 +566,8 @@ def main() -> int:
             if candidate_buttons.count() != 2:
                 raise AssertionError("Expected both visible synthetic chronology documents")
             candidate_copy = candidates.inner_text()
-            if CASE not in candidate_copy or "10.02.2026" not in candidate_copy or "из открытой хронологии" not in candidate_copy.casefold():
+            if (CASE not in candidate_copy or "10.02.2026" not in candidate_copy
+                    or SELECTED_LABEL not in candidate_copy or "Видимых PDF: 2" not in candidate_copy):
                 raise AssertionError("Candidate list did not show explicit title/date and partial-inventory note")
             other_dates = candidates.get_by_text("PDF без совпадения по дате (1)", exact=True)
             if earlier_row.is_visible():
@@ -1227,7 +1235,7 @@ def main() -> int:
             expected_counts = (
                 {"search": 3, "card": 3, "pdf": 2} if args.wait_for_ocr else {"search": 1, "card": 1, "pdf": 1}
             )
-            if fixture_counts != expected_counts:
+            if pdf_gateway_failures != 1 or fixture_counts != expected_counts:
                 raise AssertionError(f"Synthetic KAD fixture sequence was not exact: {fixture_counts}")
             if any(status >= 500 for status in app_statuses):
                 raise AssertionError(f"Local app returned a server error: {app_statuses}")

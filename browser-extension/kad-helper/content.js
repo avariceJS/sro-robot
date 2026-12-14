@@ -1,9 +1,24 @@
 /* UI-only acquisition: normal KAD controls; no server APIs or PDF extraction. */
 (() => {
-  if (location.pathname !== '/' && !/^\/Card\/[0-9a-f-]+$/i.test(location.pathname)) return;
   const A = SroKadAutomation;
   const P = SroKadProtocol;
   const extensionApi = globalThis.browser || globalThis.chrome;
+  if (/^\/(Kad\/PdfDocument|Document\/Pdf)\//i.test(location.pathname)) {
+    // The failed document must still be a plain server error, not a challenge,
+    // an interactive form, another document or a viewer.
+    extensionApi.runtime.onMessage.addListener((message, sender, reply) => {
+      if (message.type !== 'pdf-retry-check' || sender.id !== extensionApi.runtime.id) return;
+      const state = A.inspectPage(document).state;
+      const gateway = state === 'gateway-unavailable' ||
+        (state === 'ok' && message.status === 500 && /500 internal server error/i.test(document.body?.innerText));
+      const html = document.documentElement.outerHTML;
+      reply({retry: message.url === location.href && gateway && html.length <= 32768 &&
+        !P.accessMarker(html.toLowerCase()) &&
+        !document.querySelector('form, input, iframe, object, embed, script, [data-sitekey], [class*="captcha" i]')});
+    });
+    return;
+  }
+  if (location.pathname !== '/' && !/^\/Card\/[0-9a-f-]+$/i.test(location.pathname)) return;
   const abort = new AbortController();
   let job;
   let panel;
@@ -20,7 +35,7 @@
     'gateway-after-submit': 'КАД показал ошибку сервера после команды «Найти». Поиск не повторялся.',
     'wasm-error': 'Ошибка загрузки модуля КАД. Поиск не завершён.',
     'script-error': 'Ошибка сценария страницы КАД. Поиск не завершён.',
-    'timeout': 'Ответ не подтверждён за 75 секунд. Можно проверить результат вручную.',
+    'timeout': 'КАД не подтвердил результат за 75 секунд. Документ не получен.',
     'search-controls': 'Форма поиска не загрузилась. Номер дела не отправлен.',
     'search-button': 'Кнопка «Найти» недоступна. Номер дела не отправлен.',
     'card-identity': 'Номер или адрес карточки не совпал с запросом. Открытие остановлено.',

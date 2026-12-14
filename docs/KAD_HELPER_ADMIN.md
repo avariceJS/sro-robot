@@ -119,6 +119,20 @@ directly to its document review. The uploaded file keeps its manual intake
 receipt and staff verify the docket and date against the PDF. If transfer may
 already have started, reconcile the KAD receipt before uploading that file.
 
+### PDF delivery (0.3.8)
+
+The browser can revisit the selected public PDF link after 2 and 6 seconds
+for HTTP 500, 502, 503 or 504 with a recognized plain error page. Each
+attempt checks the bound office run and top-level KAD document again.
+The browser obtains any new intermediate form from KAD. The extension
+does not reuse POST data. A second search or document choice is unnecessary.
+
+No retry is admitted for a missing response, access barrier, throttling,
+Retry-After header, unverified page, changed tab or invalid PDF. HTTP
+failures report the status without response content. No import starts
+until the browser delivers a validated PDF. Once import starts, only
+the office receipt recovery rules apply.
+
 ### Slow KAD pages (0.3.7)
 
 The employee browser opens KAD for both the loopback development app and
@@ -135,7 +149,7 @@ or throttling. Manual input hands control to the employee.
 The worker reserves one Find before dispatch. The result has a separate
 75-second wait within the five-minute office run. After an unconfirmed
 result timeout the browser releases the office binding and keeps the KAD
-tab open. Inspect the result there before deciding on a new search.
+tab open.
 No PDF is imported by a late response in a released tab.
 
 ### List search (0.3.6)
