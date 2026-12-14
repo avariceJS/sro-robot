@@ -353,7 +353,10 @@ def _prepare_sro_form_locked(task_id: int, user_id: int, *, open_sro_form: bool 
                         and not (resuming and person_submission.native_address_preview_allowed(task)))
                     or (destination.get("address_write") == "requested"
                         and not (resuming and person_submission.address_only_save_allowed(task)))
-                    or destination.get("address_write") == "started"
+                    or (destination.get("address_write") == "started"
+                        and not (resuming and destination.get("address_review_only") is True
+                                 and destination.get("native_address_preview") is True
+                                 and person_submission.native_address_preview_allowed(task)))
                     or ((destination.get("address_write") == "verified")
                         != bool(destination.get("address_receipt")))
                     or not person_submission.matches(db, task, actor, submission, external_session_id)):
@@ -457,6 +460,8 @@ def _prepare_sro_form_locked(task_id: int, user_id: int, *, open_sro_form: bool 
                                 address_options["save_address_only"] = True
                             elif destination.get("address_write") == "verified":
                                 address_options["saved_address_receipt"] = destination["address_receipt"]
+                            elif destination.get("address_write") == "started":
+                                address_options["address_review_only"] = True
                             result = scenario.run(
                                 client, card, gate=gate, submission=True,
                                 resume_record_url=destination["form"],

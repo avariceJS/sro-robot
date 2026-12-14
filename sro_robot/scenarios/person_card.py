@@ -145,6 +145,7 @@ class PersonCardScenario(Scenario):
             on_submission_form=None,
             resume_record_url: str | None = None,
             native_address_preview: bool = False,
+            address_review_only: bool = False,
             save_address_only: bool = False,
             saved_address_receipt: dict[str, str] | None = None,
             owned_record_url: str | None = None,
@@ -160,6 +161,9 @@ class PersonCardScenario(Scenario):
         if native_address_preview and (not submission or resume_record_url is None):
             raise SroError("Native address review requires continuation of the authorized blank",
                            code="person_payload_invalid")
+        if address_review_only and (not native_address_preview or not has_address or save_address_only
+                                    or saved_address_receipt is not None):
+            raise SroError("Held address review cannot write to SRO", code="person_payload_invalid")
         if (save_address_only or saved_address_receipt is not None) and (
             not submission or resume_record_url is None or not has_address
             or (save_address_only and saved_address_receipt is not None)
@@ -278,15 +282,18 @@ class PersonCardScenario(Scenario):
             # Photograph and cancel the address editor while General is empty.
             form_url = client.page.url
             client.bind_live_person_address_preview(form_url)
+            preview_options = {"discard_by_reload": True} if address_review_only else {}
             address_fields, address_screenshot = preview_person_address(
                 client, card.address.value, card.address_kind.value or "", native_crop=True,
+                **preview_options,
             )
             result.filled.update(address_fields)
             self.verify_owned_blank_after_close(
                 client, form_url, submission_baseline, check_address=False,
             )
             self._verify_resume_address_and_general(client, form_url, submission_baseline)
-            client.complete_live_person_address_preview(form_url)
+            if not address_review_only:
+                client.complete_live_person_address_preview(form_url)
 
         form_inn = card.form_inn
         sex = guess_sex(card.middle_name.value or "", card.first_name.value or "")
@@ -321,6 +328,8 @@ class PersonCardScenario(Scenario):
         decision = "close" if client.dry_run or client.prepare_only else "save"
         if gate is not None:
             decision = gate.ask(result.screenshots)
+        if address_review_only and decision != "close":
+            raise SroError("Held address review cannot save the person form", code="person_decision_invalid")
 
         if submission and decision == "save":
             operator_save = client.operator_save_enabled and client._owned_person_form_url == preview_url

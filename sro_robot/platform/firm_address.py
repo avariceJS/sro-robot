@@ -250,9 +250,10 @@ def _address_preview_stage(native_crop: bool, stage: str):
 
 
 def preview_address(client, raw: str, address_kind: str, *,
-                    profile: _AddressProfile = _FIRM, native_crop: bool = False) -> tuple[dict[str, str], str]:
+                    profile: _AddressProfile = _FIRM, native_crop: bool = False,
+                    discard_by_reload: bool = False) -> tuple[dict[str, str], str]:
     """Fill and photograph the nested editor, then Cancel without saving it."""
-    if native_crop and profile is not _PERSON:
+    if (native_crop and profile is not _PERSON) or (discard_by_reload and not native_crop):
         raise SroError("Cropped address preview requires the person editor")
     label = _address_label(raw, address_kind, profile)
     with _address_preview_stage(native_crop, "baseline"):
@@ -285,8 +286,12 @@ def preview_address(client, raw: str, address_kind: str, *,
         try:
             with _address_preview_stage(native_crop, "cancel"):
                 _require_owned_preview(client, profile)
-                getattr(client, f"arm_owned_{profile.kind}_address_cancel")()
-                client.el(profile.cancel).click()
+                if discard_by_reload:
+                    form = urlsplit(client.page.url)
+                    client.goto(form.path + "?" + form.query)
+                else:
+                    getattr(client, f"arm_owned_{profile.kind}_address_cancel")()
+                    client.el(profile.cancel).click()
                 client.settle()
                 if native_crop:
                     client.el(profile.type_select).wait_for(state="hidden", timeout=client.cfg.timeout_ms)
@@ -373,8 +378,10 @@ def save_address(client, raw: str, address_kind: str, *,
 
 
 def preview_person_address(client, raw: str, address_kind: str, *,
-                           native_crop: bool = False) -> tuple[dict[str, str], str]:
-    return preview_address(client, raw, address_kind, profile=_PERSON, native_crop=native_crop)
+                           native_crop: bool = False,
+                           discard_by_reload: bool = False) -> tuple[dict[str, str], str]:
+    return preview_address(client, raw, address_kind, profile=_PERSON, native_crop=native_crop,
+                           discard_by_reload=discard_by_reload)
 
 
 def saved_person_address_shot(client, receipt: dict[str, str]) -> str:
