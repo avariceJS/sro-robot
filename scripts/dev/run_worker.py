@@ -7,6 +7,7 @@ import argparse
 from collections.abc import Sequence
 from pathlib import Path
 import sys
+import tempfile
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
@@ -144,6 +145,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             file=sys.stderr,
         )
         return 2
+
+    if sys.platform == "darwin" and "ocr" in args.queues:
+        # Tesseract cannot reopen scratch images through the macOS /tmp alias.
+        # Resolve the selected directory before RQ forks OCR jobs.
+        tempfile.tempdir = str(Path(tempfile.gettempdir()).resolve())
 
     if args.workers > 1:
         # The schema preflight opened and closed a QueuePool connection. Ensure

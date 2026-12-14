@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import io
+from pathlib import Path
+import tempfile
 import unittest
 from contextlib import redirect_stderr
 from types import SimpleNamespace
@@ -48,6 +50,28 @@ class RunWorkerAdmissionTests(unittest.TestCase):
         worker.assert_called_once()
         worker.return_value.work.assert_called_once_with()
         self.connection.close.assert_called_once_with()
+
+    def test_macos_ocr_worker_uses_the_real_path_for_tesseract_scratch_files(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            alias = root / "scratch-alias"
+            alias.symlink_to(root, target_is_directory=True)
+            scratch_paths = []
+
+            def create_scratch_file():
+                with tempfile.NamedTemporaryFile() as scratch:
+                    scratch_paths.append(Path(scratch.name).parent)
+
+            with (
+                patch.object(run_worker.sys, "platform", "darwin"),
+                patch.object(tempfile, "tempdir", str(alias)),
+                patch.object(run_worker, "Worker") as worker,
+            ):
+                worker.return_value.work.side_effect = create_scratch_file
+                result, *_ = self.invoke(["ocr"])
+
+            self.assertEqual(result, 0)
+            self.assertEqual(scratch_paths, [root])
 
     def test_four_workers_uses_rq_pool_for_ocr_only(self):
         events = []
