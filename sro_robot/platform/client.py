@@ -512,8 +512,10 @@ class SroClient:
         try:
             response = route.fetch(max_redirects=0, max_retries=0, timeout=15_000)
         except BrowserError:
+            logger.warning("Person Save transport failed after one guarded request")
             route.abort("blockedbyclient")
             return
+        logger.info("Person Save upstream status=%d", response.status)
         if response.status in {302, 303}:
             original = urlsplit(route.request.url)
             location = response.headers.get("location", "")
@@ -525,6 +527,7 @@ class SroClient:
             )
             registry = bool(original.query) and target.path.casefold() == "/register/person_list.aspx" and not target.query
             if not (location and same_site and not target.fragment and (same_card or new_card or registry)):
+                logger.warning("Person Save redirect rejected")
                 route.abort("blockedbyclient")
                 return
             # The browser must not follow the redirect chain outside the guard.
@@ -1204,9 +1207,19 @@ class SroClient:
         self._operator_save_used = True
         self._operator_save_request_pending = True
         try:
-            self.page.locator(PERSON_SAVE_SELECTOR).click()
+            # A javascript:__doPostBack link can return while the old document
+            # is still idle. Keep Playwright dispatching the guarded POST.
+            with self.page.expect_response(
+                lambda response: response.request == self._operator_save_request,
+                timeout=20_000,
+            ):
+                self.page.locator(PERSON_SAVE_SELECTOR).click()
             self.settle(1.0)
             self._read_person_save_response()
+        except PWTimeout:
+            logger.warning("Person Save response missing: request_consumed=%s",
+                           self._operator_save_request is not None)
+            raise SroError("Результат запроса сохранения СРО неизвестен; повтор запрещён") from None
         finally:
             self._operator_save_request_pending = False
 

@@ -228,6 +228,25 @@ class SroMutationGuardTests(unittest.TestCase):
                     client.arm_operator_person_save(client.page.url)
                 self.assertFalse(client.allow_registry_mutations)
 
+    def test_person_save_waits_for_exact_postback_after_link_click_returns(self):
+        client = self.operator_client()
+        client.arm_operator_person_save(client.page.url)
+        wait = client.page.expect_response.return_value
+        click = client.page.locator.return_value.click
+
+        def dispatch_after_click(*_):
+            click.assert_called_once()
+            accepts = client.page.expect_response.call_args.args[0]
+            self.assertFalse(accepts(SimpleNamespace(request=object())))
+            route = self.save_route(client)
+            route.fulfill.assert_called_once()
+            self.assertTrue(accepts(SimpleNamespace(request=route.request)))
+            self.save_route(client).abort.assert_called_once()
+
+        wait.__exit__.side_effect = dispatch_after_click
+        client.click_operator_person_save()
+        wait.__enter__.assert_called_once()
+
     def test_save_timeout_consumes_attempt_without_retry(self):
         client = self.operator_client()
         client.arm_operator_person_save(client.page.url)

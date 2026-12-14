@@ -12,15 +12,16 @@ from urllib.parse import urlsplit
 
 from sqlalchemy import select
 
-from sro_robot.platform.client import PERSON_GUID_QUERY
+from sro_robot.platform.client import PERSON_GUID_QUERY, SroClient
 
 from ..db.base import session_scope
 from ..db.models import Event, Task, TaskStatus, User
 from ..settings import settings
-from . import assignments, auth, tasks
+from . import assignments, auth, sro_person_preview, tasks
 from .artifacts import read_screenshot
 from .browser_gate import DbReviewGate, POLL_S
 from .fields import card_of, scenario_of
+from .sro_account_lock import sro_account_lease
 
 logger = logging.getLogger(__name__)
 
@@ -208,6 +209,80 @@ def resume(db, task, user, preview_token: str, *, save_address_only: bool = Fals
     return nonce
 
 
+def _valid_address_receipt(receipt) -> bool:
+    return bool(isinstance(receipt, dict) and set(receipt) == {"row_count", "row_sha256"}
+                and receipt["row_count"] == "1" and isinstance(receipt["row_sha256"], str)
+                and re.fullmatch(r"[0-9a-f]{64}", receipt["row_sha256"]))
+
+
+def _unknown_preview_snapshot(db, task_id: int, user_id: int, token: str):
+    task = db.get(Task, task_id, with_for_update=True)
+    dest = task.preview_destination if task else None
+    if not (dest and task.status == TaskStatus.awaiting_preview and task.browser_decision == "save_unknown"
+            and task.dry_run is False and not task.record_url and _record_url(task)
+            and address_only_save_allowed(task) and native_address_preview_allowed(task)
+            and dest.get("mode") == "manual" and dest.get("resume") is True
+            and dest.get("native_address_preview") is True and dest.get("address_write") == "verified"
+            and dest.get("address_kind") == "registration" and _valid_address_receipt(dest.get("address_receipt"))
+            and dest.get("address_write_verified_at") and isinstance(dest.get("prior_address_attempt"), dict)
+            and dest["prior_address_attempt"].get("kind") == "actual"
+            and dest["prior_address_attempt"].get("result") == "unconfirmed"
+            and not dest.get("prepare_address") and not dest.get("address_review_only")
+            and "prior_unknown_save" not in dest and tasks.person_window_debtor_id(task)
+            and len(task.screenshots or []) == 2 and task.screenshots[0].endswith("_person_general_review.png")
+            and task.screenshots[1].endswith("_person_address_saved.png") and token == tasks.preview_token(task)):
+        raise ValueError("Восстановление этого предпросмотра недоступно.")
+    events = db.scalars(select(Event).where(Event.task_id == task_id)
+                        .order_by(Event.created_at.desc(), Event.id.desc()).limit(4)).all()
+    if ([e.kind for e in events] != ["preview_save_unknown", "preview_save_started", "decision_save", "preview_started"]
+            or any(e.user_id != user_id for e in events)
+            or any((e.payload or {}).get("preview_token") != token for e in events[1:])
+            or events[3].payload.get("screenshot_count") != 2
+            or task.preview_screenshot_sha256 != [hashlib.sha256(read_screenshot(p)).hexdigest()
+                                                  for p in task.screenshots]):
+        raise ValueError("История подтверждения или снимки изменились.")
+    external = auth.active_external_state(db, user_id, settings.secret_key)
+    if not external or not matches(db, task, db.get(User, user_id), dest["submission"], dest.get("session_id")):
+        raise ValueError("Проверьте учётную запись и внутреннюю карточку.")
+    card, scenario = card_of(task), scenario_of(task)
+    if (card.address_kind.value != "actual" or not (card.address.value or "").strip()
+            or scenario.validate(card) or scenario.submission_blockers(card)):
+        raise ValueError("Данные бланка изменились.")
+    return task, external, card, scenario, events[0].id
+
+
+def recover_unknown_preview(task_id: int, user_id: int, preview_token: str) -> str:
+    """Operator-only, single readback of an uncertain manual Save. Never invoke Save here."""
+    with sro_account_lease(user_id, shared=False):
+        with session_scope() as db:
+            task, external, card, scenario, event_id = _unknown_preview_snapshot(db, task_id, user_id, preview_token)
+            url = _record_url(task)
+            receipt = dict(task.preview_destination["address_receipt"])
+        with SroClient(dry_run=True, prepare_only=True, session_state=external[1],
+                       operator_save_enabled=False, owned_add_required=True) as client:
+            if sro_person_preview.existing_target(client, card, before_add=True) is not None:
+                raise ValueError("В реестре уже есть карточка. Требуется сверка.")
+            baseline = scenario._reopen_empty_submission(client, url)
+            scenario._verify_resume_address_and_general(client, url, baseline, address_receipt=receipt)
+        with session_scope() as db:
+            task, current, _, _, latest = _unknown_preview_snapshot(db, task_id, user_id, preview_token)
+            if latest != event_id or external[0] != current[0]:
+                raise ValueError("Сессия или история подтверждения изменилась.")
+            dest = task.preview_destination
+            nonce = secrets.token_hex(24)
+            task.preview_destination = {
+                **dest, "submission": nonce, "session_id": current[0], "expires": int(time.time()) + 600,
+                "prior_unknown_save": {"submission": dest["submission"], "preview_token": preview_token,
+                                       "event_id": event_id},
+            }
+            task.browser_decision = "resume_requested"
+            task.dry_run = True
+            task.error = ""
+            tasks.log(db, task, "writing_started", user_id=user_id, payload={"dry_run": True})
+            db.flush()
+            return nonce
+
+
 def claim_resume(db, task, user_id: int, nonce: str) -> bool:
     tasks.lock_task_for_update(db, task)
     if (not resume_pending(task) or not can_redeliver(task, user_id)
@@ -321,9 +396,7 @@ class SubmissionGate(DbReviewGate):
         logger.info("SRO address-only Save claimed task_id=%s", self.task_id)
 
     def record_saved_address(self, url: str, receipt: dict[str, str]) -> None:
-        if (not isinstance(receipt, dict) or set(receipt) != {"row_count", "row_sha256"}
-                or receipt["row_count"] != "1" or not isinstance(receipt["row_sha256"], str)
-                or not re.fullmatch(r"[0-9a-f]{64}", receipt["row_sha256"])):
+        if not _valid_address_receipt(receipt):
             raise tasks.InvalidTaskTransition("SRO address Save receipt is invalid")
         with session_scope() as db:
             task = self._address_write_task(db, url, "started")
