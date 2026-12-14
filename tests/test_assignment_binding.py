@@ -81,12 +81,12 @@ class BindingTests(unittest.TestCase):
         with self.assertRaises(SroError):
             client._open(ADD)
         with self.assertRaises(SroError):
-            client.create(lambda step: True)
+            client.prepare_new(lambda step: True)
         client._resolved = self.bindings, self.fields
         with self.assertRaises(SroError):
-            client.create(lambda step: False)
+            client.prepare_new(lambda step: False)
         with self.assertRaises(SroError):
-            client.create(lambda step: True)
+            client.prepare_new(lambda step: True)
         client.page.goto.assert_not_called()
 
     def test_save_rejects_mismatched_hidden_id_wrong_target_and_replay(self):
@@ -197,7 +197,7 @@ class BindingTests(unittest.TestCase):
             self.assertTrue(client.preview_screenshot().startswith(b"\x89PNG\r\n\x1a\n"))
             self.assertEqual(events, ["add", "GET Add", ("owned", URL), *selector_posts])
             with self.assertRaises(SroError):
-                client.create(lambda step: True)
+                client.prepare_new(lambda step: True)
             client = native.AssignmentBindingClient(b"{}")
             client.page = page
             client._result, client.candidate = "not_found", None
@@ -380,23 +380,27 @@ class SubmissionTests(unittest.TestCase):
         self.assertEqual(self.db.commit.call_count, 2)
 
     def test_existing_or_inactive_never_adds_and_lost_save_does_not_confirm(self):
+        with self.assertRaises(ValueError):
+            self.submit("auto")
+        self.patch(submission, "prepared_effect").return_value = None
         self.user.is_active = False
         with self.assertRaises(self.routes.HTTPException):
-            self.submit("auto")
+            self.submit("prepare")
         self.browser.assert_not_called()
         self.user.is_active = True
         self.writer.candidate = URL
-        self.assertEqual(self.submit("auto"), {"result": "existing"})
-        self.writer.create.assert_not_called()
+        self.assertEqual(self.submit("prepare"), {"result": "existing"})
+        self.writer.prepare_new.assert_not_called()
+        self.writer.save_prepared.assert_not_called()
         self.writer.candidate = None
 
-        def lost(authorize):
+        def lost(authorize, on_owned):
             self.assertTrue(authorize("add"))
             raise SroError("sensitive")
 
-        self.writer.create.side_effect = lost
+        self.writer.prepare_new.side_effect = lost
         with self.assertRaises(self.routes.HTTPException) as stopped:
-            self.submit("auto")
+            self.submit("prepare")
         self.assertNotIn("sensitive", stopped.exception.detail)
         self.db.commit.assert_called_once()
         self.db.execute.assert_not_called()

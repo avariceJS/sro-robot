@@ -211,7 +211,7 @@ def check_assignment_registry(
 
 
 class BindingRequest(RegistryCheck):
-    action: Literal["check", "prepare", "save", "auto"]
+    action: Literal["check", "prepare", "save"]
     token: str = Field(default="", max_length=140)
 
 
@@ -303,7 +303,7 @@ def assignment_bindings(
                 def authorize(step):
                     nonlocal started
                     check_snapshot()
-                    if step == "add" and not started and selection.action != "save":
+                    if step == "add" and not started and selection.action == "prepare":
                         submission.claim(db, keys, "assignment", assignment_id, actor, selection.scope)
                         started = True
                         return True
@@ -313,7 +313,7 @@ def assignment_bindings(
                         submission.start_prepared_save(db, keys, assignment_id, actor, selection.scope, prepared_url)
                         started = True
                         return True
-                    return step == "save" and selection.action == "auto" and started
+                    return False
 
                 if selection.action == "prepare":
                     reopening = bool(prepared_url)
@@ -342,18 +342,15 @@ def assignment_bindings(
                                          "screenshot": b64encode(screenshot).decode("ascii")},
                                         headers={"Cache-Control": "no-store"})
 
-                if selection.action == "save":
-                    if not prepared_url:
-                        raise documents.DocumentError("Сначала заполните назначение в СРОАрбитре и проверьте снимок.")
-                    submission.photo_token(selection.scope, actor, session, bindings, prepared_url,
-                                           token=selection.token)
-                    client.prepare_owned(prepared_url)
-                    if client.candidate == prepared_url:
-                        check_snapshot()
-                        return {"result": "existing"}
-                    owned = client.save_prepared(authorize)
-                else:
-                    owned = client.create(authorize)
+                if selection.action != "save" or not prepared_url:
+                    raise documents.DocumentError("Сначала заполните назначение в СРОАрбитре и проверьте снимок.")
+                submission.photo_token(selection.scope, actor, session, bindings, prepared_url,
+                                       token=selection.token)
+                client.prepare_owned(prepared_url)
+                if client.candidate == prepared_url:
+                    check_snapshot()
+                    return {"result": "existing"}
+                owned = client.save_prepared(authorize)
                 db.rollback()
             with AssignmentBindingClient(state) as reader:
                 if bindings != reader.resolve(**data):

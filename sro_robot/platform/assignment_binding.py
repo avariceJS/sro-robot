@@ -404,7 +404,12 @@ class AssignmentBindingClient(AssignmentRegistryClient):
             " and not(.//nav or .//header)][1]"
         )
         crop.wait_for(state="visible")
-        screenshot = crop.screenshot(animations="disabled")
+        # The native action bar sits inside the panel containing the dates.
+        # Keep its inactive Save/Delete links out of the Office photo.
+        screenshot = crop.screenshot(animations="disabled", style=(
+            "div:has(> #ctl00_pContent_BtnItemAssignmentOk):has(> #ctl00_pContent_BtnItemAssignmentCancel)"
+            ":not(:has(input, textarea, select)) { display: none !important; }"
+        ))
         self._verify_prepared()
         return screenshot
 
@@ -421,10 +426,6 @@ class AssignmentBindingClient(AssignmentRegistryClient):
             raise SroError("Сохранение назначения не подтверждено.")
         self._post_once(_SAVE, save, expected)
         return self._owned
-
-    def create(self, authorize):
-        self.prepare_new(authorize)
-        return self.save_prepared(authorize)
 
     def verify_saved(self, *, owned):
         if not self._resolved or self._result != "candidate" or not owned or self.candidate != owned:

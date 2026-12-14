@@ -508,7 +508,8 @@ document requires the corresponding check. Partial lists, ambiguous matches
 and unsupported additional fields need manual processing.
 
 Office opens one technical blank, fills the native controls and displays a
-cropped screenshot of the filled SROArbitr form. Preparing it may allocate a
+cropped screenshot of the filled SROArbitr form. Open the image to review it
+at full size. The endpoint rejects older automatic requests. Preparing it may allocate a
 blank. **Сохранить назначение в СРОАрбитре** is available after the screenshot
 loads. The ten-minute confirmation binds the employee, session, saved scope,
 resolved choices, exact blank and screenshot. On Save, Office reopens that

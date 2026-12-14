@@ -358,6 +358,7 @@
     const feedback = document.getElementById("assignment-bind-status");
     const preview = document.getElementById("assignment-sro-preview");
     const shot = document.getElementById("assignment-sro-shot");
+    const original = document.getElementById("assignment-sro-original");
     let shotUrl = "";
     let proof = "";
     let revision = 0;
@@ -369,6 +370,7 @@
       if (confirmSave) confirmSave.hidden = true;
       if (preview) preview.hidden = true;
       if (shot) shot.removeAttribute("src");
+      original?.removeAttribute("href");
       if (shotUrl) URL.revokeObjectURL(shotUrl);
       shotUrl = "";
       if (feedback) feedback.textContent = "";
@@ -465,10 +467,11 @@
               shot.src = shotUrl;
               await shot.decode();
               if (current !== revision || !refresh()) return;
+              if (original) original.href = shotUrl;
               proof = payload.token;
               preview.hidden = false;
               confirmSave.hidden = false;
-              feedback.textContent = "Сверьте заполненную форму на снимке. Подтвердите сохранение в течение 10 минут.";
+              feedback.textContent = "Проверьте форму. Нажмите на снимок, чтобы увеличить его. Подтвердите сохранение в течение 10 минут.";
             } catch {
               if (current !== revision) return;
               clearCheck();

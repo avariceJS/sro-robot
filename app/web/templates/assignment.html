@@ -60,13 +60,15 @@
     {% if not local_person_window %}
     <div id="assignment-sro-bindings" hidden>
       <h2>Назначение в СРОАрбитре</h2>
-      <p>Проверим дело, суд, должника{% if mode != 'refusal' %}, управляющего{% endif %} и документы. В аннотации документа укажите две строки.</p>
+      <p>Office проверит данные, откроет бланк в СРОАрбитре и покажет снимок. Исходящий документ должен быть зарегистрирован в СРОАрбитре. Назначение сохраняется только после подтверждения.</p>
       <p>Должник: {{ draft.debtor_card.display_name }}<br>Дело {{ registry.docket }}</p>
       <button class="btn-primary" type="button" id="assignment-bind"
               data-url="{{ url_for('assignment_bindings', assignment_id=draft.id) }}">Заполнить в СРОАрбитре</button>
       <p role="status" id="assignment-bind-status"></p>
       <div id="assignment-sro-preview" class="shots" hidden>
-        <img id="assignment-sro-shot" alt="Заполненная форма назначения в СРОАрбитре">
+        <a id="assignment-sro-original" target="_blank" rel="noopener noreferrer" aria-label="Открыть снимок назначения в полном размере">
+          <img id="assignment-sro-shot" alt="Заполненная форма назначения в СРОАрбитре">
+        </a>
         <button type="button" class="btn-primary" id="assignment-confirm" hidden>Сохранить назначение в СРОАрбитре</button>
       </div>
     </div>
@@ -87,6 +89,9 @@
   <p id="assignment-transfer-unsaved" role="status" hidden>Сохраните изменения перед переносом в СРОАрбитр.</p>
   {% endif %}
   {% if completion_fields %}
+  {% if can_finish and assignment_preview_enabled %}
+  <p class="muted">После «Завершить назначение» нажмите «Заполнить в СРОАрбитре», чтобы проверить снимок перед сохранением.</p>
+  {% endif %}
   {% set required_controls = {'case_number': 'assignment-case-number', 'case_date': 'assignment-case-date', 'arbitration_court': 'assignment-court', 'outgoing_number': 'assignment-outgoing-number', 'protocol_number': 'assignment-protocol-number', 'protocol_item_number': 'assignment-protocol-item', 'protocol_date': 'assignment-protocol-date', 'practitioner_reference': 'assignment-practitioner-query'} %}
   <div id="assignment-missing-notice" class="notice info" aria-labelledby="assignment-missing-heading"{% if not missing_completion_fields %} hidden{% endif %}>
     <strong id="assignment-missing-heading">Осталось заполнить</strong>
