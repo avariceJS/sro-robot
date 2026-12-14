@@ -1,0 +1,75 @@
+{% extends "base.html" %}
+{% block title %}Статистика КАД — СРО-робот{% endblock %}
+{% macro breakdown(items, total) %}
+  <ul class="metric-breakdown">
+    {% for label, amount in items %}
+    <li>
+      <span>{{ label }}</span><strong>{{ amount }} <small>· {{ (100 * amount / total)|round|int }}%</small></strong>
+      <meter min="0" max="{{ total }}" value="{{ amount }}" aria-label="{{ label }}"></meter>
+    </li>
+    {% endfor %}
+  </ul>
+{% endmacro %}
+{% block content %}
+<div class="kad-metrics">
+  <a href="{{ url_for('tasks_page') }}">← К поиску в КАД</a>
+  <div class="page-heading">
+    <div><h1>Статистика КАД</h1><p>Все сотрудники · с даты первого приёма PDF</p></div>
+    <nav aria-label="Последние дни">
+      {% for length, title in [(1, '24 часа'), (7, '7 дней'), (30, '30 дней'), (90, '90 дней')] %}
+      <a href="?days={{ length }}"{% if days == length %} aria-current="page"{% endif %}>{{ title }}</a>
+      {% endfor %}
+    </nav>
+  </div>
+  {% if not counts['total'] %}
+  <section class="panel"><h2>За этот период нет актов с подтверждённым источником</h2>В статистику входят документы, связанные с исходным PDF в КАД.</section>
+  {% else %}
+  <dl class="metric-headline">
+    <div><dt>Поступило актов</dt><dd>{{ counts['total'] }}</dd><dd>Распознано {{ counts.recognized }}</dd></div>
+    <div><dt>Прошли подтверждение</dt><dd>{{ counts.reviewed }}</dd><dd>Без подтверждения {{ counts.pending }}</dd></div>
+    <div><dt>Актов с готовым назначением</dt><dd>{{ counts.ready_now }}</dd><dd>Актов с назначением {{ counts.drafts }}</dd></div>
+  </dl>
+  <div class="metric-columns">
+    <section class="panel">
+      <h2>Время от поступления PDF</h2>
+      <p>Медиана с учётом ожидания и перерывов</p>
+      {% for label, duration, sample in times %}
+      <div class="metric-row">
+        <span>{{ label }}<small>Замеров · {{ sample }} из {{ counts['total'] }}</small></span><strong>{{ duration }}</strong>
+      </div>
+      {% endfor %}
+    </section>
+    <section class="panel">
+      <h2>Выбор документа</h2>
+      <p>Как PDF впервые попал на проверку</p>
+      {{ breakdown([('Помощник выбрал автоматически', counts.automatic),
+                    ('Сотрудник выбрал документ', counts.manual),
+                    ('Способ неизвестен', counts.selection_unknown)], counts['total']) }}
+    </section>
+    <section class="panel">
+      <h2>Правки при подтверждении</h2>
+      <p>Сопоставлено {{ counts.compared }} из {{ counts.reviewed }} подтверждений</p>
+      {% if counts.compared %}
+      <div class="metric-row"><span>Без изменений</span><strong>{{ counts.unchanged }}</strong></div>
+      <div class="metric-row"><span>С изменениями</span><strong>{{ counts.edited }}</strong></div>
+      {% if changes %}<h3>Изменено полей · {{ counts.fields_changed }}</h3>{{ breakdown(changes, counts.compared) }}{% endif %}
+      {% elif not counts.reviewed %}Пока нет подтверждений.{% endif %}
+      {% if counts.unmeasured %}<p>Недостаточно данных для сравнения · {{ counts.unmeasured }}</p>{% endif %}
+    </section>
+    <section class="panel">
+      <h2>Без подтверждения · {{ counts.pending }}</h2>
+      {% if reasons %}<p>По состоянию последней обработки</p>{{ breakdown(reasons, counts.pending) }}
+      {% else %}<p>Все поступившие акты прошли проверку данных.</p>{% endif %}
+    </section>
+  </div>
+  <details class="metric-method">
+    <summary>Как считаются показатели</summary>
+    <p>Учитываются акты с подтверждённой связью с PDF в КАД. Старые загрузки без такой связи в отчёт не входят. Разные акты одного дела считаются отдельно.</p>
+    <p>Повторные обработки ({{ counts.reruns }}) не увеличивают число актов. Для каждого акта учитывается первое подтверждение данных, даже если позже его пересмотрели.</p>
+    <p>Время отсчитывается от регистрации PDF на сайте до первого достижения каждого этапа. В расчёт входят только акты с обеими отметками времени. Поиск в КАД до загрузки сюда не входит.</p>
+    <p>Поля первого подтверждения сравниваются с автозаполнением по сохранённому распознаванию в текущей версии. Если подтвердить исходный набор значений нельзя, акт исключается из сравнения. В одном акте возможны правки нескольких полей.</p>
+    <p>Назначения по {{ counts.ready }} из {{ counts['total'] }} актов хотя бы раз перешли в статус «Готово к проверке». Сверху показана текущая готовность в нашей системе. Сохранение в СРОАрбитре здесь не отслеживается.</p>
+  </details>
+  {% endif %}
+</div>
+{% endblock %}

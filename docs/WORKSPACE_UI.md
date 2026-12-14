@@ -172,3 +172,37 @@ real record or qualify an unverified flow.
 Relevant implementation: `app/api/routes_assignments.py`,
 `app/api/routes_tasks.py`, `app/services/assignments.py`,
 `app/web/templates/review.html`, and `app/settings.py`.
+
+## KAD office measurements
+
+The authenticated **Статистика КАД** link opens an aggregate, read-only
+office report. The window is a rolling 24 hours, 7, 30 or 90 days from
+the first task's database creation time. One source means one selected
+PDF occurrence within a KAD card, including all of its generations. Receipt
+replay, employee count, and repeat approval do not increase that denominator.
+Older uploads without a source-run link are outside the cohort. Linking
+such an upload later can change its original period's report.
+
+- Count the first intake selection mode, including unknown historical
+  modes. Automatic inspection indicates how a PDF entered the system.
+  Only staff review can confirm the information.
+- Measure elapsed time from intake to the first recorded recognition,
+  employee approval event, and assignment revision ready for review.
+  Exclude missing and negative intervals separately for each median.
+  This includes queue time and staff breaks. It excludes pre-import
+  browsing. There is no baseline for inferring labor savings.
+- Compare submitted fields only if they still match the first approval
+  digest. Reconstruct the unedited form using the current field projection
+  on stored recognition, including candidate prefill. This counts changed
+  fields, not keystrokes or later corrections in a debtor editor. A missing
+  snapshot or incompatible form is unmeasured. Changes in prefill logic can
+  change this comparison. The first approval remains a historical milestone
+  after a later edit or rejection.
+- For sources without an approval, show one reason from the newest run.
+  Current readiness counts acts with at least one linked ready assignment,
+  including applicant drafts. Earlier readiness survives a return to draft in
+  the time measurement. Local status never establishes SROArbitr persistence.
+
+No OCR values or case identifiers are returned by the report. Coverage is in
+`tests/test_kad_metrics.py` and the disposable PostgreSQL test
+`test_metrics_use_first_act_receipt_and_distinct_review_deltas`.

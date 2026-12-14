@@ -34,7 +34,7 @@ from ..db.models import (
     User,
 )
 from ..settings import settings
-from ..services import bulk, case_packages, fields, kad_import, kad_operations, mixed_intake, ocr_retries, outbox, tasks
+from ..services import bulk, case_packages, fields, kad_import, kad_metrics, kad_operations, mixed_intake, ocr_retries, outbox, tasks
 from ..services.artifacts import (
     image_within_inline_preview_limit,
     read_document,
@@ -452,6 +452,21 @@ def _kad_search_retry_source(db: Session, value: str | None) -> dict:
         return kad_import.validate_source(source, allow_stored_pdf=True)
     except ValueError:
         return {}
+
+
+@router.get("/debtors/intake/metrics", name="kad_metrics_page")
+def kad_metrics_page(
+    request: Request,
+    days: int = 7,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_session),
+):
+    if days not in (1, 7, 30, 90):
+        raise HTTPException(422, "Выберите период отчёта")
+    return templates.TemplateResponse(
+        request, "kad_metrics.html", {"user": user, "days": days, **kad_metrics.office_metrics(db, days)},
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 @router.api_route("/intake-history", methods=["GET", "POST"], name="intake_history_page")

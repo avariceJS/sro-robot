@@ -258,6 +258,70 @@ class KadSourceIdentityPostgreSQLTests(unittest.TestCase):
         with SessionLocal() as db:
             self.assertEqual(bulk.personal_kad_history_page(db, colleague, 1)["acts"], [])
 
+    def test_metrics_use_first_act_receipt_and_distinct_review_deltas(self):
+        from app.services import fields, kad_metrics
+        from sro_robot.core.models import DebtorCard, Field, card_to_fields
+
+        def counts():
+            with SessionLocal() as db:
+                return kad_metrics.office_metrics(db, 7)["counts"]
+
+        owner, other = self.users
+        initial = counts()
+        one = self.create_run(owner, "1" * 48, self.source())
+        self.assertEqual(one, self.create_run(other, "2" * 48, self.source(request_id=str(uuid.uuid4()))))
+        second = self.create_run(other, "3" * 48, self.source(str(uuid.uuid4())))
+        with session_scope() as db:
+            for task_id in (one, second):
+                task = db.get(Task, task_id)
+                self.assertTrue(tasks.claim_unleased_task(db, task))
+                card = DebtorCard()
+                card.last_name = Field("СинтетическийДолжник")
+                task.recognized = {**task.recognized, **card_to_fields(card)}
+                tasks.transition_task_status(task, TaskStatus.needs_review)
+                db.flush()
+                values = {row.attr: row.value for row in fields.review_fields(task)}
+                if task_id == second:
+                    values["address"] = "Закрытый тестовый реквизит"
+                tasks.save_values(db, task, values, owner)
+                tasks.approve(db, task, owner)
+                tasks.approve(db, task, owner)
+            debtor = DebtorCardDraft(display_name="Private synthetic", source_task_id=one,
+                                     preparation_state="reviewed", created_by_id=owner, updated_by_id=owner)
+            db.add(debtor)
+            db.flush()
+            draft = AssignmentDraft(debtor_card_id=debtor.id, source_task_id=one, status="draft",
+                                    created_by_id=owner, updated_by_id=owner)
+            db.add(draft)
+            db.flush()
+            draft.version += 1
+            draft.status = "ready_for_review"
+            db.flush()
+            draft.version += 1
+            draft.status = "awaiting_information"
+        self.create_run(other, "4" * 48, self.source(), reprocess=True)
+        # The restore drill later exercises a downgrade that refuses applicant rows.
+        with SessionLocal() as db:
+            db.add(AssignmentDraft(source_role="applicant", source_task_id=second, status="ready_for_review",
+                                   created_by_id=other, updated_by_id=other))
+            db.flush()
+            delta = kad_metrics.office_metrics(db, 7)["counts"] - initial
+            db.rollback()
+        for key, expected in dict(total=2, reruns=1, recognized=2, reviewed=2, edited=1, unchanged=1,
+                                  fields_changed=1, drafts=2, ready=2, ready_now=1, pending=0).items():
+            self.assertEqual(delta[key], expected, key)
+        app.dependency_overrides[current_user] = lambda: SimpleNamespace(id=other, full_name="Макет")
+        self.addCleanup(app.dependency_overrides.pop, current_user, None)
+        client = TestClient(app)
+        url = "/debtors/intake/metrics"
+        self.assertEqual(client.get(url + "?days=900").status_code, 422)
+        response = client.get(url)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.headers["cache-control"], "no-store")
+        self.assertIn("Статистика КАД", response.text)
+        for marker in ("Закрытый тестовый реквизит", "СинтетическийДолжник", self.card_id, "bound method"):
+            self.assertNotIn(marker, response.text)
+
     def test_same_kad_act_replays_across_staff_but_other_act_in_same_case_does_not(self) -> None:
         first = self.create_run(self.users[0], "1" * 48, self.source())
         replay = self.create_run(

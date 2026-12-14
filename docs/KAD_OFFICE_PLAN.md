@@ -35,10 +35,16 @@ acknowledgment, a concurrent tab, pause and reopening a deferred result.
 The extension suite tests lost buffers, access challenges, key rotation
 and mismatched bytes. PostgreSQL tests cover exact per-employee replay.
 
-Next: measure elapsed time and interventions, finish the local-to-external
-appointment handoff on fixtures and verify cross-employee reuse. Keep
-competing acts explicit and distinguish general orders from specific
-appointment grounds.
+The read-only **Статистика КАД** report groups the first receiving task
+and subsequent generations of each linked PDF across the office. It counts
+the first recorded approval, field differences from today's rendering of
+stored OCR, and first versus current readiness for linked assignments.
+See [workspace measurements](WORKSPACE_UI.md#kad-office-measurements).
+Keep legacy uploads without a source-run link outside the denominator.
+
+Next: finish the local-to-external appointment handoff on fixtures and
+verify cross-employee reuse. Keep competing acts explicit and distinguish
+general orders from specific appointment grounds.
 
 ## Acceptance checklist
 
@@ -64,7 +70,7 @@ appointment grounds.
   debtors and assignments under concurrent requests. Different acts for one
   person remain distinct. A matching docket is navigation only. Fresh person
   blanks on repeated explicit requests remain a temporary local test exception.
-- [ ] Measurement. Report observed elapsed times, reviewed field corrections,
+- [x] Measurement. Report observed elapsed times, reviewed field corrections,
   unchanged reviews, automatic selections, ready assignments and reasons for
   manual intervention. Specify denominators and missing data. Exclude replay
   double counting and do not infer staff hours saved from elapsed time.
