@@ -211,9 +211,29 @@
 </div>
 {% endif %}
 
+{% set submission = (task.preview_destination or {}).get('submission') %}
+{% if submission_card and approval_current %}
+<section class="panel" id="sro-submission">
+  <h2>Новая карточка физлица в СРОАрбитре</h2>
+  <p>При совпадении ФИО и ИНН откроется ссылка на существующую карточку. Назначение оформляется отдельно.</p>
+  <p><strong>{{ submission_card.fio }}</strong> · ИНН {{ submission_card.form_inn or 'не подтверждён' }} · дело {{ submission_card.case_number.value or 'не указано' }}</p>
+  <p>{{ {'registration':'Адрес регистрации', 'actual':'Фактический адрес', 'postal':'Почтовый адрес'}.get(submission_card.address_kind.value, 'Адрес') }} · {{ submission_card.address.value or 'не указан' }}</p>
+  <form method="post" action="{{ url_for('submit_person_card', task_id=task.id) }}">
+    <input type="hidden" name="review_token" value="{{ review_token }}">
+    <fieldset>
+      <legend>Как сохранить эту карточку</legend>
+      <p><label><input type="radio" name="mode" value="manual" checked> Вручную — покажите мне заполненную форму. Я подтвержу сохранение в Office.</label></p>
+      <p><label><input type="radio" name="mode" value="auto"> Автоматически — сохранить в СРОАрбитре сразу после проверки дублей и полей.</label></p>
+    </fieldset>
+    <p class="muted">Открытие формы может оставить пустую запись в СРОАрбитре даже при отмене. Адрес вносится при сохранении.</p>
+    <button type="submit" class="btn-primary">Проверить и создать при отсутствии</button>
+  </form>
+</section>
+{% endif %}
 {% if (not recognition_only or manual_sro_preview_enabled|default(false)) and task.status == TaskStatus.writing and task.dry_run and not task.error %}
 <div class="panel panel-preview">
-  {% if recognition_only and manual_sro_preview_enabled %}<p>Выполняется ручная подготовка формы СРО и снимков. Сохранение в СРО отключено; после обработки проверьте фотографии формы.</p>
+  {% if submission %}<p>{% if request.query_params.get('sro_delivery') == 'unknown' %}Получение команды не подтверждено. Проверьте состояние задания перед повтором.{% elif task.preview_destination.mode == 'auto' %}Проверяем дубли и сохраняем карточку в СРОАрбитре.{% else %}Готовим форму СРОАрбитра для вашей проверки.{% endif %}</p>
+  {% elif recognition_only and manual_sro_preview_enabled %}<p>Выполняется ручная подготовка формы СРО и снимков. Сохранение в СРО отключено; после обработки проверьте фотографии формы.</p>
   {% elif task.browser_decision in ('open_sro_form', 'opening_sro_form') %}<p>{% if request.query_params.get('sro_delivery') == 'unknown' %}Внутренняя карточка сохранена. Доставка запроса в СРОАрбитр пока не подтверждена.{% else %}Карточка сохранена у нас. Готовим форму для вкладки Chrome.{% endif %}</p>
   {% else %}<p>Робот использует вашу сессию СРО и готовит снимки заполненной формы. Если сессия истекла, войдите в приложение снова. По снимкам можно проверить заполнение формы.</p>{% endif %}
 </div>
@@ -221,7 +241,8 @@
 
 {% if (not recognition_only or manual_sro_preview_enabled|default(false)) and task.status == TaskStatus.writing and task.error and not task.screenshots %}
 <div class="panel panel-preview">
-  {% if recognition_only and manual_sro_preview_enabled %}<p>Ручная подготовка формы остановлена до появления снимков. Сохранение отключено. Проверьте состояние задания и предыдущей попытки; автоматический повтор не предлагается.</p>
+  {% if submission %}<p>Проверьте состояние карточки в СРОАрбитре. Повторная отправка остановлена.</p>
+  {% elif recognition_only and manual_sro_preview_enabled %}<p>Ручная подготовка формы остановлена до появления снимков. Сохранение отключено. Проверьте состояние задания и предыдущей попытки; автоматический повтор не предлагается.</p>
   {% elif task.browser_decision in ('open_sro_form', 'opening_sro_form', 'save_reviewed', 'saving_reviewed', 'preview_failed') %}<p>Внутренняя карточка доступна по ссылке выше. Проверьте сообщение СРОАрбитра.</p>
   {% else %}<p>Предыдущая попытка не дошла до снимка формы. Сохранение заблокировано. После read-only сверки оператор может явно запустить подготовку ещё раз.</p>
   <form method="post" action="{{ url_for('task_prepare_sro_form', task_id=task.id).include_query_params(**({'registry': request.query_params.get('registry')} if request.query_params.get('registry') else {})) }}">
@@ -230,7 +251,13 @@
 </div>
 {% endif %}
 
-{% if task.status in (TaskStatus.writing, TaskStatus.awaiting_preview) and task.browser_decision == 'open_sro_form' and task.approved_by_id == user.id and (task.error or request.query_params.get('sro_delivery') == 'unknown') %}
+{% if submission_retry and (task.error or request.query_params.get('sro_delivery') == 'unknown') %}
+<form method="post" action="{{ url_for('redeliver_person_card', task_id=task.id) }}">
+  <input type="hidden" name="nonce" value="{{ submission }}">
+  <button type="submit">Повторить доставку той же команды</button>
+</form>
+{% endif %}
+{% if task.status in (TaskStatus.writing, TaskStatus.awaiting_preview) and task.browser_decision == 'open_sro_form'  and task.approved_by_id == user.id and (task.error or request.query_params.get('sro_delivery') == 'unknown') %}
 <form method="post" action="{{ url_for('retry_person_window', task_id=task.id) }}">
   <button type="submit">Повторить доставку запроса в СРОАрбитр</button>
 </form>
@@ -253,7 +280,7 @@
       role="status"
       class="badge"
       {% if task.status in (TaskStatus.new, TaskStatus.recognizing, TaskStatus.writing, TaskStatus.awaiting_preview) and task.browser_decision != 'chrome_ready' and not can_request_blank and not person_chrome_autostart %}
-      hx-get="{{ url_for('task_status', task_id=task.id) }}?since={{ task.status.value }}{% if task.status == TaskStatus.awaiting_preview %}&decision={{ task.browser_decision or '' }}{% elif task.browser_decision in ('open_sro_form', 'opening_sro_form') and not task.error %}&sro_pending=1{% endif %}"
+      hx-get="{{ url_for('task_status', task_id=task.id) }}?since={{ task.status.value }}{% if task.status == TaskStatus.awaiting_preview %}&decision={{ task.browser_decision or '' }}{% elif (submission or task.browser_decision in ('open_sro_form', 'opening_sro_form')) and not task.error %}&sro_pending=1{% endif %}"
       hx-trigger="every 2s"
       hx-swap="innerHTML"
       {% endif %}
@@ -274,6 +301,11 @@
         {% with sro_preview_url = '/tasks/' ~ task.id ~ '/sro-person-preview', sro_preview_auto = person_chrome_autostart, preview_action = 'Просмотр записи в СРОАрбитре' if review_editable else 'Заполнить форму СРОАрбитра' %}
           {% include '_sro_person_preview.html' %}
         {% endwith %}
+      {% endif %}
+      {% if submission and internal_card and not internal_assignment and task.browser_decision in ('existing_found', 'closed', 'expired', 'preview_failed') %}
+      <form method="post" action="{{ url_for('create_assignment_after_sro_save', task_id=task.id) }}">
+        <button type="submit" class="btn-primary">Создать назначение в Office</button>
+      </form>
       {% endif %}
       {% if task.document %}<a class="btn" href="{{ url_for('task_document', task_id=task.id) }}">Скачать оригинал</a>{% endif %}
       {% if internal_card and task.status == TaskStatus.rejected and internal_card.preparation_state == 'prepared' %}
@@ -353,9 +385,10 @@
 
 {% if task.status == TaskStatus.awaiting_preview and task.browser_decision not in ('chrome_ready', 'open_sro_form', 'opening_sro_form') and not can_request_blank and (not recognition_only or manual_sro_preview_enabled|default(false)) %}
   <div class="panel panel-preview" id="sro-preview">
-    <h2>{% if task.preview_mode == 'durable_closed' and task.owned_add_state == 'bound' %}Техническая карточка СРО с фотографиями{% else %}Заполненная форма СРОАрбитра{% endif %}</h2>
+    <h2>{% if existing_person_url %}Карточка уже есть в СРОАрбитре{% elif task.preview_mode == 'durable_closed' and task.owned_add_state == 'bound' %}Техническая карточка СРО с фотографиями{% else %}Заполненная форма СРОАрбитра{% endif %}</h2>
     <p role="status">
-      {% if task.browser_decision == 'saved' %}{% if task.preview_mode == 'durable_closed' %}Сохранение в СРО подтверждено. Данные внесены в ранее созданную техническую карточку.{% else %}Карточка сохранена в СРОАрбитре. Результат проверен роботом.{% endif %}
+      {% if existing_person_url %}ФИО и ИНН совпали. Новая запись не создавалась, найденная карточка не менялась.
+      {% elif task.browser_decision == 'saved' %}{% if task.preview_mode == 'durable_closed' %}Сохранение в СРО подтверждено. Данные внесены в ранее созданную техническую карточку.{% else %}Карточка сохранена в СРОАрбитре. Результат проверен роботом.{% endif %}
       {% elif task.browser_decision == 'save_unknown' %}Результат сохранения не подтверждён. Проверьте реестр СРО перед любыми повторными действиями.
       {% elif task.browser_decision in ['save_requested', 'save_started'] %}Команда на сохранение принята. Ожидаем результат СРОАрбитра. Если состояние не меняется, проверьте реестр перед повторными действиями.
       {% elif task.browser_decision == 'closed' %}Форма закрыта без сохранения.
@@ -365,10 +398,14 @@
       {% elif task.preview_mode == 'durable_closed' and task.scenario == 'person_card' %}Для физлиц пакетное сохранение отключено. Здесь доступны снимки подготовленной карточки.
       {% elif task.preview_mode == 'durable_closed' and task.owned_add_state == 'bound' %}Техническая карточка уже создана и закрыта; фотографии заполнены. Проверьте роль, каждое предложенное поле и снимки по оригиналу. Нажатие «Сохранить в СРО» подтвердит эту проверку и заполнит ту же карточку без нового Add.
       {% elif recognition_only and manual_sro_preview_enabled %}Проверьте снимки заполненной формы. Сохранение в СРО отключено; закройте форму без сохранения.
+      {% elif preview_can_save %}Проверьте снимок открытой формы СРОАрбитра. На решение есть 10 минут. При сохранении будет внесён и адрес из подтверждённых полей, если он указан.
       {% elif person_window_active %}Проверьте данные в открытой форме СРОАрбитра.
       {% else %}Проверьте снимки заполненной формы.
       {% endif %}
     </p>
+    {% if existing_person_url %}
+    <a class="btn" href="{{ existing_person_url }}" target="_blank" rel="noopener noreferrer">Открыть найденную карточку</a>
+    {% endif %}
     {% if saved_person_url %}
     <div class="actions">
       <a class="btn" href="{{ saved_person_url }}" target="_blank" rel="noopener noreferrer">Открыть карточку в СРОАрбитре</a>
@@ -402,11 +439,11 @@
     {% endif %}
     {% if not task.browser_decision and not task.error %}
     <div class="actions">
-      {% if task.preview_mode != 'durable_closed' %}
+      {% if task.preview_mode != 'durable_closed' and (not submission or (task.approved_by_id == user.id and task.preview_destination.mode == 'manual')) %}
       <form class="inline" method="post" action="{{ url_for('task_decision', task_id=task.id).include_query_params(**({'registry': request.query_params.get('registry')} if request.query_params.get('registry') else {})) }}">
         <input type="hidden" name="preview_token" value="{{ preview_token }}">
-        <input type="hidden" name="decision" value="close">
-        <button type="submit">Закрыть без сохранения</button>
+        {% if preview_can_save %}<button type="submit" name="decision" value="save" class="btn-primary">Сохранить в СРОАрбитре</button>{% endif %}
+        <button type="submit" name="decision" value="close">Закрыть без сохранения</button>
       </form>
       {% endif %}
     </div>

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import time
 
 from sro_robot.documents import get_profile
 from sro_robot.core.ocr import OcrBudget
@@ -19,7 +20,7 @@ from ..services import runner
 from ..services import leases
 from ..services import tasks as task_service
 from ..services import auth as auth_service
-from ..services import assignments, sro_person_preview
+from ..services import assignments, person_submission, sro_person_preview
 from ..services.sro_account_lock import SroAccountBusy, sro_account_lease
 from ..services.browser_gate import DbReviewGate
 from ..services.fields import card_of
@@ -260,11 +261,11 @@ def preparation_error_text(exc: Exception) -> str:
 
 
 def _prepare_sro_form_locked(task_id: int, user_id: int, *, open_sro_form: bool = False,
-                             blank_request: str | None = None) -> None:
+                             blank_request: str | None = None, submission: str | None = None) -> None:
     """Prepare a person form in its admitted preview mode.
 
     Durable previews publish the screenshot only after the fresh blank form has
-    been read back and closed. No Save authorization exists in this job.
+    been read back and closed. Only a separate live submission may authorize Save.
     """
     external_state = None
     external_session_id = None
@@ -284,6 +285,11 @@ def _prepare_sro_form_locked(task_id: int, user_id: int, *, open_sro_form: bool 
                 or task.browser_decision not in (("open_sro_form",) if open_sro_form else ("", "retry"))
                 or task.scenario not in ("person_card", "entity_review")
             ):
+                return
+            destination = getattr(task, "preview_destination", None) or {}
+            if submission != destination.get("submission") or (submission and (
+                    open_sro_form or not person_submission.enabled() or task.approved_by_id != user_id
+                    or task.scenario != "person_card" or task.preview_mode != "live_session")):
                 return
             durable_preview = getattr(task, "preview_mode", "live_session") == "durable_closed"
             if open_sro_form and (durable_preview or test_mode or settings.sro_recognition_only
@@ -337,6 +343,11 @@ def _prepare_sro_form_locked(task_id: int, user_id: int, *, open_sro_form: bool 
             if not task_service.claim_sro_preview(db, task, user_id, **save_options):
                 return
             claimed = True
+            if submission and (
+                    time.time() >= destination["expires"] or scenario.submission_blockers(card_of(task))
+                    or not person_submission.matches(db, task, actor, submission, external_session_id)):
+                task_service.fail_sro_preview(db, task, user_id)
+                return
             fresh = open_sro_form and bool(blank_request)
             if (open_sro_form and (not fresh or task_service.person_window_debtor_id(task))
                     and assignments.person_window_bound_card(db, task, lock=True) is None):
@@ -356,7 +367,7 @@ def _prepare_sro_form_locked(task_id: int, user_id: int, *, open_sro_form: bool 
             prepare_only=True,
             session_state=external_state,
             operator_save_enabled=False,
-            owned_add_required=durable_preview or open_sro_form,
+            owned_add_required=durable_preview or open_sro_form or bool(submission),
         )
         try:
             with client:
@@ -371,7 +382,19 @@ def _prepare_sro_form_locked(task_id: int, user_id: int, *, open_sro_form: bool 
                                 blank_request=blank_request,
                             )
                         return
-                    if durable_preview or not test_mode:
+                    if submission:
+                        existing = sro_person_preview.existing_target(client, card, before_add=True)
+                        if existing:
+                            with session_scope() as db:
+                                current = db.get(Task, task_id, with_for_update=True)
+                                if (current.browser_decision != "preparing" or not person_submission.matches(
+                                        db, current, db.get(User, user_id), submission, external_session_id)):
+                                    raise RuntimeError("Person identity changed during lookup")
+                                current.preview_destination = {**current.preview_destination, "existing": existing}
+                                current.browser_decision = "existing_found"
+                                task_service.transition_task_status(current, TaskStatus.awaiting_preview)
+                            return
+                    elif durable_preview or not test_mode:
                         report = (
                             scenario.preflight(client, card, allow_partial=True)
                             if durable_preview else scenario.preflight(client, card)
@@ -414,6 +437,10 @@ def _prepare_sro_form_locked(task_id: int, user_id: int, *, open_sro_form: bool 
                         scenario.verify_owned_blank_after_close(
                             client, bound_url, bound_baseline,
                         )
+                    elif submission:
+                        client.arm_owned_person_add()
+                        gate = person_submission.SubmissionGate(task_id, user_id, submission, client)
+                        result = scenario.run(client, card, gate=gate, submission=True)
                     else:
                         gate = DbReviewGate(task_id, user_id=user_id)
                         result = scenario.run(client, card, gate=gate)
@@ -644,16 +671,30 @@ def open_person_window(task_id: int, user_id: int, blank_request: str | None = N
     _run_sro_preview(task_id, user_id, open_sro_form=True, blank_request=blank_request)
 
 
-def _run_sro_preview(task_id: int, user_id: int, *, open_sro_form: bool, blank_request: str | None = None) -> None:
+def submit_person(task_id: int, user_id: int, nonce: str) -> None:
+    if nonce and person_submission.enabled():
+        _run_sro_preview(task_id, user_id, open_sro_form=False, submission=nonce)
+
+
+def _run_sro_preview(task_id: int, user_id: int, *, open_sro_form: bool, blank_request: str | None = None,
+                     submission: str | None = None) -> None:
     _require_current_worker_schema(task_id)
     try:
-        with sro_account_lease(user_id, shared=not open_sro_form):
-            if open_sro_form:
+        with sro_account_lease(user_id, shared=not (open_sro_form or submission)):
+            if submission:
+                _prepare_sro_form_locked(task_id, user_id, submission=submission)
+            elif open_sro_form:
                 _prepare_sro_form_locked(task_id, user_id, open_sro_form=True, blank_request=blank_request)
             else:
                 _prepare_sro_form_locked(task_id, user_id)
     except SroAccountBusy:
         # No task claim or external Add occurred; replay can safely redeliver.
+        if submission:
+            with session_scope() as db:
+                task = db.get(Task, task_id, with_for_update=True)
+                if (task and person_submission.can_redeliver(task, user_id)
+                        and task.preview_destination["submission"] == submission):
+                    task.error = "СРОАрбитр занят. Повторите доставку команды после завершения другого задания."
         if open_sro_form:
             with session_scope() as db:
                 task = db.get(Task, task_id)

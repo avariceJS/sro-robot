@@ -171,21 +171,39 @@ control, and **информация о соответствии_1л**. Staff cho
 copy count in SROArbitr and attach the downloaded statement for review.
 Add the signed consent separately.
 
-### Daily committee folders
+Current files can be downloaded directly in the package, including pending files
+for review. The separate forms ZIP contains the three reviewed PDFs without consent.
+The complete ZIP still requires all applicable checks, including current consent
+for candidacy. Refusals use the two-document package.
+
+### Submitting one person card
+
+On the server with recognition-only and existing-card test modes off, the approving
+employee selects manual (default) or automatic for one reviewed person task.
+The local debtor and request commit before delivery. Only the same unclaimed
+request can be redelivered. A list search must finish before reading the results.
+Name and action links may share one GUID. An exact identification by full name
+and INN leads to that existing card without editing it. Ambiguity stops Add.
+
+Manual mode shows the server browser screenshot in Office for up to ten minutes.
+The employee can close or approve. Automatic mode requests Save after readback.
+Both verify the source, employee session, debtor version, form URL and screenshot.
+Opening a form may allocate a blank even on cancellation. The nested address
+editor is used only after the committed Save claim, on the same fresh GUID.
+An uncertain result requires reconciliation without replay. The controlled
+tests use a synthetic vendor. No real Save was used for qualification.
+This path does not submit an appointment or operate the numbered print dialog.
+
+### Daily committee documents
 
 Open **Документы за день** from the assignments list. It defaults to today's
 Moscow date and shows assignments saved under the selected protocol date. Select
 appointments and click **Получить выписки и письма из СРОАрбитр** to import the
 available forms for review. The daily selection omits dockets with several local
 appointments. Obtain eligibility statements and consent through the package.
-In browsers with folder access, **Сохранить в папку** writes a new dated directory
-directly under the chosen location. Repeated exports get a numbered suffix. The
-ZIP download remains available. Both contain extracts, cover letters, eligibility
-statements, dispatch PDFs and protocol drafts. The first three folders preserve
-the checked Word originals, falling back to the checked PDF if that was the
-original. Dispatch folders contain the applicable PDFs for each case. A
-candidacy must also have current reviewed consent before its dispatch folder
-appears. The consent remains available in the individual court package.
+The optional flat daily ZIP contains one checked original per form (Word or PDF)
+and draft protocols. File names include the docket, assignment ID and form name.
+Consent stays in the individual package. Office does not create local directories.
 
 Create one editable DOCX draft per protocol number from the appointments with
 checked extracts. Every appointment in that protocol needs a unique item number

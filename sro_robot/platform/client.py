@@ -47,6 +47,7 @@ _MARK_NEAREST_SAVE = """(selector) => {
 
 
 MANUAL_LOGIN_TIMEOUT_S = 180
+PERSON_GUID_QUERY = re.compile(r"id=[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.I)
 PERSON_SAVE_TARGET = "ctl00$pContent$BtnItemPersonOk"
 PERSON_SAVE_SELECTOR = "#ctl00_pContent_BtnItemPersonOk"
 FIRM_SAVE_TARGET = "ctl00$pContent$BtnItemFirmOk"
@@ -274,7 +275,7 @@ class SroClient:
             and (request.url in {self._new_person_form_url, self._owned_person_preview_url}
                  or request.url == self._owned_person_form_url)
             and request.frame == self.page.main_frame
-            and PERSON_ADDRESS_PREVIEW_QUALIFIED and self.owned_add_required
+            and self._person_address_authorized() and self.owned_add_required
             and self._person_address_add_pending and not self._person_address_add_used
             and event_target == PERSON_ADDRESS_ADD_TARGET
             and not any(values.get("__EVENTARGUMENT", []))
@@ -284,7 +285,7 @@ class SroClient:
                  or (request.url == self._owned_person_form_url and self.operator_save_enabled
                      and not self._person_address_save_click_used))
             and request.frame == self.page.main_frame
-            and PERSON_ADDRESS_PREVIEW_QUALIFIED and self.owned_add_required
+            and self._person_address_authorized() and self.owned_add_required
             and self._person_address_cancel_pending and not self._person_address_cancel_used
             and event_target == PERSON_ADDRESS_CANCEL_TARGET
             and not any(values.get("__EVENTARGUMENT", []))
@@ -292,7 +293,7 @@ class SroClient:
             path == "/register/person_card.aspx"
             and request.url == self._owned_person_form_url
             and request.frame == self.page.main_frame
-            and PERSON_ADDRESS_PREVIEW_QUALIFIED and self.owned_add_required
+            and self._person_address_authorized() and self.owned_add_required
             and self.operator_save_enabled
             and self._person_address_save_pending and not self._person_address_save_used
             and event_target == PERSON_ADDRESS_SAVE_TARGET
@@ -362,7 +363,22 @@ class SroClient:
             if path == "/register/person_card.aspx" and event_target == PERSON_ADDRESS_SAVE_TARGET:
                 self._person_address_save_pending = False
                 self._person_address_save_used = True
-                self._person_address_save_request = request
+                if not self._person_add_used:
+                    self._person_address_save_request = request
+            if (self._person_add_used and self.operator_save_enabled and path == "/register/person_card.aspx"
+                    and event_target in {PERSON_ADDRESS_ADD_TARGET, PERSON_ADDRESS_SAVE_TARGET, PERSON_ADDRESS_CANCEL_TARGET}):
+                try:
+                    response = route.fetch(max_redirects=0, max_retries=0, timeout=15_000)
+                except BrowserError:
+                    route.abort("blockedbyclient")
+                    return
+                if 200 <= response.status < 300:
+                    if event_target == PERSON_ADDRESS_SAVE_TARGET:
+                        self._person_address_save_request = request
+                    route.fulfill(response=response)
+                else:
+                    route.abort("blockedbyclient")
+                return
             if path == "/register/firm_list.aspx" and event_target == "ctl00$pContent$BtnAddFirm":
                 # Burn the committed Add claim before network. An uncertain
                 # response cannot cause another technical record on retry.
@@ -395,7 +411,7 @@ class SroClient:
             same_site = (target.scheme, target.netloc) == (original.scheme, original.netloc)
             same_card = target == original and bool(original.query)
             new_card = not original.query and target.path == original.path and bool(
-                re.fullmatch(r"id=[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", target.query, re.I)
+                PERSON_GUID_QUERY.fullmatch(target.query)
             )
             registry = bool(original.query) and target.path.casefold() == "/register/person_list.aspx" and not target.query
             if not (location and same_site and not target.fragment and (same_card or new_card or registry)):
@@ -733,10 +749,33 @@ class SroClient:
             raise SroError("Operator firm address Add is not authorized")
         self._firm_address_add_pending = True
 
+    def authorize_new_person_save(self, form_url: str) -> None:
+        """Promote only this live one-shot Add after the committed Save claim."""
+        if (not self.prepare_only or self.operator_save_enabled or not self.owned_person_add_observed()
+                or not PERSON_GUID_QUERY.fullmatch(urlsplit(form_url).query)
+                or self.page.url != form_url or form_url != self._new_person_form_url
+                or self._operator_save_used or self._person_address_add_used):
+            raise SroError("The live person form does not match the authorized Add")
+        self.operator_save_enabled = True
+        try:
+            self.bind_owned_person_form(form_url)
+        except Exception:
+            self.operator_save_enabled = False
+            raise
+
+    def _person_address_authorized(self) -> bool:
+        # Unqualified preview Add/Cancel stays off. A submitted new card can
+        # only enter its child editor after the one-shot Save decision.
+        return PERSON_ADDRESS_PREVIEW_QUALIFIED or bool(
+            self.operator_save_enabled and self.owned_person_add_observed()
+            and self._owned_person_form_url and self._owned_person_form_url == self._new_person_form_url
+            and self.page.url == self._owned_person_form_url and not self._operator_save_used
+        )
+
     def arm_operator_person_address_add(self) -> None:
         """Open one editor after the operator's committed person Save claim."""
         if (
-            not PERSON_ADDRESS_PREVIEW_QUALIFIED or not self.prepare_only
+            not self._person_address_authorized() or not self.prepare_only
             or not self.owned_add_required or not self.operator_save_enabled
             or self._operator_save_url is not None
             or self._person_address_add_pending or self._person_address_add_used
@@ -762,7 +801,7 @@ class SroClient:
     def arm_operator_person_address_cancel(self) -> None:
         """Cancel the person editor only before its nested Save attempt."""
         if (
-            not PERSON_ADDRESS_PREVIEW_QUALIFIED or not self.prepare_only
+            not self._person_address_authorized() or not self.prepare_only
             or not self.owned_add_required or not self.operator_save_enabled
             or self._operator_save_url is not None
             or not self._person_address_add_used
@@ -800,7 +839,7 @@ class SroClient:
     def click_operator_person_address_save(self) -> None:
         """Consume the nested person-address Save before network; no retry."""
         if (
-            not PERSON_ADDRESS_PREVIEW_QUALIFIED or not self.prepare_only
+            not self._person_address_authorized() or not self.prepare_only
             or not self.owned_add_required or not self.operator_save_enabled
             or self._operator_save_url is not None
             or not self._person_address_add_used

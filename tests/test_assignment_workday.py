@@ -38,7 +38,7 @@ class AssignmentWorkdayTests(unittest.TestCase):
         self.assertIn("ещё не сверены", day_protocols([entry(1, "10", "1", pending_extract=True)])["10"].error)
         self.assertIn("уникальны", day_protocols([entry(1, "10", "1"), entry(2, "10", "1")])["10"].error)
 
-    def test_archive_uses_distinct_protocol_names_and_only_complete_send_packages(self):
+    def test_flat_archive_has_unique_protocols_and_one_original_per_checked_form(self):
         entries = [entry(1, "7/1", "1", consent_ready=True), entry(2, "7-1", "1")]
         db = Mock()
         db.execute.return_value = [(i, kind, b"source" if kind == "extract" else None, b"pdf")
@@ -46,9 +46,11 @@ class AssignmentWorkdayTests(unittest.TestCase):
         data = BytesIO()
         write_day_archive(db, data, DAY, entries)
         with ZipFile(data) as archive:
-            paths = [path for path in archive.namelist() if not path.endswith("/")]
+            paths = archive.namelist()
+            self.assertEqual(len(paths), 8)
             self.assertEqual(len(paths), len(set(paths)))
-            self.assertEqual(len([path for path in paths if "/протоколы/" in path]), 2)
-            send = [path for path in paths if "/отправка/" in path]
-            self.assertEqual(len(send), 3)
-            self.assertTrue(all(path.endswith(".pdf") and "/А99-1-2026 - 1/" in path for path in send))
+            self.assertTrue(all("/" not in name for name in paths))
+            self.assertEqual(len([name for name in paths if "ПРОТОКОЛ" in name]), 2)
+            for i in (1, 2):
+                self.assertEqual(archive.read(f"А99-{i}-2026 - {i} - Выписка.docx"), b"source")
+                self.assertEqual(archive.read(f"А99-{i}-2026 - {i} - Сведения о соответствии.pdf"), b"pdf")

@@ -490,7 +490,9 @@ def create_assignment_after_sro_save(
     if task is None:
         raise HTTPException(404, "Задание не найдено")
     tasks.lock_task_for_update(db, task)
-    if task.scenario != "person_card" or not tasks.saved_sro_record_url(task):
+    if task.scenario != "person_card" or not (tasks.saved_sro_record_url(task) or (
+            assignments.submitted_person_source(task)
+            and task.browser_decision in ("existing_found", "closed", "expired", "preview_failed"))):
         raise HTTPException(409, "Сохранение карточки в СРОАрбитре ещё не подтверждено")
     card_id = tasks.person_window_debtor_id(task)
     if card_id is None:
@@ -1299,7 +1301,7 @@ def _perform_person_card_action(request, db, user, card, version, values, action
     if not approved_source:
         assignments.update_debtor_card(db, card.id, user.id, version, values, confirm=keep_reviewed)
         db.commit()
-        target = tasks.saved_sro_record_url(source_task) or f"/tasks/{source_task.id}#sro-preview"
+        target = assignments.debtor_card_progress(card, source_task)["record_url"] or f"/tasks/{source_task.id}#sro-preview"
         return RedirectResponse(target, status_code=303)
     try:
         tasks.assert_review_token(db, source_task, str(form.get("source_review_token", "")))
@@ -1307,6 +1309,10 @@ def _perform_person_card_action(request, db, user, card, version, values, action
         raise assignments.DraftConflict("Исходное задание изменилось. Проверьте актуальные данные") from exc
     updated = assignments.update_debtor_card(db, card.id, user.id, version, values, confirm=True)
     assignments.sync_card_to_approved_task(db, updated, source_task, user.id, request_id_from_scope(request.scope))
+    from ..services import person_submission
+    if person_submission.enabled():
+        db.commit()
+        return RedirectResponse(f"/tasks/{source_task.id}#sro-submission", status_code=303)
     # Reuse admission, transaction commit, queue uncertainty and screenshot handoff.
     from .routes_tasks import task_prepare_sro_form
     return task_prepare_sro_form(request, source_task.id, user, db)

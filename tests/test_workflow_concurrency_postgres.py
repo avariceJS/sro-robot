@@ -14,7 +14,7 @@ from contextlib import redirect_stdout
 from concurrent.futures import ThreadPoolExecutor
 from io import StringIO
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from alembic.runtime.migration import MigrationContext
 from fastapi import HTTPException, Request
@@ -2638,6 +2638,119 @@ class WorkflowConcurrencyPostgreSQLTests(unittest.TestCase):
             self.assertTrue(tasks.claim_sro_preview(db, task, self.user_id))
             tasks.begin_preview(db, task, ["synthetic-preview.png"], self.user_id)
             return task.id, tasks.preview_token(task)
+
+    def test_person_submission(self):
+        from app.services import person_submission
+        from app.workers import jobs
+        from sro_robot.config import Config
+        from tests.test_sro_prepare_adapter import OperatorSaveAdapter
+
+        actor = SimpleNamespace(id=self.user_id, sro_login="synthetic-concurrency", is_active=True)
+        app.dependency_overrides[current_user] = lambda: actor
+        self.addCleanup(app.dependency_overrides.pop, current_user)
+        with (
+            patch.object(settings, "sro_local_person_window", False),
+            patch.object(settings, "sro_recognition_only", False),
+            patch.object(auth, "active_external_state", return_value=(17, b"synthetic")),
+            patch.object(routes_tasks, "enqueue_person_submission") as enqueue,
+            patch.object(person_submission, "read_screenshot", return_value=b"synthetic"),
+            patch("app.services.artifacts.read_screenshot", return_value=b"synthetic"),
+            patch.object(jobs.sro_person_preview, "existing_target", return_value=None) as lookup,
+            patch("sro_robot.scenarios.person_card.verify_person_address_blank"),
+            patch("sro_robot.scenarios.person_card.save_person_address", return_value={"row_count": "1"}) as child,
+            patch("sro_robot.scenarios.person_card.verify_saved_person_address") as readback,
+            patch.object(Config, "base_url", "https://synthetic.invalid/default.aspx"),
+            TestClient(app, headers={"Origin": "http://testserver"}, follow_redirects=False) as http,
+        ):
+            for outcome, inn in (("auto", "990000061012"), ("manual", "990000061196"),
+                                 ("existing", "990000061260"), ("close", "990000061333")):
+                mode = "auto" if outcome == "auto" else "manual"
+                child.reset_mock()
+                readback.reset_mock()
+                task_id = self.create_task_with_status(TaskStatus.needs_review)
+                with session_scope() as db:
+                    task = db.get(Task, task_id)
+                    task.scenario = "person_card"
+                    db.flush()
+                    tasks.save_values(db, task, {
+                        "last_name": "Тестов", "first_name": "Иван", "middle_name": "Петрович",
+                        "inn": inn, "case_number": "А40-12345/2026", "doc_date": "14.10.2026",
+                        "address": "г. Тестовый, ул. Примерная, д. 1", "address_kind": "registration",
+                    }, self.user_id)
+                    tasks.approve(db, task, self.user_id)
+                with session_scope() as db:
+                    token = tasks.review_token(db.get(Task, task_id))
+                path = f"/tasks/{task_id}"
+                data = {"review_token": token, "mode": mode}
+                self.assertIn('id="sro-submission"', http.get(path).text)
+                self.assertEqual(http.post(path + "/submit-person", data={**data, "mode": "bad"}).status_code, 409)
+                response = http.post(path + "/submit-person", data=data)
+                self.assertEqual(response.status_code, 303, response.text)
+                self.assertEqual(http.post(path + "/submit-person", data=data).status_code, 409)
+                nonce = enqueue.call_args.args[2]
+                delivery = path + "/submit-person/redeliver"
+                self.assertEqual(http.post(delivery, data={"nonce": nonce}).status_code, 303)
+                self.assertEqual(http.post(delivery, data={"nonce": "stale"}).status_code, 409)
+                url = f"https://synthetic.invalid/register/person_card.aspx?id=01234567-89ab-cdef-0123-{task_id:012d}"
+                lookup.return_value = url if outcome == "existing" else None
+                adapter = OperatorSaveAdapter(saved_url=url, add_return_url=url)
+                adapter.page.expect_response = MagicMock()
+                adapter.page.expect_response.return_value.__enter__.return_value.value.status = 302
+                adapter.page.wait_for_url = lambda predicate, **kw: self.assertTrue(predicate(adapter.page.url))
+                adapter.operator_save_enabled = False
+                adapter.arm_owned_person_add = lambda: None
+                adapter.owned_person_add_observed = lambda: True
+
+                def authorize(form):
+                    with session_scope() as db:
+                        self.assertEqual(db.get(Task, task_id).browser_decision, "save_started")
+                    adapter.operator_save_enabled = True
+                    adapter.bind_owned_person_form(form)
+
+                def decide():
+                    if mode == "manual":
+                        with session_scope() as db:
+                            digest = tasks.preview_token(db.get(Task, task_id))
+                        payload = {"decision": "close" if outcome == "close" else "save", "preview_token": digest}
+                        self.assertIn('value="save"', http.get(path).text)
+                        actor.id += 1
+                        self.assertEqual(http.post(path + "/decision", data=payload).status_code, 409)
+                        actor.id -= 1
+                        self.assertEqual(http.post(path + "/decision", data=payload).status_code, 303)
+                        self.assertEqual(http.post(path + "/decision", data=payload).status_code, 409)
+                    return False
+
+                adapter.authorize_new_person_save = authorize
+                with (patch.object(jobs, "SroClient") as browser,
+                      patch.object(person_submission.SubmissionGate, "pending", side_effect=decide)):
+                    jobs._prepare_sro_form_locked(task_id, self.user_id, submission="stale")
+                    browser.assert_not_called()
+                    browser.return_value = adapter
+                    with patch.object(OperatorSaveAdapter, "__enter__", lambda client: client, create=True), patch.object(
+                        OperatorSaveAdapter, "__exit__", lambda *args: False, create=True,
+                    ):
+                        jobs._prepare_sro_form_locked(task_id, self.user_id, submission=nonce)
+                    jobs._prepare_sro_form_locked(task_id, self.user_id, submission=nonce)
+                    browser.assert_called_once()
+                self.assertEqual(http.post(delivery, data={"nonce": nonce}).status_code, 409)
+                self.assertTrue(lookup.call_args.kwargs["before_add"])
+                with session_scope() as db:
+                    task = db.get(Task, task_id)
+                    if outcome in ("existing", "close"):
+                        self.assertEqual(task.browser_decision, "closed" if outcome == "close" else "existing_found")
+                        self.assertFalse(tasks.saved_sro_record_url(task))
+                        self.assertNotIn("operator_save", adapter.events)
+                        child.assert_not_called()
+                        if outcome == "existing":
+                            self.assertNotIn("add_blank_person", adapter.events)
+                            self.assertIn("Открыть найденную карточку", http.get(path).text)
+                    else:
+                        self.assertEqual((task.browser_decision, task.record_url), ("saved", url))
+                        self.assertEqual(adapter.events.count("operator_save"), 1)
+                        child.assert_called_once_with(adapter, "г. Тестовый, ул. Примерная, д. 1", "registration")
+                        readback.assert_called_once()
+                response = http.post(path + "/saved-person-assignment")
+                self.assertEqual(response.status_code, 303, response.text)
 
     def test_simultaneous_sro_preparation_claims_have_one_winner(self) -> None:
         task_id = self._synthetic_writing_person_task()

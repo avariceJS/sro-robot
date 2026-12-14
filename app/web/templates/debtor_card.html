@@ -83,7 +83,7 @@
       {% endif %}
       {% if source_task %}
         {% set live_creation = source_task_approved and not recognition_only and not sro_existing_card_test_mode %}
-        {% set preview_label = 'Открыть заполненную форму СРОАрбитра' if live_creation and local_person_window else 'Заполнить форму СРО' if source_task_approved else 'Открыть карточку СРО' if card_progress.record_url else 'Сверить с заданием' %}
+        {% set preview_label = 'Открыть заполненную форму СРОАрбитра' if live_creation and local_person_window else 'Выбрать способ сохранения в СРОАрбитре' if live_creation else 'Заполнить форму СРО' if source_task_approved else 'Открыть карточку СРО' if card_progress.record_url else 'Сверить с заданием' %}
         <button class="btn-secondary" type="submit" name="action" value="preview" {% if recognition_only and not manual_sro_preview_enabled %}disabled{% endif %}>{{ preview_label }}</button>
       {% endif %}
       {% else %}

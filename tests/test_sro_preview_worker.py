@@ -35,6 +35,34 @@ class SroPreviewWorkerTests(unittest.TestCase):
         scenario._require_blank_new_card.assert_called_once_with(client, target)
         client.click_save.assert_not_called()
 
+    def test_submit_checks_completed_search_and_unique_person_identity(self):
+        client = MagicMock()
+        base = "https://sroarbitr.sro-service.ru"
+        listing = base + "/register/person_list.aspx"
+        person = base + "/register/person_card.aspx?id=01234567-89ab-cdef-0123-456789abcdef"
+        client.cfg.base_url = base
+        client.page.url = listing
+        card = SimpleNamespace(form_inn="990000061012", fio="Синтетический Иван")
+        controls = {key: MagicMock() for key in ("search_input", "add_button", "search_button", "inn",
+                                               "last_name", "first_name", "middle_name")}
+        client.el.side_effect = controls.__getitem__
+        controls["search_input"].input_value.side_effect = [card.form_inn, card.fio]
+        for key, value in zip(("last_name", "first_name", "middle_name", "inn"),
+                              ("Синтетический", "Иван", "", card.form_inn)):
+            controls[key].input_value.return_value = value
+        response = client.page.expect_navigation.return_value.__enter__.return_value.value
+        response.request.method, response.status, response.url = "POST", 200, listing
+        client.page.locator.return_value.evaluate_all.side_effect = [[], [person, person]]
+        client.goto.side_effect = lambda url: setattr(client.page, "url", url)
+        with patch.object(jobs.sro_person_preview.PersonCardScenario, "registry"):
+            self.assertEqual(jobs.sro_person_preview.existing_target(client, card, before_add=True), person)
+            self.assertEqual(controls["search_button"].click.call_count, 2)
+            client.page.url = listing
+            response.status = 500
+            with self.assertRaises(SroError):
+                jobs.sro_person_preview.existing_target(client, card, before_add=True)
+        controls["add_button"].click.assert_not_called()
+
     @contextmanager
     def worker(self, *, claim=True, result=None, error=None, test_mode=False,
                durable=False, recognition_only=False, manual_preview=False, local_window=False):

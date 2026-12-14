@@ -99,6 +99,12 @@ def enqueue_sro_form_preview(task_id: int, user_id: int, *, job_id: str | None =
     return _enqueue(sro_preview_queue, job, *args, job_id=job_id)
 
 
+def enqueue_person_submission(task_id: int, user_id: int, nonce: str) -> str:
+    from .jobs import submit_person
+
+    return _enqueue(sro_preview_queue, submit_person, task_id, user_id, nonce)
+
+
 def enqueue_sro_durable_save(task_id: int, user_id: int, expected_token: str,
                              *, job_id: str | None = None) -> str:
     """Deliver one already-authorized durable Save request to the preview queue."""

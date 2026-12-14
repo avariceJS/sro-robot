@@ -55,7 +55,7 @@ from ..services.tiff_preview import (
 )
 from ..services.fields import scenario_of
 from ..services.page_text import PAGE_TEXT_SLOTS, selectable_page_lines
-from ..services import assignments, sro_person_preview
+from ..services import assignments, person_submission, sro_person_preview
 from ..services.assignments import ENTITY_CARD_FIELDS, PREPARATION_KEY, reviewed_debtor_match
 from ..observability import request_id_from_scope
 from ..web.templates import templates
@@ -69,6 +69,7 @@ from sro_robot.core.ocr import (
 )
 from ..workers.queues import (
     QueueUnavailable,
+    enqueue_person_submission,
     enqueue_sro_form_preview,
     enqueue_sro_preview_refresh,
 )
@@ -1135,6 +1136,7 @@ def task_page(
     saved_person_url = tasks.saved_sro_record_url(task) if task.scenario == "person_card" else None
     if saved_person_url and internal_card is None:
         saved_person_url = None
+    existing_url = (getattr(task, "preview_destination", None) or {}).get("existing")
     autostart = person_preview_autostart(request, task, user.id) if person_window_available(task) else ""
     return templates.TemplateResponse(
         request,
@@ -1165,12 +1167,24 @@ def task_page(
             "review_token": tasks.review_token(task),
             "preview_token": tasks.preview_token(task) if task.status == TaskStatus.awaiting_preview else "",
             "saved_person_url": saved_person_url,
+            "existing_person_url": existing_url if (
+                existing_url and internal_card and task.browser_decision == "existing_found"
+                and tasks._verified_person_record_url(existing_url) and assignments.submitted_person_source(task)
+            ) else None,
             "can_request_blank": (person_window_available(task) and getattr(task, "approved_by_id", None) == user.id
                                   and tasks.can_request_person_blank(task, user.id)),
             "person_chrome_autostart": autostart,
             "kad_blank_token": (assignments.kad_blank_assignment_token(task, internal_card)
                                 if autostart or getattr(task, "browser_decision", "") == "chrome_ready" else ""),
-            "preview_can_save": False,
+            "submission_retry": person_submission.can_redeliver(task, user.id),
+            "submission_card": fields.card_of(task) if (
+                person_submission.available(task, user) and not matching_debtor
+            ) else None,
+            "preview_can_save": (
+                (getattr(task, "preview_destination", None) or {}).get("mode") == "manual"
+                and bool(task.preview_destination.get("submission")) and person_submission.enabled()
+                and task.approved_by_id == user.id and tasks.can_save_preview(db, task, user.id)
+            ),
             "person_window_active": (
                 getattr(settings, "sro_local_person_window", False) and
                 task.preview_mode == "live_session" and task.scenario == "person_card" and
@@ -1603,6 +1617,51 @@ def task_run(
     return RedirectResponse(f"/tasks/{task_id}", status_code=303)
 
 
+@router.post("/tasks/{task_id}/submit-person", name="submit_person_card")
+def submit_person_card(
+    task_id: DatabaseId,
+    mode: str = Form(),
+    review_token: str = Form(),
+    user: User = Depends(current_user),
+    db: Session = Depends(get_session),
+):
+    task = _require_task(db, task_id)
+    try:
+        nonce = person_submission.admit(db, task, user, mode, review_token)
+    except assignments.DuplicateDraft:
+        raise HTTPException(409, "Внутренняя карточка уже есть. Сверьте её перед переносом.") from None
+    except tasks.InvalidTaskTransition:
+        raise HTTPException(409, "Задание изменилось. Обновите страницу.") from None
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from None
+    db.commit()
+    return _deliver_submission(task_id, user.id, nonce)
+
+
+def _deliver_submission(task_id: int, user_id: int, nonce: str) -> RedirectResponse:
+    try:
+        enqueue_person_submission(task_id, user_id, nonce)
+    except QueueUnavailable:
+        return RedirectResponse(f"/tasks/{task_id}?sro_delivery=unknown", status_code=303)
+    return RedirectResponse(f"/tasks/{task_id}", status_code=303)
+
+
+@router.post("/tasks/{task_id}/submit-person/redeliver", name="redeliver_person_card")
+def redeliver_person_card(
+    task_id: DatabaseId,
+    nonce: str = Form(),
+    user: User = Depends(current_user),
+    db: Session = Depends(get_session),
+):
+    task = _require_task(db, task_id)
+    tasks.lock_task_for_update(db, task)
+    if not person_submission.can_redeliver(task, user.id) or nonce != task.preview_destination["submission"]:
+        raise HTTPException(409, "Команда уже принята или устарела. Обновите страницу.")
+    task.error = ""
+    db.commit()
+    return _deliver_submission(task_id, user.id, nonce)
+
+
 @router.post("/tasks/{task_id}/prepare-sro-form", name="task_prepare_sro_form")
 def task_prepare_sro_form(
     request: Request,
@@ -1644,7 +1703,7 @@ def task_prepare_sro_form(
         except tasks.InvalidTaskTransition as exc:
             db.rollback()
             raise HTTPException(status_code=409, detail="Задание уже обрабатывается или завершено") from exc
-    elif not tasks.retry_sro_preview_after_reconciliation(db, task):
+    elif (getattr(task, "preview_destination", None) or {}).get("submission") or not tasks.retry_sro_preview_after_reconciliation(db, task):
         raise HTTPException(
             status_code=409,
             detail="Подтверждение устарело или предыдущую попытку нельзя безопасно повторить",
@@ -1814,7 +1873,14 @@ async def task_decision(
         )
         db.commit()
         raise HTTPException(status_code=409, detail="Выберите сохранить карточку или закрыть форму")
-    if decision == "save":
+    destination = getattr(task, "preview_destination", None) or {}
+    if destination.get("submission") and not (
+        destination.get("mode") == "manual" and task.approved_by_id == user.id
+        and task.scenario == "person_card" and task.preview_mode == "live_session"
+        and tasks.preview_token(task) == str(form.get("preview_token", ""))
+    ):
+        raise HTTPException(409, "Откройте актуальную форму под своей учётной записью.")
+    if decision == "save" and not (destination.get("submission") and person_submission.enabled()):
         message = (
             "Тестовый режим: сохранение в СРОАрбитре недоступно."
             if settings.sro_existing_card_test_mode
@@ -1825,6 +1891,8 @@ async def task_decision(
     if tasks.decide_preview(db, task, decision, user.id, request_id,
                             expected_token=str(form.get("preview_token", ""))):
         db.commit()
+    elif destination.get("submission"):
+        raise HTTPException(409, "Время сверки истекло или решение уже принято. Обновите страницу.")
     else:
         tasks.log_operator_action_not_applied(
             db,

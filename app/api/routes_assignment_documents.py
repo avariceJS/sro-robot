@@ -147,6 +147,10 @@ def assignment_documents_page(
     return templates.TemplateResponse(request, "assignment_documents.html", {
         "user": user, "draft": draft, "rows": rows, "missing": missing,
         "upload_slots": upload_slots,
+        "files": files,
+        "originals": {kind for kind, file in files.items() if Path(file.filename).suffix.casefold() == ".docx"},
+        "forms_ready": "consent" in plan and all(state == "reviewed" for kind, _, state in rows if kind != "consent"),
+        "eligibility_scope": next((slot["scope"] for slot in upload_slots if slot["kind"] == "eligibility"), None),
         "sro_slots": [
             slot for slot in upload_slots if slot["kind"] in PRINT_FORMS
             and (slot["kind"] not in files or files[slot["kind"]].scope_digest != slot["scope"])
@@ -304,11 +308,14 @@ def open_eligibility_source(
 @router.get("/download", name="download_assignment_package")
 def download_assignment_package(
     assignment_id: DatabaseId,
+    forms_only: bool = False,
     user: User = Depends(current_user),
     db: Session = Depends(get_session),
 ):
     draft = _require_assignment(db, assignment_id, lock=True)
     plan = documents.document_plan(draft)
+    if forms_only:
+        plan.pop("consent", None)
     files = _package_files(db, assignment_id, plan)
     today = documents.office_date()
     if documents.package_missing(db, draft) or any(
@@ -319,7 +326,7 @@ def download_assignment_package(
         AssignmentDocument.assignment_id == assignment_id,
         AssignmentDocument.kind.in_(plan),
     )).tuples().all())
-    filename = documents.package_filename(draft)
+    filename = ("Формы СРО - " if forms_only else "") + documents.package_filename(draft)
     db.rollback()  # Release read locks before constructing and sending the download.
     with BytesIO() as data:
         with ZipFile(data, "w") as archive:
@@ -532,9 +539,17 @@ def download_assignment_document(
     kind: str,
     version: DatabaseId,
     original: bool = False,
+    current: bool = False,
     user: User = Depends(current_user),
     db: Session = Depends(get_session),
 ):
+    if current:
+        draft = _require_assignment(db, assignment_id, lock=True)
+        _document_label(draft, kind)
+        file = _file(db, assignment_id, kind)
+        if (documents.package_missing(db, draft) or _version(file) != str(version)
+                or documents.document_state(draft, kind, file, documents.office_date()) not in ("pending", "reviewed")):
+            raise HTTPException(409, "Файл или назначение изменились. Обновите комплект.")
     filename, contents, is_docx = _read_document_file(db, assignment_id, kind, version, original=original)
     if is_docx:
         return _attachment(contents, documents.DOCX_MIME, filename)

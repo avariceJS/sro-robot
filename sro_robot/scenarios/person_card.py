@@ -90,6 +90,15 @@ class PersonCardScenario(Scenario):
         return []
 
     @classmethod
+    def submission_blockers(cls, card: DebtorCard) -> list[str]:
+        blockers = cls.live_save_blockers(card)
+        if not card.form_inn:
+            blockers.append("ИНН для проверки дублей")
+        if (card.address.value or "").strip() and card.address_kind.value not in ADDRESS_KIND_OPTIONS:
+            blockers.append("Тип адреса")
+        return blockers
+
+    @classmethod
     def save_blockers(cls, card: DebtorCard) -> list[str]:
         blockers = cls.live_save_blockers(card)
         if (card.address.value or "").strip():
@@ -130,13 +139,18 @@ class PersonCardScenario(Scenario):
 
     def run(self, client: SroClient, card: DebtorCard,
             gate: ReviewGate | None = None, *,
-            on_add=None,
+            on_add=None, submission: bool = False,
             owned_record_url: str | None = None,
             expected_baseline: dict[str, str] | None = None) -> ScenarioResult:
         result = ScenarioResult()
         owned_flow = on_add is not None or owned_record_url is not None
         has_address = bool((card.address.value or "").strip())
         operator_save = client.prepare_only and getattr(client, "operator_save_enabled", False)
+        if submission:
+            if (owned_flow or not client.prepare_only or operator_save or gate is None
+                    or self.validate(card) or self.submission_blockers(card)):
+                raise SroError("Person submission is invalid", code="person_payload_invalid")
+            client.require_owned_person_add_armed()
         if on_add is not None and gate is not None:
             raise SroError("Owned person Add cannot carry a Save decision", code="person_decision_invalid")
         if (owned_flow and getattr(client, "operator_save_enabled", False)
@@ -169,11 +183,32 @@ class PersonCardScenario(Scenario):
                 client.require_owned_person_add_armed()
             registry = self.registry(client)
             registry.open()
-            add_return_url = registry.click_add()
+            if submission:
+                with client.page.expect_response(
+                    lambda response: response.request.method == "POST"
+                    and response.request.is_navigation_request()
+                    and response.request.frame == client.page.main_frame
+                    and response.url == urljoin(client.cfg.base_url, self.list_path),
+                    timeout=client.cfg.timeout_ms,
+                ) as add:
+                    registry.click_add()
+                if add.value.status not in (200, 302, 303):
+                    raise SroError("Person Add failed", code="new_person_identity_unbound")
+                client.page.wait_for_url(
+                    lambda url: self._is_verified_person_record_url(url, urlsplit(client.cfg.base_url)),
+                    timeout=client.cfg.timeout_ms,
+                )
+                add_return_url = client.page.url
+            else:
+                add_return_url = registry.click_add()
             client.el("last_name").wait_for(state="visible", timeout=client.cfg.timeout_ms)
             client.settle()
             if client.prepare_only:
                 baseline = self._require_blank_new_card(client, add_return_url)
+                if submission and (not client.owned_person_add_observed()
+                                   or not client_module.PERSON_GUID_QUERY.fullmatch(urlsplit(add_return_url).query)
+                                   or not self._is_verified_person_record_url(add_return_url, urlsplit(client.cfg.base_url))):
+                    raise SroError("New person receipt is missing", code="new_person_identity_unbound")
                 if on_add is not None:
                     base = urlsplit(client.cfg.base_url)
                     if not self._is_verified_person_record_url(add_return_url, base):
@@ -223,6 +258,8 @@ class PersonCardScenario(Scenario):
         if gate is not None:
             decision = gate.ask(result.screenshots)
 
+        if submission and decision == "save":
+            operator_save = client.operator_save_enabled and client._owned_person_form_url == preview_url
         if client.prepare_only and decision != "close" and not (operator_save and decision == "save"):
             raise SroError("Prepare-only mode permits closing without saving only")
 
@@ -256,7 +293,7 @@ class PersonCardScenario(Scenario):
             if self._general_field_snapshot(client) != preview_values:
                 raise SroError("Форма СРО изменилась после просмотра; сохранение не выполнено")
             address_receipt = None
-            if has_address and owned_flow:
+            if has_address and (owned_flow or submission):
                 # The task's one-shot save_started claim precedes this child
                 # write. Any uncertain child or main Save must remain held.
                 verify_person_address_blank(client)

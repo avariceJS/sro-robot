@@ -13,20 +13,42 @@ from ..settings import settings
 from . import auth, tasks
 
 
-def existing_target(client: SroClient, card: DebtorCard) -> str | None:
+def existing_target(client: SroClient, card: DebtorCard, *, before_add: bool = False) -> str | None:
     """Find one exact registry identity through ordinary read-only search."""
     if not card.form_inn:
+        if before_add:
+            raise SroError("Person identity is missing", code="person_lookup_invalid")
         return None
     client.ensure_logged_in()
     scenario = PersonCardScenario()
     registry = scenario.registry(client)
     registry.open()
-    matches = registry.search(card.form_inn)
-    if not matches:
+    if before_add:
+        # WebForms may leave the old rows visible until the POST finishes.
+        # The name and the action link can point to the same person GUID.
+        list_url = urljoin(client.cfg.base_url, scenario.list_path)
+        for query in (card.form_inn, card.fio):
+            client.el("search_input").fill(query)
+            with client.page.expect_navigation(wait_until="domcontentloaded") as navigation:
+                client.el("search_button").click()
+            response = navigation.value
+            if (not response or response.request.method != "POST" or response.status != 200
+                    or response.url != list_url or client.page.url != list_url or not client.is_logged_in()
+                    or client.el("search_input").input_value().strip() != query
+                    or not client.el("add_button").is_visible()):
+                raise SroError("Unconfirmed person search", code="person_lookup_invalid")
+            targets = set(client.page.locator(client.sel("result_links")).evaluate_all(
+                "(links) => links.map(link => link.href)"
+            ))
+            if targets:
+                break
+    else:
+        targets = {urljoin(client.page.url, hit.card_url) for hit in registry.search(card.form_inn)}
+    if not targets:
         return None
-    if len(matches) != 1:
+    if len(targets) != 1:
         raise SroError("Person registry lookup was ambiguous", code="person_card_possible_duplicate")
-    url = urljoin(client.page.url, matches[0].card_url)
+    url = targets.pop()
     if not tasks._verified_person_record_url(url):
         raise SroError("Unexpected person lookup URL", code="person_lookup_invalid")
     client.goto(url)

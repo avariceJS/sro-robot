@@ -7,7 +7,7 @@ from io import BytesIO
 import re
 from typing import BinaryIO
 from xml.sax.saxutils import escape
-from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile
+from zipfile import ZIP_DEFLATED, ZipFile
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, joinedload
@@ -17,7 +17,6 @@ from sro_robot.platform.assignment_print import PRINT_FORMS
 from ..db.models import AssignmentDocument, AssignmentDraft
 from . import assignment_documents as documents
 
-FOLDERS = ("выписки", "сопроводительные", "информация", "отправка", "протоколы")
 _MAX_ARCHIVE_BYTES = 512 * 1024 * 1024
 _ORDINAL = re.compile(r"[1-9][0-9]{0,8}")
 _CT = '''<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
@@ -195,14 +194,11 @@ def protocol_docx(day: date, protocol: Protocol) -> bytes:
 
 
 def write_day_archive(
-    db: Session, output: BinaryIO, day: date, entries: list[DayEntry], *, for_folder: bool = False,
+    db: Session, output: BinaryIO, day: date, entries: list[DayEntry],
 ) -> None:
-    root = day.strftime("%d.%m.%Y")
     included = {entry.draft.id: entry for entry in entries if entry.verified}
     total = 0
-    with ZipFile(output, "w", ZIP_STORED if for_folder else ZIP_DEFLATED) as archive:
-        for folder in FOLDERS:
-            archive.mkdir(f"{root}/{folder}")
+    with ZipFile(output, "w", ZIP_DEFLATED) as archive:
         if included:
             files = db.execute(select(
                 AssignmentDocument.assignment_id, AssignmentDocument.kind, AssignmentDocument.original_docx,
@@ -216,15 +212,12 @@ def write_day_archive(
                 entry = included[assignment_id]
                 if kind not in entry.verified:
                     continue
-                folder = "выписки" if kind == entry.extract else "информация" if kind == "eligibility" else "сопроводительные"
-                stem = f"{_safe_name(entry.draft.case_number)} - {assignment_id}"
-                total += len(original or pdf) + (len(pdf) if entry.ready_to_send else 0)
+                stem = f"{_safe_name(entry.draft.case_number)} - {assignment_id} - {entry.expected[kind]}"
+                total += len(original or pdf)
                 if total > _MAX_ARCHIVE_BYTES:
                     raise documents.DocumentError("Архив за день превышает 512 МБ.")
                 original_suffix = ".docx" if original is not None else ".pdf"
-                archive.writestr(f"{root}/{folder}/{stem}{original_suffix}", original or pdf)
-                if entry.ready_to_send:
-                    archive.writestr(f"{root}/отправка/{stem}/{entry.expected[kind]}.pdf", pdf)
+                archive.writestr(f"{stem}{original_suffix}", original or pdf)
         names = set()
         for protocol in day_protocols(entries).values():
             if protocol.error:
@@ -233,4 +226,4 @@ def write_day_archive(
             if name.casefold() in names:
                 name = f"Назначение {protocol.entries[0].draft.id} - {name}"
             names.add(name.casefold())
-            archive.writestr(f"{root}/протоколы/{name}", protocol_docx(day, protocol))
+            archive.writestr(name, protocol_docx(day, protocol))

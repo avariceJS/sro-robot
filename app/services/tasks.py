@@ -1463,6 +1463,9 @@ def preview_token(task: Task) -> str:
     }
     if card_id := person_window_debtor_id(task):
         snapshot["debtor_card_id"] = card_id
+        if task.preview_destination.get("submission"):
+            snapshot["submission"] = task.preview_destination
+            snapshot["screenshots_sha256"] = task.preview_screenshot_sha256
     if durable:
         snapshot.update({
             "preview_mode": "durable_closed",
@@ -1509,7 +1512,7 @@ def _preview_snapshot_matches(db: Session, task: Task, user_id: int, token: str)
                 return False
         elif destination != {}:
             return False
-    if durable:
+    if durable or (getattr(task, "preview_destination", None) or {}).get("submission"):
         from .artifacts import read_screenshot
         hashes = getattr(task, "preview_screenshot_sha256", None)
         if not isinstance(hashes, list) or len(hashes) != len(task.screenshots):
@@ -2303,7 +2306,9 @@ def complete_sro_preview(db: Session, task: Task, result, user_id: int) -> bool:
     if task.status != TaskStatus.awaiting_preview:
         return False
     if task.browser_decision == "save_started":
+        dest = getattr(task, "preview_destination", None) or {}
         if not (result.ok and result.saved and _verified_task_record_url(task, result.record_url)
+                and (not dest.get("submission") or dest.get("form") == result.record_url)
                 and (getattr(task, "preview_mode", "live_session") != "durable_closed"
                      or (_owned_binding_matches(task) and result.record_url == task.owned_draft_url
                          and _role_attestation_matches(db, task, preview_token(task))))):
@@ -2393,7 +2398,7 @@ def fail_sro_preview(db: Session, task: Task, user_id: int, *, failure_code: str
     lock_task_for_update(db, task)
     if task.status not in (TaskStatus.writing, TaskStatus.awaiting_preview):
         return False
-    if task.browser_decision in ("saved", "save_unknown", "closed", "preview_failed"):
+    if task.browser_decision in ("saved", "existing_found", "save_unknown", "closed", "preview_failed"):
         return False
     if task.browser_decision == "save_started":
         task.browser_decision = "save_unknown"
@@ -2436,7 +2441,9 @@ def status_labels(db: Session, task_rows: list[Task]) -> dict[int, str]:
                 else "подготовка формы СРО"
             )
         elif task.status == TaskStatus.awaiting_preview:
-            if task.browser_decision == "chrome_ready":
+            if task.browser_decision == "existing_found":
+                labels[task.id] = "карточка найдена в СРОАрбитре"
+            elif task.browser_decision == "chrome_ready":
                 labels[task.id] = "форма готова к просмотру в Chrome"
             elif task.browser_decision == "close":
                 labels[task.id] = "закрытие формы без записи"
