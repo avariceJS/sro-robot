@@ -37,6 +37,9 @@ def test_mixed_registry_entry_renders_upload_only_page():
     )
     assert 'id="document-upload-form"' in rendered
     assert 'id="kad-browser-search"' not in rendered
+    assert 'id="document-folder" type="file" webkitdirectory hidden' in rendered
+    assert "Перетащите файлы или папки сюда" in rendered
+    assert "Выбрать папку" in rendered
     assert "data-mixed-batch=\"true\"" in rendered
     assert "Общая загрузка" in rendered
     assert "Загрузить и подготовить" in rendered

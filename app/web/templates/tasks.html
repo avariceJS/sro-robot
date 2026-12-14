@@ -71,7 +71,7 @@
 
 {% if mixed_upload %}
 <div class="panel upload-panel" id="document-upload">
-  <h2>Выбор файлов</h2>
+  <h2>Документы</h2>
 {% else %}
 <details class="panel upload-panel office-disclosure" id="document-upload"{% if request.query_params.get('resume_batch') or request.query_params.get('retry_kad_upload') %} open{% endif %}>
   <summary id="kad-manual-upload" data-employee="{{ user.id }}">Загрузить PDF с компьютера</summary>
@@ -85,7 +85,11 @@
         data-max-file-bytes="{{ upload_max_file_bytes }}"
         data-max-batch-bytes="{{ upload_max_batch_bytes }}">
     <input type="hidden" name="idempotency_key" value="{{ upload_idempotency_key }}">
-    <label class="drop-zone" id="document-drop-zone" for="document-files"><strong>Перетащите документы сюда</strong><span>или нажмите, чтобы выбрать</span><span id="drop-selection" class="drop-selection"></span><input id="document-files" type="file" name="files" multiple required accept=".pdf,.jpg,.jpeg,.png,.heic,.tif,.tiff,.bmp,.webp"></label>
+    <label class="drop-zone" id="document-drop-zone" for="document-files"><strong>{{ 'Перетащите файлы или папки сюда' if mixed_upload else 'Перетащите документы сюда' }}</strong><span>или нажмите, чтобы выбрать файлы</span><span id="drop-selection" class="drop-selection"></span><input id="document-files" type="file" name="files" multiple required accept=".pdf,.jpg,.jpeg,.png,.heic,.tif,.tiff,.bmp,.webp"></label>
+    {% if mixed_upload %}
+    <input id="document-folder" type="file" webkitdirectory hidden>
+    <button id="choose-document-folder" type="button" class="btn-secondary mt-2" hidden>Выбрать папку</button>
+    {% endif %}
     <details id="upload-options" class="my-3 text-sm text-slate-700">
       <summary class="cursor-pointer">Параметры загрузки<span class="upload-reprocess-active"> · Повторное OCR включено</span></summary>
       <p class="mt-2"><label class="inline-option"><input type="checkbox" name="new_processing_run"> Создать новые задания OCR для тех же файлов</label><br>

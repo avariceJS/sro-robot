@@ -5,7 +5,7 @@ import test from "node:test";
 import { runInNewContext } from "node:vm";
 
 const require = createRequire(import.meta.url);
-const { clipboardFiles, chunkFiles, validateFiles, chunkIdempotencyKey, filesFingerprint, resolveBatchKeys, rememberOperation, clearChunkKeys, uploadChunks, transportManifest, uploadTransportChunks, dispatchMixedUploadAccepted } = require(
+const { clipboardFiles, folderSelection, readDroppedFolder, chunkFiles, validateFiles, chunkIdempotencyKey, filesFingerprint, resolveBatchKeys, rememberOperation, clearChunkKeys, uploadChunks, transportManifest, uploadTransportChunks, dispatchMixedUploadAccepted } = require(
   "../app/web/static/upload-batch.js",
 );
 
@@ -847,4 +847,39 @@ test("clipboard uses one file source, preserves names and ignores text", () => {
   const [named] = clipboardFiles({files: [new File(["abc"], "", {type: "image/png"})]});
   assert.equal(named.name, "Снимок-1.png");
   assert.equal(named.size, 3);
+});
+
+test("folder picking and dropping produce the same ordered manifest with repeated names", async () => {
+  const first = new File(["one"], "act.PDF");
+  const second = new File(["two"], "act.PDF");
+  const note = new File(["skip"], "note.txt");
+  const entry = (file, fullPath) => ({ name: file.name, fullPath, file: (resolve) => resolve(file) });
+  const dir = (...pages) => ({
+    isDirectory: true,
+    createReader() {
+      let index = 0;
+      return { readEntries: (resolve) => resolve(pages[index++] ?? []) };
+    },
+  });
+  const picked = folderSelection([
+    { file: second, path: "root/z/act.PDF" },
+    { file: note, path: "root/note.txt" },
+    { file: first, path: "root/a/act.PDF" },
+  ]);
+  const dropped = await readDroppedFolder([{ entry: dir(
+    [dir([entry(second, "/root/z/act.PDF")]), entry(note, "/root/note.txt")],
+    [dir([entry(first, "/root/a/act.PDF")])],
+  ) }], 2);
+  assert.deepEqual(picked, { files: [first, second], skipped: 1 });
+  assert.deepEqual(dropped, picked);
+  assert.deepEqual(await transportManifest(dropped.files, webCrypto()), await transportManifest(picked.files, webCrypto()));
+});
+
+test("a folder scan rejects oversize selections and unreadable directories", async () => {
+  const file = new File(["scan"], "test.png");
+  await assert.rejects(() => readDroppedFolder([{ file }, { file }], 1), /не более 1/);
+  const unreadable = { isDirectory: true, createReader: () => ({
+    readEntries: (_resolve, reject) => reject(new DOMException("Cannot read", "NotReadableError")),
+  }) };
+  await assert.rejects(() => readDroppedFolder([{ file }, { entry: unreadable }], 10), /Не удалось прочитать все файлы/);
 });

@@ -12,16 +12,63 @@
     return chunks;
   }
 
+  const supportedSuffixes = new Set([".pdf", ".jpg", ".jpeg", ".png", ".tif", ".tiff", ".bmp", ".webp", ".heic"]);
+
+  function supportedFilename(name) {
+    return supportedSuffixes.has(name.slice(name.lastIndexOf(".")).toLowerCase());
+  }
+
+  function folderSelection(entries) {
+    const documents = entries.filter(({ file }) => supportedFilename(file.name));
+    // The picker and the drop API enumerate independently. Match their order
+    // for the existing exact-manifest retry without sending paths to the server.
+    documents.sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
+    return { files: documents.map(({ file }) => file), skipped: entries.length - documents.length };
+  }
+
+  async function readDroppedFolder(items, maxFiles) {
+    const documents = [];
+    let skipped = 0;
+    function readEntry(callback) {
+      return new Promise((resolve, reject) => {
+        callback(resolve, () => reject(new Error("Не удалось прочитать все файлы. Выберите папку повторно.")));
+      });
+    }
+    async function read(entry, fallbackFile) {
+      if (entry?.isDirectory) {
+        const reader = entry.createReader();
+        while (true) {
+          const children = await readEntry(reader.readEntries.bind(reader));
+          if (!children.length) return;
+          for (const child of children) await read(child, null);
+        }
+      }
+      const name = entry?.name ?? fallbackFile?.name;
+      if (!name) throw new Error("Не удалось прочитать все файлы. Выберите папку повторно.");
+      if (!supportedFilename(name)) {
+        skipped++;
+        return;
+      }
+      if (documents.length === maxFiles) {
+        throw new Error(`За один раз можно выбрать не более ${maxFiles} файлов.`);
+      }
+      const file = fallbackFile ?? await readEntry(entry.file.bind(entry));
+      documents.push({ file, path: (entry?.fullPath || file.name).replace(/^\//, "") });
+    }
+    for (const { entry, file } of items) await read(entry, file);
+    const selection = folderSelection(documents);
+    selection.skipped += skipped;
+    return selection;
+  }
+
   function validateFiles(files, limits) {
     if (!files.length) return "Выберите хотя бы один файл.";
     if (files.length > limits.maxFiles) {
       return `За один раз можно выбрать не более ${limits.maxFiles} файлов.`;
     }
     let totalBytes = 0;
-    const supportedSuffixes = new Set([".pdf", ".jpg", ".jpeg", ".png", ".tif", ".tiff", ".bmp", ".webp", ".heic"]);
     for (const file of files) {
-      const suffix = file.name.slice(file.name.lastIndexOf(".")).toLowerCase();
-      if (!supportedSuffixes.has(suffix)) {
+      if (!supportedFilename(file.name)) {
         return "Поддерживаются PDF, JPEG, PNG, HEIC, TIFF, BMP и WebP.";
       }
       if (file.size <= 0) return "Пустые файлы не принимаются.";
@@ -564,6 +611,8 @@
 
   const api = {
     clipboardFiles,
+    folderSelection,
+    readDroppedFolder,
     chunkFiles,
     validateFiles,
     chunkIdempotencyKey,
@@ -588,13 +637,64 @@
   const status = document.querySelector("#document-upload-status");
   const dropZone = document.querySelector("#document-drop-zone");
   const selection = document.querySelector("#drop-selection");
+  const folderInput = form.querySelector("#document-folder");
+  let readingFolder = false;
   if (!form.dataset.inlineRegistry && dropZone && typeof dropZone.addEventListener === "function"
     && typeof fileInput.addEventListener === "function") {
     const renderSelection = () => {
       const count = (fileInput.files || []).length;
       if (selection) selection.textContent = count ? `Выбрано файлов: ${count}` : "";
     };
-    fileInput.addEventListener("change", renderSelection);
+    fileInput.addEventListener("change", () => {
+      if (folderInput) status.textContent = "";
+      renderSelection();
+    });
+    async function selectFolder(readFiles) {
+      if (busy || readingFolder) return;
+      readingFolder = true;
+      fileInput.value = "";
+      button.disabled = true;
+      fileInput.disabled = true;
+      folderInput.disabled = true;
+      selection.textContent = "";
+      status.textContent = "Читаю папку…";
+      try {
+        const { files, skipped } = await readFiles();
+        if (!files.length) {
+          status.textContent = "В папке нет PDF или поддерживаемых изображений.";
+          return;
+        }
+        const invalid = validateFiles(files, limits);
+        if (invalid) {
+          status.textContent = invalid;
+          return;
+        }
+        const transfer = new root.DataTransfer();
+        files.forEach((file) => transfer.items.add(file));
+        fileInput.files = transfer.files;
+        renderSelection();
+        status.textContent = skipped ? `Пропущено файлов неподдерживаемых форматов: ${skipped}.` : "";
+      } catch (error) {
+        status.textContent = error instanceof Error ? error.message : "Не удалось прочитать папку. Выберите её повторно.";
+      } finally {
+        readingFolder = false;
+        button.disabled = false;
+        fileInput.disabled = false;
+        folderInput.disabled = false;
+      }
+    }
+    if (folderInput && "webkitdirectory" in folderInput && typeof root.DataTransfer === "function") {
+      const folderButton = form.querySelector("#choose-document-folder");
+      folderButton.hidden = false;
+      folderButton.addEventListener("click", () => { if (!busy && !readingFolder) folderInput.click(); });
+      folderInput.addEventListener("change", () => {
+        const files = Array.from(folderInput.files);
+        folderInput.value = "";
+        if (files.length) selectFolder(() => folderSelection(
+          files.map((file) => ({ file, path: file.webkitRelativePath || file.name })),
+        ));
+      });
+    }
     dropZone.addEventListener("dragover", (event) => {
       event.preventDefault();
       dropZone.classList.add("dragover");
@@ -604,8 +704,20 @@
     }
     dropZone.addEventListener("drop", (event) => {
       event.preventDefault();
-      if (event.dataTransfer && event.dataTransfer.files) {
-        fileInput.files = event.dataTransfer.files;
+      if (busy || readingFolder || !event.dataTransfer) return;
+      const transfer = event.dataTransfer;
+      if (folderInput && typeof root.DataTransfer === "function") {
+        // Acquire entries during the drop event, before the browser protects the drag data.
+        const items = Array.from(transfer.items || []).filter((item) => item.kind === "file")
+          .map((item) => ({ entry: item.webkitGetAsEntry?.(), file: item.getAsFile() }));
+        if (items.some(({ entry }) => entry?.isDirectory)) {
+          selectFolder(() => readDroppedFolder(items, limits.maxFiles));
+          return;
+        }
+      }
+      if (transfer.files) {
+        if (folderInput) status.textContent = "";
+        fileInput.files = transfer.files;
         renderSelection();
       }
     });
@@ -1337,7 +1449,7 @@
 
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
-    if (busy) return;
+    if (busy || readingFolder) return;
     if (selectingTransportBatch) {
       status.textContent = "Подождите, пока выбранная партия откроется.";
       return;

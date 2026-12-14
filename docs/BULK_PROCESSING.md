@@ -24,6 +24,16 @@ original order, names, sizes and hashes before sending missing chunks.
 Dismissing a batch removes it from the browser queue. Its accepted
 files remain in the upload log.
 
+## Folder upload
+
+In **Общая загрузка**, use **Выбрать папку** or drop folders into the upload
+area. The browser reads supported documents in subfolders, reports skipped
+formats and applies the same per-file and batch limits as file selection.
+The selection is submitted with the existing upload button. Each file
+occurrence retains its original name and position. Relative paths determine
+the order in the browser and are excluded from the upload. Reselecting the
+unchanged folder can resume the same batch.
+
 ## Dashboard upload and resume
 
 1. Sign in and open the task dashboard. Select PDF or image documents, or drop them into the upload area.
