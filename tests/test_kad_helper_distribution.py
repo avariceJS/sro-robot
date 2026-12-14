@@ -79,6 +79,9 @@ class KadHelperDistributionTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertIn('полный список видимых строк хронологии', response.text)
         self.assertIn('на сервере организации', response.text)
+        self.assertIn('все введённые номера', response.text)
+        self.assertIn('зашифрованный список', response.text)
+        self.assertIn('единственный видимый PDF', response.text)
 
     def test_authentication_precedes_store_page_and_developer_package(self):
         def deny():
@@ -114,7 +117,7 @@ class KadHelperDistributionTests(unittest.TestCase):
         with ZipFile(BytesIO(raw)) as archive:
             self.assertEqual(set(archive.namelist()), set(FILES))
             manifest = json.loads(archive.read('manifest.json'))
-            self.assertEqual(manifest['version'], '0.3.5')
+            self.assertEqual(manifest['version'], '0.3.6')
             self.assertEqual(manifest['permissions'], ['storage', 'debugger'])
             self.assertIn('http://localhost/*', manifest['host_permissions'])
 

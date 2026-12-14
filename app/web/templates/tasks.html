@@ -46,6 +46,23 @@
       <a id="kad-helper-setup" href="{{ url_for('kad_helper_page') }}">Настроить помощник</a>
     </div>
   </form>
+  <details id="kad-queue" hidden>
+    <summary>Поиск по списку дел</summary>
+    <div class="kad-queue-panel">
+      <label id="kad-queue-entry" for="kad-queue-list">До 50 дел, по одному в строке
+        <textarea id="kad-queue-list" rows="4" maxlength="4096" autocomplete="off" spellcheck="false"
+                  placeholder="А40-12345/2026&#10;А41-67890/2026"></textarea>
+      </label>
+      <p id="kad-queue-hint">Офисный сервер проверит список. Очередь сохранится в этом браузере.</p>
+      <p id="kad-queue-state" role="status"></p>
+      <div class="kad-queue-actions">
+        <button type="button" class="btn-primary" id="kad-queue-start">Проверить список</button>
+        <button type="button" id="kad-queue-pause" hidden>Остановить после дела</button>
+        <button type="button" id="kad-queue-clear" hidden>Убрать список</button>
+      </div>
+      <ol id="kad-queue-results"></ol>
+    </div>
+  </details>
   <div id="kad-candidate-choices" aria-live="polite"></div>
   <script src="{{ url_for('static', path='kad-helper-launch.js') }}?v={{ review_asset_versions['kad-helper-launch.js'] }}" defer></script>
   <script src="{{ url_for('static', path='kad-helper-status.js') }}?v={{ review_asset_versions['kad-helper-status.js'] }}" defer></script>

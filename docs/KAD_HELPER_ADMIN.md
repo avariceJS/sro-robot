@@ -119,6 +119,37 @@ directly to its document review. The uploaded file keeps its manual intake
 receipt and staff verify the docket and date against the PDF. If transfer may
 already have started, reconcile the KAD receipt before uploading that file.
 
+### List search (0.3.6)
+
+On the main search page, **Поиск по списку дел** accepts up to 50 distinct
+dockets, one per line or separated by commas, semicolons or tabs. Validation
+submits the whole list and employee marker to the office server. It makes no
+KAD request. Start the checked list explicitly. Each ordinary search uses
+one background tab. Manual PDF selection also applies to the queue. The
+single-search date and reprocessing settings do not. A challenge or missing
+result pauses the list. Resolve access restrictions before continuing.
+**Отложить** leaves an unresolved docket for a later explicit pass.
+
+The original browser profile stores the plan under the office origin.
+The token is bound to the employee. A Web Lock limits concurrent list execution
+within that profile. The 1.5 second delay is local pacing, not a KAD quota.
+No list auto-starts on page load. Local storage contains the encrypted plan,
+deferred request IDs and, during transfer, a request ID and a digest over
+source identity and PDF bytes. Never collect these values in support logs.
+The server uses a dedicated employee-scoped key derived from the app secret.
+Clearing site data or rotating that secret loses resume access. Accepted
+PDFs remain in the office journal. The progress count describes accepted
+PDFs, not finished OCR, approved cards or appointments.
+
+The office service resolves the employee's exact receipts on resume and
+after each row. Unknown transfers require an explicit check. If the receipt
+is still missing, the employee may resume with the same request ID and
+identical source and bytes. A closed tab or expired capture can require
+reselecting the original PDF. Removing an unfinished list is explicit and
+does not retract any import. Check the journal before starting another run.
+
+### Single-search recovery
+
 The extension does not read KAD login cookies, passwords, or KAD page auth storage.
 Before transfer, the office tab keeps the pending request UUID, resume flags,
 and the normalized docket and requested date for the signed-in employee in

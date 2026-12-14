@@ -49,6 +49,8 @@
   try { pending = JSON.parse(sessionStorage.getItem(storageKey) || 'null'); } catch { /* no stored run */ }
   if (pending && !/^[0-9a-f-]{36}$/i.test(pending.requestId || '')) pending = null;
   let busy = false;
+  let queueBusy = false;
+  let completedRow = null;
   let candidateSignature = '';
   let candidateSelected = false;
   let candidateError = null;
@@ -94,6 +96,10 @@
   async function complete(url) {
     await send('bridge-finish', pending.requestId).catch(() => {});
     pending = null; save();
+    if (queueBusy) {
+      completedRow = url;
+      return;
+    }
     const target = new URL(url, location.origin);
     const registry = new URL(location.href || location.pathname, location.origin).searchParams.get("registry");
     if (["persons", "organizations", "assignments"].includes(registry)) target.searchParams.set("registry", registry);
@@ -350,14 +356,13 @@
   window.addEventListener('pointerdown', () => {
     if (!busy && status.dataset.state === 'permission') initialized = checkConnection();
   });
-  form.addEventListener('submit', async event => {
-    event.preventDefault(); event.stopImmediatePropagation();
+  async function search(row = null, beforeTransfer = null) {
     if (busy) return;
     busy = true;
     if (manualSearch) manualSearch.hidden = true;
     delete status.dataset.quiet;
-    const caseNumber = form.elements.case_number.value;
-    const actDate = form.elements.act_date?.value || null;
+    const caseNumber = row?.caseNumber || form.elements.case_number.value;
+    const actDate = row ? null : form.elements.act_date?.value || null;
     const verifyPrintedDate = !!actDate && dateCheckRetry?.caseNumber === caseNumber &&
       dateCheckRetry.actDate === actDate;
     let offerPrintedDate = false;
@@ -384,11 +389,11 @@
       } else {
         const query = searchQuery(caseNumber, actDate);
         pending = {
-          requestId: crypto.randomUUID(),
+          requestId: row?.requestId || crypto.randomUUID(),
           importStarted: false,
-          reprocess: form.elements.kad_reprocess?.checked === true,
+          reprocess: !row && form.elements.kad_reprocess?.checked === true,
           ...(employee ? {employee} : {}),
-          ...(query ? {query} : {}),
+          ...(row ? {queue: true} : query ? {query} : {}),
         };
         if (form.elements.kad_reprocess) form.elements.kad_reprocess.disabled = true;
         save();
@@ -436,6 +441,9 @@
       }
       if (result?.phase !== 'ready') throw new Error('Истекло время ожидания. Поиск не повторялся.');
       status.textContent = 'Передаю PDF на локальное распознавание…';
+      if (row && (row.caseNumber !== result.source?.caseNumber || row.requestId !== result.source?.requestId)) {
+        throw new Error('Документ относится к другому запуску. Проверьте дело.');
+      }
       const binary = atob(result.body);
       const bytes = Uint8Array.from(binary, char => char.charCodeAt(0));
       const body = new FormData();
@@ -448,6 +456,12 @@
       const sourceJSON = JSON.stringify(result.source);
       if (new Blob([sourceJSON]).size > 16384) throw new Error('Список документов слишком велик для автоматической передачи. Нужна ручная проверка.');
       body.append('source', sourceJSON);
+      if (beforeTransfer) {
+        const digest = await crypto.subtle.digest('SHA-256', bytes);
+        const identity = JSON.stringify([result.source.cardUrl, result.source.selectedUrl, ...new Uint8Array(digest)]);
+        const fingerprint = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(identity));
+        beforeTransfer(Array.from(new Uint8Array(fingerprint), n => n.toString(16).padStart(2, '0')).join(''));
+      }
       await send('bridge-importing', pending.requestId);
       pending.importStarted = true;
       delete pending.query;
@@ -489,7 +503,90 @@
     } finally {
       busy = false;
       updateSearchAction();
-      if (button) button.disabled = form.dataset.kadBridge !== 'ready';
+      if (button) button.disabled = queueBusy || form.dataset.kadBridge !== 'ready';
     }
+  }
+  form.addEventListener('submit', async event => {
+    event.preventDefault(); event.stopImmediatePropagation();
+    if (queueBusy) return;
+    if (pending?.queue) {
+      const panel = document.querySelector('#kad-queue');
+      if (panel && !panel.hidden) {
+        panel.open = true;
+        panel.querySelector('#kad-queue-start').focus();
+        return;
+      }
+    }
+    await search();
   }, true);
+
+  const panel = document.querySelector('#kad-queue');
+  if (panel && employee && globalThis.SroKadQueue) {
+    globalThis.SroKadQueue(panel, employee, {
+      async enter(mode) {
+        await initialized;
+        if (busy || queueBusy || (mode !== 'clear' && form.dataset.kadBridge !== 'ready')) {
+          throw new Error('Завершите текущий поиск и проверьте подключение помощника.');
+        }
+        queueBusy = true;
+        submitButton.disabled = true;
+      },
+      leave() {
+        queueBusy = false;
+        updateSearchAction();
+        submitButton.disabled = form.dataset.kadBridge !== 'ready';
+      },
+      async reconcile(items, mode) {
+        // Clearing the encrypted local list never requires PDF permission.
+        // Leave an unrelated single lookup or another account's tab untouched.
+        if (mode === 'clear') {
+          if (!pending?.queue || pending.employee !== employee) return;
+          try {
+            const active = await checkBridgeState('bridge-resume');
+            if (active.requestId === pending.requestId) await send('bridge-finish', active.requestId);
+          } catch {
+            status.textContent = 'Состояние вкладки КАД неизвестно. Проверьте журнал и откройте поиск в новой вкладке.';
+            delete status.dataset.quiet;
+            if (newSearchTab) newSearchTab.hidden = false;
+          }
+          pending = null; save();
+          if (form.elements.kad_reprocess) form.elements.kad_reprocess.disabled = false;
+          return;
+        }
+        const active = await checkBridgeState('bridge-resume');
+        const id = pending?.requestId || active.requestId;
+        if (!id) return;
+        const row = items.find(item => item.requestId === id);
+        if (!row && mode === 'restore') return;
+        if (!row || (active.requestId && active.requestId !== id)) {
+          throw new Error('Сначала завершите прежний поиск в этой вкладке.');
+        }
+        if (mode === 'restore' && !row.task_url) return;
+        if (mode === 'defer' && !row.task_url) throw new Error('Сначала завершите прежний поиск.');
+        const expired = active.importStarted && !row.task_url &&
+          (await send('bridge-status', id)).phase === 'stopped';
+        if (row.task_url || !active.requestId || expired) {
+          if (active.requestId) await send('bridge-finish', id);
+          pending = null; save();
+          if (form.elements.kad_reprocess) form.elements.kad_reprocess.disabled = false;
+          status.textContent = '';
+          status.dataset.quiet = '';
+        } else {
+          pending = {requestId: id, employee, queue: true, importStarted: !!active.importStarted};
+          save();
+        }
+      },
+      async run(row, beforeTransfer) {
+        if (pending && pending.requestId !== row.requestId) throw new Error('Сначала завершите прежний поиск.');
+        completedRow = null;
+        await search(row, beforeTransfer);
+        if (completedRow) {
+          status.textContent = '';
+          status.dataset.quiet = '';
+          if (form.elements.kad_reprocess) form.elements.kad_reprocess.disabled = false;
+        }
+        return completedRow;
+      },
+    });
+  }
 })();

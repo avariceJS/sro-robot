@@ -27,8 +27,17 @@ a slow page response. Synthetic Chromium checks cover both screen sizes,
 address completion and delayed navigation. Keep scanned pages without
 geometry available for manual inspection.
 
-Next: support durable batch intake with explicit handling of competing acts.
-Measure unresolved cases and distinguish general orders from specific
+Helper 0.3.6 adds checked list search, sequential intake, deferral and
+receipt-based recovery in the same profile. See [helper administration](KAD_HELPER_ADMIN.md)
+for persistence and recovery limits. Packaged Chromium exercised two
+synthetic acts, loss of a successful import response, reload before
+acknowledgment, a concurrent tab, pause and reopening a deferred result.
+The extension suite tests lost buffers, access challenges, key rotation
+and mismatched bytes. PostgreSQL tests cover exact per-employee replay.
+
+Next: measure elapsed time and interventions, finish the local-to-external
+appointment handoff on fixtures and verify cross-employee reuse. Keep
+competing acts explicit and distinguish general orders from specific
 appointment grounds.
 
 ## Acceptance checklist
@@ -48,7 +57,7 @@ appointment grounds.
   Verify field ownership and WebForms postbacks on isolated fixtures.
   Keep ambiguous outcomes separate from success. No external Save, Send,
   assignment Add, existing-record edit or bypass of write guards.
-- [ ] Batch. Paste a list, validate it, retain order and durable per-employee
+- [x] Batch. Paste a list, validate it, retain order and durable per-employee
   progress, use bounded ordinary KAD requests, pause on challenges, resume
   after interruption and reconcile unknown receipts before retrying.
 - [ ] Reuse. Surface existing work across staff for a docket. Prevent duplicate

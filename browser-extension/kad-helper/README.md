@@ -6,6 +6,11 @@ office service for local review. On an opted-in undated search, 0.3.5 can
 inspect a single visible PDF automatically. Multiple PDFs, dated searches,
 reprocessing and standalone browsing require an explicit choice.
 
+Version 0.3.6 adds employee-scoped list search. Validation sends the list
+to the authenticated office service. The browser retains an encrypted plan
+and recovery markers in office site storage, with no PDF bytes. Restore in
+the same browser profile. Accepted rows are checked against office receipts.
+
 ## Store builds
 
 The release builder is `app/kad_helper_package.py`; it has no dependency on app

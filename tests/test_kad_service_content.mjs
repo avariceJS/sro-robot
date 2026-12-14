@@ -32,7 +32,7 @@ class SyntheticElement {
 
 async function harness({initialPending = null, resumed = null, receiptQueue = [], importQueue = [],
   bridgeStatus = null, capabilities = null, disconnect = false, probeReplies = {},
-  employee = '', initialCaseNumber = CASE, initialActDate = ''} = {}) {
+  queue = null, employee = '', initialCaseNumber = CASE, initialActDate = ''} = {}) {
   const messages = [];
   const requests = [];
   const session = new Map();
@@ -81,6 +81,7 @@ async function harness({initialPending = null, resumed = null, receiptQueue = []
   }}};
   const fetchImpl = async (url, options) => {
     requests.push({url, options});
+    if (queue && url === '/kad-helper/queue') return queue.response(options.body);
     if (url.startsWith('/kad-helper/receipt/')) {
       const response = receiptQueue.length ? receiptQueue.shift() : {status: 404, ok: false};
       if (response instanceof Error) throw response;
@@ -103,9 +104,11 @@ async function harness({initialPending = null, resumed = null, receiptQueue = []
     FormData: SyntheticFormData,
     Blob: SyntheticBlob,
     atob,
-    crypto: {randomUUID: () => RUN},
+    crypto: {randomUUID: () => RUN, subtle: globalThis.crypto.subtle},
+    TextEncoder, URLSearchParams, localStorage: queue?.storage, navigator: queue?.navigator,
     browser: extensionApi,
     document: {createElement(tag) { return new SyntheticElement(tag); }, querySelector(selector) {
+      if (selector === '#kad-queue') return queue?.panel;
       return selector === '#kad-browser-search' ? form : selector === '#kad-browser-status' ? status
         : selector === '#kad-candidate-choices' ? choices : selector === '#kad-new-search-tab' ? newSearchTab : null;
     }},
@@ -115,7 +118,7 @@ async function harness({initialPending = null, resumed = null, receiptQueue = []
       removeItem(key) { session.delete(key); },
     },
     location,
-    window: {addEventListener(type, fn) { windowListeners.set(type, fn); }},
+    window: {confirm: () => !!queue?.consent, addEventListener(type, fn) { windowListeners.set(type, fn); }},
     fetch: fetchImpl,
     setTimeout,
     clearTimeout,
@@ -123,6 +126,7 @@ async function harness({initialPending = null, resumed = null, receiptQueue = []
   const source = await readFile(new URL('service.js', ROOT), 'utf8');
   const protocol = await readFile(new URL('protocol.js', ROOT), 'utf8');
   vm.runInContext(protocol, context, {filename: 'protocol.js'});
+  if (queue) vm.runInContext(await readFile(new URL('queue.js', ROOT), 'utf8'), context, {filename: 'queue.js'});
   vm.runInContext(source, context, {filename: 'service.js'});
   async function submit() {
     const listener = listeners.get('submit');
@@ -671,4 +675,126 @@ test('capture failure before import clears the pending run and requests tab clea
   const finish = h.messages.find(message => message.type === 'bridge-finish');
   assert.ok(finish);
   assert.equal(finish.keepTab, undefined);
+});
+
+function queueFixture(saved) {
+  const elements = {};
+  const data = new Map(saved ? [['sro-kad-queue-v1:7', JSON.stringify(saved)]] : []);
+  const panel = new SyntheticElement();
+  panel.querySelector = selector => elements[selector] ||= new SyntheticElement();
+  return {
+    data, panel, items: [{requestId: RUN, caseNumber: CASE}],
+    storage: {
+      getItem: key => data.get(key) ?? null,
+      setItem: (key, value) => data.set(key, value),
+      removeItem: key => data.delete(key),
+    },
+    navigator: {locks: {request: async (_key, _options, fn) => fn({})}},
+    control: name => panel.querySelector('#kad-queue-' + name),
+    click(name) { return this.control(name).listeners.click(); },
+    response(body) {
+      assert.equal(body.get('employee'), '7');
+      assert.ok(body.get('token') === 'sealed' || body.get('dockets') === CASE);
+      return {ok: true, json: async () => ({token: 'sealed', items: structuredClone(this.items)})};
+    },
+  };
+}
+
+test('queue checks the list without searching and blocks concurrent tabs and a challenged result', async () => {
+  const queue = queueFixture();
+  const h = await harness({queue, employee: '7', bridgeStatus: {phase: 'stopped', reason: 'challenge'}});
+  queue.control('list').value = CASE;
+  await queue.click('start');
+  assert.equal(queue.data.get('sro-kad-queue-v1:7'), '{"token":"sealed"}');
+  const locks = queue.navigator.locks;
+  queue.navigator.locks = {request: async (_key, _options, fn) => fn(null)};
+  await queue.click('start');
+  assert.match(queue.control('state').textContent, /другой вкладке/);
+  assert.equal(h.messages.filter(m => m.type === 'bridge-start').length, 0);
+  queue.navigator.locks = locks;
+  queue.items.push({caseNumber: 'А99-2/2099', requestId: '00000000-0000-0000-0000-000000000001'});
+  await queue.click('start');
+  assert.equal(h.messages.filter(m => m.type === 'bridge-start').length, 1);
+  assert.equal(h.status.textContent, 'challenge');
+  assert.equal(h.requests.some(r => r.url === '/kad-helper/import'), false);
+  assert.equal(h.location.assigned.length, 0);
+});
+
+test('reload after the final commit releases the tab binding even before clearing the queue', async () => {
+  const queue = queueFixture({token: 'sealed', transferring: RUN});
+  queue.items[0].task_url = '/tasks/91';
+  const h = await harness({queue, employee: '7', resumed: {requestId: RUN, importStarted: true},
+    initialPending: {queue: true, employee: '7', requestId: RUN, importStarted: true}});
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(h.session.has(STORAGE_KEY), false);
+  assert.equal(h.messages.filter(m => m.type === 'bridge-finish' && m.requestId === RUN).length, 1);
+  assert.equal(queue.control('start').hidden, true);
+  assert.equal(h.button.textContent, 'Найти дело в КАД');
+  assert.equal(h.requests.length, 1);
+  assert.equal(h.requests[0].url, '/kad-helper/queue');
+});
+
+test('lost PDF buffer requires explicit recovery with the same key and refuses different bytes', async () => {
+  const queue = queueFixture();
+  const h = await harness({queue, employee: '7'});
+  queue.control('list').value = CASE;
+  await queue.click('start');
+  await queue.click('start');
+  const saved = JSON.parse(queue.data.get('sro-kad-queue-v1:7'));
+  assert.equal(saved.transferring, RUN);
+  assert.equal(saved.fingerprint.length, 64);
+  assert.equal(h.requests.filter(r => r.url === '/kad-helper/import').length, 1);
+  for (const [changed, consent] of [[false, false], [true, true], [false, true]]) {
+    const next = queueFixture(saved);
+    next.consent = consent;
+    const retried = await harness({queue: next, employee: '7', resumed: {requestId: RUN, importStarted: true},
+      initialPending: {queue: true, employee: '7', requestId: RUN, importStarted: true},
+      bridgeStatus: [{phase: 'stopped'}, {phase: 'ready', body: changed ? btoa('different') : BODY, source: SOURCE}]});
+    await new Promise(resolve => setImmediate(resolve));
+    await next.click('start');
+    assert.equal(retried.messages.filter(m => m.type === 'bridge-start').length, Number(consent));
+    assert.equal(retried.messages.filter(m => m.type === 'bridge-finish')[0].requestId, RUN);
+    const imports = retried.requests.filter(r => r.url === '/kad-helper/import');
+    assert.equal(imports.length, Number(consent && !changed));
+    if (imports.length) assert.equal(imports[0].options.body.get('idempotency_key'), IDEMPOTENCY_KEY);
+    assert.equal(next.control('clear').hidden, false);
+  }
+});
+
+test('deferral survives reopening without reordering or marking a docket accepted', async () => {
+  const queue = queueFixture();
+  const second = {requestId: '00000000-0000-0000-0000-000000000001', caseNumber: 'А99-2/2099'};
+  queue.items.push(second);
+  const h = await harness({queue, employee: '7'});
+  queue.control('list').value = CASE;
+  await queue.click('start');
+  await queue.control('results').children[0].children[1].children[0].listeners.click();
+  const saved = JSON.parse(queue.data.get('sro-kad-queue-v1:7'));
+  assert.deepEqual(saved.deferred, [RUN]);
+  assert.equal(h.messages.filter(m => m.type === 'bridge-start').length, 0);
+  const restored = queueFixture(saved);
+  restored.items.push(second);
+  const retry = await harness({queue: restored, employee: '7', bridgeStatus: {phase: 'stopped'}});
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(restored.control('results').children[0].children[1].textContent, 'Отложено');
+  await restored.click('start');
+  assert.equal(retry.messages.find(m => m.type === 'bridge-start').requestId, second.requestId);
+  assert.equal(retry.requests.some(r => r.url === '/kad-helper/import'), false);
+});
+
+test('unreadable list after key rotation can be discarded only explicitly, without PDF permission', async () => {
+  const queue = queueFixture({token: 'old', transferring: RUN});
+  queue.response = () => ({status: 422, ok: false, json: async () => ({detail: 'old key'})});
+  const h = await harness({queue, employee: '7', disconnect: true,
+    initialPending: {queue: true, employee: '7', requestId: RUN, importStarted: true}});
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(queue.control('state').textContent, 'old key');
+  await queue.click('clear');
+  assert.equal(queue.data.size, 1);
+  queue.consent = true;
+  await queue.click('clear');
+  assert.equal(queue.data.size, 0);
+  assert.equal(queue.control('entry').hidden, false);
+  assert.equal(h.messages.filter(m => m.type === 'bridge-start').length, 0);
+  assert.ok(h.requests.every(r => r.url === '/kad-helper/queue'));
 });

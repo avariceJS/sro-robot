@@ -147,6 +147,45 @@ class KadSourceIdentityPostgreSQLTests(unittest.TestCase):
             kad_operations.complete_import(db, decision, task, user_id)
             return task.id
 
+    def test_queue_reconciles_exact_employee_run_after_another_employee_prepared_the_act(self):
+        owner, colleague = self.users
+        actor = SimpleNamespace(id=colleague)
+        original = app.dependency_overrides.copy()
+        self.addCleanup(setattr, app, "dependency_overrides", original)
+        app.dependency_overrides[current_user] = lambda: actor
+        client = TestClient(app)
+
+        def post(**fields):
+            return client.post("/kad-helper/queue", data={"employee": colleague, **fields},
+                               headers={"Origin": "http://testserver"})
+
+        raw = "№ A41 — 12345 / 2026\nА41-2/2026"
+        response = post(dockets=raw)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.headers["cache-control"], "no-store")
+        plan = response.json()
+        self.assertEqual([item["caseNumber"] for item in plan["items"]], ["А41-12345/2026", "А41-2/2026"])
+        token = plan["token"]
+        self.assertNotIn("12345/2026", token)
+        self.assertEqual(post(employee=owner, token=token).status_code, 409)
+        self.assertEqual(post(token="A" + token[1:]).status_code, 422)
+        self.assertEqual(post(token=token, dockets=raw).status_code, 422)
+        actor.id = owner
+        self.assertEqual(post(employee=owner, token=token).status_code, 422)
+        actor.id = colleague
+        first = self.create_run(owner, "1" * 48, self.source())
+        self.assertEqual(post(token=token).json(), plan)
+        run_id = plan["items"][0]["requestId"]
+        self.key_prefix = run_id.replace("-", "")
+        same = self.create_run(colleague, "0" * 48, self.source(request_id=run_id))
+        self.assertEqual(first, same)
+        plan["items"][0]["task_url"] = f"/tasks/{first}"
+        self.assertEqual(post(token=token).json(), plan)
+        self.assertEqual(post(token=token).json(), plan)
+        self.key_prefix = plan["items"][1]["requestId"].replace("-", "")
+        self.create_run(colleague, "0" * 48, self.source(request_id=plan["items"][1]["requestId"]))
+        self.assertEqual(post(token=token).status_code, 422, "another docket cannot complete this row")
+
     def test_office_docket_lookup_shows_each_act_without_merging_or_changing_receipts(self) -> None:
         owner, colleague = self.users
         number = "А98-" + str(uuid.uuid4().int % 10**12) + "/2099"

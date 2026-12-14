@@ -6,7 +6,7 @@ from urllib.parse import urlencode
 from uuid import NAMESPACE_URL, uuid5
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
-from fastapi.responses import RedirectResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 from starlette.datastructures import UploadFile
@@ -19,11 +19,28 @@ from ..observability import request_id_from_scope
 from ..services import outbox, tasks
 from ..services.artifacts import read_document
 from ..services.kad_import import ACT_DATE_CAPTION_UNVERIFIED, OFFICE_INSPECTION, SOURCE_KEY, STORED_PDF_DATE_CHECK, validate_source
-from ..services import kad_operations
+from ..services import kad_operations, kad_queue
 from ..settings import settings
 from ..workers.queues import QueueUnavailable
 
 router = APIRouter(tags=["tasks"])
+
+
+@router.post("/kad-helper/queue")
+def docket_queue(
+    employee: int = Form(...),
+    dockets: str = Form("", max_length=4096),
+    token: str = Form("", max_length=16384),
+    user: User = Depends(current_user),
+    db: Session = Depends(get_session),
+):
+    if employee != user.id:
+        raise HTTPException(409, "Учётная запись изменилась. Обновите страницу.")
+    try:
+        state = kad_queue.queue_state(db, user.id, settings.secret_key, raw=dockets, token=token)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
+    return JSONResponse(state, headers={"Cache-Control": "no-store"})
 
 
 @router.post("/kad-helper/import", name="kad_import")

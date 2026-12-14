@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "СРО Робот — помощник КАД",
-  "version": "0.3.5",
+  "version": "0.3.6",
   "description": "Поиск дела и открытие его документов в обычной вкладке КАД.",
   "minimum_chrome_version": "121",
   "browser_specific_settings": {
@@ -65,6 +65,7 @@
       "js": [
         "protocol.js",
         "person-office.js",
+        "queue.js",
         "service.js"
       ],
       "run_at": "document_idle",

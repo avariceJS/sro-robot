@@ -30,27 +30,26 @@ Do not add private profiles, credentials, office documents, or local test data.
 
 ## Product and data disclosures
 
-Store listing text must describe the actual workflow. The helper searches a
-case in a temporary background KAD tab in the office window, displays the visible act titles
-and chronology dates, and waits for the employee to choose a PDF, including when
-only one candidate is visible. It transfers only that selected document to the
-authenticated office service over HTTPS. The office service stores it for source
-receipt and runs its office-hosted OCR/text parser. Employees review the extracted
-fields and source before proceeding. The visible chronology may be incomplete;
-the helper makes that limitation visible and still requires an employee choice,
-even when one candidate is shown. A missing or changed candidate, access
-challenge, acquisition failure, mismatch, or unknown receipt stops or requires
-reconciliation. A title or date does not classify an act.
+Store listing text must describe the actual workflow. The helper opens
+a temporary background KAD tab in the office window and shows visible titles
+and dates. On an opted-in undated search, a single visible PDF can be sent
+for local inspection. Multiple documents, manual selection, reprocessing and
+dated searches require an employee choice. Visible history may be incomplete.
+Neither a title nor a date alone establishes the right act. Employee review
+follows the office-hosted OCR and parser.
 
-The extension does not access browser cookies or passwords, or read local/session
-storage belonging to KAD. The office service page's own `sessionStorage` retains
-only a pending request UUID and small resume flags; it never stores PDF bytes.
+The extension does not access browser cookies or passwords or read storage
+belonging to KAD. Before transfer, the office tab may keep the normalized
+single search, request UUID and resume flags in session storage. To validate
+a batch, the employee submits the full list and account marker to the office
+service before KAD lookup. The office site's local storage retains an
+employee-bound encrypted plan, deferred request IDs and a pending transfer
+marker with a digest until cleared. No PDF bytes are stored there.
 To bind the selected document to the browser response, each browser variant
 observes request URL and method plus response status and MIME metadata for the
 owned selected-document response chain. The chain can include bounded transient
-HTML used for handoff and challenge checks. Only the accepted PDF and its
-candidate/source provenance are sent to the office service; transient HTML is
-not exported. The helper does not read or replay credential headers, cookies, or
+HTML used for handoff and challenge checks. The office service receives the accepted PDF and candidate/source
+provenance. Transient HTML stays in the browser. The helper does not read or replay credential headers, cookies, or
 request bodies, and does not use a native host, localhost service, cloud OCR, or
 cloud AI in the store package. The PDF goes to the authenticated office HTTPS
 service using the employee's current sign-in. Chrome and Edge show their

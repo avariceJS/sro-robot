@@ -257,6 +257,21 @@ input[type="checkbox"] {
   .kad-search, .kad-search ~ .intake-worklist { border-radius: 14px; box-shadow: 0 3px 8px #18394b06; }
   .kad-search { padding: clamp(1.2rem, 2.5vw, 2rem); margin-bottom: 0; }
   .kad-search h1 { margin-bottom: 1.4rem; font-size: clamp(1.5rem, 2.6vw, 2rem); letter-spacing: -.03em; }
+  #kad-queue { margin-top: 1rem; border-top: 1px solid #dfe7ef; padding: 1rem 0 0; }
+  #kad-queue[hidden], #kad-queue [hidden], #kad-queue-state:empty, #kad-queue-results:empty { display: none; }
+  #kad-queue summary { cursor: pointer; color: #15509c; font-weight: 600; }
+  .kad-queue-panel { margin-top: .9rem; padding: 1rem; background: #f5f8fc; border-radius: .65rem; }
+  #kad-queue-list { display: block; width: 100%; margin-top: .5rem; resize: vertical; font: inherit; background: white; }
+  #kad-queue-hint { color: #475f78; margin: .5rem 0 0; }
+  #kad-queue-state { margin: 0; font-weight: 550; color: #334860; }
+  .kad-queue-actions { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .9rem; }
+  #kad-queue-results { margin: 1rem 0 0; max-height: 18rem; overflow: auto; padding: 0; }
+  #kad-queue-results li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .45rem;
+    padding: .65rem .8rem; border-top: 1px solid #dce5ef; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+  #kad-queue-results li[aria-current] { background: #e1eefb; color: #124784; font-weight: 600; }
+  #kad-queue-results button { padding: 0; border: 0; color: #475f78; background: transparent; }
+  #kad-queue-results button:hover { color: #15509c; text-decoration: underline; }
+  #kad-queue-results a { font-weight: 600; color: #15509c; }
   .kad-search-fields { display: grid; grid-template-columns: minmax(0, 1fr) minmax(15rem, 25%) auto; gap: 1rem; align-items: end; }
   .kad-search-fields label { font-size: 1rem; font-weight: 600; min-width: 0; margin: 0; }
   .kad-search-fields .muted { font-size: .9rem; font-weight: 400; margin-left: .35rem; }

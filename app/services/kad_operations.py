@@ -106,7 +106,7 @@ def previous_assignment_for_run(db: Session, task_id: int, case_number: str) -> 
     return matches[0] if len(matches) == 1 else None
 
 
-def _request_hash(request_key: str) -> str:
+def kad_request_hash(request_key: str) -> str:
     if not re.fullmatch(r"[0-9a-f]{48}", request_key or ""):
         raise KadSourceConflict("Некорректный ключ приёма")
     return hashlib.sha256(bytes.fromhex(request_key)).hexdigest()
@@ -244,7 +244,7 @@ def begin_import(
         raise KadSourceConflict("Для повторного разбора выберите документ вручную")
     identity = source_identity(source)
     metadata_sha256 = kad_import.source_digest(source)
-    request_hash = _request_hash(request_key)
+    request_hash = kad_request_hash(request_key)
     request = db.execute(
         pg_insert(KadImportRequestReceipt)
         .values(
@@ -460,7 +460,7 @@ def complete_import(db: Session, decision: KadImportDecision, task: Task, user_i
 
 
 def receipt_operation(db: Session, user_id: int, request_key: str) -> IntakeOperation | None:
-    request_hash = _request_hash(request_key)
+    request_hash = kad_request_hash(request_key)
     receipt = db.scalar(select(KadImportRequestReceipt).where(
         KadImportRequestReceipt.request_hash == request_hash,
         KadImportRequestReceipt.user_id == user_id,
