@@ -276,35 +276,19 @@
     showApplicableFields();
   }
 
-  const attention = document.getElementById("review-attention");
-  if (review && attention) {
-    const links = attention.querySelector("div");
-    const items = Array.from(review.querySelectorAll("[data-review-key]"), row => {
+  if (review) {
+    const rows = Array.from(review.querySelectorAll("[data-review-key]"), row => {
       const field = document.getElementById(row.dataset.reviewKey);
-      const jump = document.createElement("button");
-      jump.type = "button";
-      jump.textContent = row.dataset.reviewTitle;
-      jump.addEventListener("click", () => {
-        field.focus({preventScroll: true});
-        field.scrollIntoView({block: "nearest"});
-        field.dispatchEvent(new Event("source-reveal", {bubbles: true}));
-      });
-      links.append(jump);
-      return {row, field, jump, initial: field.value};
+      return {row, field, initial: field.value};
     });
     const updateAttention = () => {
-      let any = false;
       const address = review.elements.namedItem("address")?.value.trim();
-      for (const {row, field, jump, initial} of items) {
+      for (const {row, field, initial} of rows) {
         const missing = !field.value.trim() && (row.hasAttribute("data-review-important")
           || (field.name === "address_kind" && address));
         const uncertain = row.hasAttribute("data-review-uncertain") && field.value === initial;
-        const show = !row.hidden && !field.disabled && Boolean(missing || uncertain);
-        jump.hidden = !show;
-        row.classList.toggle("needs-attention", show);
-        any ||= show;
+        row.classList.toggle("needs-attention", !row.hidden && !field.disabled && (missing || uncertain));
       }
-      attention.hidden = !any;
     };
     review.addEventListener("input", updateAttention);
     review.addEventListener("change", updateAttention);

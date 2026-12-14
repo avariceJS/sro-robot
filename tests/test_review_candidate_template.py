@@ -316,6 +316,25 @@ class ReviewCandidateTemplateTests(unittest.TestCase):
         self.assertNotIn("review-warning-first_name", rendered)
         self.assertNotIn("Сверьте значение с оригиналом", rendered)
 
+    def test_ambiguous_date_keeps_the_source_and_inline_flag_without_duplicate_prompts(self):
+        html = templates.env.get_template("review.html").render(
+            task=SimpleNamespace(id=1, status=TaskStatus.needs_review, scenario="person_card",
+                                 document=None, recognized={}, browser_decision=""),
+            fields=[dict(attr="doc_date", title="Дата документа", value="07.07.2099", required=True,
+                         source_boxes=[dict(page=1, x=.1, y=.1, width=.2, height=.1)],
+                         warning="Дата судебного акта неоднозначна; проверьте заголовок")],
+            TaskStatus=TaskStatus, document_preview_kind=".png",
+            request=SimpleNamespace(query_params={}, url=URL("/tasks/1")),
+            url_for=lambda *_args, **_kwargs: URL("/synthetic"),
+            ocr_retry_context=SimpleNamespace(incoming_run=None, outgoing_run=None),
+        )
+        self.assertIn('data-field-source-marker="doc_date"', html)
+        self.assertIn('data-review-uncertain', html)
+        self.assertNotIn("Сверьте дату судебного акта в заголовке первой страницы.", html)
+        self.assertNotIn("review-warning-doc_date", html)
+        self.assertNotIn("Сверить по акту", html)
+        self.assertNotIn("review-locate", html)
+
     def test_review_only_suggestions_are_escaped_and_birth_details_cannot_transfer(self) -> None:
         template = templates.env.get_template("review_suggestions.html")
         rendered = template.render(

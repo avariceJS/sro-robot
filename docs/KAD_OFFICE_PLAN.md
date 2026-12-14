@@ -20,12 +20,11 @@ PDF requires manual selection. Multiple visible acts remain explicit choices,
 with title ordering and a local filter. The extension and KAD protocol were
 exercised with synthetic pages, not a live KAD case or browser-store release.
 
-The responsive review workspace now links omissions and uncertain values
-to their fields. Explicit source lookup navigates to the matching mark.
-Only the active connector is visible. The latest selection wins even after
-a slow page response. Synthetic Chromium checks cover both screen sizes,
-address completion and delayed navigation. Keep scanned pages without
-geometry available for manual inspection.
+The review workspace highlights missing and uncertain values in place.
+Mapped sources show all visible connectors in the side-by-side view.
+Selecting a field label reveals its source. The latest selection wins even
+after a slow page response. Keep scanned pages without geometry available
+for manual inspection.
 
 Helper 0.3.6 adds checked list search, sequential intake, deferral and
 receipt-based recovery in the same profile. See [helper administration](KAD_HELPER_ADMIN.md)

@@ -52,11 +52,10 @@ function harness({ field = "inn", boxes = [{ page: 1, x: .1, y: .2, width: .3, h
     closest() { return null; }, getBoundingClientRect() { return { left: 700, top: 90, width: 22, height: 22 }; } };
   const input = { id: field, value: "123", addEventListener(n, fn) { this.listeners ||= {}; this.listeners[n] = fn; }, getBoundingClientRect() { return { left: 650, top: 90, width: 300, height: 30 }; } };
   const toggle = { attributes: { "aria-checked": "true" }, listeners: {}, setAttribute(k, v) { this.attributes[k] = v; }, addEventListener(n, fn) { this.listeners[n] = fn; } };
-  const locate = { hidden: true, listeners: {}, addEventListener(n, fn) { this.listeners[n] = fn; } };
-  const document = { querySelector(sel) { return sel === "[data-source-toggle]" ? toggle : null; }, getElementById(id) { return id === "source-image" ? image : id === field ? input : id === "locate-" + field ? locate : null; },
+  const document = { querySelector(sel) { return sel === "[data-source-toggle]" ? toggle : null; }, getElementById(id) { return id === "source-image" ? image : id === field ? input : null; },
     querySelectorAll(sel) { return sel === "[data-field-source-marker]" ? [marker] : []; },
     createElementNS(_ns, tag) { return new SvgElement(tag); }, };
-  return { toggle, locate, image, imgListeners, stage, workspace, marker, label, input, notice, pageViewer, screenOffset, windowEvents: {}, source: readFile(new URL("../app/web/static/field-source.js", import.meta.url), "utf8"), document, listeners };
+  return { toggle, image, imgListeners, stage, workspace, marker, label, input, notice, pageViewer, screenOffset, windowEvents: {}, source: readFile(new URL("../app/web/static/field-source.js", import.meta.url), "utf8"), document, listeners };
 }
 
 test("mapped source boxes and arrows appear automatically without source image labels", async () => {
@@ -276,30 +275,6 @@ test("source switch hides all marks and hit controls through rerenders, then res
   assert.equal(live(h.workspace)[0].children.some((node) => node.attributes.class === "source-pointer-hit"), false);
 });
 
-test("locate pins a matching source, survives repeated use and hides on unavailable evidence", async () => {
-  const h = harness();
-  vm.runInNewContext(await h.source, { document: h.document, window: { addEventListener() {} } });
-  assert.equal(h.locate.hidden, false);
-  const event = { type: "click", preventDefault() {} };
-  h.locate.listeners.click(event);
-  h.locate.listeners.click(event);
-  assert.equal(h.stage.children.at(-1).children[0].classes.has("is-active"), true);
-  h.input.value = "124"; h.input.listeners.input();
-  assert.equal(h.locate.hidden, true);
-  h.input.value = "123"; h.input.listeners.input();
-  assert.equal(h.locate.hidden, false);
-  h.input.listeners["source-reveal"]({ ...event, type: "source-reveal" });
-  assert.equal(h.stage.children.at(-1).children[0].classes.has("is-active"), true);
-  h.toggle.listeners.click();
-  assert.equal(h.locate.hidden, true);
-  h.toggle.listeners.click();
-  assert.equal(h.locate.hidden, false);
-  h.imgListeners.error();
-  assert.equal(h.locate.hidden, true);
-  h.imgListeners.load();
-  assert.equal(h.locate.hidden, false);
-});
-
 test("a second field shows its own source while the first is pinned", async () => {
   const h = harness();
   const second = harness({ field: "last_name" });
@@ -307,6 +282,10 @@ test("a second field shows its own source while the first is pinned", async () =
   h.document.getElementById = (id) => primaryLookup(id) || second.document.getElementById(id);
   h.document.querySelectorAll = () => [h.marker, second.marker];
   vm.runInNewContext(await h.source, { document: h.document, window: { addEventListener() {} } });
+  const arrows = h.workspace.children.at(-1).children.filter(node => node.attributes["aria-hidden"] === "true");
+  assert.equal(arrows.length, 2, "both fields have connectors before any selection");
+  assert.deepEqual(arrows.map(line => line.attributes.stroke),
+    h.stage.children.at(-1).children.map(mark => mark.style.stroke));
   const active = () => h.stage.children.at(-1).children
     .filter((child) => child.classes.has("is-active")).map((child) => child.dataset.sourceIndex);
   h.label.listeners.click({ preventDefault() {} });

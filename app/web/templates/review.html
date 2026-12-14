@@ -469,12 +469,6 @@
     {% endif %}
     {% if review_intake_query %}<input type="hidden" name="intake" value="{{ review_intake_query }}">{% endif %}
     {% if ocr_review_operation_id %}<input type="hidden" name="ocr_review_operation" value="{{ ocr_review_operation_id }}">{% endif %}
-    {% if form_editable and task.scenario in ('person_card', 'entity_review') %}
-    <nav id="review-attention" aria-label="Поля для сверки" hidden>
-      <strong>Сверить по акту</strong>
-      <div></div>
-    </nav>
-    {% endif %}
     <div class="review-field-list">
         {% set issuing_court = (task.recognized or {}).get('court') or {} %}
         {% if task.scenario == 'person_card' and document_preview_kind == '.pdf' and issuing_court.source == 'act_caption_court' and issuing_court.value and not issuing_court.warning %}
@@ -491,33 +485,28 @@
         {% set review_notices = {
           'Распознавание даты расходится при другом масштабе; проверьте заголовок': 'Распознавание даты расходится при другом масштабе. Проверьте заголовок.',
           'Принадлежность реквизита противоречива: он указан у назначенного управляющего': 'Реквизит также указан у управляющего. Сверьте принадлежность по оригиналу.',
-          'Номер дела расходится между страницами или вариантами OCR': 'Сверьте номер дела в заголовке первой страницы.',
-          'Дата судебного акта неоднозначна; проверьте заголовок': 'Сверьте дату судебного акта в заголовке первой страницы.'
+          'Номер дела расходится между страницами или вариантами OCR': 'Сверьте номер дела в заголовке первой страницы.'
         } %}
         {% for f in fields %}
         {% set notice = review_notices.get(f.warning, '') %}
+        {% set ambiguous_date = f.attr == 'doc_date' and f.warning == 'Дата судебного акта неоднозначна; проверьте заголовок' %}
         {% if f.attr == 'address' and f.warning in ('Граница адреса должника не установлена', 'Не установлена явная роль должника-физлица') %}
           {% set notice = 'Сверьте полный адрес в строках с данными должника.' %}
         {% elif f.attr == 'address_kind' and f.warning == 'Не установлена явная роль должника-физлица' and not f.value %}
           {% set notice = 'Сверьте тип адреса в данных должника. Ищите отметку о регистрации или проживании.' %}
-        {% elif not notice and f.warning and not f.value and (f.required or f.warning != 'поле не найдено') %}
+        {% elif not ambiguous_date and not notice and f.warning and not f.value and (f.required or f.warning != 'поле не найдено') %}
           {% set notice = 'Проверьте реквизит в оригинале.' %}
         {% endif %}
         {% set warning_id = 'review-warning-' ~ f.attr if notice else '' %}
         {% set company_field = task.scenario == 'entity_review' and f.attr in entity_card_fields.legal_entity %}
         {% set proprietor_field = task.scenario == 'entity_review' and f.attr in entity_card_fields.sole_proprietor %}
-        <div class="review-field" data-review-key="{{ f.attr }}" data-review-title="{{ f.title }}"
+        <div class="review-field" data-review-key="{{ f.attr }}"
              {% if f.required or f.attr in ('inn', 'address') %}data-review-important{% endif %}
-             {% if notice or f.evidence_status == 'uncertain' or (f.attr == 'inn' and alternate_inn) %}data-review-uncertain{% endif %}
+             {% if notice or ambiguous_date or f.evidence_status == 'uncertain' or (f.attr == 'inn' and alternate_inn) %}data-review-uncertain{% endif %}
              {% if company_field != proprietor_field and not warning_id and not f.source_boxes and not f.required and not f.choices %}data-review-field-kind="{{ 'legal_entity' if company_field else 'sole_proprietor' }}"{% endif %}>
           <div class="review-field-label">
             <label for="{{ f.attr }}">{{ f.title }}{% if f.required %} *{% endif %}</label>
             {% if f.attr != 'address_kind' and f.source_boxes and document_preview_kind in ['.pdf', '.jpg', '.jpeg', '.png', '.heic', '.bmp', '.webp'] %}
-            <button type="button" class="review-locate" id="locate-{{ f.attr }}" aria-label="Показать в документе — {{ f.title }}" title="Показать в документе" hidden>
-              <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
-                <circle cx="8" cy="8" r="5.6"/><path d="m12 12 5 5"/>
-              </svg>
-            </button>
             <span class="field-source-marker" data-field-source-marker="{{ f.attr }}" data-field-source-title="{{ f.title|forceescape }}" data-source-boxes="{{ f.source_boxes|tojson|forceescape }}" data-source-value="{{ f.source_value|default(f.value, true)|forceescape }}" aria-hidden="true"></span>
             <small class="field-source-notice" data-field-source-notice="{{ f.attr }}" role="status" aria-live="polite" hidden></small>
             {% endif %}

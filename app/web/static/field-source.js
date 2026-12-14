@@ -66,11 +66,6 @@
   function render() {
     for (const item of fields) {
       item.stale = item.input.value !== item.marker.dataset.sourceValue;
-      if (item.locate) {
-        item.locate.hidden = !enabled || unavailable || item.stale || !image.naturalWidth ||
-          (!boxesFor(item.marker).length && (!item.sourcePage || item.sourcePage === loadedPage ||
-            item.sourcePage > Number(pageViewer?.dataset?.pageCount || Infinity)));
-      }
     }
     if (!enabled) {
       imageOverlay?.remove(); imageOverlay = null;
@@ -172,7 +167,7 @@
       pageViewer.dispatchEvent(new Event("source-page-interrupt"));
     }
   }
-  function revealMark(item, showDocument) {
+  function revealMark(item) {
     if (!enabled || !item.available || !imageOverlay || item.stale || unavailable) return;
     const mark = imageOverlay.querySelectorAll(`[data-source-index="${fields.indexOf(item)}"]`)[0];
     if (!mark) return;
@@ -182,7 +177,7 @@
       viewport.scrollBy?.((rect.left + rect.right - clip.left - clip.right) / 2,
         (rect.top + rect.bottom - clip.top - clip.bottom) / 2);
     }
-    if (showDocument && window.matchMedia?.("(max-width: 1200px)").matches) {
+    if (window.matchMedia?.("(max-width: 960px)").matches) {
       viewport?.scrollIntoView({block: "center"});
     }
   }
@@ -202,34 +197,27 @@
     const notice = group?.querySelector("[data-field-source-notice]");
     const sourcePages = pageViewer && new Set(boxesFor(marker, null).map((box) => Number(box.page)));
     const sourcePage = sourcePages?.size === 1 ? sourcePages.values().next().value : null;
-    const locate = document.getElementById("locate-" + input.id);
-    const item = { marker, input, label, locate, notice, sourcePage, stale: false }; fields.push(item);
+    const item = { marker, input, label, notice, sourcePage, stale: false }; fields.push(item);
     marker.dataset.sourceIndex = String(fields.length - 1);
     input.addEventListener("focus", () => setHover(item)); input.addEventListener("blur", () => { hovered = null; setActive(); });
     input.addEventListener("mouseenter", () => setHover(item)); input.addEventListener("mouseleave", () => { hovered = null; setActive(); });
     label?.addEventListener("mouseenter", () => setHover(item)); label?.addEventListener("mouseleave", () => { hovered = null; setActive(); });
-    function reveal(event, toggle = false) {
+    label?.addEventListener("click", event => {
       if (!enabled || item.stale || unavailable) return;
       interruptPage();
-      const explicit = event.type !== "source-reveal";
       if (item.available) {
-        if (pinned !== item || toggle) togglePin(item);
-        pendingPin = null;
+        togglePin(item);
         event.preventDefault();
-        if (pinned === item) revealMark(item, explicit);
+        if (pinned === item) revealMark(item);
       } else if (sourcePage && sourcePage !== loadedPage && pageViewer) {
         const request = new CustomEvent("source-page-request", { detail: sourcePage, cancelable: true });
         if (!pageViewer.dispatchEvent(request)) {
           pendingPin = item;
-          item.showDocument = explicit;
           event.preventDefault();
-          if (explicit) pageViewer.scrollIntoView({ block: "nearest" });
+          pageViewer.scrollIntoView({ block: "nearest" });
         }
       }
-    }
-    label?.addEventListener("click", event => reveal(event, true));
-    locate?.addEventListener("click", reveal);
-    input.addEventListener("source-reveal", reveal);
+    });
     if (label) label.style.cursor = "pointer";
     input.addEventListener("input", () => {
       item.stale = input.value !== marker.dataset.sourceValue;
@@ -243,11 +231,6 @@
     });
   }
   if (visibilityToggle && !fields.length) visibilityToggle.hidden = true;
-  workspace?.addEventListener("source-reveal", event => {
-    if (pinned?.input !== event.target) pinned = null;
-    if (pendingPin?.input !== event.target) interruptPage();
-    setActive();
-  });
   visibilityToggle?.addEventListener("click", () => {
     enabled = !enabled;
     visibilityToggle.setAttribute("aria-checked", String(enabled));
@@ -263,7 +246,7 @@
     pinned = pendingPin?.sourcePage === loadedPage && !pendingPin.stale ? pendingPin : null;
     pendingPin = null;
     render();
-    if (pinned) revealMark(pinned, pinned.showDocument);
+    if (pinned) revealMark(pinned);
   });
   image.addEventListener("load", () => { unavailable = false; for (const item of fields) { if (item.previewError) { item.previewError = false; report(item, item.stale ? "Значение изменено вручную. Источник для него не размечен." : ""); } } syncLayout(); });
   image.addEventListener("error", () => {
@@ -271,7 +254,6 @@
     imageOverlay?.remove(); imageOverlay = null; pointers?.remove(); pointers = null;
     setActive();
     for (const item of fields) {
-      if (item.locate) item.locate.hidden = true;
       item.previewError = !item.stale;
       if (!item.stale) report(item, "Предпросмотр документа недоступен.");
     }
