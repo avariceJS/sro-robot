@@ -40,7 +40,8 @@
     }
   }
 
-  for (const album of document.querySelectorAll("[data-sro-shot-album]")) {
+  const album = document.getElementById("sro-shot-album");
+  if (album) {
     const slides = [...album.querySelectorAll("[data-shot-slide]")];
     const [previous, next] = album.querySelectorAll("[data-shot-step]");
     const title = album.querySelector("[data-shot-title]");

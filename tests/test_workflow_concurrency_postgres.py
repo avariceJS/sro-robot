@@ -2720,7 +2720,7 @@ class WorkflowConcurrencyPostgreSQLTests(unittest.TestCase):
                         payload = {"decision": "close" if outcome == "close" else "save", "preview_token": digest}
                         preview = http.get(path).text
                         self.assertIn('value="save"', preview)
-                        self.assertIn('data-sro-shot-album', preview)
+                        self.assertIn('id="sro-shot-album"', preview)
                         self.assertLess(preview.index('data-shot-slide="Основная форма"'),
                                         preview.index('data-shot-slide="Адрес для переноса в СРОАрбитр"'))
                         actor.id += 1

@@ -34,7 +34,7 @@ class ReviewCandidateTemplateTests(unittest.TestCase):
             page.set_content(html)
             page.add_style_tag(path=root / "app.css")
             page.add_script_tag(path=root / "staff-controls.js")
-            album = page.locator("[data-sro-shot-album]")
+            album = page.locator("#sro-shot-album")
             main, address = (album.locator("[data-shot-slide]").nth(i) for i in range(2))
             previous = album.get_by_role("button", name="Предыдущий снимок")
             next_shot = album.get_by_role("button", name="Следующий снимок")

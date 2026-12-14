@@ -433,7 +433,7 @@
     {% if existing_card_test_mode and task.preview_mode != 'durable_closed' %}<p class="field-warning" role="note">Тестовый режим существующих карточек: проверка дубликатов отключена, сохранение в СРОАрбитр недоступно.</p>{% endif %}
     {% if task.screenshots %}
     {% set person_album = submission and task.screenshots|length == 2 %}
-    <div class="shots"{% if person_album %} data-sro-shot-album role="group" aria-label="Снимки формы СРОАрбитра"{% endif %}>
+    <div class="shots"{% if person_album %} id="sro-shot-album" role="group" aria-label="Снимки формы СРОАрбитра"{% endif %}>
       {% if person_album %}
       <div class="shot-album-controls" data-shot-controls hidden>
         <button type="button" aria-label="Предыдущий снимок" data-shot-step="-1">←</button>

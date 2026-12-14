@@ -1526,7 +1526,7 @@ input[type="checkbox"] {
 .shot-album-controls button {
   min-width: 2.75rem;
 }
-.shots[data-sro-shot-album] a {
+#sro-shot-album a {
   width: fit-content;
   max-width: min(100%, 760px);
 }
