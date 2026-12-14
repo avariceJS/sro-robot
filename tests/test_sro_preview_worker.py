@@ -36,7 +36,6 @@ class SroPreviewWorkerTests(unittest.TestCase):
             patch.object(person_submission, "tasks", wraps=person_submission.tasks) as tasks,
         ):
             tasks.lock_task_for_update = MagicMock()
-            tasks.log = MagicMock()
             tasks.preview_token.return_value = "current"
             tasks.approval_matches.return_value = True
             tasks._sro_principal_digest.return_value = dest["principal"]

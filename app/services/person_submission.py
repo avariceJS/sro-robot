@@ -143,8 +143,6 @@ def resume(db, task, user, preview_token: str, *, save_address_only: bool = Fals
         next_destination.pop("address_review_only")
         next_destination["address_write"] = "requested"
         next_destination["address_kind"] = "registration"
-        tasks.log(db, task, "writing_started", "Подтверждён адрес регистрации для того же бланка СРО",
-                  user_id=user.id, payload={"address_only": True})
     elif save_address_only:
         next_destination["address_write"] = "requested"
     elif dest.get("prior_address_attempt") and dest.get("address_write") == "requested":

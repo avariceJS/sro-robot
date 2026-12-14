@@ -390,6 +390,7 @@
   {% set address_review_only = address_write == 'started' and (task.preview_destination or {}).get('address_review_only') %}
   {% set address_saved = address_write == 'verified' and (task.preview_destination or {}).get('address_receipt') %}
   {% set saved_address_shot = address_saved and person_album and (task.screenshots[1]|string).endswith('_person_address_saved.png') %}
+  {% set address_unconfirmed = address_write in ('started', 'unknown') %}
   {% set native_address_shot = person_album and (task.screenshots[1]|string).endswith('_person_address_filled.png') %}
   {% set observed_address_shot = person_album and (task.screenshots[1]|string).endswith('_person_address_observed.png') %}
   {% set postback_address_shot = person_album and (task.screenshots[1]|string).endswith('_person_address_postback.png') %}
@@ -398,9 +399,9 @@
     <p role="status">
       {% if existing_person_url %}ФИО и ИНН совпали. Новая запись не создавалась, найденная карточка не менялась.
       {% elif resuming_submission %}{% if task.error %}{{ task.error }}{% elif request.query_params.get('sro_delivery') == 'unknown' %}Получение команды не подтверждено.{% elif address_write in ('requested', 'started') and not address_review_only %}Сохраняем адрес в СРОАрбитре и проверяем запись.{% else %}Проверяем бланк и готовим новые снимки.{% endif %}
-      {% elif submission_resume %}{% if address_write == 'started' %}Запись адреса не подтверждена. Office проверит тот же бланк и обновит снимки без записи.{% elif address_saved %}Office проверит основную форму и сохранённый адрес, затем подготовит новые снимки.{% else %}Office проверит, что бланк пуст, и подготовит новые снимки для сверки.{% endif %}
+      {% elif submission_resume %}{% if address_unconfirmed %}Запись адреса не подтверждена.{% elif address_saved %}Office проверит основную форму и сохранённый адрес, затем подготовит новые снимки.{% else %}Office проверит, что бланк пуст, и подготовит новые снимки для сверки.{% endif %}
       {% elif task.browser_decision == 'saved' %}{% if task.preview_mode == 'durable_closed' %}Сохранение в СРО подтверждено. Данные внесены в ранее созданную техническую карточку.{% else %}Карточка сохранена в СРОАрбитре. Результат проверен роботом.{% endif %}
-      {% elif address_write in ('started', 'unknown') %}{% if address_review_only and native_address_shot and not task.error %}Снимки сделаны в СРОАрбитре. Запись адреса не подтверждена.{% else %}Результат сохранения адреса не подтверждён. Перед повторным действием требуется сверка в СРОАрбитре.{% endif %}
+      {% elif address_unconfirmed %}Запись адреса не подтверждена.{% if postback_address_shot %} При повторном открытии бланка список адресов был пуст.{% endif %} Основную форму сохранить нельзя.
       {% elif task.browser_decision == 'save_unknown' %}Результат сохранения не подтверждён. Проверьте реестр СРО перед любыми повторными действиями.
       {% elif task.browser_decision in ['save_requested', 'save_started'] %}Команда на сохранение принята. Ожидаем результат СРОАрбитра. Если состояние не меняется, проверьте реестр перед повторными действиями.
       {% elif task.browser_decision == 'closed' %}{% if address_saved %}Сверка завершена. Основная форма закрыта без сохранения.{% else %}Форма закрыта без сохранения.{% endif %}
@@ -410,24 +411,17 @@
       {% elif task.preview_mode == 'durable_closed' and task.scenario == 'person_card' %}Для физлиц пакетное сохранение отключено. Здесь доступны снимки подготовленной карточки.
       {% elif task.preview_mode == 'durable_closed' and task.owned_add_state == 'bound' %}Техническая карточка уже создана и закрыта; фотографии заполнены. Проверьте роль, каждое предложенное поле и снимки по оригиналу. Нажатие «Сохранить в СРО» подтвердит эту проверку и заполнит ту же карточку без нового Add.
       {% elif recognition_only and manual_sro_preview_enabled %}Проверьте снимки заполненной формы. Сохранение в СРО отключено; закройте форму без сохранения.
-      {% elif preview_can_save %}Сверьте форму{% if person_album %} и адрес на втором снимке{% endif %}.{% if saved_address_shot %} На снимке видна сохранённая строка адреса в разделе «Контакты».{% elif native_address_shot %} Снимок показывает заполненные поля редактора адреса в разделе «Контакты» СРОАрбитра.{% elif person_album %} Снимок адреса показывает поля для переноса при сохранении.{% endif %} На решение есть 10 минут.
+      {% elif preview_can_save and saved_address_shot %}Адрес сохранён. Проверьте снимки и подтвердите сохранение основной формы в течение 10 минут.
+      {% elif preview_can_save %}Сверьте форму{% if person_album %} и адрес на втором снимке{% endif %}. На решение есть 10 минут.
       {% elif submission_has_address and not task.browser_decision and ((task.preview_destination or {}).get('native_address_preview') or task.screenshots|length == 1) %}Для сохранения требуется снимок адресного раздела. Закройте форму и продолжите в том же бланке.
       {% elif person_window_active %}Проверьте данные в открытой форме СРОАрбитра.
       {% else %}Проверьте снимки заполненной формы.
       {% endif %}
     </p>
-    {% if postback_address_shot %}<p>На снимке виден адрес сразу после отправки. При повторном открытии бланка список адресов был пуст. Запись не подтверждена.</p>
-    {% elif observed_address_shot %}<p>В «Контактах» видна строка адреса. Результат прежней отправки не подтверждён.</p>{% endif %}
-    {% if address_saved %}<p>Адрес сохранён в СРОАрбитре и проверен по записи.</p>{% endif %}
-    {% if submission and task.preview_destination.get('prior_address_attempt') %}
-    <p>Для СРОАрбитра выбран адрес регистрации. В исходной сверке остался фактический адрес. Прежняя отправка не подтверждена.</p>
-    {% endif %}
     {% if registration_correction %}
-    <form method="post" action="{{ url_for('resume_person_card', task_id=task.id) }}">
+    <form class="actions" method="post" action="{{ url_for('resume_person_card', task_id=task.id) }}">
       <input type="hidden" name="preview_token" value="{{ preview_token }}">
-      <p>При повторном открытии бланка список адресов был пуст. Предыдущая отправка фактического адреса не подтверждена.</p>
-      <p>Адрес регистрации · {{ registration_correction }}</p>
-      <p>Office ещё раз проверит пустой список и отправит адрес одной строкой. Основная форма останется без сохранения.</p>
+      <span>Адрес регистрации · {{ registration_correction }}</span>
       <button type="submit" name="correct_registration" value="true">Сохранить только адрес регистрации</button>
     </form>
     {% endif %}
@@ -476,6 +470,7 @@
     {% if submission_resume %}<p class="muted">Снимки предыдущего предпросмотра</p>{% endif %}
     {% set shot_hashes = task.preview_screenshot_sha256|default([], true) %}
     {% set address_shot_title = 'Контакты' if saved_address_shot or observed_address_shot or postback_address_shot else ('Контакты · редактор адреса' if native_address_shot else 'Адрес для переноса в СРОАрбитр') %}
+    {% if native_address_shot and address_review_only %}{% set person_album = false %}{% endif %}
     <div class="shots"{% if person_album %} id="sro-shot-album" role="group" aria-label="Снимки формы СРОАрбитра"{% endif %}>
       {% if person_album %}
       <div class="shot-album-controls" data-shot-controls hidden>
@@ -485,10 +480,12 @@
       </div>
       {% endif %}
       {% for shot in task.screenshots %}
+      {% if not (native_address_shot and address_review_only and loop.index0 == 1) %}
       {% set title = ('Общая информация' if loop.first else address_shot_title) if person_album else 'Снимок формы ' ~ loop.index %}
       {% set shot_url = url_for('task_shot', task_id=task.id, index=loop.index0) %}
       {% if loop.index0 < shot_hashes|length %}{% set shot_url = shot_url.include_query_params(v=shot_hashes[loop.index0]) %}{% endif %}
       <a href="{{ shot_url }}" target="_blank" rel="noopener"{% if person_album %} data-shot-slide="{{ title }}"{% endif %}><img src="{{ shot_url }}" alt="{{ title }}"></a>
+      {% endif %}
       {% endfor %}
     </div>
     {% endif %}
@@ -497,8 +494,8 @@
       {% if task.preview_mode != 'durable_closed' and (not submission or (task.approved_by_id == user.id and task.preview_destination.mode == 'manual')) %}
       <form class="inline" method="post" action="{{ url_for('task_decision', task_id=task.id).include_query_params(**({'registry': request.query_params.get('registry')} if request.query_params.get('registry') else {})) }}">
         <input type="hidden" name="preview_token" value="{{ preview_token }}">
-        {% if preview_can_save %}<button type="submit" name="decision" value="save" class="btn-primary">{{ 'Сохранить основную форму' if address_saved else 'Сохранить в СРОАрбитре' }}</button>{% endif %}
-        <button type="submit" name="decision" value="close">{{ 'Завершить сверку' if address_saved else 'Закрыть без сохранения' }}</button>
+        {% if preview_can_save and not address_unconfirmed and address_write != 'requested' %}<button type="submit" name="decision" value="save" class="btn-primary">{{ 'Сохранить' if saved_address_shot else 'Сохранить в СРОАрбитре' }}</button>{% endif %}
+        <button type="submit" name="decision" value="close">{{ 'Закрыть без сохранения основной формы' if address_saved else 'Закрыть без сохранения' }}</button>
       </form>
       {% endif %}
     </div>

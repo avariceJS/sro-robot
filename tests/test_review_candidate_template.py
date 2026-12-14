@@ -54,8 +54,29 @@ class ReviewCandidateTemplateTests(unittest.TestCase):
             previous.click()
             self.assertTrue(main.is_visible())
             self.assertFalse(address.is_visible())
-            self.assertTrue(page.get_by_role("button", name="Сохранить основную форму").is_visible())
+            self.assertTrue(page.get_by_role("button", name="Сохранить", exact=True).is_visible())
+            self.assertTrue(page.get_by_role("button", name="Закрыть без сохранения основной формы").is_visible())
             browser.close()
+
+    def test_unconfirmed_registration_has_one_warning_and_no_main_save(self):
+        task = SimpleNamespace(
+            id=16, status=TaskStatus.awaiting_preview, scenario="person_card", document=None,
+            approved_by_id=1, browser_decision="", preview_mode="live_session", recognized={},
+            screenshots=["general.png", "two_person_address_postback.png"],
+            preview_destination={"submission": "test", "mode": "manual", "address_write": "started",
+                                 "prior_address_attempt": {"kind": "actual"}},
+        )
+        html = templates.env.get_template("review.html").render(
+            task=task, TaskStatus=TaskStatus, fields=[], user=SimpleNamespace(id=1),
+            request=SimpleNamespace(query_params={}, url=URL("/tasks/16")),
+            url_for=lambda *_args, **_kwargs: URL("/synthetic"),
+            ocr_retry_context=SimpleNamespace(incoming_run=None, outgoing_run=None),
+            submission_has_address=True, preview_can_save=True,
+        )
+        self.assertEqual(html.count("Запись адреса не подтверждена."), 1)
+        self.assertNotIn("фактический адрес", html)
+        self.assertNotIn('name="decision" value="save"', html)
+        self.assertIn('name="decision" value="close"', html)
 
     def test_kad_save_and_open_uses_the_review_form_even_when_chrome_is_available(self):
         task = SimpleNamespace(
