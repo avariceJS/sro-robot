@@ -2,10 +2,11 @@
 
 ## State
 
-As recorded in the 2026-11-05 owner handoff, Chrome's unlisted `0.3.0` item is
-published and the production helper page links to its official listing. Confirm
-the current listing and production configuration from the active release record
-before making changes. Store publication, production configuration and a Windows
+Production links to the unlisted [Chrome Web Store listing](https://chromewebstore.google.com/detail/gidpbdligakmphhjmnkndmhnemlppdhg),
+which serves version `0.3.0`. The URL is configured in the web-only systemd
+drop-in `sro-robot-web.service.d/90-kad-helper-store.conf`. Carry that setting to
+replacement hosts and verify **Установить помощник** on the authenticated helper
+page after activation. Store publication, production configuration and a Windows
 pilot are separate outcomes.
 
 The Chrome and Edge packages are built from `store_archive("chrome")` and
