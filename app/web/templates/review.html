@@ -86,11 +86,17 @@
   {% elif matching_assignment_conflict %}
   <p class="field-warning" role="alert">{{ matching_assignment_conflict }}</p>
   {% else %}
+  {% if matching_act_check %}
+  <details class="office-disclosure">
+    <summary>Назначение по этому акту</summary>
+    <p>Сверьте должника и основание для назначения в резолютивной части PDF.</p>
+  {% endif %}
   <form method="post" action="{{ url_for('link_assignment_to_debtor', task_id=task.id, debtor_id=matching_debtor.id) }}">
     <input type="hidden" name="reuse_reviewed_debtor" value="1">
     <input type="hidden" name="source_review_token" value="{{ review_token }}">
     <button class="btn-secondary" type="submit">Подготовить назначение по найденной карточке</button>
   </form>
+  {% if matching_act_check %}</details>{% endif %}
   {% endif %}
 </section>
 {% endif %}
@@ -562,7 +568,8 @@
     {% set debtor_review = task.scenario in ('person_card', 'entity_review') %}
     {% set review_action = (url_for('approve_internal_debtor_card', task_id=task.id) if debtor_review else url_for('task_approve', task_id=task.id)).include_query_params(**review_query) %}
     {% set can_prepare_assignment = debtor_review and not matching_debtor and not previous_kad_assignment and not related_kad_task and (not internal_assignment or (internal_assignment.values|default({})).get('_kad_prepared')) %}
-    {% set assignment_needs_act_check = can_prepare_assignment and kad_source and not internal_assignment and not appointment_source_available|default(false) %}
+    {% set act_evidence = (internal_assignment.values|default({})).get('_appointment_source_values') if internal_assignment else appointment_source_available|default(false) %}
+    {% set assignment_needs_act_check = can_prepare_assignment and kad_source and not act_evidence %}
     {% macro confirm_review(button_class) -%}
     <button type="submit" formaction="{{ review_action }}" formmethod="post" class="{{ button_class }}">{{ "Подтвердить только карточку" if debtor_review else "Подтвердить" }}</button>
     {%- endmacro %}

@@ -494,6 +494,16 @@ def prepare_debtor_card_from_ocr(db: Session, task: Task, card) -> DebtorCardDra
     return None
 
 
+def compatible_appointment_fields(task: Task, debtor: DebtorCardDraft, act_date: str) -> dict[str, str]:
+    proposal = appointment_source_fields(task)
+    named_debtor = proposal.get("debtor_name")
+    if proposal.get("doc_date") != act_date or (
+        named_debtor and not same_appointment_name(named_debtor, debtor.display_name)
+    ):
+        return {}
+    return proposal
+
+
 def prepare_kad_assignment(db: Session, task: Task, debtor: DebtorCardDraft) -> AssignmentDraft | None:
     """Stage office work from the same exact act and newly prepared debtor."""
     existing = db.scalar(select(AssignmentDraft).where(AssignmentDraft.source_task_id == task.id))
@@ -503,13 +513,8 @@ def prepare_kad_assignment(db: Session, task: Task, debtor: DebtorCardDraft) -> 
         return existing
     if _other_kad_work(db, task):
         return None
-    proposal = appointment_source_fields(task)
     act_date = debtor.values["doc_date"]["value"]
-    named_debtor = proposal.get("debtor_name")
-    if proposal.get("doc_date") != act_date or (
-        named_debtor and not same_appointment_name(named_debtor, debtor.display_name)
-    ):
-        proposal = {}
+    proposal = compatible_appointment_fields(task, debtor, act_date)
     values = _new_assignment_values()
     values[_OFFICE_HANDOFF] = True
     values[_KAD_PREPARED] = True
@@ -691,7 +696,10 @@ def create_debtor_card_from_task(
             values["case_date"] = str(card.doc_date.value or "")
             values["arbitration_court"] = str(card.court.value or "")
             values["workflow_region"] = appointment_court_region(values["arbitration_court"])
-            if draft.case_number != card.case_number.value or draft.values["case_date"] != values["case_date"]:
+            captured = values.get("_appointment_source_values") or {}
+            named = captured.get("debtor_name") if isinstance(captured, dict) else None
+            if (draft.case_number != card.case_number.value or draft.values["case_date"] != values["case_date"]
+                    or (named and not same_appointment_name(named, display_name))):
                 for key in ("next_hearing", "applicant", "_appointment_source_values"):
                     values.pop(key, None)
             elif isinstance(proposal := values.get("_appointment_source_values"), dict):
@@ -1055,7 +1063,6 @@ def create_assignment_draft(
     initial_values = _new_assignment_values()
     initial_values["arbitration_court"] = court
     if source_task is not None:
-        proposal = appointment_source_fields(source_task)
         if office_handoff:
             # The employee just reviewed this exact act and debtor. Their
             # corrections and explicit blanks take precedence over OCR.
@@ -1067,13 +1074,14 @@ def create_assignment_draft(
                 initial_values["arbitration_court"] = str(reviewed["court"] or "").strip()
             initial_values["case_date"] = str(reviewed.get("doc_date") or "").strip()
             initial_values[_OFFICE_HANDOFF] = True
+            proposal = compatible_appointment_fields(source_task, debtor, initial_values["case_date"])
             if proposal and normalize_case_number(case_number) == normalize_case_number(proposal["case_number"]):
                 if "court" not in reviewed and proposal.get("court"):
                     initial_values["arbitration_court"] = proposal["court"]
                 initial_values["next_hearing"] = proposal.get("hearing_date", "")
                 initial_values["applicant"] = _separate_applicant(proposal, debtor)
                 initial_values["_appointment_source_values"] = proposal
-        elif proposal:
+        elif proposal := appointment_source_fields(source_task):
             reviewed = source_task.values or {}
             # This action chooses the debtor explicitly. OCR never supplies a
             # debtor/practitioner identity link or any office decision.
@@ -1749,6 +1757,9 @@ def update_assignment_draft(
         normalized_values[name] = value
 
     current_values = assignment.values or {}
+    mode = normalized_values["workflow_mode"] or current_values.get("workflow_mode", "")
+    if mode == "refusal":
+        normalized_values["practitioner_appointment_date"] = ""
     appointment_date = normalized_values["practitioner_appointment_date"]
     if appointment_date and appointment_date != current_values.get("practitioner_appointment_date"):
         from .assignment_catalog import canonical_act_date
@@ -1771,7 +1782,6 @@ def update_assignment_draft(
         normalized_values[_OFFICE_HANDOFF] = True
     if status == "ready_for_review":
         check_assignment_source(db, source, normalized_case, normalized_values)
-    mode = normalized_values["workflow_mode"] or current_values.get("workflow_mode", "")
     if normalized_values["practitioner_reference"] and not mode:
         mode = "normal"
     if mode and mode not in ("normal", "refusal"):

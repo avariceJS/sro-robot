@@ -537,7 +537,7 @@ if (workflowMode) {
 
 const assignmentSave = document.getElementById("assignment-save");
 const assignmentStatus = document.getElementById("assignment-status");
-if (assignmentSave && assignmentStatus) {
+if (assignmentSave && assignmentStatus && !assignmentSave.hasAttribute("data-return-to-search")) {
   assignmentStatus.addEventListener("change", () => {
     assignmentSave.textContent = assignmentStatus.value === "ready_for_review"
       ? "Сохранить и выйти" : "Сохранить черновик";

@@ -19,6 +19,7 @@ from ..services.assignments import (
     DraftConflict,
     appointment_source_fields,
     assignment_from_other_intake,
+    compatible_appointment_fields,
     kad_work_for_review,
 )
 from ..settings import settings
@@ -174,11 +175,16 @@ def review_assignment_context(db, task, current_fields, matching_debtor=None):
     appointment_source_available = task.status == TaskStatus.needs_review and bool(appointment_source_fields(task))
     matching_assignment = None
     matching_assignment_conflict = ""
+    matching_act_check = False
     related_kad_task = None
     if (isinstance(kad_source, dict) and assignment is None and previous_assignment is None
             and matching_debtor is None and task.status in (TaskStatus.needs_review, TaskStatus.approved)):
         related_kad_task = kad_work_for_review(db, task)
     if matching_debtor is not None and assignment is None and previous_assignment is None:
+        if isinstance(kad_source, dict):
+            matching_act_check = not compatible_appointment_fields(
+                task, matching_debtor, (task.values or {}).get("doc_date", ""),
+            )
         try:
             matching_assignment = assignment_from_other_intake(db, task, matching_debtor.id)
         except DraftConflict as exc:
@@ -189,6 +195,7 @@ def review_assignment_context(db, task, current_fields, matching_debtor=None):
         "previous_kad_assignment": previous_assignment,
         "related_kad_task": related_kad_task,
         "matching_assignment": matching_assignment,
+        "matching_act_check": matching_act_check,
         "matching_assignment_conflict": matching_assignment_conflict,
         "appointment_source_available": appointment_source_available,
         "hearing_before_act": (appointment_source_available and isinstance(appointment, dict)

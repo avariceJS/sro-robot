@@ -325,6 +325,14 @@ def _confidence_at_least(field: dict, threshold: float) -> bool:
     return confidence_at_least(field.get("confidence"), threshold)
 
 
+def _assignment_from_kad(db: Session, draft: AssignmentDraft) -> bool:
+    # Only the assignment's own source can determine where saving returns.
+    # An unrelated KAD act on the debtor card does not change manual work.
+    return bool(draft.source_task_id and db.scalar(
+        select(KadSourceRun.id).where(KadSourceRun.task_id == draft.source_task_id)
+    ))
+
+
 def _return_to_kad(request: Request, *, duplicate: bool = False) -> RedirectResponse:
     # One-shot feedback for the next search. Never put case or debtor data in the cookie.
     request.scope.get("session", {})["local_review_result"] = "duplicate" if duplicate else "saved"
@@ -1791,6 +1799,7 @@ def _render_assignment_page(
             "completion_fields": completion_fields,
             "missing_completion_fields": missing_completion_fields,
             "registry": registry,
+            "from_kad": _assignment_from_kad(db, draft),
             "registry_error": registry_error,
             "sro_assignment_list_url": urljoin(Config.base_url, ASSIGNMENT_LIST_PATH) if registry or registry_error else "",
         },
@@ -1916,7 +1925,7 @@ async def save_assignment_draft(
     finish = form.get("finish") == "1"
     status = "ready_for_review" if finish else form_status
     try:
-        assignments.update_assignment_draft(
+        saved = assignments.update_assignment_draft(
             db,
             assignment_id,
             user.id,
@@ -1926,6 +1935,7 @@ async def save_assignment_draft(
             status,
             outgoing_confirmation=str(form.get("outgoing_confirmation", "")),
         )
+        return_to_search = not finish and _assignment_from_kad(db, saved)
         db.commit()
     except assignments.DraftConflict as exc:
         db.rollback()
@@ -1955,5 +1965,7 @@ async def save_assignment_draft(
         )
         response.headers["Cache-Control"] = "private, no-store"
         return response
+    if return_to_search:
+        return _return_to_kad(request)
     target = f"/assignments/{assignment_id}?saved=1" if finish else f"/assignments?saved={assignment_id}"
     return RedirectResponse(target, status_code=303)

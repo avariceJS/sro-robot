@@ -36,13 +36,24 @@ class ReviewCandidateTemplateTests(unittest.TestCase):
             self.assertEqual(form.count('name="save_and_exit"'), 1)
             self.assertEqual(form.count('name="open_sro_form"'), 1)
             self.assertNotIn(">Открыть назначение</a>", html)
-            if not staged:
-                self.assertIn("резолютивную часть", form)
+            self.assertIn("резолютивную часть", form)
+        task.recognized["_kad_source_v1"]["selectionReason"] = "office_pdf_inspection"
+        generic = template.render(**context, internal_assignment=staged)
+        self.assertIn("Проверьте резолютивную часть PDF", generic)
+        evidenced = SimpleNamespace(id=9, values={"_kad_prepared": True,
+                                                "_appointment_source_values": {"doc_date": "10.02.2099"}})
+        proposal = template.render(**context, internal_assignment=evidenced, appointment_source_available=True)
+        self.assertNotIn("Проверьте резолютивную часть PDF", proposal)
+        self.assertEqual(proposal.count('name="prepare_assignment"'), 1)
         for linked in (dict(previous_kad_assignment=8), dict(internal_assignment=SimpleNamespace(id=9, values={})),
                        dict(review_conflict=True), dict(matching_debtor=SimpleNamespace(id=5))):
             self.assertNotIn('name="prepare_assignment"', template.render(**context, **linked))
         task.status = TaskStatus.approved
         task.approved_by_id = 1
+        matching = template.render(**context, approval_current=True, matching_act_check=True,
+                                   matching_debtor=SimpleNamespace(id=5, display_name="Макетова"))
+        self.assertIn("Сверьте должника и основание", matching)
+        self.assertIn('name="reuse_reviewed_debtor"', matching)
         duplicate = template.render(**context, approval_current=True, internal_card_error="duplicate")
         self.assertIn("Выбрать карточку для назначения", duplicate)
         self.assertNotIn('name="prepare_assignment"', duplicate)

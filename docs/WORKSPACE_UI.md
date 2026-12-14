@@ -64,8 +64,11 @@ Expand **Назначение по этому акту** and check the operative
 assignment basis was not recognized. Other reviews offer **Подтвердить и
 подготовить назначение** where applicable.
 The assignment waits for office data and can be resumed from the assignment
-list. **Сохранить черновик** saves partial data and returns to **Назначения**,
-where **Продолжить заполнение** reopens the saved record. **Завершить
+list. On an appointment linked directly to a KAD source run, **Сохранить
+и выйти** returns to the focused docket field and shows a one-time saved
+indicator. The back link also opens KAD search. Manual appointments and
+legacy sources without a run return to **Назначения**, where **Продолжить
+заполнение** reopens the saved record. **Завершить
 назначение** validates the required data and leaves the completed form open
 for review and court package preparation. See [Internal appointment preparation](APPOINTMENTS.md).
 

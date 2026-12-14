@@ -56,12 +56,17 @@ Only one current, compatible assignment for the exact document and chosen
 debtor may be reused. See `tests/test_kad_source_identity.py` for two-session
 races, competing edits and rejection recovery.
 
-Next: close the return path to KAD search after an appointment. Keep competing
-acts explicit and distinguish general orders from specific appointment grounds.
+KAD-linked appointment saves return to focused search. Finishing leaves the
+assignment open for registry review. The KAD form distinguishes a general
+order from supporting appointment evidence, including for a reused debtor.
+The ordinary and refusal flows have been exercised in isolated Chromium.
+No live KAD or SROArbitr run, extension rollout or application deployment
+is implied by the local acceptance checklist. Live qualification remains
+separate, particularly the semantics of opening a new native appointment.
 
 ## Acceptance checklist
 
-- [ ] Docket only. Normalize pasted numbers. Select automatically only on
+- [x] Docket only. Normalize pasted numbers. Select automatically only on
   evidence from the source act, including the docket, act type and debtor
   role. Keep the candidate inventory, selection reason and exact PDF identity.
   Explain competing options. A partial chronology or the newest title alone
@@ -69,7 +74,7 @@ acts explicit and distinguish general orders from specific appointment grounds.
 - [x] Review. Legible responsive navigation, search and worklist. Show
   uncertain or conflicting values first with source highlights and corrections
   in context. Keep all other values and the original available for inspection.
-- [ ] One journey. Review the debtor once, reuse a confirmed match and
+- [x] One journey. Review the debtor once, reuse a confirmed match and
   carry the verified act into the appointment. Preserve separate refusal and
   standard paths, employee choices, save-and-exit and next-case navigation.
 - [x] SROArbitr. Prepare the appointment from the reviewed local draft.

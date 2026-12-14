@@ -101,6 +101,22 @@ class AssignmentDraftServiceTests(unittest.TestCase):
                 self.assertEqual(draft.values["_appointment_source_values"]["applicant"], applicant)
                 self.assertNotIn(assignments._KAD_PREPARED, draft.values)
 
+    def test_corrected_debtor_does_not_inherit_the_original_participants_or_hearing(self):
+        self.card.doc_date = Field("20.11.2026")
+        debtor = SimpleNamespace(id=9, preparation_state="prepared", version=1,
+                                 display_name="Петров Пётр Петрович", values={})
+        draft = SimpleNamespace(debtor_card_id=9, version=1, case_number="А40-123/2026", values={
+            assignments._KAD_PREPARED: True, "case_date": "20.11.2026",
+            "applicant": "Заявитель", "next_hearing": "10.12.2026",
+            "_appointment_source_values": {"debtor_name": debtor.display_name, "applicant": "Заявитель"},
+        })
+        self.db.scalar.side_effect = [self.task, debtor, draft]
+        with (patch.object(assignments.task_service, "approval_matches", return_value=True),
+              patch.object(assignments, "card_of", return_value=self.card)):
+            assignments.create_debtor_card_from_task(self.db, 41, 7)
+        for key in ("applicant", "next_hearing", "_appointment_source_values"):
+            self.assertNotIn(key, draft.values)
+
     def test_refuses_unapproved_or_unverified_source(self):
         self.task.status = TaskStatus.needs_review
         self.db.scalar.side_effect = [self.task, None]
@@ -545,10 +561,11 @@ class AssignmentDraftServiceTests(unittest.TestCase):
         self.db.scalar.return_value = current
         payload = {"workflow_mode": "refusal", "comments": "Forged", "practitioner": "Forged",
                    "practitioner_reference": "forged", "next_hearing": "01.01.2027",
+                   "practitioner_appointment_date": "31.02.2027",
                    "archive": "", "publication": "", "outgoing_number": "77"}
         result = assignments.update_assignment_draft(self.db, 6, 13, 2, current.case_number, payload, "draft")
         self.assertEqual(result.values["comments"], "Отказ")
-        for name in ("practitioner", "practitioner_reference", "next_hearing"):
+        for name in ("practitioner", "practitioner_reference", "practitioner_appointment_date", "next_hearing"):
             self.assertEqual(result.values[name], "")
         for name in ("archive", "publication", "refusal"):
             self.assertEqual(result.values[name], "1")
@@ -1968,6 +1985,24 @@ class AssignmentDraftRouteTests(unittest.TestCase):
         self.assertEqual(response.status_code, 404)
         self.db.add.assert_not_called()
         self.db.commit.assert_not_called()
+
+    def test_save_from_kad_returns_to_search_but_finish_keeps_the_review_open(self):
+        draft = SimpleNamespace(source_task_id=17)
+        with patch.object(assignments, "update_assignment_draft", return_value=draft):
+            self.db.scalar.return_value = 22
+            saved = self.client.post("/assignments/5", data={
+                "version": "1", "status": "awaiting_information",
+            }, follow_redirects=False)
+            self.assertEqual((saved.status_code, saved.headers["location"]), (303, "/debtors/intake"))
+            finished = self.client.post("/assignments/5", data={
+                "version": "2", "status": "awaiting_information", "finish": "1",
+            }, follow_redirects=False)
+            self.assertEqual(finished.headers["location"], "/assignments/5?saved=1")
+            self.db.scalar.return_value = None
+            manual = self.client.post("/assignments/5", data={
+                "version": "3", "status": "ready_for_review", "from_kad": "1",
+            }, follow_redirects=False)
+            self.assertEqual(manual.headers["location"], "/assignments?saved=5")
 
     def test_saving_an_incomplete_assignment_returns_to_the_worklist(self):
         with patch.object(assignments, "update_assignment_draft") as update:

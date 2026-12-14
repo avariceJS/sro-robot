@@ -16,7 +16,7 @@
 {% if recognition_only %}<p role="status" class="notice info">Документы обрабатываются локально. Подготовка карточек и действия в СРО отключены.</p>{% endif %}
 {% else %}
 <section id="kad-search" class="panel kad-search" aria-labelledby="kad-search-title">
-  <h1 id="kad-search-title">Поиск судебного акта</h1>
+  <h1 id="kad-search-title">Поиск судебного акта{% if local_review_result == 'saved' %} <span class="badge badge-reviewed" role="status">Сохранено</span>{% endif %}</h1>
   {% if local_review_result == 'duplicate' %}
   <p role="status" class="field-warning">Карточка уже есть. Правки сохранены в задании.</p>
   {% endif %}

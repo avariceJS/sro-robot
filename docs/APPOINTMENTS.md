@@ -45,6 +45,11 @@ the application confirms the same docket, a first-page order title and
 printed date in the same text variant, a compatible chronology date when
 present and a role-qualified person. This is general preparation for review.
 It establishes neither an appointment decision nor an external entry.
+When the appointment proposal is missing or conflicts with the named debtor
+or act date, the KAD review asks staff to inspect the operative part. This
+also applies to a dated staged draft or a matching reviewed card. The prompt
+reflects the displayed review. Saving rechecks compatibility and discards
+incompatible applicant and hearing suggestions.
 
 When no draft was staged, **Создать назначение** on the reviewed KAD person
 card starts the first office assignment with the source PDF, case and act
@@ -123,7 +128,7 @@ keeps unsaved form entries. The exact original remains available to download.
 5. Choose whether to present a candidate or record a refusal. A normal draft
    retains the hearing date and marks publication. A refusal records
    `Отказ`, marks refusal, archive and publication, and clears the saved
-   practitioner and next hearing. The refusal editor hides the practitioner,
+   practitioner, practitioner appointment date and next hearing. The refusal editor hides the practitioner,
    hearing and comment controls. Switching back before submitting restores
    the entries held in the form. The source hearing remains available for
    document preparation and comparison.
