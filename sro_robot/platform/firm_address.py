@@ -8,15 +8,20 @@ guarded scenario and client lifecycle.
 from __future__ import annotations
 
 import hashlib
+import logging
 import re
+from contextlib import contextmanager
 from dataclasses import dataclass
 from html import escape
 from urllib.parse import parse_qs, urlsplit
+
+from playwright.sync_api import Error as BrowserError, TimeoutError as PWTimeout
 
 from ..core.address import split_address
 from .errors import SroError
 from .firm_form import firm_record_url, select_exact_option
 
+logger = logging.getLogger(__name__)
 
 ADDRESS_FIELD_KEYS = {
     "index": "firm_addr_index",
@@ -226,37 +231,69 @@ def _address_label(raw: str, address_kind: str, profile: _AddressProfile = _FIRM
     return label
 
 
+@contextmanager
+def _address_preview_stage(native_crop: bool, stage: str):
+    try:
+        yield
+    except PWTimeout:
+        if not native_crop:
+            raise
+        logger.warning("Live person address preview timed out: stage=%s", stage)
+        raise SroError(
+            "Live person address preview timed out", code=f"person_address_preview_{stage}_timeout",
+        ) from None
+    except BrowserError:
+        if native_crop:
+            logger.warning("Live person address preview browser error: stage=%s", stage)
+        raise
+
+
 def preview_address(client, raw: str, address_kind: str, *,
                     profile: _AddressProfile = _FIRM, native_crop: bool = False) -> tuple[dict[str, str], str]:
     """Fill and photograph the nested editor, then Cancel without saving it."""
     if native_crop and profile is not _PERSON:
         raise SroError("Cropped address preview requires the person editor")
     label = _address_label(raw, address_kind, profile)
-    baseline = read_address_baseline(client, profile=profile)
+    with _address_preview_stage(native_crop, "baseline"):
+        baseline = read_address_baseline(client, profile=profile)
     if baseline != 0:
         raise SroError("Owned SRO card already has an address", code=_code(profile, "drift"))
-    getattr(client, f"arm_owned_{profile.kind}_address_add")()
-    client.el(profile.add).click()
-    client.el(profile.type_select).wait_for(state="visible", timeout=client.cfg.timeout_ms)
+    with _address_preview_stage(native_crop, "add"):
+        getattr(client, f"arm_owned_{profile.kind}_address_add")()
+        client.el(profile.add).click()
+    with _address_preview_stage(native_crop, "kind"):
+        client.el(profile.type_select).wait_for(state="visible", timeout=client.cfg.timeout_ms)
     client.settle()
+    failed = False
     try:
-        _require_owned_preview(client, profile)
-        values = _fill_editor(client, raw, label, profile)
+        with _address_preview_stage(native_crop, "fill"):
+            _require_owned_preview(client, profile)
+            values = _fill_editor(client, raw, label, profile)
         name = f"{profile.kind}_address_filled"
-        if native_crop:
-            panel = client.el("person_address_panel")
-            panel.wait_for(state="visible", timeout=client.cfg.timeout_ms)
-            screenshot = str(client.shot(name, element=panel))
-        else:
-            screenshot = str(client.shot(name))
+        with _address_preview_stage(native_crop, "capture"):
+            if native_crop:
+                panel = client.el("person_address_panel")
+                panel.wait_for(state="visible", timeout=client.cfg.timeout_ms)
+                screenshot = str(client.shot(name, element=panel))
+            else:
+                screenshot = str(client.shot(name))
+    except Exception:
+        failed = True
+        raise
     finally:
-        _require_owned_preview(client, profile)
-        getattr(client, f"arm_owned_{profile.kind}_address_cancel")()
-        client.el(profile.cancel).click()
-        client.settle()
-        if native_crop:
-            client.el(profile.type_select).wait_for(state="hidden", timeout=client.cfg.timeout_ms)
-        verify_no_address_change(client, baseline, profile=profile)
+        try:
+            with _address_preview_stage(native_crop, "cancel"):
+                _require_owned_preview(client, profile)
+                getattr(client, f"arm_owned_{profile.kind}_address_cancel")()
+                client.el(profile.cancel).click()
+                client.settle()
+                if native_crop:
+                    client.el(profile.type_select).wait_for(state="hidden", timeout=client.cfg.timeout_ms)
+                verify_no_address_change(client, baseline, profile=profile)
+        except Exception:
+            if not (native_crop and failed):
+                raise
+            logger.warning("Live person address preview Cancel remains unverified after an earlier failure")
     return {profile.type_select: label, **values}, screenshot
 
 

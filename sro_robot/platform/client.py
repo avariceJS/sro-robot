@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import time
@@ -21,6 +22,8 @@ from playwright.sync_api import Error as BrowserError, Locator, Page, TimeoutErr
 from ..config import Config
 from .errors import SroError
 from .pages import COMMON_SELECTORS
+
+logger = logging.getLogger(__name__)
 
 # Поднимается от поля вверх по родителям и берёт ближайшую кнопку «Сохранить».
 # Так кнопка модалки не путается с кнопкой карточки, которая видна позади неё.
@@ -253,6 +256,9 @@ class SroClient:
                 and (event_target in person_address_controls or person_address_controls.intersection(control_fields))):
             self._deliver_live_person_address_preview(route, event_target, values, control_fields)
             return
+        if (self._live_person_address_preview_state in ("add_requested", "cancel_requested")
+                and path == "/register/person_card.aspx"):
+            logger.warning("Live person address preview received an unexpected control")
         allowed = (
             _is_login_post(path, values)
         ) or (
@@ -414,25 +420,54 @@ class SroClient:
         elif state == "cancel_requested":
             control, after = PERSON_ADDRESS_CANCEL_TARGET, "cancelled"
         else:
+            logger.warning("Live person address preview blocked: action is not pending")
             route.abort("blockedbyclient")
             return
         submit_fields = values.get(control, [])
-        if (route.request.url != self._live_person_address_preview_url
-                or route.request.frame != self.page.main_frame
-                or not self._live_person_address_preview_bound()
-                or any(values.get("__EVENTARGUMENT", []))
-                or any(key != control for key in control_fields)
-                or not ((event_target == control and not submit_fields)
-                        or (not event_target and len(submit_fields) == 1))):
+        if route.request.url != self._live_person_address_preview_url:
+            sent = urlsplit(route.request.url)
+            bound = urlsplit(self._live_person_address_preview_url)
+            logger.warning(
+                "Live person address preview blocked: stage=%s URL mismatch, same_origin=%s "
+                "same_path=%s query_present=%s query_matches=%s",
+                state, (sent.scheme, sent.netloc) == (bound.scheme, bound.netloc),
+                sent.path.casefold() == bound.path.casefold(), bool(sent.query), sent.query == bound.query,
+            )
+            route.abort("blockedbyclient")
+            return
+        try:
+            main_frame = route.request.frame == self.page.main_frame
+        except BrowserError:
+            logger.warning("Live person address preview blocked: stage=%s frame unavailable", state)
+            route.abort("blockedbyclient")
+            return
+        bound_preview = self._live_person_address_preview_bound()
+        empty_argument = not any(values.get("__EVENTARGUMENT", []))
+        exact_controls = all(key == control for key in control_fields)
+        exact_target = ((event_target == control and not submit_fields)
+                        or (not event_target and len(submit_fields) == 1))
+        if not (main_frame and bound_preview and empty_argument and exact_controls and exact_target):
+            logger.warning(
+                "Live person address preview blocked: stage=%s main_frame=%s bound=%s "
+                "empty_argument=%s exact_controls=%s exact_target=%s",
+                state, main_frame, bound_preview, empty_argument, exact_controls, exact_target,
+            )
             route.abort("blockedbyclient")
             return
         self._live_person_address_preview_state = "sent"
         try:
             response = route.fetch(max_redirects=0, max_retries=0, timeout=15_000)
         except BrowserError:
+            logger.warning("Live person address preview upstream request failed: stage=%s", state)
             route.abort("blockedbyclient")
             return
         if not 200 <= response.status < 300:
+            location = response.headers.get("location")
+            same_form = isinstance(location, str) and bool(location) and (
+                urljoin(route.request.url, location) == self._live_person_address_preview_url
+            )
+            logger.warning("Live person address preview upstream response rejected: stage=%s status=%s "
+                           "redirect_matches_form=%s", state, response.status, same_form)
             route.abort("blockedbyclient")
             return
         route.fulfill(response=response)
