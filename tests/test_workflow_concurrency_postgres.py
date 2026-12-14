@@ -2667,10 +2667,9 @@ class WorkflowConcurrencyPostgreSQLTests(unittest.TestCase):
             patch.object(Config, "base_url", "https://synthetic.invalid/default.aspx"),
             TestClient(app, headers={"Origin": "http://testserver"}, follow_redirects=False) as http,
         ):
-            for outcome, inn in (("auto", "990000061012"), ("manual", "990000061196"),
+            for outcome, inn in (("card", "990000061012"), ("manual", "990000061196"),
                                  ("existing", "990000061260"), ("close", "990000061333"),
                                  ("resume", "990000061407")):
-                mode = "auto" if outcome == "auto" else "manual"
                 child.reset_mock()
                 readback.reset_mock()
                 task_id = self.create_task_with_status(TaskStatus.needs_review)
@@ -2683,20 +2682,31 @@ class WorkflowConcurrencyPostgreSQLTests(unittest.TestCase):
                     tasks.save_values(db, task, {
                         "last_name": "Тестов", "first_name": "Иван", "middle_name": "Петрович",
                         "inn": inn, "case_number": "А40-12345/2026", "doc_date": "14.10.2026",
-                        "address": "г. Тестовый, ул. Примерная, д. 1", "address_kind": "registration",
+                        "address": "г. Тестовый, ул. Примерная, д. 1", "address_kind": "" if outcome == "card" else "registration",
                     }, self.user_id)
                     tasks.approve(db, task, self.user_id)
+                    if outcome == "card":
+                        debtor = assignments.create_debtor_card_from_task(db, task_id, self.user_id)
+                        card_path = f"/debtors/{debtor.id}"
+                        post = {key: (debtor.values.get(key) or {}).get("value") or ""
+                                for key in assignments.DEBTOR_CARD_FIELDS}
+                        post.update(action="sro_review", version=str(debtor.version), sro_address_kind="registration")
                 with session_scope() as db:
                     token = tasks.review_token(db.get(Task, task_id))
                 path = f"/tasks/{task_id}"
-                data = {"review_token": token, "mode": mode}
+                data = {"review_token": token, "mode": "manual"}
                 actor.is_active = False
                 self.assertNotIn('id="sro-submission"', http.get(path).text)
                 self.assertEqual(http.post(path + "/submit-person", data=data).status_code, 409)
                 actor.is_active = True
                 self.assertIn('id="sro-submission"', http.get(path).text)
                 self.assertEqual(http.post(path + "/submit-person", data={**data, "mode": "bad"}).status_code, 409)
-                response = http.post(path + "/submit-person", data=data)
+                self.assertEqual(http.post(path + "/submit-person", data={**data, "mode": "auto"}).status_code, 409)
+                if outcome == "card":
+                    self.assertIn('value="sro_review"', http.get(card_path).text)
+                    response = http.post(card_path, data={**post, "source_review_token": token})
+                else:
+                    response = http.post(path + "/submit-person", data=data)
                 self.assertEqual(response.status_code, 303, response.text)
                 self.assertEqual(http.post(path + "/submit-person", data=data).status_code, 409)
                 nonce = enqueue.call_args.args[2]
@@ -2722,34 +2732,33 @@ class WorkflowConcurrencyPostgreSQLTests(unittest.TestCase):
                     adapter.bind_owned_person_form(form)
 
                 def decide():
-                    if mode == "manual":
-                        with session_scope() as db:
-                            current = db.get(Task, task_id)
-                            digest = tasks.preview_token(current)
-                            native = (current.preview_destination or {}).get("native_address_preview") is True
-                        payload = {
-                            "decision": "close" if outcome in ("close", "resume") else "save",
-                            "preview_token": digest,
-                        }
-                        preview = http.get(path).text
-                        if native:
-                            self.assertNotIn('value="save"', preview)
-                            self.assertNotIn('id="sro-shot-album"', preview)
-                            self.assertNotIn("Контакты · редактор адреса", preview)
-                        else:
-                            self.assertIn('value="save"', preview)
-                            self.assertIn('id="sro-shot-album"', preview)
-                            self.assertLess(preview.index('data-shot-slide="Общая информация"'),
-                                            preview.index('data-shot-slide="Адрес для переноса в СРОАрбитр"'))
-                        actor.id += 1
-                        self.assertEqual(http.post(path + "/decision", data=payload).status_code, 409)
-                        actor.id -= 1
-                        if outcome == "manual":
-                            with patch("app.services.artifacts.read_screenshot", side_effect=lambda image:
-                                       b"changed" if image.endswith("_person_address_review.png") else b"synthetic"):
-                                self.assertEqual(http.post(path + "/decision", data=payload).status_code, 409)
-                        self.assertEqual(http.post(path + "/decision", data=payload).status_code, 303)
-                        self.assertEqual(http.post(path + "/decision", data=payload).status_code, 409)
+                    with session_scope() as db:
+                        current = db.get(Task, task_id)
+                        digest = tasks.preview_token(current)
+                        native = (current.preview_destination or {}).get("native_address_preview") is True
+                    payload = {
+                        "decision": "close" if outcome in ("close", "resume") else "save",
+                        "preview_token": digest,
+                    }
+                    preview = http.get(path).text
+                    if native:
+                        self.assertNotIn('value="save"', preview)
+                        self.assertNotIn('id="sro-shot-album"', preview)
+                        self.assertNotIn("Контакты · редактор адреса", preview)
+                    else:
+                        self.assertIn('value="save"', preview)
+                        self.assertIn('id="sro-shot-album"', preview)
+                        self.assertLess(preview.index('data-shot-slide="Общая информация"'),
+                                        preview.index('data-shot-slide="Адрес для переноса в СРОАрбитр"'))
+                    actor.id += 1
+                    self.assertEqual(http.post(path + "/decision", data=payload).status_code, 409)
+                    actor.id -= 1
+                    if outcome == "manual":
+                        with patch("app.services.artifacts.read_screenshot", side_effect=lambda image:
+                                   b"changed" if image.endswith("_person_address_review.png") else b"synthetic"):
+                            self.assertEqual(http.post(path + "/decision", data=payload).status_code, 409)
+                    self.assertEqual(http.post(path + "/decision", data=payload).status_code, 303)
+                    self.assertEqual(http.post(path + "/decision", data=payload).status_code, 409)
                     return False
 
                 adapter.authorize_new_person_save = authorize

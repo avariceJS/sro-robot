@@ -7,7 +7,7 @@
     <div><h1>{{ card.display_name }}</h1><p class="muted">{{ entity_kind_label }} · карточка №{{ card.id }}</p></div>
     <span class="badge badge-{{ card.preparation_state }}">{{ 'Источник отклонён' if rejected_preparation else {'draft': 'Черновик', 'prepared': 'Требует проверки', 'reviewed': 'Данные подтверждены'}.get(card.preparation_state, card.preparation_state) }}</span>
   </div>
-  {% set check_source = source_assignment and (source_assignment.values|default({})).get('_kad_prepared') %}
+  {% set check_source = not (direct_sro_review and card.preparation_state == 'reviewed') and source_assignment and (source_assignment.values|default({})).get('_kad_prepared') %}
   {% set person = card.entity_kind == 'person' %}
   {% set show_source = card.source_task_id and (not check_source or rejected_preparation) %}
   {% if show_source or person %}
@@ -66,6 +66,10 @@
         {% elif name in ("address", "case_number", "court") %}<textarea name="{{ name }}" rows="2" maxlength="{{ max_length }}">{{ value }}</textarea>
         {% else %}<input type="text" name="{{ name }}" maxlength="{{ max_length }}" value="{{ value }}">{% endif %}
       </label>{% set field_warning = (card.values.get(name) or {}).get("warning") %}{% if field_warning and field_warning not in ('Сверьте значение с оригиналом', 'Кандидат OCR; проверьте по оригиналу перед подтверждением.') %}<span class="muted" role="note">Предупреждение распознавания: {{ field_warning }}. Сверьте поле с исходным документом.</span>{% endif %}</p>
+      {% if name == 'address' and direct_sro_review %}
+        {% set kind = form_values.get('address_kind') or sro_address_kind or (card.values.get('address_kind') or {}).get('value') %}
+        {% include '_sro_address_kind.html' %}
+      {% endif %}
     {% endfor %}
     <div class="form-actions">
       {% if check_source %}
@@ -81,9 +85,12 @@
       {% else %}
       <button class="btn-primary" type="submit" name="action" value="assignment">Создать назначение</button>
       {% endif %}
-      {% if source_task %}
-        {% set live_creation = source_task_approved and not recognition_only and not sro_existing_card_test_mode %}
-        {% set preview_label = 'Открыть заполненную форму СРОАрбитра' if live_creation and local_person_window else 'Выбрать способ сохранения в СРОАрбитре' if live_creation else 'Заполнить форму СРО' if source_task_approved else 'Открыть карточку СРО' if card_progress.record_url else 'Сверить с заданием' %}
+      {% if direct_sro_review %}
+        {% if sro_prepare_address %}<input type="hidden" name="prepare_address" value="true">{% endif %}
+        <button class="btn-primary" type="submit" name="action" value="sro_review">Сохранить в СРОАрбитре</button>
+        <p class="muted">Сначала откроются снимки. {% if sro_prepare_address %}Адрес будет записан при подготовке. {% endif %}Карточка сохранится после нажатия «Сохранить» под снимками. При отмене в СРОАрбитре может остаться пустой бланк.</p>
+      {% elif source_task %}
+        {% set preview_label = 'Открыть заполненную форму СРОАрбитра' if source_task_approved and local_person_window else 'Сверить с заданием' if source_task_approved and not recognition_only and not sro_existing_card_test_mode else 'Заполнить форму СРО' if source_task_approved else 'Открыть карточку СРО' if card_progress.record_url else 'Сверить с заданием' %}
         <button class="btn-secondary" type="submit" name="action" value="preview" {% if recognition_only and not manual_sro_preview_enabled %}disabled{% endif %}>{{ preview_label }}</button>
       {% endif %}
       {% else %}

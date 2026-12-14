@@ -31,7 +31,7 @@ from ..db.models import (
 )
 from ..services import assignment_documents, assignments
 from ..services import case_packages
-from ..services import tasks, fields, kad_import, kad_operations
+from ..services import tasks, fields, kad_import, kad_operations, person_submission
 from ..observability import request_id_from_scope
 from ..web.templates import templates
 from ..workers.queues import QueueUnavailable, enqueue_sro_form_preview
@@ -1114,9 +1114,13 @@ def _render_debtor_card_page(
         source_task is not None and source_task.status == TaskStatus.approved
         and tasks.approval_matches(db, source_task)
     )
+    direct_sro_review = (
+        card_entity_kind == "person" and source_task_approved and person_submission.available(source_task, user)
+    )
+    source_card = (fields.card_of(source_task) if card_entity_kind == "person" and source_task_approved
+                   and source_task.scenario == "person_card" else None)
     sro_source_matches_card = False
-    if card_entity_kind == "person" and source_task_approved and card.preparation_state == "reviewed":
-        source_card = fields.card_of(source_task)
+    if source_card is not None and card.preparation_state == "reviewed":
         source_values = {
             name: str(getattr(source_card, name).value or "").strip()
             for name in ("last_name", "first_name", "middle_name", "inn", "case_number")
@@ -1175,6 +1179,11 @@ def _render_debtor_card_page(
                 if source_task is not None and source_task.document is not None else ""
             ),
             "source_task_approved": source_task_approved,
+            "direct_sro_review": direct_sro_review,
+            "sro_prepare_address": (
+                direct_sro_review and person_submission.prepare_address_on_create(source_task, source_card)
+            ),
+            "sro_address_kind": source_card.address_kind.value if direct_sro_review else None,
             "source_review_token": tasks.review_token(source_task) if source_task is not None else "",
             "card_progress": assignments.debtor_card_progress(card, source_task),
             "sro_source_matches_card": sro_source_matches_card,
@@ -1221,10 +1230,10 @@ async def save_debtor_card(
     field_names = assignments.ENTITY_CARD_FIELDS.get(card.entity_kind, ()) if card is not None else ()
     values = {name: str(form.get(name, "") or "") for name in field_names}
     action = str(form.get("action", "confirm"))
-    if action not in {"draft", "confirm", "close", "assignment", "preview"}:
+    if action not in {"draft", "confirm", "close", "assignment", "preview", "sro_review"}:
         raise HTTPException(status_code=422, detail="Неизвестное действие")
     try:
-        if action in {"close", "assignment", "preview"}:
+        if action in {"close", "assignment", "preview", "sro_review"}:
             if card is None or card.entity_kind != "person":
                 raise assignments.DraftNotReady("Карточка физического лица недоступна")
             return _perform_person_card_action(request, db, user, card, version, values, action, form)
@@ -1300,6 +1309,8 @@ def _perform_person_card_action(request, db, user, card, version, values, action
 
     if source_task is None or source_task.scenario != "person_card":
         raise assignments.DraftNotReady("Для заполнения СРО требуется исходное судебное задание физического лица")
+    if action == "sro_review" and not (approved_source and person_submission.available(source_task, user)):
+        raise assignments.DraftConflict("Задание изменилось. Откройте актуальную карточку")
     if not approved_source:
         assignments.update_debtor_card(db, card.id, user.id, version, values, confirm=keep_reviewed)
         db.commit()
@@ -1309,9 +1320,27 @@ def _perform_person_card_action(request, db, user, card, version, values, action
         tasks.assert_review_token(db, source_task, str(form.get("source_review_token", "")))
     except ValueError as exc:
         raise assignments.DraftConflict("Исходное задание изменилось. Проверьте актуальные данные") from exc
+    if action == "sro_review" and values.get("address", "").strip():
+        kind = form.get("sro_address_kind") or fields.card_of(source_task).address_kind.value
+        if kind:
+            values["address_kind"] = str(kind)
     updated = assignments.update_debtor_card(db, card.id, user.id, version, values, confirm=True)
     assignments.sync_card_to_approved_task(db, updated, source_task, user.id, request_id_from_scope(request.scope))
-    from ..services import person_submission
+    if action == "sro_review":
+        from .routes_tasks import _deliver_submission
+        try:
+            nonce = person_submission.admit(
+                db, source_task, user, "manual", tasks.review_token(source_task),
+                prepare_address=form.get("prepare_address") == "true",
+            )
+        except (assignments.DraftConflict, assignments.DraftNotReady):
+            raise
+        except ValueError as exc:
+            raise assignments.DraftNotReady(str(exc)) from exc
+        if tasks.person_window_debtor_id(source_task) != updated.id:
+            raise assignments.DraftConflict("Изменилась привязка карточки")
+        db.commit()
+        return _deliver_submission(source_task.id, user.id, nonce)
     if person_submission.enabled():
         db.commit()
         return RedirectResponse(f"/tasks/{source_task.id}#sro-submission", status_code=303)

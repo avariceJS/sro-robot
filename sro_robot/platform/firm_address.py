@@ -174,14 +174,20 @@ def _require_owned_save(client, profile: _AddressProfile = _FIRM) -> None:
 def _address_rows(client, profile: _AddressProfile = _FIRM) -> tuple[int, str]:
     """Read the rendered address section without re-clicking the active tab."""
     resumed = profile is _PERSON and getattr(client, "_resumed_person_form_url", None)
-    if resumed and not client.resumed_person_form_bound(client.page.url):
+    live_person = resumed or (profile is _PERSON and client.operator_save_enabled
+                              and getattr(client, "_person_add_used", False))
+
+    def bound():
+        return client.resumed_person_form_bound(client.page.url) if resumed else client._live_person_save_bound()
+
+    if live_person and not bound():
         raise SroError("Person address form changed", code="person_address_unbound")
-    if not resumed or not client.el(profile.add).is_visible():
+    if not live_person or not client.el(profile.add).is_visible():
         client.el(profile.contacts_tab).click()
         client.settle()
     add = client.el(profile.add)
     add.wait_for(state="visible", timeout=client.cfg.timeout_ms)
-    if not resumed:
+    if not live_person:
         rows = add.locator("xpath=../following-sibling::table[1]//tr")
         count = rows.count()
         return count, rows.first.inner_text() if count == 1 else ""
@@ -218,7 +224,7 @@ def _address_rows(client, profile: _AddressProfile = _FIRM) -> tuple[int, str]:
         }""",
         [client.sel(profile.add), client.sel("person_contact_phone"), client.sel("person_contact_comment")],
     )
-    if section is None or not client.resumed_person_form_bound(client.page.url):
+    if section is None or not bound():
         raise SroError("Person address list could not be verified", code="person_address_save_unknown")
     return int(bool(section)), section
 

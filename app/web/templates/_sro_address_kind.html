@@ -1,0 +1,7 @@
+<p><label>Тип адреса для СРОАрбитра<br>
+  <select name="sro_address_kind">
+    <option value="registration"{% if not kind or kind == 'registration' %} selected{% endif %}>Адрес регистрации</option>
+    <option value="actual"{% if kind == 'actual' %} selected{% endif %}>Фактический адрес</option>
+    <option value="postal"{% if kind == 'postal' %} selected{% endif %}>Почтовый адрес</option>
+  </select>
+</label></p>

@@ -295,21 +295,39 @@ def claim_resume(db, task, user_id: int, nonce: str) -> bool:
     return True
 
 
-def admit(db, task, user, mode: str, review_token: str, *, prepare_address: bool = False) -> str:
+def admit(db, task, user, mode: str, review_token: str, *, prepare_address: bool = False,
+          address_kind: str = "") -> str:
     tasks.assert_review_token(db, task, review_token)
-    if mode not in ("manual", "auto") or not available(task, user) or not tasks.approval_matches(db, task):
+    if mode != "manual" or not available(task, user) or not tasks.approval_matches(db, task):
         raise ValueError("Откройте актуальное задание под учётной записью, подтвердившей поля.")
     scenario = scenario_of(task)
     card = card_of(task)
+    if address_kind:
+        if (not (card.address.value or "").strip() or card.address_kind.value
+                or address_kind not in {"registration", "postal", "actual"}):
+            raise ValueError("Проверьте тип адреса в карточке")
+        tasks.save_values(db, task, {**(task.values or {}), "address_kind": address_kind}, user.id)
+        tasks.approve(db, task, user.id)
+        card = card_of(task)
     missing = scenario.validate(card) + scenario.submission_blockers(card)
     if missing:
         raise ValueError("Проверьте поля для СРОАрбитра. " + ", ".join(missing))
-    if prepare_address and (mode != "manual" or not prepare_address_on_create(task, card)):
+    if prepare_address and not prepare_address_on_create(task, card):
         raise ValueError("Сохранение адреса при подготовке этого бланка недоступно.")
     external = auth.active_external_state(db, user.id, settings.secret_key)
     if not external:
         raise ValueError("Войдите заново для подключения к СРОАрбитру.")
     debtor = assignments.create_debtor_card_from_task(db, task.id, user.id)
+    if address_kind:
+        stored_kind = (debtor.values.get("address_kind") or {}).get("value")
+        if stored_kind and stored_kind != address_kind:
+            raise assignments.DraftConflict("Тип адреса изменился. Откройте карточку должника")
+        if not stored_kind:
+            values = {key: (debtor.values.get(key) or {}).get("value") or ""
+                      for key in assignments.ENTITY_CARD_FIELDS["person"]}
+            assignments.update_debtor_card(
+                db, debtor.id, user.id, debtor.version, {**values, "address_kind": address_kind},
+            )
     assignments.admit_person_window(db, task, debtor.id, user.id)
     nonce = secrets.token_hex(24)
     task.preview_destination = {
@@ -325,7 +343,7 @@ def admit(db, task, user, mode: str, review_token: str, *, prepare_address: bool
 
 def matches(db, task, actor, nonce, session_id) -> bool:
     dest = task.preview_destination or {}
-    if not (enabled() and nonce and dest.get("submission") == nonce and dest.get("mode") in ("manual", "auto")
+    if not (enabled() and nonce and dest.get("submission") == nonce and dest.get("mode") == "manual"
             and task.preview_mode == "live_session" and task.scenario == "person_card"
             and actor and actor.is_active and actor.sro_login and task.approved_by_id == actor.id
             and dest.get("principal") == tasks._sro_principal_digest(actor.sro_login)
@@ -449,9 +467,6 @@ class SubmissionGate(DbReviewGate):
             db.flush()
             tasks.begin_preview(db, task, screenshots, self.user_id, resumed=resumed)
             token = tasks.preview_token(task)
-            if task.preview_destination["mode"] == "auto":
-                if not tasks.decide_preview(db, task, "save", self.user_id, expected_token=token):
-                    raise tasks.InvalidTaskTransition("Person request is no longer current")
 
         deadline = time.monotonic() + self.timeout_s
         while time.monotonic() < deadline:

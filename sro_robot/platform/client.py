@@ -254,13 +254,17 @@ class SroClient:
             route.abort("blockedbyclient")
             return
         address_save_state = self._resumed_person_address_save_state
+        named_address_save = (
+            multipart_person and not event_target and control_fields == [PERSON_ADDRESS_SAVE_TARGET]
+            and self._person_address_save_pending and self._person_address_save_click_used
+            and self._live_person_save_bound()
+        )
+        if named_address_save:
+            event_target = PERSON_ADDRESS_SAVE_TARGET
         if address_save_state in {"preview", "authorized"}:
             address_controls = {PERSON_ADDRESS_ADD_TARGET, PERSON_ADDRESS_CANCEL_TARGET}
             if address_save_state == "authorized":
                 address_controls.add(PERSON_ADDRESS_SAVE_TARGET)
-            named_address_save = multipart_person and not event_target and control_fields == [PERSON_ADDRESS_SAVE_TARGET]
-            if named_address_save:
-                event_target = PERSON_ADDRESS_SAVE_TARGET
             if (request.url != self._owned_person_form_url or event_target not in address_controls
                     or (control_fields and not named_address_save)):
                 route.abort("blockedbyclient")
@@ -1032,7 +1036,7 @@ class SroClient:
         self._person_address_save_click_used = True
         self._person_address_save_pending = True
         try:
-            if self._resumed_person_address_save_state == "authorized":
+            if self._live_person_save_bound():
                 # A WebForms asynchronous postback may outlive networkidle.
                 # Wait for the precise request admitted by the one-shot guard.
                 try:

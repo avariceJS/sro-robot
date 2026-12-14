@@ -1641,11 +1641,13 @@ def submit_person_card(
     user: User = Depends(current_user),
     db: Session = Depends(get_session),
     prepare_address: Annotated[bool, Form()] = False,
+    sro_address_kind: Annotated[str, Form()] = "",
 ):
     task = _require_task(db, task_id)
     try:
         nonce = person_submission.admit(
             db, task, user, mode, review_token, prepare_address=prepare_address and mode == "manual",
+            address_kind=sro_address_kind,
         )
     except assignments.DuplicateDraft:
         raise HTTPException(409, "Внутренняя карточка уже есть. Сверьте её перед переносом.") from None
@@ -1662,7 +1664,7 @@ def _deliver_submission(task_id: int, user_id: int, nonce: str) -> RedirectRespo
         enqueue_person_submission(task_id, user_id, nonce)
     except QueueUnavailable:
         return RedirectResponse(f"/tasks/{task_id}?sro_delivery=unknown", status_code=303)
-    return RedirectResponse(f"/tasks/{task_id}", status_code=303)
+    return RedirectResponse(f"/tasks/{task_id}#sro-preview", status_code=303)
 
 
 @router.post("/tasks/{task_id}/submit-person/resume", name="resume_person_card")

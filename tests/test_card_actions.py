@@ -41,6 +41,7 @@ def _person_task(*, status=TaskStatus.approved, browser_decision="", dry_run=Tru
         approved_by_id=7 if status == TaskStatus.approved else None,
         updated_at=datetime(2026, 11, 5), browser_decision=browser_decision,
         dry_run=dry_run, record_url=record_url, document=None,
+        preview_mode="live_session", screenshots=[], preview_destination={},
     )
 
 
@@ -127,7 +128,41 @@ class PersonCardActionRouteTests(unittest.TestCase):
         self.assertEqual(create.call_args.kwargs["source_review_token"], "review-token")
         self.db.commit.assert_called_once()
 
-    def test_server_preview_goes_to_mode_selection_before_any_browser_job(self):
+    def test_direct_review_uses_current_card_and_manual_shots_without_a_mode_picker(self):
+        card = _person_card()
+        task = _person_task()
+        card.values["address"]["value"] = "Тестовый адрес"
+        self.db.get.side_effect = [card, task, card, task]
+        self.app.dependency_overrides[current_user] = lambda: SimpleNamespace(
+            id=7, login="synthetic", full_name="Synthetic employee", sro_login="synthetic", is_active=True,
+        )
+
+        def admit(db, source, user, mode, token, **options):
+            self.assertEqual((mode, options), ("manual", {"prepare_address": False}))
+            source.preview_destination = {"debtor_card_id": card.id}
+            return "nonce"
+
+        with (patch.object(routes_assignments.person_submission, "enabled", return_value=True),
+              patch.object(routes_assignments.tasks, "lock_task_for_update"),
+              patch.object(routes_assignments.tasks, "approval_matches", return_value=True),
+              patch.object(assignments, "update_debtor_card", return_value=card) as update,
+              patch.object(assignments, "sync_card_to_approved_task"),
+              patch.object(routes_assignments.person_submission, "admit", side_effect=admit),
+              patch.object(routes_tasks, "enqueue_person_submission") as enqueue):
+            page = self.client.get("/debtors/5").text
+            self.assertIn('value="sro_review">Сохранить в СРОАрбитре', page)
+            self.assertIn('value="registration" selected', page)
+            self.assertNotIn("Выбрать способ", page)
+            response = self.client.post("/debtors/5", data={
+                "version": "3", "action": "sro_review", "source_review_token": routes_assignments.tasks.review_token(task),
+                "sro_address_kind": "registration", **_person_values(address="Тестовый адрес"),
+            }, follow_redirects=False)
+        self.assertEqual(response.headers["location"], "/tasks/55#sro-preview")
+        self.assertEqual(update.call_args.args[4]["address_kind"], "registration")
+        self.db.commit.assert_called_once()
+        enqueue.assert_called_once_with(55, 7, "nonce")
+
+    def test_legacy_preview_redirect_never_starts_a_browser_job(self):
         card = _person_card(state="reviewed")
         task = _person_task()
         self.db.get.side_effect = [card, task]

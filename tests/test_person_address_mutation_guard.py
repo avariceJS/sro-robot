@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import unittest
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -12,6 +13,7 @@ from sro_robot.platform.client import (
     PERSON_ADDRESS_SAVE_SELECTOR, PERSON_ADDRESS_SAVE_TARGET, PERSON_SAVE_TARGET, SroClient,
 )
 from sro_robot.platform.errors import SroError
+from sro_robot.platform.firm_address import verify_person_address_blank, verify_saved_person_address
 
 
 BASE = "https://synthetic.invalid"
@@ -229,6 +231,53 @@ class PersonAddressMutationGuardTests(unittest.TestCase):
         ).fulfill.assert_called_once()
         client.click_operator_person_address_save()
         _post(client, PATH, PERSON_ADDRESS_SAVE_TARGET).abort.assert_called_once()
+
+    def test_new_person_waits_for_named_multipart_address_before_main_save(self):
+        client = self.client()
+        client.arm_owned_person_add()
+        _post(client, "/register/person_list.aspx", "ctl00$pContent$BtnAddPerson")
+        client._new_person_form_url = FORM
+
+        def child(**options):
+            return _post(client, PATH, PERSON_ADDRESS_SAVE_TARGET, named=True, multipart=True, **options)
+
+        child().abort.assert_called_once()
+        client.authorize_new_person_save(FORM)
+        client.arm_operator_person_address_add()
+        _post(client, PATH, PERSON_ADDRESS_ADD_TARGET, multipart=True).fulfill.assert_called_once()
+        child().abort.assert_called_once()
+        wait = client.page.expect_response.return_value
+
+        def dispatch_after_click(*_):
+            client.page.locator.return_value.click.assert_called_once()
+            child(frame=object()).abort.assert_called_once()
+            child(extra={PERSON_SAVE_TARGET: "Сохранить"}).abort.assert_called_once()
+            route = child()
+            route.fulfill.assert_called_once()
+            self.assertTrue(client.page.expect_response.call_args.args[0](SimpleNamespace(request=route.request)))
+            child().abort.assert_called_once()
+
+        wait.__exit__.side_effect = dispatch_after_click
+        client.click_operator_person_address_save()
+        wait.__exit__.side_effect = None
+        client.cfg.timeout_ms = 1000
+        client.el, client.sel = MagicMock(), MagicMock()
+        client.el.return_value.is_visible.return_value = True
+        client.el.return_value.evaluate.return_value = "Адрес регистрации Примерск"
+        with self.assertRaises(SroError):
+            verify_person_address_blank(client)
+        client.arm_operator_person_save(FORM)
+        client.page.locator.return_value.click.side_effect = lambda: _post(
+            client, PATH, PERSON_SAVE_TARGET, multipart=True,
+        ).fulfill.assert_called_once()
+        client.click_operator_person_save()
+        verify_saved_person_address(client, {
+            "row_count": "1", "row_sha256": hashlib.sha256("Адрес регистрации Примерск".encode()).hexdigest(),
+        })
+        client.el.return_value.click.assert_not_called()
+        with self.assertRaises(SroError):
+            client.click_operator_person_save()
+        child().abort.assert_called_once()
 
     def test_live_address_post_never_follows_a_redirect_or_replays(self):
         client = self.client()

@@ -221,19 +221,20 @@
   <p>{{ {'registration':'Адрес регистрации', 'actual':'Фактический адрес', 'postal':'Почтовый адрес'}.get(submission_card.address_kind.value, 'Адрес') }} · {{ submission_card.address.value or 'не указан' }}</p>
   <form method="post" action="{{ url_for('submit_person_card', task_id=task.id) }}">
     <input type="hidden" name="review_token" value="{{ review_token }}">
-    <fieldset>
-      <legend>Как сохранить эту карточку</legend>
-      <p><label><input type="radio" name="mode" value="manual" checked> {% if submission_prepare_address %}Вручную — Office запишет адрес при подготовке и покажет оба снимка до вашего подтверждения сохранения карточки.{% else %}Вручную — покажите мне заполненную форму. Я подтвержу сохранение в Office.{% endif %}</label></p>
-      <p><label><input type="radio" name="mode" value="auto"> Автоматически — сохранить в СРОАрбитре сразу после проверки дублей и полей.</label></p>
-    </fieldset>
-    <p class="muted">Открытие формы может оставить пустую запись в СРОАрбитре даже при отмене.{% if not submission_prepare_address %} Адрес вносится при сохранении.{% endif %}</p>
-    <button type="submit" class="btn-primary"{% if submission_prepare_address %} name="prepare_address" value="true"{% endif %}>Проверить и создать при отсутствии</button>
+    <input type="hidden" name="mode" value="manual">
+    {% if submission_card.address.value and not submission_card.address_kind.value %}
+      {% with kind = ((internal_card.values.get('address_kind') or {}).get('value') if internal_card else none) %}
+        {% include '_sro_address_kind.html' %}
+      {% endwith %}
+    {% endif %}
+    <p class="muted">Сначала откроются снимки. {% if submission_prepare_address %}Адрес будет записан при подготовке. {% endif %}Карточка сохранится после нажатия «Сохранить» под снимками. При отмене в СРОАрбитре может остаться пустой бланк.</p>
+    <button type="submit" class="btn-primary"{% if submission_prepare_address %} name="prepare_address" value="true"{% endif %}>Сохранить в СРОАрбитре</button>
   </form>
 </section>
 {% endif %}
 {% if (not recognition_only or manual_sro_preview_enabled|default(false)) and task.status == TaskStatus.writing and task.dry_run and not task.error %}
-<div class="panel panel-preview">
-  {% if submission %}<p>{% if request.query_params.get('sro_delivery') == 'unknown' %}Получение команды не подтверждено. Проверьте состояние задания перед повтором.{% elif task.preview_destination.mode == 'auto' %}Проверяем дубли и сохраняем карточку в СРОАрбитре.{% else %}Готовим форму СРОАрбитра для вашей проверки.{% endif %}</p>
+<div class="panel panel-preview"{% if submission %} id="sro-preview"{% endif %}>
+  {% if submission %}<p>{% if request.query_params.get('sro_delivery') == 'unknown' %}Получение команды не подтверждено. Проверьте состояние задания перед повтором.{% else %}Готовим форму СРОАрбитра для вашей проверки.{% endif %}</p>
   {% elif recognition_only and manual_sro_preview_enabled %}<p>Выполняется ручная подготовка формы СРО и снимков. Сохранение в СРО отключено; после обработки проверьте фотографии формы.</p>
   {% elif task.browser_decision in ('open_sro_form', 'opening_sro_form') %}<p>{% if request.query_params.get('sro_delivery') == 'unknown' %}Внутренняя карточка сохранена. Доставка запроса в СРОАрбитр пока не подтверждена.{% else %}Карточка сохранена у нас. Готовим форму для вкладки Chrome.{% endif %}</p>
   {% else %}<p>Робот использует вашу сессию СРО и готовит снимки заполненной формы. Если сессия истекла, войдите в приложение снова. По снимкам можно проверить заполнение формы.</p>{% endif %}
@@ -241,7 +242,7 @@
 {% endif %}
 
 {% if (not recognition_only or manual_sro_preview_enabled|default(false)) and task.status == TaskStatus.writing and task.error and not task.screenshots %}
-<div class="panel panel-preview">
+<div class="panel panel-preview"{% if submission %} id="sro-preview"{% endif %}>
   {% if submission %}<p>Проверьте состояние карточки в СРОАрбитре. Повторная отправка остановлена.</p>
   {% elif recognition_only and manual_sro_preview_enabled %}<p>Ручная подготовка формы остановлена до появления снимков. Сохранение отключено. Проверьте состояние задания и предыдущей попытки; автоматический повтор не предлагается.</p>
   {% elif task.browser_decision in ('open_sro_form', 'opening_sro_form', 'save_reviewed', 'saving_reviewed', 'preview_failed') %}<p>Внутренняя карточка доступна по ссылке выше. Проверьте сообщение СРОАрбитра.</p>

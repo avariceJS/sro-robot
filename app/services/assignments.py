@@ -1428,6 +1428,8 @@ def update_debtor_card(
     if field_names is None:
         raise DraftNotReady("Неизвестный тип внутренней карточки")
 
+    if entity_kind == "person" and "address_kind" in values:
+        field_names = (*field_names, "address_kind")
     updated = dict(debtor.values or {})
     for name in field_names:
         value = (values.get(name) or "").strip()
