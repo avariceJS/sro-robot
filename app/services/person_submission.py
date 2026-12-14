@@ -24,7 +24,7 @@ def available(task, user) -> bool:
     return bool(enabled() and task.status == TaskStatus.approved and task.scenario == "person_card"
                 and task.preview_mode == "live_session" and task.approved_by_id == user.id
                 and not (task.browser_decision or task.screenshots or task.preview_destination or task.record_url)
-                and user.is_active and user.sro_login)
+                and getattr(user, "is_active", False) and getattr(user, "sro_login", "").strip())
 
 
 def can_redeliver(task, user_id: int) -> bool:

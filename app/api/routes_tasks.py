@@ -1178,7 +1178,7 @@ def task_page(
                                 if autostart or getattr(task, "browser_decision", "") == "chrome_ready" else ""),
             "submission_retry": person_submission.can_redeliver(task, user.id),
             "submission_card": fields.card_of(task) if (
-                person_submission.available(task, user) and not matching_debtor
+                not matching_debtor and person_submission.available(task, user)
             ) else None,
             "preview_can_save": (
                 (getattr(task, "preview_destination", None) or {}).get("mode") == "manual"

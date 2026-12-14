@@ -2682,6 +2682,10 @@ class WorkflowConcurrencyPostgreSQLTests(unittest.TestCase):
                     token = tasks.review_token(db.get(Task, task_id))
                 path = f"/tasks/{task_id}"
                 data = {"review_token": token, "mode": mode}
+                actor.is_active = False
+                self.assertNotIn('id="sro-submission"', http.get(path).text)
+                self.assertEqual(http.post(path + "/submit-person", data=data).status_code, 409)
+                actor.is_active = True
                 self.assertIn('id="sro-submission"', http.get(path).text)
                 self.assertEqual(http.post(path + "/submit-person", data={**data, "mode": "bad"}).status_code, 409)
                 response = http.post(path + "/submit-person", data=data)
