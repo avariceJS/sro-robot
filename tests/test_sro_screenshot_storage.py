@@ -34,7 +34,8 @@ class SroScreenshotStorageTests(unittest.TestCase):
                 <div id="{ids['person_contacts_panel']}">
                 <div><a id="{ids['person_address_add']}">Добавить адрес</a></div>
                 <table><tr><td>Адрес регистрации</td><td><a>{line}</a> | Копировать</td></tr></table>
-                Телефоны <input id="{ids['person_contact_phone']}">
+                <table><tr><th>Телефоны</th><td><table><tr><th>Стационарные</th></tr>
+                  <tr><td><input id="{ids['person_contact_phone']}"></td></tr></table></td></tr></table>
                 <textarea id="{ids['person_contact_comment']}"></textarea>
                 </div>
               </div>
@@ -54,23 +55,23 @@ class SroScreenshotStorageTests(unittest.TestCase):
             receipt = observed_person_address(client, line, "registration")
             with Image.open(saved_person_address_shot(client, receipt)) as image:
                 self.assertEqual(image.size, (810, 420))
-            page.locator("table").evaluate("t => t.outerHTML='<div>' + t.outerHTML + '</div>'")
+            page.locator("table").first.evaluate("t => t.outerHTML='<div>' + t.outerHTML + '</div>'")
             page.locator("a").first.evaluate("a => a.onclick=()=>document.querySelector('tr').remove()")
             self.assertEqual(observed_person_address(client, line, "registration"), receipt)
             with Image.open(saved_person_address_shot(client, receipt)) as image:
                 self.assertEqual(image.size, (810, 420))
-            page.locator("tr").evaluate("r => r.after(r.cloneNode(true))")
+            page.locator("table").first.locator("tr").evaluate("r => r.after(r.cloneNode(true))")
             with self.assertRaises(SroError):
                 observed_person_address(client, line, "registration")
-            page.locator("tr").last.evaluate("r => r.remove()")
+            page.locator("table").first.locator("tr").last.evaluate("r => r.remove()")
             for other, kind in ((line, "postal"), (line[:-1] + "3", "registration")):
                 with self.assertRaises(SroError):
                     observed_person_address(client, other, kind)
-            page.locator("tr").evaluate("row => row.remove()")
+            page.locator("tr").first.evaluate("row => row.remove()")
             self.assertIsNone(observed_person_address(client, line, "registration"))
             with self.assertRaises(SroError):
                 saved_person_address_shot(client, receipt)
-            page.locator("table").evaluate("t => t.outerHTML='<div><a>Копировать</a></div>'")
+            page.locator("table").first.evaluate("t => t.outerHTML='<div><a>Копировать</a></div>'")
             with self.assertRaises(SroError):
                 observed_person_address(client, line, "registration")
             client.el("person_contact_phone").evaluate("phone => phone.remove()")
