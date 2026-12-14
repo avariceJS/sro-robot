@@ -1177,6 +1177,7 @@ def task_page(
             "kad_blank_token": (assignments.kad_blank_assignment_token(task, internal_card)
                                 if autostart or getattr(task, "browser_decision", "") == "chrome_ready" else ""),
             "submission_retry": person_submission.can_redeliver(task, user.id),
+            "submission_resume": person_submission.can_resume(task, user),
             "submission_has_address": bool(
                 (getattr(task, "preview_destination", None) or {}).get("submission")
                 and (fields.card_of(task).address.value or "").strip()
@@ -1650,6 +1651,24 @@ def _deliver_submission(task_id: int, user_id: int, nonce: str) -> RedirectRespo
     return RedirectResponse(f"/tasks/{task_id}", status_code=303)
 
 
+@router.post("/tasks/{task_id}/submit-person/resume", name="resume_person_card")
+def resume_person_card(
+    task_id: DatabaseId,
+    preview_token: str = Form(),
+    user: User = Depends(current_user),
+    db: Session = Depends(get_session),
+):
+    task = _require_task(db, task_id)
+    try:
+        nonce = person_submission.resume(db, task, user, preview_token)
+    except tasks.InvalidTaskTransition:
+        raise HTTPException(409, "Задание изменилось. Обновите страницу.") from None
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from None
+    db.commit()
+    return _deliver_submission(task_id, user.id, nonce)
+
+
 @router.post("/tasks/{task_id}/submit-person/redeliver", name="redeliver_person_card")
 def redeliver_person_card(
     task_id: DatabaseId,
@@ -1925,7 +1944,9 @@ def task_shot(
         content = read_screenshot(str(shots[index]))
     except (OSError, ValueError, TypeError):
         raise HTTPException(status_code=404, detail="Снимок не найден") from None
-    return Response(content, media_type="image/png", headers={"X-Content-Type-Options": "nosniff"})
+    return Response(content, media_type="image/png", headers={
+        "X-Content-Type-Options": "nosniff", "Cache-Control": "no-store",
+    })
 
 
 @router.get("/tasks/{task_id}/status", name="task_status")
@@ -1938,7 +1959,13 @@ def task_status(
     task = _require_task(db, task_id)
     parts = [f'<span class="status" data-task-state="{task.status.value}">{html.escape(tasks.status_label(db, task))}</span>']
     if task.error:
-        parts.append(f'<div class="msg-error">{html.escape(task.error)}</div>')
+        error = (
+            "Закрытие прежнего бланка не подтверждено."
+            if task.error == tasks.SRO_PREVIEW_FAILURE_MESSAGES["person_close_unverified"]
+            and person_submission.can_resume(task, user)
+            else task.error
+        )
+        parts.append(f'<div class="msg-error">{html.escape(error)}</div>')
     if task.record_url:
         url = html.escape(task.record_url, quote=True)
         parts.append(f'<div><a href="{url}" target="_blank" rel="noopener">Запись в СРО</a></div>')
@@ -1960,7 +1987,9 @@ def task_status(
             and request.query_params["decision"] != (task.browser_decision or "")):
         response.headers["HX-Refresh"] = "true"
     if (request.headers.get("HX-Request", "").lower() == "true"
-            and request.query_params.get("sro_pending") == "1" and task.error):
+            and request.query_params.get("sro_pending") == "1"
+            and (task.error or (task.browser_decision == "resume_requested"
+                                and person_submission.can_resume(task, user)))):
         response.headers["HX-Refresh"] = "true"
     if (
         task.status not in ACTIVE_TASK_STATUSES

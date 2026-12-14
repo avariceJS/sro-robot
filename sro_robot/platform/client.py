@@ -122,6 +122,7 @@ class SroClient:
         self._new_firm_form_url: str | None = None
         self._owned_person_form_url: str | None = None
         self._owned_person_preview_url: str | None = None
+        self._resumed_person_form_url: str | None = None
         self._owned_firm_form_url: str | None = None
         self._owned_firm_preview_url: str | None = None
         self._firm_add_pending = False
@@ -363,9 +364,9 @@ class SroClient:
             if path == "/register/person_card.aspx" and event_target == PERSON_ADDRESS_SAVE_TARGET:
                 self._person_address_save_pending = False
                 self._person_address_save_used = True
-                if not self._person_add_used:
+                if not self._live_person_save_bound():
                     self._person_address_save_request = request
-            if (self._person_add_used and self.operator_save_enabled and path == "/register/person_card.aspx"
+            if (self._live_person_save_bound() and path == "/register/person_card.aspx"
                     and event_target in {PERSON_ADDRESS_ADD_TARGET, PERSON_ADDRESS_SAVE_TARGET, PERSON_ADDRESS_CANCEL_TARGET}):
                 try:
                     response = route.fetch(max_redirects=0, max_retries=0, timeout=15_000)
@@ -465,6 +466,7 @@ class SroClient:
                     self._new_firm_form_url = None
                     self._owned_person_form_url = None
                     self._owned_person_preview_url = None
+                    self._resumed_person_form_url = None
                     self._owned_firm_form_url = None
                     self._owned_firm_preview_url = None
                     self._firm_add_pending = False
@@ -669,7 +671,7 @@ class SroClient:
             not self.prepare_only or not self.owned_add_required
             or self.operator_save_enabled
             or self._person_add_pending or self._person_add_used
-            or self._new_person_form_url is not None
+            or self._new_person_form_url is not None or self._resumed_person_form_url is not None
         ):
             raise SroError("Owned person Add claim is invalid")
         self._person_add_pending = True
@@ -752,11 +754,21 @@ class SroClient:
 
     def authorize_new_person_save(self, form_url: str) -> None:
         """Promote only this live one-shot Add after the committed Save claim."""
-        if (not self.prepare_only or self.operator_save_enabled or not self.owned_person_add_observed()
-                or not PERSON_GUID_QUERY.fullmatch(urlsplit(form_url).query)
-                or self.page.url != form_url or form_url != self._new_person_form_url
-                or self._operator_save_used or self._person_address_add_used):
+        if not self.owned_person_add_observed() or form_url != self._new_person_form_url:
             raise SroError("The live person form does not match the authorized Add")
+        self._authorize_live_person_save(form_url)
+
+    def authorize_resumed_person_save(self, form_url: str) -> None:
+        """Promote the exact resumed technical blank after the committed Save claim."""
+        if not self.resumed_person_form_bound(form_url):
+            raise SroError("The live person form does not match the authorized continuation")
+        self._authorize_live_person_save(form_url)
+
+    def _authorize_live_person_save(self, form_url: str) -> None:
+        if (not self.prepare_only or self.operator_save_enabled
+                or not PERSON_GUID_QUERY.fullmatch(urlsplit(form_url).query) or self.page.url != form_url
+                or self._operator_save_used or self._person_address_add_used):
+            raise SroError("The live person form cannot be authorized for Save")
         self.operator_save_enabled = True
         try:
             self.bind_owned_person_form(form_url)
@@ -764,13 +776,17 @@ class SroClient:
             self.operator_save_enabled = False
             raise
 
+    def _live_person_save_bound(self) -> bool:
+        form_url = self._owned_person_form_url
+        return bool(
+            self.operator_save_enabled and form_url and self.page.url == form_url
+            and ((self.owned_person_add_observed() and form_url == self._new_person_form_url)
+                 or self.resumed_person_form_bound(form_url))
+        )
+
     def _person_address_authorized(self) -> bool:
-        # Unqualified preview Add/Cancel stays off. A submitted new card can
-        # only enter its child editor after the one-shot Save decision.
-        return PERSON_ADDRESS_PREVIEW_QUALIFIED or bool(
-            self.operator_save_enabled and self.owned_person_add_observed()
-            and self._owned_person_form_url and self._owned_person_form_url == self._new_person_form_url
-            and self.page.url == self._owned_person_form_url and not self._operator_save_used
+        return PERSON_ADDRESS_PREVIEW_QUALIFIED or (
+            self._live_person_save_bound() and not self._operator_save_used
         )
 
     def arm_operator_person_address_add(self) -> None:
@@ -900,6 +916,18 @@ class SroClient:
         ):
             raise SroError("Owned person preview identity is invalid")
         self._owned_person_preview_url = form_url
+
+    def bind_resumed_person_preview(self, form_url: str) -> None:
+        """Bind an identified technical blank previously allocated by this task."""
+        if (self._person_add_pending or self._person_add_used or self._new_person_form_url is not None
+                or not PERSON_GUID_QUERY.fullmatch(urlsplit(form_url).query)):
+            raise SroError("Person preview continuation identity is invalid")
+        self.bind_owned_person_preview(form_url)
+        self._resumed_person_form_url = form_url
+
+    def resumed_person_form_bound(self, form_url: str) -> bool:
+        return bool(form_url and form_url == self._resumed_person_form_url == self._owned_person_preview_url
+                    and self.page.url == form_url)
 
     def bind_owned_firm_form(self, form_url: str) -> None:
         """Bind only the exact firm GUID committed before this browser opened."""

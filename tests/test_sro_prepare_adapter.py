@@ -4,12 +4,18 @@ from __future__ import annotations
 
 import unittest
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
+from urllib.parse import urlencode
 
 from sro_robot.core.models import DebtorCard, Field
 from sro_robot.scenarios import person_card as person_card_module
 from sro_robot.scenarios.person_card import PersonCardScenario
+from sro_robot.platform.client import PERSON_ADDRESS_ADD_TARGET, SroClient
 from sro_robot.platform.errors import SroError
+
+
+RESUME_PATH = "/register/person_card.aspx?id=01234567-89ab-cdef-0123-456789abcdef"
+RESUME_URL = "https://synthetic.invalid" + RESUME_PATH
 
 
 class _Value:
@@ -115,6 +121,10 @@ class SyntheticSroFormAdapter:
         self._owned_person_form_url = url
         self.events.append("owned_person_preview_bound")
 
+    def bind_resumed_person_preview(self, url: str) -> None:
+        assert self.page.url == url
+        self.events.append("owned_person_resumed")
+
     def is_logged_in(self) -> bool:
         return True
 
@@ -182,6 +192,103 @@ class SroPrepareAdapterTests(unittest.TestCase):
             middle_name=Field("Петрович", 1.0, "synthetic"),
             inn=Field("500100732259", 1.0, "synthetic"),
         )
+
+    def test_resume_previews_and_discards_on_the_same_guid_without_add(self):
+        card = self.card()
+        card.address = Field("Синтетический адрес", 1.0, "synthetic")
+        card.address_kind = Field("actual", 1.0, "synthetic")
+        adapter = SyntheticSroFormAdapter()
+        get = adapter.goto
+
+        def rehydrate(path: str) -> None:
+            get(path)
+            adapter.values = {}
+
+        adapter.goto = rehydrate
+
+        def view(shots):
+            self.assertEqual(shots, [
+                "synthetic://preview/person_general_review", "synthetic://preview/address"
+            ])
+            self.assertEqual(adapter.events.count("fresh_get:" + RESUME_PATH), 2)
+            self.assertEqual(adapter.values["inn"], card.form_inn)
+            return "close"
+
+        def check_address(client):
+            self.assertEqual(client.page.url, RESUME_URL)
+            self.assertFalse(client.values.get("first_name"))
+            client.events.append("address_checked")
+
+        with (
+            patch.object(person_card_module, "verify_person_address_blank", side_effect=check_address),
+            patch.object(person_card_module, "person_address_review_shot",
+                         return_value="synthetic://preview/address"),
+        ):
+            result = PersonCardScenario().run(
+                adapter, card, SimpleNamespace(ask=view), submission=True, resume_record_url=RESUME_URL,
+            )
+        self.assertTrue(result.ok)
+        self.assertFalse(result.saved)
+        self.assertEqual(adapter.events.count("address_checked"), 2)
+        self.assertEqual(adapter.events.count("fresh_get:" + RESUME_PATH), 3)
+        self.assertNotIn("add_blank_person", adapter.events)
+        self.assertNotIn("close_without_save", adapter.events)
+
+    def test_resume_refuses_nonblank_record_and_address_before_filling(self):
+        nonblank = SyntheticSroFormAdapter(prefilled={"first_name": "Сохранённое поле"})
+        with self.assertRaisesRegex(SroError, "was not blank"):
+            PersonCardScenario().run(
+                nonblank, self.card(), CloseReviewGate(), submission=True, resume_record_url=RESUME_URL,
+            )
+        address = SyntheticSroFormAdapter()
+        with (
+            patch.object(person_card_module, "verify_person_address_blank",
+                         side_effect=SroError("Owned SRO card already has an address")),
+            self.assertRaisesRegex(SroError, "already has an address"),
+        ):
+            PersonCardScenario().run(
+                address, self.card(), CloseReviewGate(), submission=True, resume_record_url=RESUME_URL,
+            )
+        self.assertFalse(any(event.startswith("fill:") for event in nonblank.events + address.events))
+
+    def test_resume_client_promotes_only_bound_guid_without_faking_add(self):
+        client = SroClient(
+            cfg=SimpleNamespace(base_url="https://synthetic.invalid/default.aspx"),
+            prepare_only=True, owned_add_required=True,
+        )
+        client.page = SimpleNamespace(url=RESUME_URL, main_frame=object())
+
+        def editor_request(url):
+            route = MagicMock()
+            route.request = SimpleNamespace(
+                method="POST", url=url, frame=client.page.main_frame,
+                post_data=urlencode({"__EVENTTARGET": PERSON_ADDRESS_ADD_TARGET}),
+            )
+            route.fetch.return_value.status = 200
+            client._guard_prepare_only_request(route)
+            return route
+
+        with self.assertRaises(SroError):
+            client.authorize_resumed_person_save(RESUME_URL)
+        client.bind_resumed_person_preview(RESUME_URL)
+        with self.assertRaises(SroError):
+            client.arm_owned_person_add()
+        with self.assertRaises(SroError):
+            client.arm_operator_person_address_add()
+        editor_request(RESUME_URL).abort.assert_called_once_with("blockedbyclient")
+        with self.assertRaises(SroError):
+            client.authorize_resumed_person_save(RESUME_URL + "0")
+        client.authorize_resumed_person_save(RESUME_URL)
+        self.assertFalse(client.owned_person_add_observed())
+        self.assertTrue(client.operator_save_enabled)
+        client.arm_operator_person_address_add()
+        editor_request(RESUME_URL + "0").abort.assert_called_once_with("blockedbyclient")
+        allowed = editor_request(RESUME_URL)
+        allowed.fetch.assert_called_once_with(max_redirects=0, max_retries=0, timeout=15_000)
+        allowed.fulfill.assert_called_once()
+        editor_request(RESUME_URL).abort.assert_called_once_with("blockedbyclient")
+        with self.assertRaises(SroError):
+            client.authorize_resumed_person_save(RESUME_URL)
 
     def test_default_prepare_only_rejects_save_decision(self):
         adapter = SyntheticSroFormAdapter()

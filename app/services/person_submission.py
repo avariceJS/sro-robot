@@ -1,10 +1,13 @@
-"""One employee request for one fresh person form in an isolated browser."""
+"""One employee request to open or resume a person form in an isolated browser."""
 
 from __future__ import annotations
 
 import hashlib
 import secrets
 import time
+from urllib.parse import urlsplit
+
+from sro_robot.platform.client import PERSON_GUID_QUERY
 
 from ..db.base import session_scope
 from ..db.models import Task, TaskStatus, User
@@ -30,8 +33,77 @@ def available(task, user) -> bool:
 def can_redeliver(task, user_id: int) -> bool:
     dest = getattr(task, "preview_destination", None) or {}
     return bool(dest.get("submission") and enabled() and task.approved_by_id == user_id
-                and task.status == TaskStatus.writing and not task.browser_decision
-                and not task.screenshots and task.dry_run and time.time() < dest.get("expires", 0))
+                and ((task.status == TaskStatus.writing and not task.browser_decision and not task.screenshots)
+                     or resume_pending(task))
+                and task.dry_run and time.time() < dest.get("expires", 0))
+
+
+def _record_url(task) -> str:
+    url = (getattr(task, "preview_destination", None) or {}).get("form")
+    if tasks._verified_person_record_url(url) and PERSON_GUID_QUERY.fullmatch(urlsplit(url).query):
+        return url
+    return ""
+
+
+def can_resume(task, user) -> bool:
+    dest = getattr(task, "preview_destination", None) or {}
+    login = getattr(user, "sro_login", "") or ""
+    nonblank = {"new_person_not_blank", "person_address_drift", "person_owned_drift"}
+    return bool(
+        enabled() and task.status == TaskStatus.awaiting_preview and task.scenario == "person_card"
+        and getattr(task, "preview_mode", None) == "live_session"
+        and getattr(task, "dry_run", False) and not getattr(task, "record_url", None)
+        and getattr(task, "error", "") not in (tasks.SRO_PREVIEW_FAILURE_MESSAGES[key] for key in nonblank)
+        and (task.browser_decision in ("closed", "preview_failed")
+             or (task.browser_decision == "expired"
+                 and task.error == "Время ожидания истекло; форма закрыта без записи")
+             or (resume_pending(task) and time.time() >= dest.get("expires", 0)))
+        and dest.get("submission") and _record_url(task) and task.approved_by_id == user.id
+        and getattr(user, "is_active", False) and login.strip()
+        and dest.get("principal") == tasks._sro_principal_digest(login)
+    )
+
+
+def resume_pending(task) -> bool:
+    dest = getattr(task, "preview_destination", None) or {}
+    return bool(task.status == TaskStatus.awaiting_preview and task.browser_decision == "resume_requested"
+                and dest.get("resume") is True and dest.get("mode") == "manual" and _record_url(task))
+
+
+def resume(db, task, user, preview_token: str) -> str:
+    tasks.lock_task_for_update(db, task)
+    if (not can_resume(task, user) or not preview_token
+            or preview_token != tasks.preview_token(task) or not tasks.approval_matches(db, task)):
+        raise ValueError("Этот бланк нельзя возобновить. Обновите задание и проверьте его состояние.")
+    external = auth.active_external_state(db, user.id, settings.secret_key)
+    if not external:
+        raise ValueError("Войдите заново для подключения к СРОАрбитру.")
+    dest = task.preview_destination
+    if not matches(db, task, user, dest["submission"], dest.get("session_id")):
+        raise ValueError("Внутренняя карточка изменилась. Сверьте её с заданием.")
+    nonce = secrets.token_hex(24)
+    task.preview_destination = {
+        **dest, "submission": nonce, "mode": "manual", "resume": True,
+        "session_id": external[0], "expires": int(time.time()) + 600,
+    }
+    task.browser_decision = "resume_requested"
+    task.error = ""
+    tasks.log(db, task, "writing_started", "Запрошено продолжение в том же бланке СРО",
+              user_id=user.id, payload={"dry_run": True})
+    db.flush()
+    return nonce
+
+
+def claim_resume(db, task, user_id: int, nonce: str) -> bool:
+    tasks.lock_task_for_update(db, task)
+    if (not resume_pending(task) or not can_redeliver(task, user_id)
+            or task.preview_destination["submission"] != nonce):
+        return False
+    task.browser_decision = "preparing"
+    task.error = ""
+    tasks.log(db, task, "preview_claimed", user_id=user_id)
+    db.flush()
+    return True
 
 
 def admit(db, task, user, mode: str, review_token: str) -> str:
@@ -83,18 +155,20 @@ class SubmissionGate(DbReviewGate):
 
     def ask(self, screenshots):
         url = self.client.page.url
-        if not (self.client.owned_person_add_observed() and tasks._verified_person_record_url(url)
-                and url == self.client._new_person_form_url and screenshots):
-            raise tasks.InvalidTaskTransition("New person form is not identified")
         with session_scope() as db:
             task = db.get(Task, self.task_id, with_for_update=True)
             if (task.browser_decision != "preparing" or not self._current(db, task)
                     or time.time() >= task.preview_destination["expires"]):
                 raise tasks.InvalidTaskTransition("Person request changed or expired")
+            resumed = task.preview_destination.get("resume") is True
+            bound = (url == _record_url(task) and self.client.resumed_person_form_bound(url) if resumed
+                     else self.client.owned_person_add_observed() and url == self.client._new_person_form_url)
+            if not (bound and tasks._verified_person_record_url(url) and screenshots):
+                raise tasks.InvalidTaskTransition("Person form is not identified")
             task.preview_destination = {**task.preview_destination, "form": url}
             task.preview_screenshot_sha256 = [hashlib.sha256(read_screenshot(path)).hexdigest() for path in screenshots]
             db.flush()
-            tasks.begin_preview(db, task, screenshots, self.user_id)
+            tasks.begin_preview(db, task, screenshots, self.user_id, resumed=resumed)
             token = tasks.preview_token(task)
             if task.preview_destination["mode"] == "auto":
                 if not tasks.decide_preview(db, task, "save", self.user_id, expected_token=token):
@@ -111,7 +185,10 @@ class SubmissionGate(DbReviewGate):
                             or not tasks.consume_preview_save(db, task, self.user_id, token)):
                         raise tasks.InvalidTaskTransition("Person save was not authorized")
                 # The durable save_started marker must precede even a child postback.
-                self.client.authorize_new_person_save(url)
+                if resumed:
+                    self.client.authorize_resumed_person_save(url)
+                else:
+                    self.client.authorize_new_person_save(url)
                 return "save"
             time.sleep(POLL_S)
         self.expire()

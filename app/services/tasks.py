@@ -1568,12 +1568,18 @@ def begin_preview(
     task: Task,
     screenshots: list[str],
     user_id: int | None = None,
+    *,
+    resumed: bool = False,
 ) -> None:
     """Publish screenshots; authorization remains separate from opening the form."""
-    _lock_expected_status(db, task, (TaskStatus.writing,))
+    _lock_expected_status(db, task, (TaskStatus.awaiting_preview if resumed else TaskStatus.writing,))
+    if resumed and (task.browser_decision != "preparing" or task.scenario != "person_card"
+                    or not (task.preview_destination or {}).get("resume")):
+        raise InvalidTaskTransition("Person preview continuation is not claimed")
     task.screenshots = list(screenshots)
     task.browser_decision = ""
-    transition_task_status(task, TaskStatus.awaiting_preview)
+    if not resumed:
+        transition_task_status(task, TaskStatus.awaiting_preview)
     log(
         db, task, "preview_started", user_id=user_id,
         payload={"screenshot_count": len(screenshots), "preview_token": preview_token(task)},
@@ -2390,6 +2396,7 @@ SRO_PREVIEW_FAILURE_MESSAGES = {
     "new_person_url_invalid": "СРО открыл неожиданную страницу вместо новой карточки.",
     "new_person_identity_unbound": "Не удалось связать открытую форму СРО с добавлением новой карточки.",
     "new_person_not_blank": "Новая форма СРО содержит данные; заполнение остановлено до внесения изменений.",
+    "person_address_drift": "В технической карточке СРО есть сохранённый адрес. Требуется сверка карточки.",
     "person_readback_mismatch": "СРО не принял одно из заполненных полей. Проверьте результат подготовки формы.",
     "person_address_review_unavailable": "Не удалось показать адресный раздел формы СРО. Проверьте состояние открытой формы.",
     "person_preview_no_match": "В СРОАрбитре пока не найдена карточка с этим ИНН. Проверьте реестр и результат предыдущей попытки.",

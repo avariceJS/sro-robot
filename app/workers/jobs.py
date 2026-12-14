@@ -277,12 +277,14 @@ def _prepare_sro_form_locked(task_id: int, user_id: int, *, open_sro_form: bool 
     try:
         with session_scope() as db:
             task = db.get(Task, task_id)
+            resuming = bool(task is not None and submission and person_submission.resume_pending(task))
             if (
                 task is None
                 or (task.status != TaskStatus.writing and not (
-                    open_sro_form and task_service.person_window_in_progress(task)))
+                    resuming or (open_sro_form and task_service.person_window_in_progress(task))))
                 or not task.dry_run
-                or task.browser_decision not in (("open_sro_form",) if open_sro_form else ("", "retry"))
+                or (not resuming and task.browser_decision not in
+                    (("open_sro_form",) if open_sro_form else ("", "retry")))
                 or task.scenario not in ("person_card", "entity_review")
             ):
                 return
@@ -340,7 +342,9 @@ def _prepare_sro_form_locked(task_id: int, user_id: int, *, open_sro_form: bool 
             save_options = {"open_sro_form": True} if open_sro_form else {}
             if blank_request:
                 save_options["blank_request"] = blank_request
-            if not task_service.claim_sro_preview(db, task, user_id, **save_options):
+            did_claim = (person_submission.claim_resume(db, task, user_id, submission) if resuming
+                         else task_service.claim_sro_preview(db, task, user_id, **save_options))
+            if not did_claim:
                 return
             claimed = True
             if submission and (
@@ -392,7 +396,8 @@ def _prepare_sro_form_locked(task_id: int, user_id: int, *, open_sro_form: bool 
                                     raise RuntimeError("Person identity changed during lookup")
                                 current.preview_destination = {**current.preview_destination, "existing": existing}
                                 current.browser_decision = "existing_found"
-                                task_service.transition_task_status(current, TaskStatus.awaiting_preview)
+                                if not resuming:
+                                    task_service.transition_task_status(current, TaskStatus.awaiting_preview)
                             return
                     elif durable_preview or not test_mode:
                         report = (
@@ -438,9 +443,15 @@ def _prepare_sro_form_locked(task_id: int, user_id: int, *, open_sro_form: bool 
                             client, bound_url, bound_baseline,
                         )
                     elif submission:
-                        client.arm_owned_person_add()
                         gate = person_submission.SubmissionGate(task_id, user_id, submission, client)
-                        result = scenario.run(client, card, gate=gate, submission=True)
+                        if resuming:
+                            result = scenario.run(
+                                client, card, gate=gate, submission=True,
+                                resume_record_url=destination["form"],
+                            )
+                        else:
+                            client.arm_owned_person_add()
+                            result = scenario.run(client, card, gate=gate, submission=True)
                     else:
                         gate = DbReviewGate(task_id, user_id=user_id)
                         result = scenario.run(client, card, gate=gate)

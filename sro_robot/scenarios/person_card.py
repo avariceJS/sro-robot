@@ -141,17 +141,22 @@ class PersonCardScenario(Scenario):
     def run(self, client: SroClient, card: DebtorCard,
             gate: ReviewGate | None = None, *,
             on_add=None, submission: bool = False,
+            resume_record_url: str | None = None,
             owned_record_url: str | None = None,
             expected_baseline: dict[str, str] | None = None) -> ScenarioResult:
         result = ScenarioResult()
         owned_flow = on_add is not None or owned_record_url is not None
         has_address = bool((card.address.value or "").strip())
         operator_save = client.prepare_only and getattr(client, "operator_save_enabled", False)
+        resume_baseline = None
+        if resume_record_url is not None and not submission:
+            raise SroError("Person continuation requires a reviewed submission", code="person_payload_invalid")
         if submission:
             if (owned_flow or not client.prepare_only or operator_save or gate is None
                     or self.validate(card) or self.submission_blockers(card)):
                 raise SroError("Person submission is invalid", code="person_payload_invalid")
-            client.require_owned_person_add_armed()
+            if resume_record_url is None:
+                client.require_owned_person_add_armed()
         if on_add is not None and gate is not None:
             raise SroError("Owned person Add cannot carry a Save decision", code="person_decision_invalid")
         if (owned_flow and getattr(client, "operator_save_enabled", False)
@@ -166,7 +171,9 @@ class PersonCardScenario(Scenario):
             raise SroError("Owned person preview fields are incomplete", code="person_payload_invalid")
 
         client.ensure_logged_in()
-        if owned_record_url is not None:
+        if resume_record_url is not None:
+            resume_baseline = self._reopen_empty_submission(client, resume_record_url)
+        elif owned_record_url is not None:
             if (not client.prepare_only or on_add is not None
                     or not isinstance(expected_baseline, dict)):
                 raise SroError("Owned person draft binding is invalid", code="person_owned_drift")
@@ -274,8 +281,17 @@ class PersonCardScenario(Scenario):
             raise SroError("Prepare-only mode permits closing without saving only")
 
         if decision != "save":
-            # Add can leave a technical blank row; Close discards the fields.
-            client.click_close()
+            if resume_record_url is None:
+                # Add can leave a technical blank row; Close discards the fields.
+                client.click_close()
+            else:
+                # A fresh GET discards browser-only edits and proves the
+                # same technical record is still blank.
+                self.verify_owned_blank_after_close(
+                    client, resume_record_url, resume_baseline, check_address=False,
+                )
+                verify_person_address_blank(client)
+                client.goto(self.list_path)
             if client.prepare_only:
                 closed_url = urlsplit(client.page.url)
                 trusted = urlsplit(client.cfg.base_url)
@@ -329,6 +345,25 @@ class PersonCardScenario(Scenario):
         if not submission:
             result.screenshots.append(str(client.shot("saved")))
         return result
+
+    def _reopen_empty_submission(self, client: SroClient, form_url: str) -> dict[str, str]:
+        target = urlsplit(form_url)
+        if (not self._is_verified_person_record_url(form_url, urlsplit(client.cfg.base_url))
+                or not client_module.PERSON_GUID_QUERY.fullmatch(target.query)):
+            raise SroError("Person continuation identity is invalid", code="person_owned_drift")
+        client.register_selectors(self.selectors)
+        client.goto(target.path + "?" + target.query)
+        if client.page.url != form_url or not client.is_logged_in():
+            raise SroError("Person continuation form changed", code="person_owned_drift")
+        client.el("last_name").wait_for(state="visible", timeout=client.cfg.timeout_ms)
+        client.settle()
+        baseline = self._blank_baseline(client)
+        client.bind_resumed_person_preview(form_url)
+        verify_person_address_blank(client)
+        # Address read-back uses the Contacts tab. Reopen General by GET
+        # and recheck the baseline before entering any fields.
+        self.verify_owned_blank_after_close(client, form_url, baseline, check_address=False)
+        return baseline
 
     @staticmethod
     def _verify_general_fields(client: SroClient, card: DebtorCard, sex: str | None,

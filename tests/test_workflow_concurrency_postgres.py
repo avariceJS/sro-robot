@@ -2643,6 +2643,8 @@ class WorkflowConcurrencyPostgreSQLTests(unittest.TestCase):
         from app.services import person_submission
         from app.workers import jobs
         from sro_robot.config import Config
+        from sro_robot.scenarios.base import ScenarioResult
+        from sro_robot.scenarios.person_card import PersonCardScenario
         from tests.test_sro_prepare_adapter import OperatorSaveAdapter
 
         actor = SimpleNamespace(id=self.user_id, sro_login="synthetic-concurrency", is_active=True)
@@ -2665,7 +2667,8 @@ class WorkflowConcurrencyPostgreSQLTests(unittest.TestCase):
             TestClient(app, headers={"Origin": "http://testserver"}, follow_redirects=False) as http,
         ):
             for outcome, inn in (("auto", "990000061012"), ("manual", "990000061196"),
-                                 ("existing", "990000061260"), ("close", "990000061333")):
+                                 ("existing", "990000061260"), ("close", "990000061333"),
+                                 ("resume", "990000061407")):
                 mode = "auto" if outcome == "auto" else "manual"
                 child.reset_mock()
                 readback.reset_mock()
@@ -2706,6 +2709,8 @@ class WorkflowConcurrencyPostgreSQLTests(unittest.TestCase):
                 adapter.operator_save_enabled = False
                 adapter.arm_owned_person_add = lambda: None
                 adapter.owned_person_add_observed = lambda: True
+                if outcome == "resume":
+                    adapter.click_close = lambda: None
 
                 def authorize(form):
                     with session_scope() as db:
@@ -2717,7 +2722,10 @@ class WorkflowConcurrencyPostgreSQLTests(unittest.TestCase):
                     if mode == "manual":
                         with session_scope() as db:
                             digest = tasks.preview_token(db.get(Task, task_id))
-                        payload = {"decision": "close" if outcome == "close" else "save", "preview_token": digest}
+                        payload = {
+                            "decision": "close" if outcome in ("close", "resume") else "save",
+                            "preview_token": digest,
+                        }
                         preview = http.get(path).text
                         self.assertIn('value="save"', preview)
                         self.assertIn('id="sro-shot-album"', preview)
@@ -2743,11 +2751,72 @@ class WorkflowConcurrencyPostgreSQLTests(unittest.TestCase):
                     with patch.object(OperatorSaveAdapter, "__enter__", lambda client: client, create=True), patch.object(
                         OperatorSaveAdapter, "__exit__", lambda *args: False, create=True,
                     ):
-                        jobs._prepare_sro_form_locked(task_id, self.user_id, submission=nonce)
+                        if outcome == "resume":
+                            with self.assertRaises(jobs.SroJobExecutionError):
+                                jobs._prepare_sro_form_locked(task_id, self.user_id, submission=nonce)
+                        else:
+                            jobs._prepare_sro_form_locked(task_id, self.user_id, submission=nonce)
                     jobs._prepare_sro_form_locked(task_id, self.user_id, submission=nonce)
                     browser.assert_called_once()
                 self.assertEqual(http.post(delivery, data={"nonce": nonce}).status_code, 409)
                 self.assertTrue(lookup.call_args.kwargs["before_add"])
+                if outcome == "resume":
+                    with session_scope() as db:
+                        task = db.get(Task, task_id)
+                        self.assertEqual(task.browser_decision, "preview_failed")
+                        self.assertEqual(task.error, tasks.SRO_PREVIEW_FAILURE_MESSAGES["person_close_unverified"])
+                        self.assertEqual(task.preview_destination["form"], url)
+                        previous_token = tasks.preview_token(task)
+                    resume_path = path + "/submit-person/resume"
+                    self.assertIn("Продолжить в том же бланке", http.get(path).text)
+                    self.assertEqual(http.post(resume_path, data={"preview_token": "stale"}).status_code, 409)
+                    actor.id += 1
+                    self.assertEqual(http.post(resume_path, data={"preview_token": previous_token}).status_code, 409)
+                    actor.id -= 1
+                    self.assertEqual(http.post(resume_path, data={"preview_token": previous_token}).status_code, 303)
+                    continued = enqueue.call_args.args[2]
+                    self.assertNotEqual(continued, nonce)
+                    self.assertEqual(http.post(resume_path, data={"preview_token": previous_token}).status_code, 409)
+                    self.assertEqual(http.post(delivery, data={"nonce": continued}).status_code, 303)
+
+                    def resume_browser(_scenario, client, _card, *, gate, submission, resume_record_url):
+                        self.assertTrue(submission)
+                        self.assertEqual(resume_record_url, url)
+                        client.page.url = url
+                        client.resumed_person_form_bound.side_effect = lambda candidate: candidate == url
+                        self.assertEqual(gate.ask(["synthetic://main-new", "synthetic://address-new"]), "close")
+                        return ScenarioResult(ok=True)
+
+                    with (patch.object(jobs, "SroClient") as browser,
+                          patch.object(PersonCardScenario, "run", autospec=True, side_effect=resume_browser) as run,
+                          patch.object(person_submission.SubmissionGate, "pending", side_effect=decide)):
+                        jobs._prepare_sro_form_locked(task_id, self.user_id, submission=nonce)
+                        browser.assert_not_called()
+                        jobs._prepare_sro_form_locked(task_id, self.user_id, submission=continued)
+                        jobs._prepare_sro_form_locked(task_id, self.user_id, submission=continued)
+                        run.assert_called_once()
+                        browser.return_value.arm_owned_person_add.assert_not_called()
+                        browser.return_value.authorize_resumed_person_save.assert_not_called()
+                    with session_scope() as db:
+                        task = db.get(Task, task_id)
+                        self.assertEqual(task.browser_decision, "closed")
+                        self.assertEqual(task.preview_destination["form"], url)
+                        self.assertEqual(task.screenshots, ["synthetic://main-new", "synthetic://address-new"])
+                        current_token = tasks.preview_token(task)
+                    self.assertEqual(http.post(resume_path, data={"preview_token": previous_token}).status_code, 409)
+                    self.assertEqual(http.post(resume_path, data={"preview_token": current_token}).status_code, 303)
+                    latest = enqueue.call_args.args[2]
+                    lookup.return_value = url
+                    with (patch.object(jobs, "SroClient") as browser,
+                          patch.object(PersonCardScenario, "run") as run):
+                        jobs._prepare_sro_form_locked(task_id, self.user_id, submission=latest)
+                        run.assert_not_called()
+                        browser.return_value.arm_owned_person_add.assert_not_called()
+                    with session_scope() as db:
+                        task = db.get(Task, task_id)
+                        self.assertEqual(task.browser_decision, "existing_found")
+                        self.assertEqual(task.preview_destination["existing"], url)
+                    continue
                 with session_scope() as db:
                     task = db.get(Task, task_id)
                     if outcome in ("existing", "close"):

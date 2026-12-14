@@ -196,6 +196,11 @@ the Save adapter will enter. The live nested editor is not opened for the image.
 The employee can close or approve. Automatic mode requests Save after readback.
 Both verify the source, employee session, debtor version, form URL and screenshots.
 A person submission with a reviewed address requires both images for Save.
+After a close or a preparation failure, the approving employee can continue
+using the same technical form. Office binds this request to the previous
+snapshot and the original GUID, and the worker checks the general fields and
+address rows before filling. Resumed reviews always require a manual Save
+decision. An uncertain Save remains held for reconciliation.
 Opening a form may allocate a blank even on cancellation. The nested address
 editor is used only after the committed Save claim, on the same fresh GUID.
 An uncertain result requires reconciliation without replay. The controlled
