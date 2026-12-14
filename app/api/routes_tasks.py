@@ -764,10 +764,12 @@ def task_document_preview(
                 detail="Предпросмотр TIFF недоступен из-за формата или размера. Скачайте оригинал.",
             ) from None
         raise HTTPException(status_code=404, detail="Исходный документ недоступен") from None
+    # Text requests already hold their own slot. They must leave the image
+    # slot available when the employee switches pages during recognition.
     if suffix in OFFICE_PHOTO_FORMATS and (raster is True or suffix in {".bmp", ".webp"}):
         turn = (task.recognized or {}).get("_photo_turn_v1", 0)
         db.rollback()
-        if not TIFF_PREVIEW_SLOTS.acquire(blocking=False):
+        if frame is None and not TIFF_PREVIEW_SLOTS.acquire(blocking=False):
             raise HTTPException(status_code=503, detail="Предпросмотр занят", headers={"Retry-After": "2"})
         try:
             preview, mime, count, split = render_photo_page(
@@ -780,7 +782,8 @@ def task_document_preview(
                 Image.DecompressionBombError, Image.DecompressionBombWarning):
             raise HTTPException(status_code=415, detail="Предпросмотр фотографии недоступен") from None
         finally:
-            TIFF_PREVIEW_SLOTS.release()
+            if frame is None:
+                TIFF_PREVIEW_SLOTS.release()
         return _raster_page_response(preview, mime, page, count, frame, headers={
             "Content-Security-Policy": "default-src 'none'; sandbox",
             "X-Photo-Spread": "1" if count == 2 else "0",
@@ -790,7 +793,7 @@ def task_document_preview(
         from ..services.pdf_preview import render_pdf_preview
 
         db.rollback()  # Poppler only needs the PDF bytes from the completed read.
-        if not TIFF_PREVIEW_SLOTS.acquire(blocking=False):
+        if frame is None and not TIFF_PREVIEW_SLOTS.acquire(blocking=False):
             raise HTTPException(status_code=503, detail="Предпросмотр занят", headers={"Retry-After": "2"})
         try:
             try:
@@ -802,14 +805,15 @@ def task_document_preview(
             except Exception:
                 raise HTTPException(status_code=422, detail="Предпросмотр PDF недоступен. Скачайте оригинал.") from None
         finally:
-            TIFF_PREVIEW_SLOTS.release()
+            if frame is None:
+                TIFF_PREVIEW_SLOTS.release()
         return _raster_page_response(
             preview, "image/png", page, page_count, frame, pdf=content,
             headers={"Content-Disposition": 'inline; filename="source-document-page.png"'},
         )
     if suffix.casefold() in {".tif", ".tiff"}:
         db.rollback()
-        if not TIFF_PREVIEW_SLOTS.acquire(blocking=False):
+        if frame is None and not TIFF_PREVIEW_SLOTS.acquire(blocking=False):
             raise HTTPException(
                 status_code=503,
                 detail="Предпросмотр страницы временно занят. Повторите попытку через несколько секунд.",
@@ -841,7 +845,8 @@ def task_document_preview(
                     detail="Предпросмотр этой страницы TIFF недоступен. Скачайте оригинал.",
                 ) from None
         finally:
-            TIFF_PREVIEW_SLOTS.release()
+            if frame is None:
+                TIFF_PREVIEW_SLOTS.release()
         return _raster_page_response(
             preview, "image/png", page, page_count, frame,
             headers={

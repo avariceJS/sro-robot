@@ -239,11 +239,16 @@ class DocumentArtifactTests(unittest.TestCase):
             with (
                 patch("app.api.routes_tasks._require_task", return_value=task),
                 patch("app.api.routes_tasks.settings.upload_dir", root),
+                patch("app.api.routes_tasks.TIFF_PREVIEW_SLOTS", BoundedSemaphore(1)) as image_slot,
                 patch("app.api.routes_tasks.selectable_page_lines", return_value=(lines, 0)) as read_text,
             ):
                 preview = task_document_preview(91, user, db, page=1, raster=True)
                 frame = preview.headers["x-document-frame"]
-                result = task_document_preview(91, user, db, page=1, raster=True, frame=frame)
+                self.assertTrue(image_slot.acquire(blocking=False))
+                try:
+                    result = task_document_preview(91, user, db, page=1, raster=True, frame=frame)
+                finally:
+                    image_slot.release()
                 self.assertEqual(json.loads(result.body), {"lines": lines, "rotation": 0})
                 self.assertEqual(result.headers["cache-control"], "private, no-store")
 

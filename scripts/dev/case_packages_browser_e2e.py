@@ -903,7 +903,7 @@ def main() -> int:
     try:
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch(headless=True)
-            context = browser.new_context()
+            context = browser.new_context(permissions=["clipboard-read", "clipboard-write"])
             context.route("**/*", allow_loopback)
             context.add_cookies([{"name": "session", "value": cookie, "url": base}])
             page = context.new_page()
@@ -993,6 +993,7 @@ def main() -> int:
             tiff_viewer = page.locator("[data-tiff-preview]")
             tiff_page_label = tiff_viewer.locator("[data-tiff-page-label]")
             tiff_image = tiff_viewer.locator("#source-image")
+            tiff_text = tiff_viewer.locator("[data-source-text-layer]")
             tiff_page_label.wait_for(state="visible")
             try:
                 expect_tiff_page_loaded(tiff_image, tiff_page_label, 1)
@@ -1001,12 +1002,15 @@ def main() -> int:
                     "Initial TIFF preview did not load; response status/media types: "
                     f"{initial_tiff_preview_responses}"
                 ) from exc
+            cover_word = tiff_text.get_by_text("письмо", exact=True)
+            expect(cover_word).to_be_visible(timeout=20000)
             tiff_response_pages: list[str | None] = []
             page.on(
                 "response",
                 lambda response: tiff_response_pages.append(
                     response.headers.get("x-document-page")
-                ) if "/document/preview?page=" in response.url else None,
+                ) if ("/document/preview?page=" in response.url
+                      and "x-document-frame" not in response.request.headers) else None,
             )
             next_tiff_page = tiff_viewer.locator('[data-tiff-page-step="1"]')
             second_page_url = f"{base}/tasks/{tiff_task_id}/document/preview?page=2"
@@ -1020,18 +1024,29 @@ def main() -> int:
             expect(tiff_viewer.locator("[data-tiff-page-notice]")).to_be_visible()
             expect_tiff_page_loaded(tiff_image, tiff_page_label, 1)
             expect(tiff_image).to_have_attribute("src", first_image_url)
+            expect(cover_word).to_be_visible()
             retry_tiff = tiff_viewer.get_by_role("button", name="Повторить просмотр")
             retry_tiff.click()
             expect_tiff_page_loaded(tiff_image, tiff_page_label, 2)
             expect(retry_tiff).to_be_hidden()
             next_tiff_page.click()
             expect_tiff_page_loaded(tiff_image, tiff_page_label, 3)
+            inn_word = tiff_text.get_by_text("772881234508", exact=True)
+            expect(inn_word).to_be_visible(timeout=20000)
+            expect(cover_word).to_have_count(0)
+            inn_word.dblclick()
+            page.keyboard.press("ControlOrMeta+C")
+            if page.evaluate("navigator.clipboard.readText()") != "772881234508":
+                raise AssertionError("Browser did not copy the selected source TIFF text")
             if (review_case_input.input_value() != unsaved_tiff_case
                     or tiff_viewer.locator('[data-tiff-page-step="-1"]').is_disabled()
                     or not next_tiff_page.is_disabled()):
                 raise AssertionError("TIFF page navigation lost form input or exposed an invalid page")
             tiff_viewer.locator('[data-tiff-page-step="-1"]').click()
             expect_tiff_page_loaded(tiff_image, tiff_page_label, 2)
+            expect(tiff_viewer.locator("[data-source-text-status]")).to_contain_text(
+                "не удалось распознать текст для копирования", timeout=20000,
+            )
             tiff_viewer.locator('[data-image-zoom="in"]').click()
             if ("scale(1.25)" not in tiff_viewer.locator('[data-source-image-stage]').get_attribute("style")
                     or tiff_viewer.locator('[data-image-zoom="reset"]').inner_text() != "125%"):
@@ -1046,10 +1061,12 @@ def main() -> int:
                         Event.task_id == tiff_task_id,
                     )) or 0),
                 )
-            if (tiff_preview_state_after != tiff_preview_state_before
-                    or tiff_response_pages[-3:] != ["2", "3", "2"]
-                    or hashlib.sha256(tiff_path.read_bytes()).hexdigest() != tiff_source_hash):
-                raise AssertionError("TIFF page viewing changed task state or requested another page")
+            if tiff_preview_state_after != tiff_preview_state_before:
+                raise AssertionError("TIFF page viewing changed the task or its audit history")
+            if tiff_response_pages[-3:] != ["2", "3", "2"]:
+                raise AssertionError(f"Unexpected TIFF raster navigation: {tiff_response_pages}")
+            if hashlib.sha256(tiff_path.read_bytes()).hexdigest() != tiff_source_hash:
+                raise AssertionError("TIFF page viewing changed the original file")
 
             # Exercise the same viewer on both stale-save and explicit recovery
             # responses. Save remains a backend protocol regression path; the

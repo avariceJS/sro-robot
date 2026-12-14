@@ -43,9 +43,9 @@ def render_tiff_preview(
 ) -> tuple[bytes, int]:
     """Render a one-based TIFF page in a bounded subprocess.
 
-    Callers should acquire ``TIFF_PREVIEW_SLOTS`` non-blockingly before
-    invoking this function. The child receives only document bytes and fixed
-    limits, never application secrets or a filesystem path.
+    Admit each render through the caller's bounded slot. Visual previews use
+    ``TIFF_PREVIEW_SLOTS``; selectable text requests use their own slot for
+    rendering and OCR. The child receives only document bytes and fixed limits.
     """
     if not isinstance(content, bytes) or len(content) > TIFF_PREVIEW_MAX_INPUT_BYTES:
         raise TiffPreviewLimitError("TIFF preview input exceeds its byte bound")
