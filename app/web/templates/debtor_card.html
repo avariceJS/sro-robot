@@ -2,7 +2,6 @@
 {% block title %}{{ card.display_name }} — СРО-робот{% endblock %}
 {% block content %}
 {% set rejected_preparation = card.preparation_state == 'prepared' and source_task and source_task.status.value == 'rejected' %}
-<p><a href="{{ url_for('debtor_cards_page') }}?registry={{ 'persons' if card.entity_kind == 'person' else 'organizations' }}">← {{ 'Физические лица' if card.entity_kind == 'person' else 'Юридические лица, ИП' }}</a></p>
 <div class="panel office-record">
   <div class="section-heading">
     <div><h1>{{ card.display_name }}</h1><p class="muted">{{ entity_kind_label }} · карточка №{{ card.id }}</p></div>

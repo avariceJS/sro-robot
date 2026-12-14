@@ -1,7 +1,6 @@
 {% extends "base.html" %}
 {% block title %}Создать назначение — СРО-робот{% endblock %}
 {% block content %}
-<p><a href="{{ url_for('assignments_page') }}">← Назначения</a></p>
 <section class="page-heading app-page-heading"><h1>Выберите карточку должника</h1></section>
 <div class="panel">
   {% if source_task_id|default(none) %}
@@ -30,8 +29,7 @@
     {% if source_task_id|default(none) %}
     <a class="btn btn-primary" href="{{ url_for('task_page', task_id=source_task_id) }}">Вернуться к сверке акта</a>
     {% else %}
-    <a class="btn btn-primary" href="{{ url_for('debtor_intake_page').include_query_params(registry='assignments') }}">Найти дело в КАД</a>
-    <a class="btn" href="{{ url_for('new_debtor_card_page') }}">Добавить карточку вручную</a>
+    <a class="btn btn-primary" href="{{ url_for('new_debtor_card_page') }}">Добавить карточку вручную</a>
     {% endif %}
   </div>
   {% endif %}

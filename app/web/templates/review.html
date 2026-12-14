@@ -18,14 +18,8 @@
 {% elif review_intake_query %}
 {% set review_back_url = registry_tasks_url.include_query_params(intake=review_intake_query, status='needs_review') %}
 {% set review_back_label = "К проверке выбранной загрузки" %}
-{% elif from_registry in ('persons', 'organizations') %}
-{% set review_back_url = url_for('debtor_cards_page').include_query_params(registry=from_registry) %}
-{% set review_back_label = "К физическим лицам" if from_registry == 'persons' else "К юрлицам и ИП" %}
-{% else %}
-{% set review_back_url = registry_tasks_url %}
-{% set review_back_label = "К документам" %}
 {% endif %}
-<p><a href="{{ review_back_url }}">← {{ review_back_label }}</a></p>
+{% if review_back_url is defined %}<p><a href="{{ review_back_url }}">← {{ review_back_label }}</a></p>{% endif %}
 {% if review_conflict %}
 <div class="panel field-warning" role="alert">
   <strong>{{ review_conflict_message or "Задание изменилось, введённые значения не сохранены." }}</strong>

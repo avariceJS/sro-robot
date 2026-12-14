@@ -37,7 +37,7 @@ input[type="checkbox"] {
     background: #142c41;
     color: #e4ecf3;
   }
-  .app-brand { @apply flex items-center gap-2 whitespace-nowrap py-3 text-lg font-bold tracking-tight text-white hover:no-underline; }
+  .app-brand { @apply flex items-center gap-2 whitespace-nowrap py-3 text-lg font-bold tracking-tight text-white; }
   .app-nav { @apply min-w-0 overflow-x-auto; }
   .app-nav-toggle { display: none; }
   .app-nav-list { @apply m-0 flex list-none items-stretch gap-1 p-0; }

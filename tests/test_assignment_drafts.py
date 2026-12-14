@@ -1053,7 +1053,21 @@ class AssignmentDraftRouteTests(unittest.TestCase):
         self.assertIn("Физические лица", response.text)
         self.assertIn("Создать карточку вручную", response.text)
         self.assertIn("/debtors/intake?registry=persons#document-upload", response.text)
-        self.assertIn("/debtors/intake?registry=persons#kad-search", response.text)
+
+    def test_staff_pages_use_the_section_menu_for_general_navigation(self):
+        for path in ("/debtors", "/debtors?registry=organizations", "/debtors/new",
+                     "/debtors/new?entity_kind=legal_entity", "/assignments", "/assignments/new"):
+            with self.subTest(path=path):
+                response = self.client.get(path)
+                self.assertEqual(response.status_code, 200)
+                header, main = response.text.split('<main id="main-content"', 1)
+                self.assertEqual(header.count('href="/debtors/intake"'), 1)
+                self.assertIn('>Поиск в КАД</a>', header)
+                self.assertNotIn("Найти дело в КАД", main)
+                self.assertNotIn("#kad-search", main)
+                self.assertNotIn("← Назначения", main)
+                self.assertNotIn("← Физические лица", main)
+                self.assertNotIn("← Юридические лица, ИП", main)
 
     def test_registry_filters_card_types_and_retains_navigation(self):
         for registry, kinds in (("persons", ("person",)), ("organizations", ("legal_entity", "sole_proprietor"))):
@@ -1070,11 +1084,10 @@ class AssignmentDraftRouteTests(unittest.TestCase):
             self.assertNotIn("Папки дел", navigation)
             self.assertNotIn("Документы и распознавание", navigation)
 
-    def test_manual_card_form_offers_sources_and_three_explicit_actions(self):
+    def test_manual_card_form_offers_upload_and_three_explicit_actions(self):
         response = self.client.get("/debtors/new")
         self.assertEqual(response.status_code, 200)
-        self.assertIn("Найти дело в КАД", response.text)
-        self.assertIn("Загрузить документ", response.text)
+        self.assertIn('registry=persons#document-upload">Загрузить документ', response.text)
         self.assertIn('<option value="" selected>Не установлен</option>', response.text)
         self.assertIn('value="draft"', response.text)
         self.assertIn('value="confirm"', response.text)
@@ -2030,7 +2043,7 @@ class AssignmentDraftRouteTests(unittest.TestCase):
         response = self.client.get("/assignments/new")
 
         self.assertEqual(response.status_code, 200)
-        self.assertRegex(response.text, r'/debtors/intake\?registry=assignments">Найти дело в КАД')
+        self.assertIn("Проверенных карточек пока нет", response.text)
         self.assertRegex(response.text, r'/debtors/new">Добавить карточку вручную')
 
         filtered = self.client.get("/assignments/new?q=missing")

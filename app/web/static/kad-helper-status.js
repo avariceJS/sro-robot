@@ -25,7 +25,6 @@
   const indicator = document.querySelector('#kad-helper-connection-indicator');
   const install = document.querySelector('#kad-helper-install');
   const unconfigured = document.querySelector('#kad-helper-install-unconfigured');
-  const connected = document.querySelector('#kad-helper-connected');
   if (!status) return;
 
   const applyState = () => {
@@ -33,7 +32,6 @@
     if (indicator) indicator.dataset.state = state;
     if (install) install.hidden = state !== 'unavailable';
     if (unconfigured) unconfigured.hidden = state !== 'unavailable';
-    if (connected) connected.hidden = state !== 'ready';
   };
   applyState();
   new MutationObserver(applyState).observe(status, {attributes: true, attributeFilter: ['data-state']});

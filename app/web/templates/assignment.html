@@ -1,7 +1,6 @@
 {% extends "base.html" %}
 {% block title %}Назначение {{ draft.id }} — СРО-робот{% endblock %}
 {% block content %}
-<p>{% if from_kad %}<a href="{{ url_for('tasks_page') }}">← К поиску в КАД</a>{% else %}<a href="{{ url_for('assignments_page') }}">← Назначения</a>{% endif %}</p>
 <div class="panel office-record">
   {% set card_source_id = draft.debtor_card.source_task_id if draft.debtor_card else none %}
   <div class="section-heading">

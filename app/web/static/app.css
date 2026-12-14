@@ -112,9 +112,6 @@
   .mt-7 {
     margin-top: calc(var(--spacing) * 7);
   }
-  .mt-8 {
-    margin-top: calc(var(--spacing) * 8);
-  }
   .block {
     display: block;
   }
@@ -412,11 +409,6 @@ input[type="checkbox"] {
   letter-spacing: var(--tracking-tight);
   white-space: nowrap;
   color: var(--color-white);
-  &:hover {
-    @media (hover: hover) {
-      text-decoration-line: none;
-    }
-  }
 }
 .app-nav {
   min-width: calc(var(--spacing) * 0);

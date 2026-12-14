@@ -17,7 +17,6 @@ function harness({storesReady = true} = {}) {
     '#kad-helper-connection-indicator': {dataset: {state: 'checking'}},
     '#kad-helper-install': storesReady ? {hidden: false} : null,
     '#kad-helper-install-unconfigured': storesReady ? null : {hidden: true},
-    '#kad-helper-connected': {hidden: true},
   };
   const session = new Map();
   let timer;
@@ -65,27 +64,23 @@ function harness({storesReady = true} = {}) {
 test('missing helper reveals the configured install CTA after the checking state', () => {
   const h = harness({storesReady: true});
   assert.equal(h.nodes['#kad-helper-install']?.hidden ?? true, true);
-  assert.equal(h.nodes['#kad-helper-connected'].hidden, true);
 
   h.finishMissingCheck();
 
   assert.equal(h.nodes['#kad-helper-connection-status'].dataset.state, 'unavailable');
   assert.match(h.nodes['#kad-helper-connection-status'].textContent, /Установите его из магазина/);
   assert.equal(h.nodes['#kad-helper-install'].hidden, false);
-  assert.equal(h.nodes['#kad-helper-connected'].hidden, true);
   assert.equal(h.nodes['#kad-helper-connection-indicator'].dataset.state, 'unavailable');
 });
 
-test('ready state switches to search; permission state keeps the bridge message without install CTA', () => {
+test('ready and permission states keep the bridge message without an install CTA', () => {
   const h = harness();
   h.extensionState('ready', 'Помощник подключён и готов к поиску.');
   assert.equal(h.nodes['#kad-helper-install'].hidden, true);
-  assert.equal(h.nodes['#kad-helper-connected'].hidden, false);
   assert.equal(h.nodes['#kad-helper-connection-indicator'].dataset.state, 'ready');
 
   h.extensionState('permission', 'Включите передачу PDF в настройках браузера.');
   assert.equal(h.nodes['#kad-helper-install'].hidden, true);
-  assert.equal(h.nodes['#kad-helper-connected'].hidden, true);
   assert.equal(h.nodes['#kad-helper-connection-status'].textContent, 'Включите передачу PDF в настройках браузера.');
   assert.equal(h.nodes['#kad-helper-connection-indicator'].dataset.state, 'permission');
 });

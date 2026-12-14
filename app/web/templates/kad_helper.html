@@ -8,7 +8,6 @@
 {% set install_browser = 'Chrome' if chrome_store_url else 'Edge' if edge_store_url else 'Firefox' if firefox_store_url else '' %}
 {% set install_store_name = 'Chrome Web Store' if install_browser == 'Chrome' else 'Microsoft Edge Add-ons' if install_browser == 'Edge' else 'Firefox Add-ons' if install_browser == 'Firefox' else '' %}
 <div class="mx-auto max-w-3xl space-y-5">
-  <p><a href="{{ url_for('tasks_page') }}">← Документы и распознавание</a></p>
   <section class="rounded-2xl border border-slate-200 bg-white p-6 shadow-card sm:p-8">
     <p class="text-sm font-semibold text-blue-700">СРО Робот</p>
     <h1 class="mt-1 text-2xl font-bold tracking-tight text-slate-900">Помощник поиска в КАД</h1>
@@ -49,10 +48,6 @@
     {% else %}
     <p id="kad-helper-install-unconfigured" class="mt-5 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm leading-6 text-amber-950" hidden>Ссылка на официальный магазин пока не настроена. Установка сотрудникам недоступна.</p>
     {% endif %}
-
-    <div id="kad-helper-connected" class="mt-5" hidden>
-      <a href="{{ url_for('tasks_page') }}" class="kad-helper-primary inline-flex items-center rounded-lg bg-blue-700 px-5 py-3 text-sm font-semibold text-white hover:bg-blue-800">Перейти к поиску</a>
-    </div>
 
     <details class="mt-6 border-t border-slate-200 pt-4 text-sm">
       <summary class="cursor-pointer font-semibold text-slate-800">Доступ и обработка документов</summary>

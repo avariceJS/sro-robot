@@ -7,7 +7,11 @@ enter a docket and optionally an act date, resolve any competing PDFs, and compa
 fields with the original. **Загрузить PDF с компьютера** opens the upload form
 directly below search. Helper setup is available when the helper needs attention.
 The workspace links to both debtor registries,
-appointments and mixed upload. Person cards and organization/IP cards are separate
+appointments and mixed upload. The header is the single entry point for
+general section navigation. On small screens open **Разделы**. Keep
+contextual actions on the page when they open an upload control, carry
+forward a case or date, or return to a specific batch or OCR attempt.
+Person cards and organization/IP cards are separate
 internal records. Appointment drafts are separate records: debtor-linked drafts
 reference a selected reviewed card, while applicant-role source drafts can await explicit
 debtor selection. Creating or editing either internal object does not write to
@@ -49,12 +53,12 @@ Employees correct the fields and explicitly confirm or cancel. Confirmation
 may create or update an internal reviewed card under the
 normal duplicate and concurrency checks. OCR suggestions do not establish the
 debtor identity, authorize external actions, or replace review of the source.
-The review page returns to **Документы** through its back link. To stop working
+Use **Поиск в КАД** to reach the document list. To stop working
 on a particular import, use **Отклонить…** on its row and confirm. The office
 returns to the same list. Rejected imports retain the original and audit history.
 
 In a person card, **Сохранить и выйти** saves the edits and returns to the
-registry. The back link is the navigation action.
+registry.
 
 ## Appointment drafts
 
@@ -66,7 +70,7 @@ assignment basis was not recognized. Other reviews offer **Подтвердит�
 The assignment waits for office data and can be resumed from the assignment
 list. On an appointment linked directly to a KAD source run, **Сохранить
 и выйти** returns to the focused docket field and shows a one-time saved
-indicator. The back link also opens KAD search. Manual appointments and
+indicator. Manual appointments and
 legacy sources without a run return to **Назначения**, where **Продолжить
 заполнение** reopens the saved record. **Завершить
 назначение** validates the required data and leaves the completed form open
