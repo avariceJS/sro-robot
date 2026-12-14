@@ -10,10 +10,12 @@ import secrets
 import time
 from urllib.parse import urlsplit
 
+from sqlalchemy import select
+
 from sro_robot.platform.client import PERSON_GUID_QUERY
 
 from ..db.base import session_scope
-from ..db.models import Task, TaskStatus, User
+from ..db.models import Event, Task, TaskStatus, User
 from ..settings import settings
 from . import assignments, auth, tasks
 from .artifacts import read_screenshot
@@ -93,6 +95,7 @@ def prepare_address_on_create(task, card) -> bool:
 def can_save_address_only(task, user) -> bool:
     if (not address_only_save_allowed(task) or not can_resume(task, user)
             or task.preview_destination.get("prior_address_attempt")
+            or "prior_registration_attempt" in task.preview_destination
             or task.preview_destination.get("address_write") in ("started", "verified")):
         return False
     card = card_of(task)
@@ -100,13 +103,12 @@ def can_save_address_only(task, user) -> bool:
     return bool((card.address.value or "").strip() and not scenario.submission_blockers(card))
 
 
-def can_correct_registration(task, user) -> bool:
-    """Offer one changed type only after a completed, same-form empty readback."""
+def _registration_empty_review(task, user) -> bool:
     dest = getattr(task, "preview_destination", None) or {}
     if not (dest.get("address_write") == "started" and dest.get("address_review_only") is True
             and dest.get("empty_address_review") == dest.get("submission")
             and dest.get("address_write_started_at") and not dest.get("address_receipt")
-            and not dest.get("prior_address_attempt") and dest.get("mode") == "manual"
+            and "prior_registration_attempt" not in dest and dest.get("mode") == "manual"
             and dest.get("resume") is True and dest.get("native_address_preview") is True
             and task.browser_decision in ("closed", "expired") and can_resume(task, user)
             and address_only_save_allowed(task) and native_address_preview_allowed(task)
@@ -118,8 +120,36 @@ def can_correct_registration(task, user) -> bool:
                 and not scenario_of(task).submission_blockers(card))
 
 
+def can_correct_registration(task, user) -> bool:
+    """Offer one changed type only after a completed, same-form empty readback."""
+    dest = getattr(task, "preview_destination", None) or {}
+    return not dest.get("prior_address_attempt") and _registration_empty_review(task, user)
+
+
+def _can_retry_registration(db, task, user, token: str) -> bool:
+    """Bind the operator-only recovery to the latest reviewed, empty registration list."""
+    dest = task.preview_destination
+    prior = dest.get("prior_address_attempt")
+    if not (_registration_empty_review(task, user) and dest.get("address_kind") == "registration"
+            and isinstance(prior, dict) and prior.get("kind") == "actual"
+            and prior.get("result") == "unconfirmed" and prior.get("started_at")
+            and prior.get("empty_review") and prior["empty_review"] != dest["submission"]
+            and tasks.person_window_debtor_id(task)):
+        return False
+    event = db.scalar(select(Event).where(
+        Event.task_id == task.id, Event.kind == "preview_started",
+    ).order_by(Event.created_at.desc(), Event.id.desc()).limit(1))
+    if (not event or event.user_id != user.id or not event.payload
+            or event.payload.get("preview_token") != token or event.payload.get("screenshot_count") != 1):
+        return False
+    try:
+        return task.preview_screenshot_sha256 == [hashlib.sha256(read_screenshot(task.screenshots[0])).hexdigest()]
+    except (OSError, ValueError, TypeError):
+        return False
+
+
 def resume(db, task, user, preview_token: str, *, save_address_only: bool = False,
-           correct_registration: bool = False) -> str:
+           correct_registration: bool = False, retry_registration: bool = False) -> str:
     tasks.lock_task_for_update(db, task)
     if (not can_resume(task, user) or not preview_token
             or preview_token != tasks.preview_token(task) or not tasks.approval_matches(db, task)):
@@ -128,6 +158,9 @@ def resume(db, task, user, preview_token: str, *, save_address_only: bool = Fals
         raise ValueError("Отдельное сохранение адреса для этого бланка недоступно.")
     if correct_registration and (save_address_only or not can_correct_registration(task, user)):
         raise ValueError("Сначала проверьте адрес в том же бланке без записи.")
+    if retry_registration and (retry_registration is not True or save_address_only or correct_registration
+                               or not _can_retry_registration(db, task, user, preview_token)):
+        raise ValueError("Повторная подготовка адреса регистрации для этого бланка недоступна.")
     external = auth.active_external_state(db, user.id, settings.secret_key)
     if not external:
         raise ValueError("Войдите заново для подключения к СРОАрбитру.")
@@ -141,10 +174,12 @@ def resume(db, task, user, preview_token: str, *, save_address_only: bool = Fals
         "native_address_preview": native_address_preview_allowed(task),
     }
     next_destination.pop("empty_address_review", None)
-    if correct_registration:
-        next_destination["prior_address_attempt"] = {
+    if correct_registration or retry_registration:
+        marker = "prior_registration_attempt" if retry_registration else "prior_address_attempt"
+        next_destination[marker] = {
             "started_at": next_destination.pop("address_write_started_at"),
-            "result": "unconfirmed", "empty_review": dest["submission"], "kind": "actual",
+            "result": "unconfirmed", "empty_review": dest["submission"],
+            "kind": "registration" if retry_registration else "actual",
         }
         next_destination.pop("address_review_only")
         next_destination["address_write"] = "requested"
@@ -152,9 +187,11 @@ def resume(db, task, user, preview_token: str, *, save_address_only: bool = Fals
     elif save_address_only:
         next_destination["address_write"] = "requested"
     elif dest.get("prior_address_attempt") and dest.get("address_write") == "requested":
-        # A correction never claimed by the worker did not replace the first hold.
-        prior = next_destination.pop("prior_address_attempt")
-        next_destination.pop("address_kind")
+        # Restore the last hold without releasing a consumed operator recovery.
+        prior = next_destination.get("prior_registration_attempt")
+        if not prior:
+            prior = next_destination.pop("prior_address_attempt")
+            next_destination.pop("address_kind")
         next_destination["address_write_started_at"] = prior["started_at"]
         next_destination["address_write"] = "started"
         next_destination["address_review_only"] = True

@@ -54,6 +54,15 @@ class SroScreenshotStorageTests(unittest.TestCase):
             receipt = observed_person_address(client, line, "registration")
             with Image.open(saved_person_address_shot(client, receipt)) as image:
                 self.assertEqual(image.size, (810, 420))
+            page.locator("table").evaluate("t => t.outerHTML='<div>' + t.outerHTML + '</div>'")
+            page.locator("a").first.evaluate("a => a.onclick=()=>document.querySelector('tr').remove()")
+            self.assertEqual(observed_person_address(client, line, "registration"), receipt)
+            with Image.open(saved_person_address_shot(client, receipt)) as image:
+                self.assertEqual(image.size, (810, 420))
+            page.locator("tr").evaluate("r => r.after(r.cloneNode(true))")
+            with self.assertRaises(SroError):
+                observed_person_address(client, line, "registration")
+            page.locator("tr").last.evaluate("r => r.remove()")
             for other, kind in ((line, "postal"), (line[:-1] + "3", "registration")):
                 with self.assertRaises(SroError):
                     observed_person_address(client, other, kind)

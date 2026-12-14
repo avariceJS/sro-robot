@@ -419,6 +419,8 @@ class SroClient:
                 except BrowserError:
                     route.abort("blockedbyclient")
                     return
+                if event_target == PERSON_ADDRESS_SAVE_TARGET:
+                    logger.info("Nested person address response status=%d", response.status)
                 if 200 <= response.status < 300:
                     if event_target == PERSON_ADDRESS_SAVE_TARGET:
                         self._person_address_save_request = request
@@ -1027,12 +1029,26 @@ class SroClient:
         self._person_address_save_click_used = True
         self._person_address_save_pending = True
         try:
-            self.page.locator(PERSON_ADDRESS_SAVE_SELECTOR).click()
+            if self._resumed_person_address_save_state == "authorized":
+                # A WebForms asynchronous postback may outlive networkidle.
+                # Wait for the precise request admitted by the one-shot guard.
+                try:
+                    with self.page.expect_response(
+                        lambda response: response.request == self._person_address_save_request,
+                        timeout=16_000,
+                    ):
+                        self.page.locator(PERSON_ADDRESS_SAVE_SELECTOR).click()
+                except PWTimeout:
+                    logger.warning("Address response missing: request_consumed=%s", self._person_address_save_used)
+                    raise SroError("Address response missing", code="person_address_save_unknown") from None
+            else:
+                self.page.locator(PERSON_ADDRESS_SAVE_SELECTOR).click()
             self.settle(1.0)
             response = (self._person_address_save_request.response()
                         if self._person_address_save_request else None)
             if response is None or not 200 <= response.status < 400:
-                raise SroError("Результат сохранения адреса СРО неизвестен; повтор запрещён")
+                raise SroError("Результат сохранения адреса СРО неизвестен; повтор запрещён",
+                               code="person_address_save_unknown")
         finally:
             self._person_address_save_pending = False
 

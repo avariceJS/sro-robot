@@ -382,13 +382,16 @@ class SroPrepareAdapterTests(unittest.TestCase):
         with (
             patch.object(person_card_module, "verify_person_address_blank"),
             patch.object(person_card_module, "save_person_address") as save,
-            patch.object(person_card_module, "person_contacts_crop") as crop,
             patch.object(person_card_module, "verify_saved_person_address",
                          side_effect=SroError("no row", code="person_address_save_unknown")),
             patch.object(person_card_module, "preview_person_address") as editor,
             patch.object(adapter, "shot", side_effect=lambda name, **kwargs: name) as shot,
         ):
-            crop.return_value.screenshot.return_value = b"native contacts"
+            def child_postback(*args, on_contacts, **kwargs):
+                on_contacts(b"native contacts")
+                return {"row_count": "1", "row_sha256": "a" * 64}
+
+            save.side_effect = child_postback
             result = PersonCardScenario().run(
                 adapter, card, gate, submission=True, resume_record_url=RESUME_URL,
                 native_address_preview=True, save_address_only=True,
