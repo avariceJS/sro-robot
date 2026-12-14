@@ -86,6 +86,14 @@ class SyntheticSroFormAdapter:
     def require_owned_person_add_armed(self) -> None:
         return None
 
+    def bind_live_person_address_preview(self, url: str) -> None:
+        assert self.page.url == url
+        self.events.append("address_preview_bound")
+
+    def complete_live_person_address_preview(self, url: str) -> None:
+        assert self.page.url == url
+        self.events.append("address_preview_verified")
+
     def el(self, key: str) -> _Value:
         return _Value(self, key)
 
@@ -210,7 +218,7 @@ class SroPrepareAdapterTests(unittest.TestCase):
             self.assertEqual(shots, [
                 "synthetic://preview/person_general_review", "synthetic://preview/address"
             ])
-            self.assertEqual(adapter.events.count("fresh_get:" + RESUME_PATH), 2)
+            self.assertEqual(adapter.events.count("fresh_get:" + RESUME_PATH), 4)
             self.assertEqual(adapter.values["inn"], card.form_inn)
             return "close"
 
@@ -221,16 +229,19 @@ class SroPrepareAdapterTests(unittest.TestCase):
 
         with (
             patch.object(person_card_module, "verify_person_address_blank", side_effect=check_address),
-            patch.object(person_card_module, "person_address_review_shot",
-                         return_value="synthetic://preview/address"),
+            patch.object(person_card_module, "preview_person_address",
+                         return_value=({}, "synthetic://preview/address")) as shot_address,
         ):
             result = PersonCardScenario().run(
                 adapter, card, SimpleNamespace(ask=view), submission=True, resume_record_url=RESUME_URL,
+                native_address_preview=True,
             )
         self.assertTrue(result.ok)
         self.assertFalse(result.saved)
-        self.assertEqual(adapter.events.count("address_checked"), 2)
-        self.assertEqual(adapter.events.count("fresh_get:" + RESUME_PATH), 3)
+        shot_address.assert_called_once_with(adapter, card.address.value, "actual", native_crop=True)
+        self.assertLess(adapter.events.index("address_preview_verified"), adapter.events.index("fill:last_name"))
+        self.assertEqual(adapter.events.count("address_checked"), 3)
+        self.assertEqual(adapter.events.count("fresh_get:" + RESUME_PATH), 5)
         self.assertNotIn("add_blank_person", adapter.events)
         self.assertNotIn("close_without_save", adapter.events)
 
@@ -276,7 +287,7 @@ class SroPrepareAdapterTests(unittest.TestCase):
                 def approve(shots):
                     self.assertEqual(len(shots), 2)
                     self.assertEqual(adapter.values["inn"], card.form_inn)
-                    self.assertEqual(checked_addresses, [RESUME_URL])
+                    self.assertEqual(checked_addresses, [RESUME_URL, RESUME_URL])
                     adapter.operator_save_enabled = True
                     adapter.bind_owned_person_form(RESUME_URL)
                     return "save"
@@ -284,8 +295,8 @@ class SroPrepareAdapterTests(unittest.TestCase):
                 adapter.goto = rehydrate
                 with (
                     patch.object(person_card_module, "verify_person_address_blank", side_effect=verify_address),
-                    patch.object(person_card_module, "person_address_review_shot",
-                                 return_value="synthetic://preview/address"),
+                    patch.object(person_card_module, "preview_person_address",
+                                 return_value=({}, "synthetic://preview/address")),
                     patch.object(person_card_module, "save_person_address", return_value={"receipt": "address"}) as child,
                     patch.object(person_card_module, "verify_saved_person_address"),
                 ):
@@ -293,18 +304,18 @@ class SroPrepareAdapterTests(unittest.TestCase):
                         with self.assertRaises(SroError):
                             PersonCardScenario().run(
                                 adapter, card, SimpleNamespace(ask=approve),
-                                submission=True, resume_record_url=RESUME_URL,
+                                submission=True, resume_record_url=RESUME_URL, native_address_preview=True,
                             )
                         child.assert_not_called()
                         self.assertNotIn("operator_save", adapter.events)
                     else:
                         result = PersonCardScenario().run(
                             adapter, card, SimpleNamespace(ask=approve),
-                            submission=True, resume_record_url=RESUME_URL,
+                            submission=True, resume_record_url=RESUME_URL, native_address_preview=True,
                         )
                         child.assert_called_once()
                         self.assertEqual(adapter.events.count("operator_save"), 1)
-                        self.assertEqual(checked_addresses, [RESUME_URL, RESUME_URL])
+                        self.assertEqual(checked_addresses, [RESUME_URL, RESUME_URL, RESUME_URL])
                         self.assertEqual(result.record_url, RESUME_URL)
 
     def test_resume_client_promotes_only_bound_guid_without_faking_add(self):

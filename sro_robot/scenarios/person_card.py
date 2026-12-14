@@ -141,7 +141,9 @@ class PersonCardScenario(Scenario):
     def run(self, client: SroClient, card: DebtorCard,
             gate: ReviewGate | None = None, *,
             on_add=None, submission: bool = False,
+            on_submission_form=None,
             resume_record_url: str | None = None,
+            native_address_preview: bool = False,
             owned_record_url: str | None = None,
             expected_baseline: dict[str, str] | None = None) -> ScenarioResult:
         result = ScenarioResult()
@@ -149,8 +151,12 @@ class PersonCardScenario(Scenario):
         has_address = bool((card.address.value or "").strip())
         operator_save = client.prepare_only and getattr(client, "operator_save_enabled", False)
         resume_baseline = None
+        submission_baseline = None
         if resume_record_url is not None and not submission:
             raise SroError("Person continuation requires a reviewed submission", code="person_payload_invalid")
+        if native_address_preview and (not submission or resume_record_url is None):
+            raise SroError("Native address review requires continuation of the authorized blank",
+                           code="person_payload_invalid")
         if submission:
             if (owned_flow or not client.prepare_only or operator_save or gate is None
                     or self.validate(card) or self.submission_blockers(card)):
@@ -173,6 +179,7 @@ class PersonCardScenario(Scenario):
         client.ensure_logged_in()
         if resume_record_url is not None:
             resume_baseline = self._reopen_empty_submission(client, resume_record_url)
+            submission_baseline = resume_baseline
         elif owned_record_url is not None:
             if (not client.prepare_only or on_add is not None
                     or not isinstance(expected_baseline, dict)):
@@ -217,11 +224,31 @@ class PersonCardScenario(Scenario):
                                    or not client_module.PERSON_GUID_QUERY.fullmatch(urlsplit(add_return_url).query)
                                    or not self._is_verified_person_record_url(add_return_url, urlsplit(client.cfg.base_url))):
                     raise SroError("New person receipt is missing", code="new_person_identity_unbound")
+                if submission:
+                    submission_baseline = baseline
+                    if on_submission_form is not None:
+                        on_submission_form(add_return_url)
                 if on_add is not None:
                     base = urlsplit(client.cfg.base_url)
                     if not self._is_verified_person_record_url(add_return_url, base):
                         raise SroError("SRO Add did not return an identified draft", code="new_person_identity_unbound")
                     on_add(add_return_url, baseline)
+
+        address_screenshot = None
+        if native_address_preview and has_address:
+            # WebForms serializes general fields during child postbacks.
+            # Photograph and cancel the address editor while General is empty.
+            form_url = client.page.url
+            client.bind_live_person_address_preview(form_url)
+            address_fields, address_screenshot = preview_person_address(
+                client, card.address.value, card.address_kind.value or "", native_crop=True,
+            )
+            result.filled.update(address_fields)
+            self.verify_owned_blank_after_close(
+                client, form_url, submission_baseline, check_address=False,
+            )
+            self._verify_resume_address_and_general(client, form_url, submission_baseline)
+            client.complete_live_person_address_preview(form_url)
 
         form_inn = card.form_inn
         sex = guess_sex(card.middle_name.value or "", card.first_name.value or "")
@@ -233,7 +260,9 @@ class PersonCardScenario(Scenario):
             result.screenshots.append(str(client.shot(
                 "person_general_review", element=client.el("person_general_panel"),
             )))
-            if has_address:
+            if address_screenshot:
+                result.screenshots.append(address_screenshot)
+            elif has_address:
                 result.screenshots.append(person_address_review_shot(
                     client, card.address.value, card.address_kind.value or "",
                 ))

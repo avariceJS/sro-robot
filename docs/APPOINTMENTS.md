@@ -189,12 +189,13 @@ Name and action links may share one GUID. An exact identification by full name
 and INN leads to that existing card without editing it. Ambiguity stops Add.
 
 Manual mode shows up to two cropped screenshots in Office for ten minutes. The
-album opens on the actual filled general panel. When the card has an address,
-the second image uses a read-only copy of the vendor address panel in an offline
-browser context when the vendor supplies its editor markup. When the live card
-withholds that markup, Office renders the address fields in its own preview.
-Both display the selected address type and the same mapped values the Save
-adapter will enter. Opening the live nested editor follows the Save decision.
+album opens on the filled General panel in SROArbitr. An ordinary address image
+displays the fields prepared for transfer. A qualification run can use the native
+Contacts address editor on a single authorized manual continuation. The web and
+worker must agree on `SRO_NATIVE_ADDRESS_PREVIEW_TASK_ID` and the task must own
+the exact technical GUID. While General is blank, Office opens the editor, fills
+and reads back its fields, takes the screenshot, and cancels. A fresh readback
+confirms an empty address list before General is filled for review.
 The employee can close or approve. Automatic mode requests Save after readback.
 Both verify the source, employee session, debtor version, form URL and screenshots.
 A person submission with a reviewed address requires both images for Save.
@@ -204,8 +205,9 @@ snapshot and the original GUID, and the worker checks the general fields and
 address rows before filling. Resumed reviews require a manual Save decision
 and a fresh check of the empty record immediately before applying it.
 An uncertain Save remains held for reconciliation.
-Opening a form may allocate a blank even on cancellation. The nested address
-editor is used only after the committed Save claim, on the same technical GUID.
+Opening a form may allocate a blank even on cancellation. After the committed
+Save claim, the worker opens the address editor on the same technical GUID and
+fills, verifies and writes the reviewed values.
 An uncertain result requires reconciliation without replay. The controlled
 tests use a synthetic vendor. No real Save was used for qualification.
 This path does not submit an appointment or operate the numbered print dialog.

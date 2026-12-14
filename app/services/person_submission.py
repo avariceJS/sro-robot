@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import secrets
 import time
 from urllib.parse import urlsplit
@@ -70,6 +71,10 @@ def resume_pending(task) -> bool:
                 and dest.get("resume") is True and dest.get("mode") == "manual" and _record_url(task))
 
 
+def native_address_preview_allowed(task) -> bool:
+    return os.environ.get("SRO_NATIVE_ADDRESS_PREVIEW_TASK_ID") == str(task.id)
+
+
 def resume(db, task, user, preview_token: str) -> str:
     tasks.lock_task_for_update(db, task)
     if (not can_resume(task, user) or not preview_token
@@ -85,6 +90,7 @@ def resume(db, task, user, preview_token: str) -> str:
     task.preview_destination = {
         **dest, "submission": nonce, "mode": "manual", "resume": True,
         "session_id": external[0], "expires": int(time.time()) + 600,
+        "native_address_preview": native_address_preview_allowed(task),
     }
     task.browser_decision = "resume_requested"
     task.error = ""
@@ -153,6 +159,18 @@ class SubmissionGate(DbReviewGate):
         external = auth.active_external_state(db, self.user_id, settings.secret_key)
         return bool(external and matches(db, task, db.get(User, self.user_id), self.nonce, external[0]))
 
+    def record_new_form(self, url: str) -> None:
+        if not (self.client.owned_person_add_observed() and url == self.client._new_person_form_url
+                and url == self.client.page.url and tasks._verified_person_record_url(url)
+                and PERSON_GUID_QUERY.fullmatch(urlsplit(url).query)):
+            raise tasks.InvalidTaskTransition("New person form is not identified")
+        with session_scope() as db:
+            task = db.get(Task, self.task_id, with_for_update=True)
+            if (task.browser_decision != "preparing" or not self._current(db, task)
+                    or task.preview_destination.get("form") or task.preview_destination.get("resume")):
+                raise tasks.InvalidTaskTransition("Person request changed before recording the form")
+            task.preview_destination = {**task.preview_destination, "form": url}
+
     def ask(self, screenshots):
         url = self.client.page.url
         with session_scope() as db:
@@ -161,11 +179,12 @@ class SubmissionGate(DbReviewGate):
                     or time.time() >= task.preview_destination["expires"]):
                 raise tasks.InvalidTaskTransition("Person request changed or expired")
             resumed = task.preview_destination.get("resume") is True
-            bound = (url == _record_url(task) and self.client.resumed_person_form_bound(url) if resumed
-                     else self.client.owned_person_add_observed() and url == self.client._new_person_form_url)
+            bound = url == _record_url(task) and (
+                self.client.resumed_person_form_bound(url) if resumed
+                else self.client.owned_person_add_observed() and url == self.client._new_person_form_url
+            )
             if not (bound and tasks._verified_person_record_url(url) and screenshots):
                 raise tasks.InvalidTaskTransition("Person form is not identified")
-            task.preview_destination = {**task.preview_destination, "form": url}
             task.preview_screenshot_sha256 = [hashlib.sha256(read_screenshot(path)).hexdigest() for path in screenshots]
             db.flush()
             tasks.begin_preview(db, task, screenshots, self.user_id, resumed=resumed)

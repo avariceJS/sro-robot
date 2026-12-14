@@ -27,12 +27,20 @@ class _Element:
                 "firm_addr_room": "офис",
             })
         elif self.key in {"firm_address_cancel", "person_address_cancel"}:
-            self.client.editor_open = False
+            self.client.editor_open = self.client.linger_on_cancel
+            self.client.address_rows = self.client.address_rows_after_cancel
             self.client.values.clear()
 
     def wait_for(self, *, state, timeout):
-        assert state == "visible" and timeout == 1000
-        assert self.client.editor_open if self.key in {"firm_address_type", "address_kind_select"} else True
+        assert timeout == 1000
+        if state == "hidden":
+            self.client.actions.append("hidden:" + self.key)
+            if self.client.editor_open:
+                raise SroError("Address editor is still visible")
+        else:
+            assert state == "visible"
+            if self.key in {"firm_address_type", "address_kind_select", "person_address_panel"}:
+                assert self.client.editor_open
 
     def locator(self, selector):
         if selector.startswith("xpath="):
@@ -69,7 +77,9 @@ class _Client:
         self.values = {}
         self.actions = []
         self.address_rows = 0
+        self.address_rows_after_cancel = 0
         self.editor_open = False
+        self.linger_on_cancel = False
         self.selected_type = "Почтовый адрес"
         self.shot_values = None
         self.address_row_text = ""
@@ -108,9 +118,11 @@ class _Client:
     arm_operator_person_address_cancel = arm_operator_firm_address_cancel
     click_operator_person_address_save = click_operator_firm_address_save
 
-    def shot(self, label):
+    def shot(self, label, *, element=None):
         self.actions.append("shot:" + label)
         self.shot_values = dict(self.values)
+        if element is not None:
+            self.shot_element = element.key
         return "synthetic://" + label
 
 
@@ -270,6 +282,35 @@ class FirmAddressAdapterTests(unittest.TestCase):
         verify_saved_person_address(client, receipt)
         with self.assertRaises(SroError):
             verify_person_address_blank(client)
+
+    def test_native_person_preview_crops_editor_and_requires_cancel_readback(self):
+        for lingering, rows in ((False, 0), (True, 0), (False, 1)):
+            with self.subTest(lingering=lingering, rows=rows):
+                client = _Client()
+                client.page.url = "https://synthetic.invalid/register/person_card.aspx?id=owned"
+                client._new_person_form_url = client.page.url
+                client.linger_on_cancel = lingering
+                client.address_rows_after_cancel = rows
+
+                def select(_client, _key, label):
+                    client.selected_type = label
+                    return label
+
+                with patch("sro_robot.platform.firm_address.select_exact_option", side_effect=select):
+                    if lingering or rows:
+                        with self.assertRaises(SroError):
+                            preview_person_address(client, "г. Примерск", "actual", native_crop=True)
+                    else:
+                        _, screenshot = preview_person_address(client, "г. Примерск", "actual", native_crop=True)
+                        self.assertEqual(screenshot, "synthetic://person_address_filled")
+
+                self.assertEqual(client.shot_element, "person_address_panel")
+                self.assertEqual(client.shot_values["addr_city"], "г. Примерск")
+                self.assertLess(client.actions.index("shot:person_address_filled"),
+                                client.actions.index("person_address_cancel"))
+                self.assertLess(client.actions.index("person_address_cancel"),
+                                client.actions.index("hidden:address_kind_select"))
+                self.assertNotIn("nested_save", client.actions)
 
 
 if __name__ == "__main__":

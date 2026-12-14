@@ -145,6 +145,8 @@ class SroClient:
         self._person_address_save_used = False
         self._person_address_save_click_used = False
         self._person_address_save_request = None
+        self._live_person_address_preview_url: str | None = None
+        self._live_person_address_preview_state = ""
         self.session_state = session_state
         self._pw = None
         self._browser = None
@@ -246,6 +248,11 @@ class SroClient:
                     route.continue_()
                 return
         path = target.path.casefold()
+        person_address_controls = {PERSON_ADDRESS_ADD_TARGET, PERSON_ADDRESS_CANCEL_TARGET, PERSON_ADDRESS_SAVE_TARGET}
+        if (self._live_person_address_preview_url is not None and not self.operator_save_enabled
+                and (event_target in person_address_controls or person_address_controls.intersection(control_fields))):
+            self._deliver_live_person_address_preview(route, event_target, values, control_fields)
+            return
         allowed = (
             _is_login_post(path, values)
         ) or (
@@ -399,6 +406,38 @@ class SroClient:
             return
         route.abort("blockedbyclient")
 
+    def _deliver_live_person_address_preview(self, route, event_target, values, control_fields) -> None:
+        """Consume the exact Add or Cancel before sending one unredirected preview post."""
+        state = self._live_person_address_preview_state
+        if state == "add_requested":
+            control, after = PERSON_ADDRESS_ADD_TARGET, "opened"
+        elif state == "cancel_requested":
+            control, after = PERSON_ADDRESS_CANCEL_TARGET, "cancelled"
+        else:
+            route.abort("blockedbyclient")
+            return
+        submit_fields = values.get(control, [])
+        if (route.request.url != self._live_person_address_preview_url
+                or route.request.frame != self.page.main_frame
+                or not self._live_person_address_preview_bound()
+                or any(values.get("__EVENTARGUMENT", []))
+                or any(key != control for key in control_fields)
+                or not ((event_target == control and not submit_fields)
+                        or (not event_target and len(submit_fields) == 1))):
+            route.abort("blockedbyclient")
+            return
+        self._live_person_address_preview_state = "sent"
+        try:
+            response = route.fetch(max_redirects=0, max_retries=0, timeout=15_000)
+        except BrowserError:
+            route.abort("blockedbyclient")
+            return
+        if not 200 <= response.status < 300:
+            route.abort("blockedbyclient")
+            return
+        route.fulfill(response=response)
+        self._live_person_address_preview_state = after
+
     def _deliver_person_save(self, route) -> None:
         try:
             response = route.fetch(max_redirects=0, max_retries=0, timeout=15_000)
@@ -489,6 +528,8 @@ class SroClient:
                     self._person_address_save_used = False
                     self._person_address_save_click_used = False
                     self._person_address_save_request = None
+                    self._live_person_address_preview_url = None
+                    self._live_person_address_preview_state = ""
                     self.session_state = None
                     self.page = None
                     self._ctx = None
@@ -703,6 +744,11 @@ class SroClient:
 
     def arm_owned_person_address_add(self) -> None:
         """Open one nested editor on the owned person preview GUID."""
+        if self._live_person_address_preview_url is not None:
+            if not self._live_person_address_preview_bound() or self._live_person_address_preview_state != "bound":
+                raise SroError("Live person address preview Add is not authorized")
+            self._live_person_address_preview_state = "add_requested"
+            return
         if (
             not PERSON_ADDRESS_PREVIEW_QUALIFIED or not self.prepare_only
             or not self.owned_add_required or self.operator_save_enabled
@@ -727,6 +773,11 @@ class SroClient:
 
     def arm_owned_person_address_cancel(self) -> None:
         """Cancel one opened person editor before any nested Save."""
+        if self._live_person_address_preview_url is not None:
+            if not self._live_person_address_preview_bound() or self._live_person_address_preview_state != "opened":
+                raise SroError("Live person address preview Cancel is not authorized")
+            self._live_person_address_preview_state = "cancel_requested"
+            return
         if (
             not PERSON_ADDRESS_PREVIEW_QUALIFIED or not self.prepare_only
             or not self.owned_add_required or self.operator_save_enabled
@@ -767,6 +818,9 @@ class SroClient:
     def _authorize_live_person_save(self, form_url: str) -> None:
         if (not self.prepare_only or self.operator_save_enabled
                 or not PERSON_GUID_QUERY.fullmatch(urlsplit(form_url).query) or self.page.url != form_url
+                or (self._live_person_address_preview_url is not None
+                    and (self._live_person_address_preview_url != form_url
+                         or self._live_person_address_preview_state != "verified"))
                 or self._operator_save_used or self._person_address_add_used):
             raise SroError("The live person form cannot be authorized for Save")
         self.operator_save_enabled = True
@@ -928,6 +982,33 @@ class SroClient:
     def resumed_person_form_bound(self, form_url: str) -> bool:
         return bool(form_url and form_url == self._resumed_person_form_url == self._owned_person_preview_url
                     and self.page.url == form_url)
+
+    def _live_person_address_preview_bound(self) -> bool:
+        url = self._live_person_address_preview_url
+        return bool(
+            self.prepare_only and self.owned_add_required and not self.operator_save_enabled
+            and url and self.page.url == url
+            and ((self.owned_person_add_observed() and url == self._new_person_form_url)
+                 or self.resumed_person_form_bound(url))
+        )
+
+    def bind_live_person_address_preview(self, form_url: str) -> None:
+        """Enable one editor inspection for a live submission's exact blank."""
+        if (self._live_person_address_preview_url is not None
+                or not PERSON_GUID_QUERY.fullmatch(urlsplit(form_url).query)):
+            raise SroError("Live person address preview identity is invalid")
+        self._live_person_address_preview_url = form_url
+        if not self._live_person_address_preview_bound():
+            self._live_person_address_preview_url = None
+            raise SroError("Live person address preview identity is invalid")
+        self._live_person_address_preview_state = "bound"
+
+    def complete_live_person_address_preview(self, form_url: str) -> None:
+        """Mark completion after the caller reads back the empty address list."""
+        if (form_url != self._live_person_address_preview_url or not self._live_person_address_preview_bound()
+                or self._live_person_address_preview_state != "cancelled"):
+            raise SroError("Live person address preview Cancel has not been verified")
+        self._live_person_address_preview_state = "verified"
 
     def bind_owned_firm_form(self, form_url: str) -> None:
         """Bind only the exact firm GUID committed before this browser opened."""

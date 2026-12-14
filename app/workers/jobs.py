@@ -349,6 +349,8 @@ def _prepare_sro_form_locked(task_id: int, user_id: int, *, open_sro_form: bool 
             claimed = True
             if submission and (
                     time.time() >= destination["expires"] or scenario.submission_blockers(card_of(task))
+                    or (destination.get("native_address_preview") is True
+                        and not (resuming and person_submission.native_address_preview_allowed(task)))
                     or not person_submission.matches(db, task, actor, submission, external_session_id)):
                 task_service.fail_sro_preview(db, task, user_id)
                 return
@@ -448,10 +450,14 @@ def _prepare_sro_form_locked(task_id: int, user_id: int, *, open_sro_form: bool 
                             result = scenario.run(
                                 client, card, gate=gate, submission=True,
                                 resume_record_url=destination["form"],
+                                native_address_preview=destination.get("native_address_preview") is True,
                             )
                         else:
                             client.arm_owned_person_add()
-                            result = scenario.run(client, card, gate=gate, submission=True)
+                            result = scenario.run(
+                                client, card, gate=gate, submission=True,
+                                on_submission_form=gate.record_new_form,
+                            )
                     else:
                         gate = DbReviewGate(task_id, user_id=user_id)
                         result = scenario.run(client, card, gate=gate)

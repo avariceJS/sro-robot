@@ -1520,6 +1520,9 @@ def _preview_snapshot_matches(db: Session, task: Task, user_id: int, token: str)
             expected_count = 2 if (card_of(task).address.value or "").strip() else 1
             if len(task.screenshots) != expected_count:
                 return False
+            if (expected_count == 2 and task.preview_destination.get("native_address_preview") is True
+                    and not str(task.screenshots[1]).endswith("_person_address_filled.png")):
+                return False
         hashes = getattr(task, "preview_screenshot_sha256", None)
         if not isinstance(hashes, list) or len(hashes) != len(task.screenshots):
             return False
@@ -2424,6 +2427,10 @@ def fail_sro_preview(db: Session, task: Task, user_id: int, *, failure_code: str
         task.error = SRO_PREVIEW_FAILURE_MESSAGES.get(
             failure_code, "Подготовка или закрытие формы СРО не завершены; требуется проверка."
         )
+        destination = task.preview_destination or {}
+        if (task.status == TaskStatus.writing and task.scenario == "person_card" and task.dry_run
+                and destination.get("submission") and _verified_person_record_url(destination.get("form"))):
+            transition_task_status(task, TaskStatus.awaiting_preview)
         kind = "preview_failed"
     log(db, task, kind, user_id=user_id)
     db.flush()

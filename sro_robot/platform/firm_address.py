@@ -227,8 +227,10 @@ def _address_label(raw: str, address_kind: str, profile: _AddressProfile = _FIRM
 
 
 def preview_address(client, raw: str, address_kind: str, *,
-                    profile: _AddressProfile = _FIRM) -> tuple[dict[str, str], str]:
+                    profile: _AddressProfile = _FIRM, native_crop: bool = False) -> tuple[dict[str, str], str]:
     """Fill and photograph the nested editor, then Cancel without saving it."""
+    if native_crop and profile is not _PERSON:
+        raise SroError("Cropped address preview requires the person editor")
     label = _address_label(raw, address_kind, profile)
     baseline = read_address_baseline(client, profile=profile)
     if baseline != 0:
@@ -240,12 +242,20 @@ def preview_address(client, raw: str, address_kind: str, *,
     try:
         _require_owned_preview(client, profile)
         values = _fill_editor(client, raw, label, profile)
-        screenshot = str(client.shot(f"{profile.kind}_address_filled"))
+        name = f"{profile.kind}_address_filled"
+        if native_crop:
+            panel = client.el("person_address_panel")
+            panel.wait_for(state="visible", timeout=client.cfg.timeout_ms)
+            screenshot = str(client.shot(name, element=panel))
+        else:
+            screenshot = str(client.shot(name))
     finally:
         _require_owned_preview(client, profile)
         getattr(client, f"arm_owned_{profile.kind}_address_cancel")()
         client.el(profile.cancel).click()
         client.settle()
+        if native_crop:
+            client.el(profile.type_select).wait_for(state="hidden", timeout=client.cfg.timeout_ms)
         verify_no_address_change(client, baseline, profile=profile)
     return {profile.type_select: label, **values}, screenshot
 
@@ -316,8 +326,9 @@ def save_address(client, raw: str, address_kind: str, *,
     )
 
 
-def preview_person_address(client, raw: str, address_kind: str) -> tuple[dict[str, str], str]:
-    return preview_address(client, raw, address_kind, profile=_PERSON)
+def preview_person_address(client, raw: str, address_kind: str, *,
+                           native_crop: bool = False) -> tuple[dict[str, str], str]:
+    return preview_address(client, raw, address_kind, profile=_PERSON, native_crop=native_crop)
 
 
 def person_address_review_shot(client, raw: str, address_kind: str) -> str:

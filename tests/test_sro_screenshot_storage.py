@@ -37,6 +37,28 @@ class SroScreenshotStorageTests(unittest.TestCase):
             client.page.screenshot.assert_not_called()
             self.assertEqual(os.listdir(directory), [])
 
+    def test_sro_shot_crops_only_the_selected_panel(self):
+        with TemporaryDirectory() as output, sync_playwright() as pw:
+            browser = pw.chromium.launch()
+            page = browser.new_page(offline=True, viewport={"width": 1600, "height": 950})
+            general = PERSON_SELECTORS["person_general_panel"].removeprefix("#")
+            address = PERSON_SELECTORS["person_address_panel"].removeprefix("#")
+            page.set_content(f"""
+                <header style="height:140px">Unrelated navigation</header>
+                <div id="{general}" style="width:440px;height:120px">General</div>
+                <div id="{address}" style="width:560px;height:240px">Address editor</div>
+            """)
+            client = SroClient(cfg=SimpleNamespace(out_dir=Path(output), timeout_ms=1500, selectors={}))
+            client.page = page
+            client.register_selectors(PERSON_SELECTORS)
+            for key, width, height in (("general", 440, 120), ("address", 560, 240)):
+                shot = client.shot(f"person_{key}_filled", element=client.el(f"person_{key}_panel"))
+                with Image.open(shot) as image:
+                    self.assertEqual(image.size, (width, height))
+                self.assertEqual(stat.S_IMODE(shot.stat().st_mode), 0o600)
+            browser.close()
+
+
     def test_preview_crops_both_forms_without_touching_live_address_controls(self):
         url = "https://synthetic.invalid/register/person_card.aspx?id=01234567-89ab-cdef-0123-456789012345"
         keys = (*PERSON_ADDRESS_FIELD_KEYS.values(), "addr_country", "addr_box")

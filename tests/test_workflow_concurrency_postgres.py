@@ -2653,13 +2653,14 @@ class WorkflowConcurrencyPostgreSQLTests(unittest.TestCase):
         with (
             patch.object(settings, "sro_local_person_window", False),
             patch.object(settings, "sro_recognition_only", False),
+            patch.dict(os.environ, {"SRO_NATIVE_ADDRESS_PREVIEW_TASK_ID": "-1"}),
             patch.object(auth, "active_external_state", return_value=(17, b"synthetic")),
             patch.object(routes_tasks, "enqueue_person_submission") as enqueue,
             patch.object(person_submission, "read_screenshot", return_value=b"synthetic"),
             patch("app.services.artifacts.read_screenshot", return_value=b"synthetic"),
             patch.object(jobs.sro_person_preview, "existing_target", return_value=None) as lookup,
             patch("sro_robot.scenarios.person_card.person_address_review_shot",
-                  return_value="synthetic://preview/person_address_review"),
+                  return_value="synthetic://preview/second_person_address_review.png"),
             patch("sro_robot.scenarios.person_card.verify_person_address_blank"),
             patch("sro_robot.scenarios.person_card.save_person_address", return_value={"row_count": "1"}) as child,
             patch("sro_robot.scenarios.person_card.verify_saved_person_address") as readback,
@@ -2673,6 +2674,8 @@ class WorkflowConcurrencyPostgreSQLTests(unittest.TestCase):
                 child.reset_mock()
                 readback.reset_mock()
                 task_id = self.create_task_with_status(TaskStatus.needs_review)
+                if outcome == "resume":
+                    os.environ["SRO_NATIVE_ADDRESS_PREVIEW_TASK_ID"] = str(task_id)
                 with session_scope() as db:
                     task = db.get(Task, task_id)
                     task.scenario = "person_card"
@@ -2721,7 +2724,9 @@ class WorkflowConcurrencyPostgreSQLTests(unittest.TestCase):
                 def decide():
                     if mode == "manual":
                         with session_scope() as db:
-                            digest = tasks.preview_token(db.get(Task, task_id))
+                            current = db.get(Task, task_id)
+                            digest = tasks.preview_token(current)
+                            native = (current.preview_destination or {}).get("native_address_preview") is True
                         payload = {
                             "decision": "close" if outcome in ("close", "resume") else "save",
                             "preview_token": digest,
@@ -2729,14 +2734,15 @@ class WorkflowConcurrencyPostgreSQLTests(unittest.TestCase):
                         preview = http.get(path).text
                         self.assertIn('value="save"', preview)
                         self.assertIn('id="sro-shot-album"', preview)
+                        caption = "Адрес в СРОАрбитре" if native else "Адрес для переноса в СРОАрбитр"
                         self.assertLess(preview.index('data-shot-slide="Основная форма"'),
-                                        preview.index('data-shot-slide="Адрес для переноса в СРОАрбитр"'))
+                                        preview.index(f'data-shot-slide="{caption}"'))
                         actor.id += 1
                         self.assertEqual(http.post(path + "/decision", data=payload).status_code, 409)
                         actor.id -= 1
                         if outcome == "manual":
                             with patch("app.services.artifacts.read_screenshot", side_effect=lambda image:
-                                       b"changed" if image.endswith("person_address_review") else b"synthetic"):
+                                       b"changed" if image.endswith("_person_address_review.png") else b"synthetic"):
                                 self.assertEqual(http.post(path + "/decision", data=payload).status_code, 409)
                         self.assertEqual(http.post(path + "/decision", data=payload).status_code, 303)
                         self.assertEqual(http.post(path + "/decision", data=payload).status_code, 409)
@@ -2779,12 +2785,14 @@ class WorkflowConcurrencyPostgreSQLTests(unittest.TestCase):
                     self.assertEqual(http.post(resume_path, data={"preview_token": previous_token}).status_code, 409)
                     self.assertEqual(http.post(delivery, data={"nonce": continued}).status_code, 303)
 
-                    def resume_browser(_scenario, client, _card, *, gate, submission, resume_record_url):
+                    def resume_browser(_scenario, client, _card, *, gate, submission, resume_record_url,
+                                       native_address_preview):
                         self.assertTrue(submission)
+                        self.assertTrue(native_address_preview)
                         self.assertEqual(resume_record_url, url)
                         client.page.url = url
                         client.resumed_person_form_bound.side_effect = lambda candidate: candidate == url
-                        self.assertEqual(gate.ask(["synthetic://main-new", "synthetic://address-new"]), "close")
+                        self.assertEqual(gate.ask(["synthetic://main-new", "synthetic://new_person_address_filled.png"]), "close")
                         return ScenarioResult(ok=True)
 
                     with (patch.object(jobs, "SroClient") as browser,
@@ -2801,7 +2809,7 @@ class WorkflowConcurrencyPostgreSQLTests(unittest.TestCase):
                         task = db.get(Task, task_id)
                         self.assertEqual(task.browser_decision, "closed")
                         self.assertEqual(task.preview_destination["form"], url)
-                        self.assertEqual(task.screenshots, ["synthetic://main-new", "synthetic://address-new"])
+                        self.assertEqual(task.screenshots, ["synthetic://main-new", "synthetic://new_person_address_filled.png"])
                         current_token = tasks.preview_token(task)
                     self.assertEqual(http.post(resume_path, data={"preview_token": previous_token}).status_code, 409)
                     self.assertEqual(http.post(resume_path, data={"preview_token": current_token}).status_code, 303)

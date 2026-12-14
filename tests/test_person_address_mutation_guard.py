@@ -19,12 +19,16 @@ FORM = BASE + "/register/person_card.aspx?id=01234567-89ab-cdef-0123-456789abcde
 PATH = "/register/person_card.aspx?id=01234567-89ab-cdef-0123-456789abcdef"
 
 
-def _post(client, path, target, *, frame=None, argument="", status=200):
+def _post(client, path, target, *, frame=None, argument="", status=200, named=False, extra=None):
     route = MagicMock()
     route.fetch.return_value.status = status
+    fields = {"__EVENTTARGET": "" if named else target, "__EVENTARGUMENT": argument}
+    if named:
+        fields[target] = "Control"
+    fields.update(extra or {})
     route.request = SimpleNamespace(
         method="POST", url=BASE + path,
-        post_data=urlencode({"__EVENTTARGET": target, "__EVENTARGUMENT": argument}),
+        post_data=urlencode(fields),
         frame=client.page.main_frame if frame is None else frame,
         response=lambda: SimpleNamespace(status=status),
     )
@@ -53,6 +57,67 @@ class PersonAddressMutationGuardTests(unittest.TestCase):
             _post(client, PATH, PERSON_ADDRESS_ADD_TARGET).abort.assert_called_once_with("blockedbyclient")
             _post(client, PATH, PERSON_ADDRESS_CANCEL_TARGET).abort.assert_called_once_with("blockedbyclient")
             _post(client, PATH, PERSON_ADDRESS_SAVE_TARGET).abort.assert_called_once_with("blockedbyclient")
+
+    def test_live_address_preview_requires_exact_add_cancel_and_readback_before_save(self):
+        for resumed in (False, True):
+            with self.subTest(resumed=resumed):
+                client = self.client()
+                if resumed:
+                    client.bind_resumed_person_preview(FORM)
+                    authorize = client.authorize_resumed_person_save
+                else:
+                    client.arm_owned_person_add()
+                    _post(client, "/register/person_list.aspx", "ctl00$pContent$BtnAddPerson")
+                    client._new_person_form_url = FORM
+                    authorize = client.authorize_new_person_save
+                with self.assertRaises(SroError):
+                    client.bind_live_person_address_preview(FORM + "-other")
+                client.bind_live_person_address_preview(FORM)
+                _post(client, PATH, PERSON_ADDRESS_ADD_TARGET).abort.assert_called_once()
+                with self.assertRaises(SroError):
+                    client.arm_owned_person_address_cancel()
+                client.arm_owned_person_address_add()
+                with self.assertRaises(SroError):
+                    client.arm_owned_person_address_add()
+                _post(client, PATH, PERSON_ADDRESS_ADD_TARGET, frame=object()).abort.assert_called_once()
+                _post(client, PATH + "-other", PERSON_ADDRESS_ADD_TARGET).abort.assert_called_once()
+                _post(client, PATH, PERSON_ADDRESS_ADD_TARGET,
+                      extra={PERSON_ADDRESS_SAVE_TARGET: "Unexpected"}).abort.assert_called_once()
+                add = _post(client, PATH, PERSON_ADDRESS_ADD_TARGET)
+                add.fetch.assert_called_once_with(max_redirects=0, max_retries=0, timeout=15_000)
+                add.fulfill.assert_called_once()
+                _post(client, PATH, PERSON_ADDRESS_ADD_TARGET).abort.assert_called_once()
+                _post(client, PATH, PERSON_ADDRESS_SAVE_TARGET, named=True).abort.assert_called_once()
+                with self.assertRaises(SroError):
+                    authorize(FORM)
+                client.arm_owned_person_address_cancel()
+                _post(client, PATH, PERSON_ADDRESS_CANCEL_TARGET, named=True).fulfill.assert_called_once()
+                _post(client, PATH, PERSON_ADDRESS_CANCEL_TARGET).abort.assert_called_once()
+                with self.assertRaises(SroError):
+                    authorize(FORM)
+                client.complete_live_person_address_preview(FORM)
+                with self.assertRaises(SroError):
+                    client.bind_live_person_address_preview(FORM)
+                authorize(FORM)
+                client.arm_operator_person_address_add()
+                _post(client, PATH, PERSON_ADDRESS_ADD_TARGET).fulfill.assert_called_once()
+                _post(client, PATH, PERSON_ADDRESS_ADD_TARGET).abort.assert_called_once()
+
+    def test_live_preview_cancel_redirect_is_uncertain_and_cannot_enable_save(self):
+        client = self.client()
+        client.bind_resumed_person_preview(FORM)
+        client.bind_live_person_address_preview(FORM)
+        client.arm_owned_person_address_add()
+        _post(client, PATH, PERSON_ADDRESS_ADD_TARGET)
+        client.arm_owned_person_address_cancel()
+        attempt = _post(client, PATH, PERSON_ADDRESS_CANCEL_TARGET, status=307)
+        attempt.fetch.assert_called_once_with(max_redirects=0, max_retries=0, timeout=15_000)
+        attempt.abort.assert_called_once()
+        _post(client, PATH, PERSON_ADDRESS_CANCEL_TARGET).abort.assert_called_once()
+        with self.assertRaises(SroError):
+            client.complete_live_person_address_preview(FORM)
+        with self.assertRaises(SroError):
+            client.authorize_resumed_person_save(FORM)
 
     def test_new_submission_needs_actual_add_and_same_guid_before_address_write(self):
         client = self.client()
