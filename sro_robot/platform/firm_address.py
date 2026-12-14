@@ -171,43 +171,57 @@ def _require_owned_save(client, profile: _AddressProfile = _FIRM) -> None:
         raise SroError("SRO address Save has no owned card identity", code=_code(profile, "unbound"))
 
 
-def _address_rows(client, profile: _AddressProfile = _FIRM):
-    client.el(profile.contacts_tab).click()
-    client.settle()
+def _address_rows(client, profile: _AddressProfile = _FIRM) -> tuple[int, str]:
+    """Read the rendered address section without re-clicking the active tab."""
+    resumed = profile is _PERSON and getattr(client, "_resumed_person_form_url", None)
+    if resumed and not client.resumed_person_form_bound(client.page.url):
+        raise SroError("Person address form changed", code="person_address_unbound")
+    if not resumed or not client.el(profile.add).is_visible():
+        client.el(profile.contacts_tab).click()
+        client.settle()
     add = client.el(profile.add)
     add.wait_for(state="visible", timeout=client.cfg.timeout_ms)
-    rows = add.locator("xpath=../following-sibling::table[1]//tr")
-    if (profile is _PERSON and getattr(client, "_resumed_person_form_url", None)
-            and rows.count() == 0):
-        # A missing table alone is not evidence of an empty list. Require
-        # the known Contacts anchors and no rendered row between them.
-        empty = client.el("person_contacts_panel").evaluate(
-            """(panel, selectors) => {
-                const [add, phone, comment] = selectors.map(s => panel.querySelector(s));
-                if (![add, phone, comment].every(e => e?.getClientRects().length)
-                    || !(add.compareDocumentPosition(phone) & Node.DOCUMENT_POSITION_FOLLOWING)
-                    || !(phone.compareDocumentPosition(comment) & Node.DOCUMENT_POSITION_FOLLOWING))
-                    return false;
-                const area = document.createRange();
-                area.setStartAfter(add);
-                area.setEndBefore(phone);
-                const text = panel.innerText.split(add.innerText.trim()).pop();
-                return add.innerText.trim() && text.includes('Телефоны')
-                    && !/Копировать|адрес|[0-9]/i.test(text.split('Телефоны')[0])
-                    && ![...panel.querySelectorAll('a,button,[role=link]')].some(e =>
-                        e !== add && area.intersectsNode(e) && e.getClientRects().length);
-            }""",
-            [client.sel(profile.add), client.sel("person_contact_phone"), client.sel("person_contact_comment")],
-        )
-        if not empty or not client.resumed_person_form_bound(client.page.url):
-            raise SroError("Person address list could not be verified", code="person_address_save_unknown")
-    return rows
+    if not resumed:
+        rows = add.locator("xpath=../following-sibling::table[1]//tr")
+        count = rows.count()
+        return count, rows.first.inner_text() if count == 1 else ""
+
+    # WebForms can wrap the address table or nest another table for Copy.
+    # Require the known anchors and inspect only the visible section between them.
+    section = client.el("person_contacts_panel").evaluate(
+        r"""(panel, selectors) => {
+            const [add, phone, comment] = selectors.map(s => panel.querySelector(s));
+            const visible = e => e?.getClientRects().length && getComputedStyle(e).visibility === 'visible';
+            if (![add, phone, comment].every(visible)
+                || !(add.compareDocumentPosition(phone) & Node.DOCUMENT_POSITION_FOLLOWING)
+                || !(phone.compareDocumentPosition(comment) & Node.DOCUMENT_POSITION_FOLLOWING))
+                return null;
+            const parts = panel.innerText.split(add.innerText.trim());
+            if (!add.innerText.trim() || parts.length !== 2 || !parts[1].includes('Телефоны')) return null;
+            const text = parts[1].split('Телефоны')[0].trim();
+            const area = document.createRange();
+            area.setStartAfter(add);
+            area.setEndBefore(phone);
+            const inside = e => e !== add && area.intersectsNode(e) && visible(e);
+            const controls = [...panel.querySelectorAll('a,button,[role=link]')].filter(inside);
+            const rows = [...panel.querySelectorAll('tr')].filter(e => inside(e)
+                && !e.contains(add) && !e.contains(phone));
+            if (!text) return controls.length || rows.length ? null : '';
+            const links = controls.filter(e => e.innerText.trim() && e.innerText.trim() !== 'Копировать');
+            if (links.length !== 1 || !rows.some(row => row.contains(links[0]))) return null;
+            return text;
+        }""",
+        [client.sel(profile.add), client.sel("person_contact_phone"), client.sel("person_contact_comment")],
+    )
+    if section is None or not client.resumed_person_form_bound(client.page.url):
+        raise SroError("Person address list could not be verified", code="person_address_save_unknown")
+    return int(bool(section)), section
 
 
 def read_address_baseline(client, *, profile: _AddressProfile = _FIRM) -> int:
     """Count rows in the exact owned firm card's address list."""
     _require_owned_preview(client, profile)
-    return _address_rows(client, profile).count()
+    return _address_rows(client, profile)[0]
 
 
 def verify_owned_address_blank(client, *, profile: _AddressProfile = _FIRM) -> None:
@@ -216,7 +230,7 @@ def verify_owned_address_blank(client, *, profile: _AddressProfile = _FIRM) -> N
         _require_owned_save(client, profile)
     else:
         _require_owned_preview(client, profile)
-    if _address_rows(client, profile).count() != 0:
+    if _address_rows(client, profile)[0] != 0:
         raise SroError("Owned SRO card already has an address", code=f"{profile.kind}_address_drift")
 
 
@@ -335,10 +349,10 @@ def read_saved_address_receipt(client, *, expected_label: str | None = None,
         _require_owned_preview(client, profile)
     else:
         _require_owned_save(client, profile)
-    rows = _address_rows(client, profile)
-    if rows.count() != 1:
+    count, text = _address_rows(client, profile)
+    if count != 1:
         raise SroError("SRO address Save row count is uncertain", code=_code(profile, "save_unknown"))
-    rendered = " ".join(rows.first.inner_text().split())
+    rendered = " ".join(text.split())
     if not rendered:
         raise SroError("SRO address Save row is empty", code=_code(profile, "save_unknown"))
     if expected_line is not None:
@@ -375,11 +389,12 @@ def verify_saved_address(client, receipt: dict[str, str], *,
 
 def save_address(client, raw: str, address_kind: str, *,
                  profile: _AddressProfile = _FIRM,
-                 before_save: Callable[[], None] | None = None) -> dict[str, str]:
+                 before_save: Callable[[], None] | None = None,
+                 on_contacts: Callable[[bytes], None] | None = None) -> dict[str, str]:
     """Use the employee's one-shot decision to persist one nested address."""
     label = _address_label(raw, address_kind, profile)
     _require_owned_save(client, profile)
-    if _address_rows(client, profile).count() != 0:
+    if _address_rows(client, profile)[0] != 0:
         raise SroError("Owned SRO card already has an address", code=_code(profile, "drift"))
     getattr(client, f"arm_operator_{profile.kind}_address_add")()
     client.el(profile.add).click()
@@ -405,6 +420,14 @@ def save_address(client, raw: str, address_kind: str, *,
             getattr(client, f"arm_operator_{profile.kind}_address_cancel")()
             client.el(profile.cancel).click()
             client.settle()
+    if profile is _PERSON and on_contacts is not None:
+        _require_owned_save(client, profile)
+        if not client.resumed_person_form_bound(client.page.url):
+            raise SroError("Person address form changed", code="person_address_unbound")
+        if not client.el(profile.add).is_visible():
+            client.el(profile.contacts_tab).click()
+        client.el(profile.add).wait_for(state="visible", timeout=client.cfg.timeout_ms)
+        on_contacts(_visible_contacts_card(client).screenshot(timeout=client.cfg.timeout_ms))
     return read_saved_address_receipt(
         client, expected_label=label,
         expected_line=values[profile.country] if profile is _PERSON else None,
@@ -432,6 +455,10 @@ def observed_person_address(client, raw: str, address_kind: str) -> dict[str, st
 def person_contacts_crop(client, receipt: dict[str, str]):
     """Keep the active Contacts tab and the full contact block in the native crop."""
     verify_saved_address(client, receipt, profile=_PERSON)
+    return _visible_contacts_card(client)
+
+
+def _visible_contacts_card(client):
     client.el(_PERSON.type_select).wait_for(state="hidden", timeout=client.cfg.timeout_ms)
     client.el(_PERSON.contacts_tab).wait_for(state="visible", timeout=client.cfg.timeout_ms)
     client.el("person_contact_comment").wait_for(state="visible", timeout=client.cfg.timeout_ms)
@@ -564,8 +591,10 @@ def verify_person_address_blank(client) -> None:
 
 
 def save_person_address(client, raw: str, address_kind: str, *,
-                        before_save: Callable[[], None] | None = None) -> dict[str, str]:
-    return save_address(client, raw, address_kind, profile=_PERSON, before_save=before_save)
+                        before_save: Callable[[], None] | None = None,
+                        on_contacts: Callable[[bytes], None] | None = None) -> dict[str, str]:
+    return save_address(client, raw, address_kind, profile=_PERSON, before_save=before_save,
+                        on_contacts=on_contacts)
 
 
 def verify_saved_person_address(client, receipt: dict[str, str]) -> None:

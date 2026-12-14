@@ -11,7 +11,6 @@ from ..platform import SroClient, SroError
 from ..platform import client as client_module
 from ..platform.firm_address import (
     observed_person_address,
-    person_contacts_crop,
     person_address_review_shot,
     preview_person_address,
     save_person_address,
@@ -261,20 +260,27 @@ class PersonCardScenario(Scenario):
                 gate.claim_address_save(resume_record_url)
                 client.arm_resumed_person_address_write(resume_record_url)
 
-            saved_address_receipt = save_person_address(
-                client, card.address.value, card.address_kind.value or "",
-                before_save=authorize_address_write,
-            )
-            # The postback can show a row that disappears on a fresh GET.
-            # Keep its native pixels in memory until the separate readback.
+            # Capture before matching the row or navigating away. Keep an
+            # unmatched response private and out of the employee album.
             postback = None
-            if native_address_preview:
-                postback = person_contacts_crop(client, saved_address_receipt).screenshot(
-                    timeout=client.cfg.timeout_ms,
+
+            def remember_contacts(pixels: bytes) -> None:
+                nonlocal postback
+                postback = pixels
+
+            try:
+                saved_address_receipt = save_person_address(
+                    client, card.address.value, card.address_kind.value or "",
+                    before_save=authorize_address_write,
+                    **({"on_contacts": remember_contacts} if native_address_preview else {}),
                 )
-            self.verify_owned_blank_after_close(
-                client, resume_record_url, resume_baseline, check_address=False,
-            )
+                self.verify_owned_blank_after_close(
+                    client, resume_record_url, resume_baseline, check_address=False,
+                )
+            except Exception:
+                if postback:
+                    client.shot("person_address_unverified", captured=postback)
+                raise
             try:
                 verify_saved_person_address(client, saved_address_receipt)
             except SroError as exc:

@@ -1,6 +1,7 @@
 """Synthetic worker boundaries: claim once, persist result, never retry Save."""
 
 from contextlib import ExitStack, contextmanager, nullcontext
+import hashlib
 from types import SimpleNamespace
 import unittest
 from unittest.mock import MagicMock, patch
@@ -109,6 +110,49 @@ class SroPreviewWorkerTests(unittest.TestCase):
             self.assertEqual(current["prior_address_attempt"]["started_at"], 100)
             self.assertFalse(person_submission.can_correct_registration(task, user))
             self.assertFalse(person_submission.can_save_address_only(task, user))
+
+            # A second empty readback permits exactly one operator recovery.
+            current.update(address_write="started", address_write_started_at=200, address_review_only=True,
+                           debtor_card_id=17, empty_address_review=current["submission"])
+            task.browser_decision = "closed"
+            task.preview_screenshot_sha256 = [hashlib.sha256(b"general").hexdigest()]
+            db.scalar.return_value = SimpleNamespace(user_id=user.id, payload={
+                "preview_token": "current", "screenshot_count": 1,
+            })
+            with patch.object(person_submission, "read_screenshot", return_value=b"general") as shot:
+                for key, wrong in (("empty_address_review", "fresh"), ("address_kind", "actual"),
+                                   ("prior_address_attempt", None), ("address_write", "unknown")):
+                    with patch.dict(current, {key: wrong}), self.assertRaises(ValueError):
+                        person_submission.resume(db, task, user, "current", retry_registration=True)
+                shot.return_value = b"changed"
+                with self.assertRaises(ValueError):
+                    person_submission.resume(db, task, user, "current", retry_registration=True)
+                shot.return_value = b"general"
+                person_submission.resume(db, task, user, "current", retry_registration=True)
+                retry = task.preview_destination
+                self.assertEqual(retry["address_write"], "requested")
+                self.assertEqual(retry["prior_address_attempt"], current["prior_address_attempt"])
+                self.assertEqual(retry["prior_registration_attempt"], dict(
+                    started_at=200, result="unconfirmed", kind="registration", empty_review=current["submission"],
+                ))
+                self.assertNotIn("empty_address_review", retry)
+                self.assertEqual(card.address_kind.value, "actual")
+                for claimed in (False, True):
+                    task.preview_destination = dict(retry)
+                    if claimed:
+                        task.preview_destination.update(address_write="started", address_write_started_at=300)
+                    task.browser_decision = "preview_failed"
+                    nonce = person_submission.resume(db, task, user, "current")
+                    held = task.preview_destination
+                    self.assertEqual(held["address_write"], "started")
+                    self.assertTrue(held["address_review_only"])
+                    self.assertEqual(held["address_kind"], "registration")
+                    self.assertEqual(held["address_write_started_at"], 300 if claimed else 200)
+                    task.browser_decision = "closed"
+                    held["empty_address_review"] = nonce
+                    for option in ("correct_registration", "retry_registration", "save_address_only"):
+                        with self.assertRaises(ValueError):
+                            person_submission.resume(db, task, user, "current", **{option: True})
 
     def test_chrome_handoff_waits_for_the_final_guid_from_add(self):
         client = MagicMock()
