@@ -263,8 +263,8 @@ class FirmAddressAdapterTests(unittest.TestCase):
                 client, "123456, г. Примерск, ул. Учебная, д. 7", "registration",
             )
         self.assertEqual(screenshot, "synthetic://person_address_filled")
-        self.assertEqual(filled["addr_street"], "123456, г. Примерск, ул. Учебная, д. 7")
-        self.assertEqual([k for k, v in client.shot_values.items() if v], ["addr_street"])
+        self.assertEqual(filled["addr_country"], "123456, г. Примерск, ул. Учебная, д. 7")
+        self.assertEqual([k for k, v in client.shot_values.items() if v], ["addr_country"])
         self.assertIn("person_address_cancel", client.actions)
         self.assertNotIn("firm_address_add", client.actions)
 
@@ -307,7 +307,7 @@ class FirmAddressAdapterTests(unittest.TestCase):
                         self.assertEqual(screenshot, "synthetic://person_address_filled")
 
                 self.assertEqual(client.shot_element, "person_address_panel")
-                self.assertEqual(client.shot_values["addr_street"], "г. Примерск")
+                self.assertEqual(client.shot_values["addr_country"], "г. Примерск")
                 self.assertLess(client.actions.index("shot:person_address_filled"),
                                 client.actions.index("person_address_cancel"))
                 self.assertLess(client.actions.index("person_address_cancel"),

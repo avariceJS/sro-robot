@@ -58,6 +58,7 @@ def can_resume(task, user) -> bool:
         enabled() and task.status == TaskStatus.awaiting_preview and task.scenario == "person_card"
         and getattr(task, "preview_mode", None) == "live_session"
         and getattr(task, "dry_run", False) and not getattr(task, "record_url", None)
+        and dest.get("address_write") != "unknown"
         and (dest.get("address_write") != "started" or native_address_preview_allowed(task))
         and getattr(task, "error", "") not in (tasks.SRO_PREVIEW_FAILURE_MESSAGES[key] for key in nonblank)
         and (task.browser_decision in ("closed", "preview_failed")
@@ -84,6 +85,11 @@ def address_only_save_allowed(task) -> bool:
     return os.environ.get("SRO_ADDRESS_ONLY_SAVE_TASK_ID") == str(task.id)
 
 
+def prepare_address_on_create(task, card) -> bool:
+    return bool(address_only_save_allowed(task) and native_address_preview_allowed(task)
+                and (card.address.value or "").strip() and card.address_kind.value)
+
+
 def can_save_address_only(task, user) -> bool:
     if (not address_only_save_allowed(task) or not can_resume(task, user)
             or task.preview_destination.get("prior_address_attempt")
@@ -104,8 +110,8 @@ def can_correct_registration(task, user) -> bool:
             and dest.get("resume") is True and dest.get("native_address_preview") is True
             and task.browser_decision in ("closed", "expired") and can_resume(task, user)
             and address_only_save_allowed(task) and native_address_preview_allowed(task)
-            and len(task.screenshots or []) == 2
-            and str(task.screenshots[1]).endswith("_person_address_filled.png")):
+            and len(task.screenshots or []) == 1
+            and str(task.screenshots[0]).endswith("_person_general_review.png")):
         return False
     card = card_of(task)
     return bool(card.address_kind.value == "actual" and (card.address.value or "").strip()
@@ -177,7 +183,7 @@ def claim_resume(db, task, user_id: int, nonce: str) -> bool:
     return True
 
 
-def admit(db, task, user, mode: str, review_token: str) -> str:
+def admit(db, task, user, mode: str, review_token: str, *, prepare_address: bool = False) -> str:
     tasks.assert_review_token(db, task, review_token)
     if mode not in ("manual", "auto") or not available(task, user) or not tasks.approval_matches(db, task):
         raise ValueError("Откройте актуальное задание под учётной записью, подтвердившей поля.")
@@ -186,6 +192,8 @@ def admit(db, task, user, mode: str, review_token: str) -> str:
     missing = scenario.validate(card) + scenario.submission_blockers(card)
     if missing:
         raise ValueError("Проверьте поля для СРОАрбитра. " + ", ".join(missing))
+    if prepare_address and (mode != "manual" or not prepare_address_on_create(task, card)):
+        raise ValueError("Сохранение адреса при подготовке этого бланка недоступно.")
     external = auth.active_external_state(db, user.id, settings.secret_key)
     if not external:
         raise ValueError("Войдите заново для подключения к СРОАрбитру.")
@@ -196,6 +204,7 @@ def admit(db, task, user, mode: str, review_token: str) -> str:
         "debtor_card_id": debtor.id, "version": debtor.version,
         "submission": nonce, "mode": mode, "session_id": external[0],
         "expires": int(time.time()) + 600, "principal": tasks._sro_principal_digest(user.sro_login),
+        **({"prepare_address": True} if prepare_address else {}),
     }
     task.browser_decision = ""
     db.flush()
@@ -219,6 +228,7 @@ class SubmissionGate(DbReviewGate):
         super().__init__(task_id, user_id=user_id)
         self.nonce = nonce
         self.client = client
+        self.bound_address_form = None
 
     def _current(self, db, task):
         external = auth.active_external_state(db, self.user_id, settings.secret_key)
@@ -234,7 +244,19 @@ class SubmissionGate(DbReviewGate):
             if (task.browser_decision != "preparing" or not self._current(db, task)
                     or task.preview_destination.get("form") or task.preview_destination.get("resume")):
                 raise tasks.InvalidTaskTransition("Person request changed before recording the form")
-            task.preview_destination = {**task.preview_destination, "form": url}
+            dest = {**task.preview_destination, "form": url}
+            prepare_address = dest.pop("prepare_address", False)
+            if prepare_address:
+                if (prepare_address is not True or task.status != TaskStatus.writing or not task.dry_run
+                        or dest.get("mode") != "manual" or dest.get("address_write")
+                        or dest.get("address_receipt") or dest.get("prior_address_attempt")
+                        or not prepare_address_on_create(task, card_of(task))):
+                    raise tasks.InvalidTaskTransition("Address preparation is not authorized")
+                dest.update(resume=True, native_address_preview=True, address_write="requested")
+                tasks.transition_task_status(task, TaskStatus.awaiting_preview)
+            task.preview_destination = dest
+        if prepare_address:
+            self.bound_address_form = url
 
     def _address_write_task(self, db, url: str, state: str):
         task = db.get(Task, self.task_id, with_for_update=True)
@@ -242,6 +264,8 @@ class SubmissionGate(DbReviewGate):
                 or task.browser_decision != "preparing" or url != _record_url(task)
                 or not self.client.resumed_person_form_bound(url) or not self._current(db, task)
                 or not address_only_save_allowed(task) or not task.preview_destination.get("resume")
+                or (task.preview_destination.get("native_address_preview") is True
+                    and not native_address_preview_allowed(task))
                 or task.preview_destination.get("mode") != "manual"
                 or task.preview_destination.get("address_write") != state
                 or task.preview_destination.get("address_receipt")):
@@ -283,14 +307,17 @@ class SubmissionGate(DbReviewGate):
                 and address_only_save_allowed(task) and destination.get("address_write_started_at")
                 and not destination.get("address_review_only")
             )
+            empty_readback = (
+                len(screenshots) == 1 and str(screenshots[0]).endswith("_person_general_review.png")
+                and destination.get("native_address_preview") is True
+                and destination.get("address_review_only") is True
+            )
             held_address_review = (
                 destination.get("address_write") == "started"
                 and native_address_preview_allowed(task) and destination.get("mode") == "manual"
-                and (postback_only or (
+                and (postback_only or empty_readback or (
                     destination.get("address_review_only") is True
-                    and len(screenshots) == 2 and str(screenshots[1]).endswith(
-                        ("_person_address_filled.png", "_person_address_observed.png")
-                    )
+                    and len(screenshots) == 2 and str(screenshots[1]).endswith("_person_address_observed.png")
                 ))
             )
             if (task.browser_decision != "preparing" or not self._current(db, task)
@@ -305,8 +332,8 @@ class SubmissionGate(DbReviewGate):
             )
             if not (bound and tasks._verified_person_record_url(url) and screenshots):
                 raise tasks.InvalidTaskTransition("Person form is not identified")
-            if held_address_review and resumed and str(screenshots[1]).endswith("_person_address_filled.png"):
-                # The scenario got the same blank again after discarding the editor.
+            if held_address_review and resumed and empty_readback:
+                # A verified empty list has no Contacts image. Never open the editor here.
                 task.preview_destination = {**destination, "empty_address_review": self.nonce}
             task.preview_screenshot_sha256 = [hashlib.sha256(read_screenshot(path)).hexdigest() for path in screenshots]
             db.flush()

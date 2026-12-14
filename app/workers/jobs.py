@@ -348,8 +348,15 @@ def _prepare_sro_form_locked(task_id: int, user_id: int, *, open_sro_form: bool 
                 return
             claimed = True
             destination = getattr(task, "preview_destination", None) or {}
+            prepare_address = destination.get("prepare_address") is True
             if submission and (
                     time.time() >= destination["expires"] or scenario.submission_blockers(card_of(task))
+                    or destination.get("address_write") == "unknown"
+                    or (prepare_address and (
+                        resuming or destination.get("mode") != "manual" or destination.get("form")
+                        or destination.get("resume") or destination.get("address_write")
+                        or destination.get("address_receipt") or destination.get("prior_address_attempt")
+                        or not person_submission.prepare_address_on_create(task, card_of(task))))
                     or (destination.get("native_address_preview") is True
                         and not (resuming and person_submission.native_address_preview_allowed(task)))
                     or (destination.get("address_write") == "requested"
@@ -483,6 +490,7 @@ def _prepare_sro_form_locked(task_id: int, user_id: int, *, open_sro_form: bool 
                             result = scenario.run(
                                 client, card, gate=gate, submission=True,
                                 on_submission_form=gate.record_new_form,
+                                **({"prepare_address": True} if prepare_address else {}),
                             )
                     else:
                         gate = DbReviewGate(task_id, user_id=user_id)
@@ -496,6 +504,19 @@ def _prepare_sro_form_locked(task_id: int, user_id: int, *, open_sro_form: bool 
                     except Exception:
                         pass
                     raise
+            if submission and prepare_address:
+                # The Add client cannot bind a resumed form. Keep the same account
+                # lease, but use a fresh guarded client for the persisted GUID.
+                form = gate.bound_address_form
+                if not form or result.saved:
+                    raise RuntimeError("Address preparation requires a committed blank")
+                with SroClient(dry_run=True, prepare_only=True, session_state=external_state,
+                               operator_save_enabled=False, owned_add_required=True) as resumed_client:
+                    gate = person_submission.SubmissionGate(task_id, user_id, submission, resumed_client)
+                    result = scenario.run(
+                        resumed_client, card, gate=gate, submission=True, resume_record_url=form,
+                        native_address_preview=True, save_address_only=True,
+                    )
         finally:
             # Drop the worker's decrypted copy as soon as the ephemeral browser closes.
             external_state = None

@@ -201,6 +201,46 @@ class SroPrepareAdapterTests(unittest.TestCase):
             inn=Field("500100732259", 1.0, "synthetic"),
         )
 
+    def test_manual_address_preparation_binds_before_filling_or_asking(self):
+        card = self.card()
+        card.address = Field("Примерск", 1.0, "synthetic")
+        card.address_kind = Field("registration", 1.0, "synthetic")
+        adapter = SyntheticSroFormAdapter(add_return_url=RESUME_URL)
+        adapter.page.expect_response = MagicMock()
+        adapter.page.expect_response.return_value.__enter__.return_value.value.status = 302
+        adapter.page.wait_for_url = lambda predicate, **kw: self.assertTrue(predicate(adapter.page.url))
+        adapter.owned_person_add_observed = lambda: True
+        gate, bind = MagicMock(), MagicMock()
+        result = PersonCardScenario().run(
+            adapter, card, gate, submission=True, on_submission_form=bind, prepare_address=True,
+        )
+        bind.assert_called_once_with(RESUME_URL)
+        gate.ask.assert_not_called()
+        self.assertFalse(adapter.values or result.screenshots or result.saved)
+
+    def test_empty_held_readback_never_shows_an_editor_as_contacts(self):
+        card = self.card()
+        card.address = Field("Примерск", 1.0, "synthetic")
+        card.address_kind = Field("registration", 1.0, "synthetic")
+        adapter = SyntheticSroFormAdapter()
+        adapter.goto = MagicMock(side_effect=lambda path: (
+            setattr(adapter.page, "url", "https://synthetic.invalid" + path), adapter.values.clear()))
+        with (
+            patch.object(person_card_module, "observed_person_address", return_value=None),
+            patch.object(person_card_module, "verify_person_address_blank"),
+            patch.object(person_card_module, "preview_person_address") as editor,
+            patch.object(person_card_module, "person_address_review_shot") as offline,
+            patch.object(person_card_module, "save_person_address") as save,
+        ):
+            result = PersonCardScenario().run(
+                adapter, card, CloseReviewGate(), submission=True, resume_record_url=RESUME_URL,
+                native_address_preview=True, address_review_only=True,
+            )
+        self.assertEqual(result.screenshots, ["synthetic://preview/person_general_review"])
+        editor.assert_not_called()
+        offline.assert_not_called()
+        save.assert_not_called()
+
     def test_resume_previews_and_discards_on_the_same_guid_without_add(self):
         card = self.card()
         card.address = Field("Синтетический адрес", 1.0, "synthetic")

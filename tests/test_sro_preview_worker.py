@@ -15,6 +15,53 @@ from sro_robot.scenarios.legal_card import FirmScenarioResult
 
 
 class SroPreviewWorkerTests(unittest.TestCase):
+    def test_scoped_manual_creation_reopens_bound_guid_once_before_address_save(self):
+        url = "https://sroarbitr.sro-service.ru/register/person_card.aspx?id=01234567-89ab-cdef-0123-456789012345"
+        card = SimpleNamespace(address=SimpleNamespace(value="Примерск"),
+                               address_kind=SimpleNamespace(value="registration"))
+        with (
+            self.worker() as w,
+            patch.dict("os.environ", SRO_NATIVE_ADDRESS_PREVIEW_TASK_ID="304", SRO_ADDRESS_ONLY_SAVE_TASK_ID="304"),
+            patch.object(person_submission, "enabled", return_value=True),
+            patch.object(person_submission, "matches", return_value=True),
+            patch.object(person_submission, "session_scope", side_effect=lambda: nullcontext(w.db)),
+            patch.object(person_submission, "card_of", return_value=card),
+        ):
+            w.task.approved_by_id = 17
+            w.task.preview_destination = dict(submission="test", mode="manual", prepare_address=True, expires=10**10)
+            w.db.get.side_effect = lambda model, _id, **kw: w.task if model is Task else SimpleNamespace(sro_login="test")
+            w.card_of.side_effect = None
+            w.card_of.return_value = card
+            w.scenario.submission_blockers.return_value = []
+            w.claim.side_effect = lambda *_a, **_kw: setattr(w.task, "browser_decision", "preparing") or True
+            resumed = MagicMock()
+            resumed.__enter__.return_value = resumed
+            w.factory.side_effect = [w.client, resumed]
+            w.client.page.url = w.client._new_person_form_url = resumed.page.url = url
+
+            def run(client, _card, *, gate, **options):
+                if client is w.client:
+                    self.assertTrue(options["prepare_address"])
+                    options["on_submission_form"](url)
+                    return ScenarioResult()
+                w.client.__exit__.assert_called_once()
+                self.assertIs(client, resumed)
+                self.assertEqual(options, dict(submission=True, resume_record_url=url,
+                                               native_address_preview=True, save_address_only=True))
+                gate.claim_address_save(url)
+                with self.assertRaises(jobs.task_service.InvalidTaskTransition):
+                    gate.claim_address_save(url)
+                return ScenarioResult(ok=True)
+
+            w.scenario.run.side_effect = run
+            jobs._prepare_sro_form_locked(304, 17, submission="test")
+            jobs._prepare_sro_form_locked(304, 17, submission="test")
+            w.client.arm_owned_person_add.assert_called_once()
+            resumed.arm_owned_person_add.assert_not_called()
+            resumed.authorize_resumed_person_save.assert_not_called()
+            self.assertEqual(w.task.preview_destination["address_write"], "started")
+            self.assertEqual(w.factory.call_count, 2)
+
     def test_registration_correction_requires_fresh_empty_review_and_cannot_repeat(self):
         user = SimpleNamespace(id=12, is_active=True, sro_login="synthetic")
         dest = dict(mode="manual", resume=True, native_address_preview=True, address_write="started",
@@ -24,7 +71,7 @@ class SroPreviewWorkerTests(unittest.TestCase):
         task = SimpleNamespace(id=42, scenario="person_card", preview_mode="live_session",
                                status=TaskStatus.awaiting_preview, dry_run=True, approved_by_id=user.id,
                                browser_decision="closed", preview_destination=dest,
-                               screenshots=["one.png", "two_person_address_filled.png"])
+                               screenshots=["one_person_general_review.png"])
         card = SimpleNamespace(address=SimpleNamespace(value="Примерск"), address_kind=SimpleNamespace(value="actual"))
         with (
             patch.dict("os.environ", SRO_NATIVE_ADDRESS_PREVIEW_TASK_ID="42", SRO_ADDRESS_ONLY_SAVE_TASK_ID="42"),

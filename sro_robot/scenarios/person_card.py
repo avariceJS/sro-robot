@@ -132,6 +132,7 @@ class PersonCardScenario(Scenario):
             gate: ReviewGate | None = None, *,
             on_add=None, submission: bool = False,
             on_submission_form=None,
+            prepare_address: bool = False,
             resume_record_url: str | None = None,
             native_address_preview: bool = False,
             address_review_only: bool = False,
@@ -145,6 +146,9 @@ class PersonCardScenario(Scenario):
         operator_save = client.prepare_only and getattr(client, "operator_save_enabled", False)
         resume_baseline = None
         submission_baseline = None
+        if prepare_address and (not submission or not callable(on_submission_form)
+                                or resume_record_url is not None or not has_address):
+            raise SroError("Address preparation needs a new, reviewed form", code="person_payload_invalid")
         if resume_record_url is not None and not submission:
             raise SroError("Person continuation requires a reviewed submission", code="person_payload_invalid")
         if native_address_preview and (not submission or resume_record_url is None):
@@ -239,6 +243,10 @@ class PersonCardScenario(Scenario):
                     submission_baseline = baseline
                     if on_submission_form is not None:
                         on_submission_form(add_return_url)
+                    if prepare_address:
+                        # The worker resumes this exact GUID in a clean browser before
+                        # any personal fields can be serialized in an address postback.
+                        return result
                 if on_add is not None:
                     base = urlsplit(client.cfg.base_url)
                     if not self._is_verified_person_record_url(add_return_url, base):
@@ -295,23 +303,20 @@ class PersonCardScenario(Scenario):
             self.verify_owned_blank_after_close(
                 client, resume_record_url, resume_baseline, check_address=False,
             )
-        elif native_address_preview and has_address and not address_screenshot:
+        elif native_address_preview and has_address and not address_screenshot and not address_review_only:
             # WebForms serializes general fields during child postbacks.
             # Photograph and cancel the address editor while General is empty.
             form_url = client.page.url
             client.bind_live_person_address_preview(form_url)
-            preview_options = {"discard_by_reload": True} if address_review_only else {}
             address_fields, address_screenshot = preview_person_address(
                 client, card.address.value, card.address_kind.value or "", native_crop=True,
-                **preview_options,
             )
             result.filled.update(address_fields)
             self.verify_owned_blank_after_close(
                 client, form_url, submission_baseline, check_address=False,
             )
             self._verify_resume_address_and_general(client, form_url, submission_baseline)
-            if not address_review_only:
-                client.complete_live_person_address_preview(form_url)
+            client.complete_live_person_address_preview(form_url)
 
         form_inn = card.form_inn
         sex = guess_sex(card.middle_name.value or "", card.first_name.value or "")
@@ -325,7 +330,7 @@ class PersonCardScenario(Scenario):
             )))
             if address_screenshot:
                 result.screenshots.append(address_screenshot)
-            elif has_address:
+            elif has_address and not address_review_only:
                 result.screenshots.append(person_address_review_shot(
                     client, card.address.value, card.address_kind.value or "",
                 ))

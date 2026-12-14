@@ -124,7 +124,7 @@ def address_field_values(raw: str, *, profile: _AddressProfile = _FIRM) -> dict[
     if not text:
         return {}
     if profile is _PERSON:
-        return {"addr_street": text}
+        return {profile.country: text}
     parts = split_address(text)
     normalized_values = [re.sub(r"\W+", "", value).casefold() for value in parts.values()]
     segments = [re.sub(r"\W+", "", value).casefold()
@@ -277,10 +277,9 @@ def _address_preview_stage(native_crop: bool, stage: str):
 
 
 def preview_address(client, raw: str, address_kind: str, *,
-                    profile: _AddressProfile = _FIRM, native_crop: bool = False,
-                    discard_by_reload: bool = False) -> tuple[dict[str, str], str]:
+                    profile: _AddressProfile = _FIRM, native_crop: bool = False) -> tuple[dict[str, str], str]:
     """Fill and photograph the nested editor, then Cancel without saving it."""
-    if (native_crop and profile is not _PERSON) or (discard_by_reload and not native_crop):
+    if native_crop and profile is not _PERSON:
         raise SroError("Cropped address preview requires the person editor")
     label = _address_label(raw, address_kind, profile)
     with _address_preview_stage(native_crop, "baseline"):
@@ -313,12 +312,8 @@ def preview_address(client, raw: str, address_kind: str, *,
         try:
             with _address_preview_stage(native_crop, "cancel"):
                 _require_owned_preview(client, profile)
-                if discard_by_reload:
-                    form = urlsplit(client.page.url)
-                    client.goto(form.path + "?" + form.query)
-                else:
-                    getattr(client, f"arm_owned_{profile.kind}_address_cancel")()
-                    client.el(profile.cancel).click()
+                getattr(client, f"arm_owned_{profile.kind}_address_cancel")()
+                client.el(profile.cancel).click()
                 client.settle()
                 if native_crop:
                     client.el(profile.type_select).wait_for(state="hidden", timeout=client.cfg.timeout_ms)
@@ -399,6 +394,11 @@ def save_address(client, raw: str, address_kind: str, *,
             before_save()
         nested_save_started = True
         getattr(client, f"click_operator_{profile.kind}_address_save")()
+        if profile is _PERSON:
+            try:
+                client.el(profile.type_select).wait_for(state="hidden", timeout=client.cfg.timeout_ms)
+            except PWTimeout:
+                raise SroError("Person address editor stayed open", code="person_address_save_unknown") from None
     finally:
         if not nested_save_started:
             _require_owned_save(client, profile)
@@ -407,16 +407,14 @@ def save_address(client, raw: str, address_kind: str, *,
             client.settle()
     return read_saved_address_receipt(
         client, expected_label=label,
-        expected_line=values["addr_street"] if profile is _PERSON else None,
+        expected_line=values[profile.country] if profile is _PERSON else None,
         expected_values=None if profile is _PERSON else values, profile=profile,
     )
 
 
 def preview_person_address(client, raw: str, address_kind: str, *,
-                           native_crop: bool = False,
-                           discard_by_reload: bool = False) -> tuple[dict[str, str], str]:
-    return preview_address(client, raw, address_kind, profile=_PERSON, native_crop=native_crop,
-                           discard_by_reload=discard_by_reload)
+                           native_crop: bool = False) -> tuple[dict[str, str], str]:
+    return preview_address(client, raw, address_kind, profile=_PERSON, native_crop=native_crop)
 
 
 def observed_person_address(client, raw: str, address_kind: str) -> dict[str, str] | None:

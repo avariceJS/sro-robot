@@ -14,6 +14,28 @@ from app.web.templates import templates
 
 
 class ReviewCandidateTemplateTests(unittest.TestCase):
+    def test_manual_submission_discloses_address_write_only_when_enabled(self):
+        task = SimpleNamespace(
+            id=16, status=TaskStatus.approved, scenario="person_card", document=None,
+            approved_by_id=1, browser_decision="", preview_mode="live_session", recognized={},
+            screenshots=[], preview_destination={},
+        )
+        card = SimpleNamespace(fio="Пример", form_inn="", case_number=SimpleNamespace(value=""),
+                               address_kind=SimpleNamespace(value="registration"),
+                               address=SimpleNamespace(value="г. Примерск"))
+        for enabled in (False, True):
+            html = templates.env.get_template("review.html").render(
+                task=task, TaskStatus=TaskStatus, fields=[], user=SimpleNamespace(id=1),
+                request=SimpleNamespace(query_params={}, url=URL("/tasks/16")),
+                url_for=lambda *_args, **_kwargs: URL("/synthetic"),
+                ocr_retry_context=SimpleNamespace(incoming_run=None, outgoing_run=None),
+                submission_card=card, approval_current=True, submission_prepare_address=enabled,
+            )
+            self.assertEqual('name="prepare_address" value="true"' in html, enabled)
+            self.assertEqual("запишет адрес при подготовке и покажет оба снимка" in html, enabled)
+            self.assertEqual("Адрес вносится при сохранении." in html, not enabled)
+            self.assertNotIn('name="save_address_only"', html)
+
     def test_person_preview_album_moves_between_two_cropped_images(self):
         root = Path(__file__).parents[1] / "app/web/static"
         task = SimpleNamespace(
@@ -57,6 +79,26 @@ class ReviewCandidateTemplateTests(unittest.TestCase):
             self.assertTrue(page.get_by_role("button", name="Сохранить", exact=True).is_visible())
             self.assertTrue(page.get_by_role("button", name="Закрыть без сохранения основной формы").is_visible())
             browser.close()
+
+    def test_failed_registration_never_reuses_previous_editor_photo(self):
+        task = SimpleNamespace(
+            id=16, status=TaskStatus.awaiting_preview, scenario="person_card", document=None,
+            approved_by_id=1, browser_decision="preview_failed", preview_mode="live_session", recognized={},
+            screenshots=["one_person_general_review.png", "two_person_address_filled.png"],
+            preview_destination={"submission": "test", "mode": "manual", "address_write": "started",
+                                 "native_address_preview": True, "prior_address_attempt": {"kind": "actual"}},
+        )
+        html = templates.env.get_template("review.html").render(
+            task=task, TaskStatus=TaskStatus, fields=[], user=SimpleNamespace(id=1),
+            request=SimpleNamespace(query_params={}, url=URL("/tasks/16")),
+            url_for=lambda name, **kw: URL("/synthetic/" + str(kw.get("index", ""))),
+            ocr_retry_context=SimpleNamespace(incoming_run=None, outgoing_run=None),
+            submission_has_address=True, submission_resume=True,
+        )
+        self.assertIn('alt="Общая информация"', html)
+        self.assertNotIn('src="/synthetic/1"', html)
+        self.assertNotIn("sro-shot-album", html)
+        self.assertNotIn("Сохранить только адрес", html)
 
     def test_unconfirmed_registration_has_one_warning_and_no_main_save(self):
         task = SimpleNamespace(

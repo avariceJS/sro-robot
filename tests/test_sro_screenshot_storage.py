@@ -154,7 +154,7 @@ class SroScreenshotStorageTests(unittest.TestCase):
                 copy = element.page
                 self.assertEqual(copy.url, "about:blank")
                 self.assertEqual(copy.locator("form, button, input[type=hidden]").count(), 0)
-                self.assertEqual(copy.locator(PERSON_SELECTORS["addr_street"]).input_value(), address)
+                self.assertEqual(copy.locator(PERSON_SELECTORS["addr_country"]).input_value(), address)
                 self.assertEqual(copy.locator("option:checked").inner_text(), "Адрес регистрации")
                 self.assertTrue(copy.locator("textarea").is_visible())
                 return original_shot(name, element=element)
@@ -164,18 +164,18 @@ class SroScreenshotStorageTests(unittest.TestCase):
             with Image.open(shot) as image:
                 self.assertEqual(image.width, 760)
                 self.assertLess(image.height, 700)
-            self.assertEqual(client.el("addr_street").input_value(), "")
+            self.assertEqual(client.el("addr_country").input_value(), "")
             self.assertEqual(client.el("address_kind_select").locator("option:checked").text_content(),
                              "Фактический адрес")
             self.assertFalse(client.el("person_address_panel").is_visible())
             self.assertFalse(client._person_address_add_used)
             self.assertEqual(len(browser.contexts), 1)
-            street = page.locator(PERSON_SELECTORS["addr_street"])
-            street.evaluate("input => input.maxLength = 2")
+            country = page.locator(PERSON_SELECTORS["addr_country"])
+            country.evaluate("input => input.maxLength = 2")
             with self.assertRaises(SroError) as caught:
                 person_address_review_shot(client, address, "registration")
             self.assertEqual(caught.exception.code, "person_address_review_unavailable")
-            street.evaluate("input => input.remove()")
+            country.evaluate("input => input.remove()")
 
             def inspect_fallback(name, *, element):
                 copy = element.page

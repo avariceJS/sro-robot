@@ -2732,11 +2732,15 @@ class WorkflowConcurrencyPostgreSQLTests(unittest.TestCase):
                             "preview_token": digest,
                         }
                         preview = http.get(path).text
-                        self.assertIn('value="save"', preview)
-                        self.assertIn('id="sro-shot-album"', preview)
-                        caption = "Контакты · редактор адреса" if native else "Адрес для переноса в СРОАрбитр"
-                        self.assertLess(preview.index('data-shot-slide="Общая информация"'),
-                                        preview.index(f'data-shot-slide="{caption}"'))
+                        if native:
+                            self.assertNotIn('value="save"', preview)
+                            self.assertNotIn('id="sro-shot-album"', preview)
+                            self.assertNotIn("Контакты · редактор адреса", preview)
+                        else:
+                            self.assertIn('value="save"', preview)
+                            self.assertIn('id="sro-shot-album"', preview)
+                            self.assertLess(preview.index('data-shot-slide="Общая информация"'),
+                                            preview.index('data-shot-slide="Адрес для переноса в СРОАрбитр"'))
                         actor.id += 1
                         self.assertEqual(http.post(path + "/decision", data=payload).status_code, 409)
                         actor.id -= 1

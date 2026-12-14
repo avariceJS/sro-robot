@@ -1138,6 +1138,9 @@ def task_page(
         saved_person_url = None
     existing_url = (getattr(task, "preview_destination", None) or {}).get("existing")
     autostart = person_preview_autostart(request, task, user.id) if person_window_available(task) else ""
+    submission_card = fields.card_of(task) if (
+        not matching_debtor and person_submission.available(task, user)
+    ) else None
     return templates.TemplateResponse(
         request,
         "review.html",
@@ -1181,16 +1184,18 @@ def task_page(
             "registration_correction": (
                 fields.card_of(task).address.value if person_submission.can_correct_registration(task, user) else None
             ),
-            "submission_address_only_card": (
-                fields.card_of(task) if person_submission.can_save_address_only(task, user) else None
+            "resume_prepare_address": (
+                person_submission.native_address_preview_allowed(task)
+                and person_submission.can_save_address_only(task, user)
+            ),
+            "submission_prepare_address": (
+                submission_card is not None and person_submission.prepare_address_on_create(task, submission_card)
             ),
             "submission_has_address": bool(
                 (getattr(task, "preview_destination", None) or {}).get("submission")
                 and (fields.card_of(task).address.value or "").strip()
             ),
-            "submission_card": fields.card_of(task) if (
-                not matching_debtor and person_submission.available(task, user)
-            ) else None,
+            "submission_card": submission_card,
             "preview_can_save": (
                 (getattr(task, "preview_destination", None) or {}).get("mode") == "manual"
                 and bool(task.preview_destination.get("submission")) and person_submission.enabled()
@@ -1635,10 +1640,13 @@ def submit_person_card(
     review_token: str = Form(),
     user: User = Depends(current_user),
     db: Session = Depends(get_session),
+    prepare_address: Annotated[bool, Form()] = False,
 ):
     task = _require_task(db, task_id)
     try:
-        nonce = person_submission.admit(db, task, user, mode, review_token)
+        nonce = person_submission.admit(
+            db, task, user, mode, review_token, prepare_address=prepare_address and mode == "manual",
+        )
     except assignments.DuplicateDraft:
         raise HTTPException(409, "Внутренняя карточка уже есть. Сверьте её перед переносом.") from None
     except tasks.InvalidTaskTransition:

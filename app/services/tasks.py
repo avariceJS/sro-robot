@@ -1521,7 +1521,7 @@ def _preview_snapshot_matches(db: Session, task: Task, user_id: int, token: str)
             if len(task.screenshots) != expected_count:
                 return False
             address_write = task.preview_destination.get("address_write")
-            if address_write in ("requested", "started"):
+            if address_write in ("requested", "started", "unknown"):
                 return False
             if address_write == "verified":
                 receipt = task.preview_destination.get("address_receipt")
@@ -1530,8 +1530,8 @@ def _preview_snapshot_matches(db: Session, task: Task, user_id: int, token: str)
                         or not re.fullmatch(r"[0-9a-f]{64}", receipt["row_sha256"])
                         or expected_count != 2 or not str(task.screenshots[1]).endswith("_person_address_saved.png")):
                     return False
-            elif (expected_count == 2 and task.preview_destination.get("native_address_preview") is True
-                  and not str(task.screenshots[1]).endswith("_person_address_filled.png")):
+            elif expected_count == 2 and (task.preview_destination.get("native_address_preview") is True
+                                          or str(task.screenshots[1]).endswith("_person_address_filled.png")):
                 return False
         hashes = getattr(task, "preview_screenshot_sha256", None)
         if not isinstance(hashes, list) or len(hashes) != len(task.screenshots):
@@ -2409,6 +2409,7 @@ SRO_PREVIEW_FAILURE_MESSAGES = {
     "new_person_url_invalid": "СРО открыл неожиданную страницу вместо новой карточки.",
     "new_person_identity_unbound": "Не удалось связать открытую форму СРО с добавлением новой карточки.",
     "new_person_not_blank": "Новая форма СРО содержит данные; заполнение остановлено до внесения изменений.",
+    "person_address_save_unknown": "СРОАрбитр не подтвердил строку адреса. Повторная отправка остановлена.",
     "person_address_drift": "В технической карточке СРО есть сохранённый адрес. Требуется сверка карточки.",
     "person_readback_mismatch": "СРО не принял одно из заполненных полей. Проверьте результат подготовки формы.",
     "person_address_review_unavailable": "Не удалось показать адресный раздел формы СРО. Проверьте состояние открытой формы.",
