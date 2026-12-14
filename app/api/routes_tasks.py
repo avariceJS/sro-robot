@@ -7,11 +7,13 @@ import logging
 import re
 import hashlib
 import secrets
+from collections.abc import Iterator
 from datetime import datetime
 from pathlib import Path
+from typing import Annotated
 from urllib.parse import urlencode
 
-from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, Form, Header, HTTPException, Query, Request
 from PIL import Image
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from starlette.datastructures import UploadFile as StarletteUploadFile
@@ -52,6 +54,7 @@ from ..services.tiff_preview import (
     render_tiff_preview,
 )
 from ..services.fields import scenario_of
+from ..services.page_text import PAGE_TEXT_SLOTS, selectable_page_lines
 from ..services import assignments, sro_person_preview
 from ..services.assignments import ENTITY_CARD_FIELDS, PREPARATION_KEY, reviewed_debtor_match
 from ..observability import request_id_from_scope
@@ -689,6 +692,46 @@ def task_document(
     )
 
 
+def _document_text_frame(
+    frame: Annotated[str | None, Header(alias="X-Document-Frame", pattern=r"^[a-f0-9]{64}$")] = None,
+) -> Iterator[str | None]:
+    if frame is None:
+        yield None
+        return
+    if not PAGE_TEXT_SLOTS.acquire(blocking=False):
+        raise HTTPException(status_code=503, detail="Распознавание занято", headers={"Retry-After": "2"})
+    try:
+        yield frame
+    finally:
+        PAGE_TEXT_SLOTS.release()
+
+
+def _raster_page_response(
+    preview: bytes, mime: str, page: int, count: int, frame: str | None,
+    *, headers: dict[str, str], pdf: bytes | None = None,
+) -> Response:
+    digest = hashlib.sha256(preview).hexdigest()
+    headers = {
+        "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff",
+        "X-Document-Page": str(page), "X-Document-Page-Count": str(count),
+        "X-Document-Frame": digest, **headers,
+    }
+    if frame is None:
+        return Response(preview, media_type=mime, headers=headers)
+    if frame != digest:
+        raise HTTPException(status_code=409, detail="Страница изменилась. Обновите просмотр.")
+    try:
+        lines, rotation = selectable_page_lines(preview, pdf=pdf, page=page)
+    except TimeoutError:
+        raise HTTPException(status_code=504, detail="Распознавание страницы заняло слишком много времени.") from None
+    except (OSError, ValueError, RuntimeError):
+        raise HTTPException(status_code=422, detail="Текст страницы недоступен.") from None
+    return JSONResponse(
+        {"lines": lines, "rotation": rotation},
+        headers={"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"},
+    )
+
+
 @router.get("/tasks/{task_id}/document/preview", name="task_document_preview")
 def task_document_preview(
     task_id: DatabaseId,
@@ -696,6 +739,7 @@ def task_document_preview(
     db: Session = Depends(get_session),
     page: int = Query(1, ge=1, le=MAX_CONFIGURED_TIFF_FRAMES),
     raster: bool = Query(False),
+    frame: Annotated[str | None, Depends(_document_text_frame)] = None,
 ) -> Response:
     """Render supported source documents inline after private hash verification."""
     task = _require_task(db, task_id)
@@ -721,12 +765,14 @@ def task_document_preview(
             ) from None
         raise HTTPException(status_code=404, detail="Исходный документ недоступен") from None
     if suffix in OFFICE_PHOTO_FORMATS and (raster is True or suffix in {".bmp", ".webp"}):
+        turn = (task.recognized or {}).get("_photo_turn_v1", 0)
+        db.rollback()
         if not TIFF_PREVIEW_SLOTS.acquire(blocking=False):
             raise HTTPException(status_code=503, detail="Предпросмотр занят", headers={"Retry-After": "2"})
         try:
             preview, mime, count, split = render_photo_page(
                 content, suffix.casefold(), page, settings.ocr_max_image_pixels,
-                (task.recognized or {}).get("_photo_turn_v1", 0),
+                turn,
             )
         except IndexError:
             raise HTTPException(status_code=416, detail="Страница фотографии не найдена") from None
@@ -735,10 +781,8 @@ def task_document_preview(
             raise HTTPException(status_code=415, detail="Предпросмотр фотографии недоступен") from None
         finally:
             TIFF_PREVIEW_SLOTS.release()
-        return Response(preview, media_type=mime, headers={
-            "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff",
+        return _raster_page_response(preview, mime, page, count, frame, headers={
             "Content-Security-Policy": "default-src 'none'; sandbox",
-            "X-Document-Page": str(page), "X-Document-Page-Count": str(count),
             "X-Photo-Spread": "1" if count == 2 else "0",
             **({"X-Photo-Split": str(split)} if split is not None else {}),
         })
@@ -759,12 +803,12 @@ def task_document_preview(
                 raise HTTPException(status_code=422, detail="Предпросмотр PDF недоступен. Скачайте оригинал.") from None
         finally:
             TIFF_PREVIEW_SLOTS.release()
-        return Response(preview, media_type="image/png", headers={
-            "Content-Disposition": 'inline; filename="source-document-page.png"',
-            "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff",
-            "X-Document-Page": str(page), "X-Document-Page-Count": str(page_count),
-        })
+        return _raster_page_response(
+            preview, "image/png", page, page_count, frame, pdf=content,
+            headers={"Content-Disposition": 'inline; filename="source-document-page.png"'},
+        )
     if suffix.casefold() in {".tif", ".tiff"}:
+        db.rollback()
         if not TIFF_PREVIEW_SLOTS.acquire(blocking=False):
             raise HTTPException(
                 status_code=503,
@@ -798,18 +842,15 @@ def task_document_preview(
                 ) from None
         finally:
             TIFF_PREVIEW_SLOTS.release()
-        return Response(
-            preview,
-            media_type="image/png",
+        return _raster_page_response(
+            preview, "image/png", page, page_count, frame,
             headers={
                 "Content-Disposition": 'inline; filename="source-document-page.png"',
-                "Cache-Control": "private, no-store",
                 "Content-Security-Policy": "default-src 'none'; sandbox",
-                "X-Content-Type-Options": "nosniff",
-                "X-Document-Page": str(page),
-                "X-Document-Page-Count": str(page_count),
             },
         )
+    if frame is not None:
+        raise HTTPException(status_code=415, detail="Выделение текста доступно в постраничном просмотре.")
     if suffix.casefold() == ".heic":
         if page != 1:
             raise HTTPException(status_code=416, detail="Страница HEIC не найдена")

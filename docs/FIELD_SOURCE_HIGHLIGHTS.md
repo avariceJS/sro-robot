@@ -24,6 +24,15 @@ those locations. Unmatched text and
 unsupported formats such as TIFF have no inferred source mark.
 The original document remains the authority for review.
 
+On the task review screen, staff can drag across the text printed on the
+displayed page and copy the selection with the browser's normal shortcut. The
+page image loads first. A private request then obtains embedded PDF text or
+runs a bounded local OCR pass on the displayed raster for photos, scans and
+PDF pages with a sparse text layer.
+This also works on older tasks and on failed tasks whose originals still have
+a preview. Selection is tied to the loaded raster, including split photos
+and rotation. It does not update the OCR task, its fields or the source file.
+
 Marks are open underlines that follow OCR word baselines, grouped by printed
 line. In the side-by-side layout each visible mapped source connects from
 its final underline to the field label as soon as the page loads. At widths

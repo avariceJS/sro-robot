@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 from io import BytesIO
+import json
 import subprocess
 import tempfile
 import unittest
@@ -221,6 +222,38 @@ class DocumentArtifactTests(unittest.TestCase):
                 self.assertEqual(response.body, rendered.stdout)
                 self.assertEqual(response.headers["x-document-page"], "2")
                 self.assertEqual(response.headers["cache-control"], "private, no-store")
+
+    def test_selectable_text_is_bound_to_the_displayed_photo_raster(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            root.chmod(0o700)
+            content = self.png_bytes((160, 200))
+            path, content_hash = self.make_document(root, content, ".png")
+            task = SimpleNamespace(
+                document=SimpleNamespace(stored_path=str(path), content_hash=content_hash),
+                recognized={},
+            )
+            user = SimpleNamespace(id=7)
+            db = MagicMock()
+            lines = [[{"text": "Иванов", "x": .1, "y": .2, "width": .3, "height": .1}]]
+            with (
+                patch("app.api.routes_tasks._require_task", return_value=task),
+                patch("app.api.routes_tasks.settings.upload_dir", root),
+                patch("app.api.routes_tasks.selectable_page_lines", return_value=(lines, 0)) as read_text,
+            ):
+                preview = task_document_preview(91, user, db, page=1, raster=True)
+                frame = preview.headers["x-document-frame"]
+                result = task_document_preview(91, user, db, page=1, raster=True, frame=frame)
+                self.assertEqual(json.loads(result.body), {"lines": lines, "rotation": 0})
+                self.assertEqual(result.headers["cache-control"], "private, no-store")
+
+                task.recognized["_photo_turn_v1"] = 90
+                with self.assertRaises(HTTPException) as stale:
+                    task_document_preview(91, user, db, page=1, raster=True, frame=frame)
+                self.assertEqual(stale.exception.status_code, 409)
+                read_text.assert_called_once_with(content, pdf=None, page=1)
+            db.commit.assert_not_called()
+            self.assertEqual(path.read_bytes(), content)
 
     def test_jpeg_and_png_previews_are_inline_and_sandboxed(self) -> None:
         for suffix, mime in ((".jpg", "image/jpeg"), (".jpeg", "image/jpeg"), (".png", "image/png")):

@@ -2197,6 +2197,25 @@ input[type="checkbox"] {
   display: block;
   object-fit: contain;
 }
+.source-text-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  overflow: hidden;
+  color: transparent;
+  font: 0 sans-serif;
+  white-space: pre;
+  user-select: text;
+  cursor: text;
+}
+.source-text-layer > span {
+  position: absolute;
+  transform-origin: top left;
+}
+.source-text-layer ::selection {
+  color: transparent;
+  background: #3478d866;
+}
 .source-image-overlay {
   position: absolute;
   inset: 0;

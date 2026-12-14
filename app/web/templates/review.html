@@ -2,6 +2,7 @@
 {% set preview_refresh_editable = task.status == TaskStatus.awaiting_preview and task.preview_mode == 'durable_closed' and preview_can_refresh|default(false) %}
 {% block extra_head %}
 <script src="{{ url_for('static', path='field-source.js') }}?v={{ review_asset_versions['field-source.js'] }}" defer></script>
+<script src="{{ url_for('static', path='document-text.js') }}?v={{ review_asset_versions['document-text.js'] }}" defer></script>
 {% if document_preview_kind == '.pdf' %}
 <script src="{{ url_for('static', path='kad-upload-comparison.js') }}?v={{ review_asset_versions['kad-upload-comparison.js'] }}" defer></script>
 {% endif %}
@@ -409,6 +410,7 @@
   {% endif %}
 
   {% set source_image_highlights = true %}
+  {% set source_text_selection = true %}
   <div class="review-workspace">
   {% if task.document %}
   <section class="review-source panel" aria-labelledby="source-heading">

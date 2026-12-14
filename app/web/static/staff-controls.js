@@ -160,6 +160,7 @@
         image.alt = `Страница документа ${currentPage} из ${pageCount}`;
         image.dataset.photoSpread = response.headers.get("X-Photo-Spread") || "0";
         image.dataset.photoSplit = response.headers.get("X-Photo-Split") || "";
+        image.dataset.documentFrame = response.headers.get("X-Document-Frame") || "";
         announcePageChange(page);
         if (document.activeElement === retryButton) label.focus({ preventScroll: true });
         retryButton.hidden = true;
@@ -221,6 +222,7 @@
       delete viewer.dataset.pageCount;
       loading = false;
       image.removeAttribute("src");
+      delete image.dataset.documentFrame;
       if (objectUrl) URL.revokeObjectURL(objectUrl);
       objectUrl = null;
       retryButton.hidden = true;

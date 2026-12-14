@@ -5,6 +5,7 @@
   if (!image || !stage) return;
   const viewport = image.closest(".image-preview-viewport");
   const workspace = stage.closest(".review-workspace");
+  const selectable = document.querySelector("[data-source-text-layer]");
   const pageViewer = image.closest("[data-source-page-jump]");
   const visibilityToggle = document.querySelector("[data-source-toggle]");
   let enabled = true;
@@ -152,7 +153,16 @@
       line.setAttribute("x1", x1); line.setAttribute("y1", y1); line.setAttribute("x2", x2); line.setAttribute("y2", y2);
       line.setAttribute("stroke", palette[index % palette.length]); line.dataset.sourceIndex = String(index); line.setAttribute("aria-hidden", "true"); pointers.append(line);
       const hit = document.createElementNS("http://www.w3.org/2000/svg", "line");
-      hit.setAttribute("x1", x1); hit.setAttribute("y1", y1); hit.setAttribute("x2", x2); hit.setAttribute("y2", y2);
+      // A connector's visible tail can cross words on the document. Reserve
+      // that part for text selection and keep the gutter and label clickable.
+      const endX = Number(x2), startX = Number(x1);
+      const hitX = selectable && clip
+        ? Math.min(endX, Math.max(startX, clip.right + 5 - workspaceRect.left))
+        : startX;
+      const fraction = endX > startX ? (hitX - startX) / (endX - startX) : 0;
+      hit.setAttribute("x1", String(hitX));
+      hit.setAttribute("y1", String(Number(y1) + fraction * (Number(y2) - Number(y1))));
+      hit.setAttribute("x2", x2); hit.setAttribute("y2", y2);
       hit.setAttribute("class", "source-pointer-hit"); hit.setAttribute("role", "button"); hit.setAttribute("tabindex", "0");
       hit.setAttribute("aria-label", `Закрепить источник: ${item.marker.dataset.fieldSourceTitle || item.input.name || item.input.id}`);
       hit.setAttribute("aria-pressed", String(pinned === item)); hit.dataset.sourceIndex = String(index);

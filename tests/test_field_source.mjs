@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import vm from "node:vm";
 import test from "node:test";
 
-function harness({ field = "inn", boxes = [{ page: 1, x: .1, y: .2, width: .3, height: .04 }], pageJump = false } = {}) {
+function harness({ field = "inn", boxes = [{ page: 1, x: .1, y: .2, width: .3, height: .04 }], pageJump = false, selectable = false } = {}) {
   const screenOffset = { x: 0, y: 0 };
   class SvgElement {
     constructor(tag) { this.tagName = tag; this.attributes = {}; this.children = []; this.style = {}; this.dataset = {}; this.classes = new Set(); this.classList = { toggle: (name, enabled) => enabled ? this.classes.add(name) : this.classes.delete(name) }; }
@@ -52,11 +52,27 @@ function harness({ field = "inn", boxes = [{ page: 1, x: .1, y: .2, width: .3, h
     closest() { return null; }, getBoundingClientRect() { return { left: 700, top: 90, width: 22, height: 22 }; } };
   const input = { id: field, value: "123", addEventListener(n, fn) { this.listeners ||= {}; this.listeners[n] = fn; }, getBoundingClientRect() { return { left: 650, top: 90, width: 300, height: 30 }; } };
   const toggle = { attributes: { "aria-checked": "true" }, listeners: {}, setAttribute(k, v) { this.attributes[k] = v; }, addEventListener(n, fn) { this.listeners[n] = fn; } };
-  const document = { querySelector(sel) { return sel === "[data-source-toggle]" ? toggle : null; }, getElementById(id) { return id === "source-image" ? image : id === field ? input : null; },
+  const document = { querySelector(sel) {
+    if (sel === "[data-source-toggle]") return toggle;
+    return sel === "[data-source-text-layer]" && selectable ? {} : null;
+  }, getElementById(id) { return id === "source-image" ? image : id === field ? input : null; },
     querySelectorAll(sel) { return sel === "[data-field-source-marker]" ? [marker] : []; },
     createElementNS(_ns, tag) { return new SvgElement(tag); }, };
   return { toggle, image, imgListeners, stage, workspace, marker, label, input, notice, pageViewer, screenOffset, windowEvents: {}, source: readFile(new URL("../app/web/static/field-source.js", import.meta.url), "utf8"), document, listeners };
 }
+
+test("the visible connector crosses the preview while its click target leaves room for text selection", async () => {
+  const h = harness({ selectable: true });
+  vm.runInNewContext(await h.source, { document: h.document });
+  const pointers = h.workspace.children.at(-1);
+  const line = pointers.children.find((child) => child.tagName === "line");
+  const hit = pointers.querySelectorAll(".source-pointer-hit")[0];
+  assert.equal(line.attributes.x1, "237");
+  assert.equal(hit.attributes.x1, "605");
+  assert.equal(hit.attributes.x2, line.attributes.x2);
+  hit.listeners.click();
+  assert.equal(hit.attributes["aria-pressed"], "true");
+});
 
 test("mapped source boxes and arrows appear automatically without source image labels", async () => {
   const h = harness();

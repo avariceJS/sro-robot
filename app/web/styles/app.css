@@ -164,6 +164,12 @@ input[type="checkbox"] {
   .field-source-notice[hidden] { display: none; }
   .source-image-stage { position: relative; display: inline-block; flex: none; transform-origin: center; transition: transform .12s ease; }
   .source-image-stage > img { display: block; object-fit: contain; }
+  .source-text-layer {
+    position: absolute; inset: 0; z-index: 1; overflow: hidden;
+    color: transparent; font: 0 sans-serif; white-space: pre; user-select: text; cursor: text;
+  }
+  .source-text-layer > span { position: absolute; transform-origin: top left; }
+  .source-text-layer ::selection { color: transparent; background: #3478d866; }
   .source-image-overlay { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
   .source-image-overlay polyline { fill: none; stroke-width: 1; opacity: .62; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
   .source-pointer-lines { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 2; overflow: hidden; pointer-events: none; }
