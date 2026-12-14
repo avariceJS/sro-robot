@@ -3,9 +3,6 @@
 {% block content %}
 <section class="page-heading app-page-heading">
   <h1>Добавить должника вручную</h1>
-  <div class="actions">
-    <a class="btn" href="/debtors/intake?registry={{ 'persons' if entity_kind == 'person' else 'organizations' }}#document-upload">Загрузить документ</a>
-  </div>
 </section>
 <div class="panel">
   {% if error %}<p class="field-warning" role="alert">{{ error }}</p>{% endif %}

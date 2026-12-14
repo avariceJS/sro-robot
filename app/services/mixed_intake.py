@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from sqlalchemy import and_, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, load_only
 
 from sro_robot.core.mixed_classification import MixedRoute, REVIEW, classify_card
 from sro_robot.core.models import DebtorCard, card_from_fields
@@ -80,7 +80,7 @@ def group_planned_rows(
             "total": len(rows)}
 
 
-def batch_registry_groups(db: Session, batch_id: str) -> dict:
+def _batch_tasks(db: Session, batch_id: str, *, status_only: bool = False):
     """Read one immutable batch and only tasks bound to its accepted chunks.
 
     This does not create/retry tasks and never groups other operations that
@@ -93,8 +93,13 @@ def batch_registry_groups(db: Session, batch_id: str) -> dict:
         UploadTransportBatchItem.file_index
         - UploadTransportBatchItem.chunk_index * batch.files_per_chunk
     )
+    options = (load_only(
+        Task.id, Task.status, Task.intake_item_id, Task.intake_operation_id,
+        Task.document_id, Task.scenario, Task.profile, raiseload=True,
+    ),) if status_only else ()
     rows = db.execute(
         select(UploadTransportBatchItem.file_index, UploadTransportBatchItem.filename, Task)
+        .options(*options)
         .outerjoin(
             UploadTransportChunkReceipt,
             and_(
@@ -137,6 +142,7 @@ def batch_registry_groups(db: Session, batch_id: str) -> dict:
     if source_items:
         lineage = db.execute(
             select(OcrRetryRun, Task)
+            .options(*options)
             .join(Task, Task.id == OcrRetryRun.child_task_id)
             .where(OcrRetryRun.source_intake_item_id.in_(source_items))
         ).all()
@@ -162,4 +168,22 @@ def batch_registry_groups(db: Session, batch_id: str) -> dict:
                 current = child
             if current.id != original.id:
                 display_tasks[original.id] = current
+    return rows, display_tasks
+
+
+def batch_registry_groups(db: Session, batch_id: str) -> dict:
+    rows, display_tasks = _batch_tasks(db, batch_id)
     return {"batch_id": batch_id, **group_planned_rows(rows, display_tasks)}
+
+
+def batch_recognition_status(db: Session, batch_id: str) -> list[dict]:
+    rows, retries = _batch_tasks(db, batch_id, status_only=True)
+    result = []
+    for _index, filename, original in rows:
+        task = retries.get(original.id, original) if original is not None else None
+        result.append({
+            "filename": filename,
+            "task_id": task.id if task else None,
+            "status": task.status.value if task else None,
+        })
+    return result

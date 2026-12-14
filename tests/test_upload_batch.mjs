@@ -5,7 +5,7 @@ import test from "node:test";
 import { runInNewContext } from "node:vm";
 
 const require = createRequire(import.meta.url);
-const { chunkFiles, validateFiles, chunkIdempotencyKey, filesFingerprint, resolveBatchKeys, rememberOperation, clearChunkKeys, uploadChunks, transportManifest, uploadTransportChunks, dispatchMixedUploadAccepted } = require(
+const { clipboardFiles, chunkFiles, validateFiles, chunkIdempotencyKey, filesFingerprint, resolveBatchKeys, rememberOperation, clearChunkKeys, uploadChunks, transportManifest, uploadTransportChunks, dispatchMixedUploadAccepted } = require(
   "../app/web/static/upload-batch.js",
 );
 
@@ -835,4 +835,16 @@ test("one submission hashes each file once; later submissions read fresh bytes",
   const second = await transportManifest([file], webCrypto(), new WeakMap());
   assert.equal(reads, 2);
   assert.notEqual(first[0].sha256, second[0].sha256);
+});
+
+test("clipboard uses one file source, preserves names and ignores text", () => {
+  const shot = new File(["synthetic"], "test.png", {type: "image/png"});
+  const item = {kind: "file", getAsFile: () => shot};
+  assert.deepEqual(clipboardFiles({files: [shot], items: [item]}), [shot]);
+  assert.deepEqual(clipboardFiles({items: [item]}), [shot]);
+  assert.deepEqual(clipboardFiles({items: [{kind: "string"}]}), []);
+  assert.deepEqual(clipboardFiles(null), []);
+  const [named] = clipboardFiles({files: [new File(["abc"], "", {type: "image/png"})]});
+  assert.equal(named.name, "Снимок-1.png");
+  assert.equal(named.size, 3);
 });

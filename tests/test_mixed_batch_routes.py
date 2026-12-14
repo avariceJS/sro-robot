@@ -49,6 +49,21 @@ class MixedBatchRouteTests(unittest.TestCase):
         app.dependency_overrides.pop(get_session, None)
         app.dependency_overrides.pop(current_user, None)
 
+    def test_registry_progress_keeps_manifest_order_and_latest_retry_without_review_data(self):
+        original = SimpleNamespace(id=100, status=TaskStatus.failed)
+        retry = SimpleNamespace(id=104, status=TaskStatus.needs_review, recognized={"name": "private"})
+        rows = [(0, "test.png", None), (1, "test.png", original)]
+        with (patch.object(routes_mixed_batches, "_require_batch", return_value=SimpleNamespace(id=BATCH_ID)),
+              patch.object(mixed_intake, "_batch_tasks", return_value=(rows, {100: retry})) as tasks):
+            response = self.client.get(f"/upload-batches/{BATCH_ID}/recognition")
+        tasks.assert_called_once_with(self.db, BATCH_ID, status_only=True)
+        self.assertIn("no-store", response.headers["cache-control"])
+        self.assertEqual(response.json(), [
+            {"filename": "test.png", "task_id": None, "status": None},
+            {"filename": "test.png", "task_id": 104, "status": "needs_review"},
+        ])
+        self.db.commit.assert_not_called()
+
     def test_prepare_selects_only_named_occurrence_and_rejects_stale_manifest(self) -> None:
         task = SimpleNamespace(id=101)
         added = []

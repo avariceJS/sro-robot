@@ -546,7 +546,24 @@
     return target.dispatchEvent(new target.CustomEvent("sro:mixed-upload-accepted", { detail }));
   }
 
+  function clipboardFiles(data) {
+    const files = Array.from(data?.files || []);
+    if (!files.length) {
+      for (const item of data?.items || []) {
+        const file = item.kind === "file" && item.getAsFile();
+        if (file) files.push(file);
+      }
+    }
+    return files.map((file, index) => {
+      const extension = { "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp",
+        "image/heic": "heic", "image/tiff": "tif", "image/bmp": "bmp", "application/pdf": "pdf" }[file.type];
+      if (!extension || file.name.includes(".")) return file;
+      return new File([file], `Снимок-${index + 1}.${extension}`, { type: file.type });
+    });
+  }
+
   const api = {
+    clipboardFiles,
     chunkFiles,
     validateFiles,
     chunkIdempotencyKey,
@@ -571,7 +588,7 @@
   const status = document.querySelector("#document-upload-status");
   const dropZone = document.querySelector("#document-drop-zone");
   const selection = document.querySelector("#drop-selection");
-  if (dropZone && typeof dropZone.addEventListener === "function"
+  if (!form.dataset.inlineRegistry && dropZone && typeof dropZone.addEventListener === "function"
     && typeof fileInput.addEventListener === "function") {
     const renderSelection = () => {
       const count = (fileInput.files || []).length;
@@ -892,7 +909,21 @@
     }
   }
 
-  async function processSharedTransport(files, selectedBatchAtSubmit, newProcessingRun, fingerprints) {
+  async function resolveSharedTransport(files, selectedBatchAtSubmit, newProcessingRun) {
+    // Reuse only within this submission; every later attempt reads fresh bytes.
+    const fingerprints = new WeakMap();
+    await resolveBatchKeys(files, generatedBaseKey, Number(form.dataset.filesPerRequest), {
+      cryptoApi: root.crypto,
+      storage: batchStorage,
+      fallbackStorage: legacyBatchStorage || pageStorage,
+      legacyStorage: legacyBatchStorage,
+      storageKey,
+      newRun: false,
+      checkOnly: true,
+      requireResolved: true,
+      fingerprints,
+    });
+
     const filesPerRequest = Number(form.dataset.filesPerRequest);
     const identity = await sharedTransportIdentity(files, filesPerRequest, fingerprints);
     const descriptors = identity.descriptors;
@@ -901,15 +932,16 @@
       : identity.defaultRequestKey;
     let batch = selectedBatchAtSubmit;
     if (batch) {
-      if (JSON.stringify(descriptors) !== JSON.stringify(batch.files)) {
-        throw new Error("Файлы должны точно совпадать с исходной партией и идти в исходном порядке.");
-      }
       const response = await root.fetch(`${new URL(form.action).origin}/upload-batches/${batch.id}`, {
         credentials: "same-origin",
         headers: { Accept: "application/json" },
       });
       if (!response.ok) throw new Error("Не удалось обновить состояние партии. Проверьте историю загрузок перед повтором.");
-      batch = await response.json();
+      const current = await response.json();
+      if (current.id !== batch.id || JSON.stringify(descriptors) !== JSON.stringify(current.files)) {
+        throw new Error("Выберите те же файлы в исходном порядке. Загрузка не началась.");
+      }
+      batch = current;
     } else {
       const currentBatchId = !newProcessingRun && currentSharedBatchId(identity.fingerprint);
       if (currentBatchId) {
@@ -948,10 +980,15 @@
           fetchImpl: root.fetch.bind(root),
         });
       }
-      selectedTransportBatch = batch;
     }
     const batchIdentityStored = rememberCurrentSharedBatchId(identity.fingerprint, batch.id);
     if (batchIdentityStored) await clearPendingExplicitRequestKeyForBatch(identity.fingerprint, batch);
+    return { batch, identity };
+  }
+
+  async function processSharedTransport(files, selectedBatchAtSubmit, newProcessingRun) {
+    const { batch, identity } = await resolveSharedTransport(files, selectedBatchAtSubmit, newProcessingRun);
+    selectedTransportBatch = batch;
     root.dispatchEvent(new root.CustomEvent("sro:mixed-upload-started", {detail: {batch_id: batch.id}}));
     const showUploadStatus = (message) => {
       const workLink = document.createElement("a");
@@ -1015,6 +1052,175 @@
     }
   }
 
+  const limits = {
+    maxFiles: Number(form.dataset.maxFiles),
+    maxFileBytes: Number(form.dataset.maxFileBytes),
+    maxBatchBytes: Number(form.dataset.maxBatchBytes),
+  };
+
+  if (form.dataset.inlineRegistry) {
+    installRegistryUpload();
+    return;
+  }
+
+  function installRegistryUpload() {
+    const registry = form.dataset.inlineRegistry;
+    const container = document.getElementById("registry-results");
+    const storageSlot = `sro-registry-uploads:${form.dataset.employee}:${registry}`;
+    const shortcut = dropZone.querySelector("kbd");
+    if (/Mac|iPhone|iPad/.test(root.navigator.platform)) shortcut.textContent = "⌘ V";
+    // Only opaque receipt IDs survive a trip to review in this tab.
+    function rememberResults() {
+      const ids = Array.from(container.children, (node) => node.dataset.batch).slice(0, 8);
+      try { root.sessionStorage.setItem(storageSlot, ids.join(",")); } catch (_) {}
+    }
+
+    function showResults(id) {
+      if (!/^[a-f0-9]{32}$/.test(id)) return;
+      container.querySelector(`[data-batch="${id}"]`)?.remove();
+      const panel = document.createElement("div");
+      panel.className = "registry-results";
+      panel.dataset.batch = id;
+      const list = document.createElement("ul");
+      const close = document.createElement("button");
+      close.type = "button";
+      close.textContent = "×";
+      close.setAttribute("aria-label", "Скрыть результаты загрузки");
+      close.onclick = () => { panel.remove(); rememberResults(); };
+      panel.append(list, close);
+      container.prepend(panel);
+      if (container.children.length > 8) container.lastElementChild.remove();
+
+      let last = "";
+      async function refresh() {
+        if (!panel.isConnected) return;
+        if (document.hidden) return root.setTimeout(refresh, 3000);
+        try {
+          const response = await root.fetch(`/upload-batches/${id}/recognition`, {
+            headers: { Accept: "application/json" }, redirect: "error", cache: "no-store",
+          });
+          if (!response.ok) throw new Error();
+          const rows = await response.json();
+          const snapshot = JSON.stringify(rows);
+          if (snapshot !== last) {
+            list.replaceChildren(...rows.map((row) => {
+              const item = document.createElement("li");
+              const name = document.createElement("strong");
+              name.textContent = row.filename;
+              const label = document.createElement("span");
+              label.textContent = ({
+                new: "В очереди", recognizing: "Распознаём…", needs_review: "Распознано",
+                failed: "Не удалось распознать", duplicate: "Возможный дубль", rejected: "Отклонено",
+                approved: "Проверено", writing: "В обработке", awaiting_preview: "На проверке", done: "Готово",
+              })[row.status] || "Загрузка не подтверждена";
+              item.append(name, label);
+              if (Number.isSafeInteger(row.task_id) && row.task_id > 0) {
+                const link = document.createElement("a");
+                link.href = `/tasks/${row.task_id}?registry=${registry}`;
+                link.textContent = row.status === "needs_review" ? "Проверить данные" : "Открыть";
+                item.append(link);
+              }
+              return item;
+            }));
+            if (rows.some((row) => row.task_id === null)) {
+              const resume = document.createElement("button");
+              resume.type = "button";
+              resume.textContent = "Выбрать те же файлы и продолжить";
+              resume.onclick = () => {
+                const picker = fileInput.cloneNode();
+                picker.removeAttribute("id");
+                picker.onchange = () => addFiles(Array.from(picker.files), { id });
+                picker.click();
+              };
+              const item = document.createElement("li");
+              item.append(resume);
+              list.append(item);
+            }
+            last = snapshot;
+          }
+          if (rows.some((row) => ["new", "recognizing"].includes(row.status))) root.setTimeout(refresh, 2500);
+        } catch (_) {
+          const retry = document.createElement("button");
+          retry.type = "button";
+          retry.textContent = "Обновить";
+          retry.onclick = refresh;
+          const item = document.createElement("li");
+          item.append("Не удалось получить состояние файлов.", retry);
+          list.replaceChildren(item);
+          last = "";
+        }
+      }
+      refresh();
+    }
+    let recent = "";
+    try { recent = root.sessionStorage.getItem(storageSlot) || ""; } catch (_) {}
+    recent.split(",").slice(0, 8).reverse().forEach(showResults);
+
+    const queue = [];
+    async function addFiles(files, resume = null) {
+      if (!files.length) return;
+      const error = validateFiles(files, limits);
+      if (error) {
+        status.textContent = error;
+        return;
+      }
+      queue.push({ files, resume });
+      if (busy) return;
+      busy = true;
+      try {
+        while (queue.length) {
+          const { files: selection, resume: selected } = queue.shift();
+          status.textContent = "Проверяем файлы…";
+          const { batch } = await resolveSharedTransport(selection, selected, false);
+          status.textContent = "Загружаем файлы…";
+          const result = await uploadTransportChunks({
+            endpoint: form.action, batch, files: selection,
+            formDataFactory: () => new FormData(), fetchImpl: root.fetch.bind(root),
+            onProgress: (done, total) => { status.textContent = `Загружено ${done} из ${total}`; },
+          });
+          showResults(batch.id);
+          rememberResults();
+          if (!result.complete) throw new Error("Загрузка не подтверждена. Добавьте те же файлы для продолжения.");
+          status.textContent = "";
+        }
+      } catch (error) {
+        status.textContent = error instanceof TypeError || !error.message
+          ? "Не удалось загрузить документы. Добавьте те же файлы повторно." : error.message;
+        if (queue.length) status.append(" Остальные файлы не отправлены.");
+        queue.length = 0;
+      } finally {
+        busy = false;
+      }
+    }
+
+    form.addEventListener("submit", (event) => event.preventDefault());
+    fileInput.addEventListener("change", () => {
+      const files = Array.from(fileInput.files);
+      fileInput.value = "";
+      addFiles(files);
+    });
+    dropZone.addEventListener("dragover", (event) => {
+      event.preventDefault();
+      dropZone.classList.add("dragover");
+    });
+    dropZone.addEventListener("dragleave", (event) => {
+      if (!dropZone.contains(event.relatedTarget)) dropZone.classList.remove("dragover");
+    });
+    dropZone.addEventListener("drop", (event) => {
+      event.preventDefault();
+      dropZone.classList.remove("dragover");
+      addFiles(Array.from(event.dataTransfer.files));
+    });
+    document.addEventListener("paste", (event) => {
+      if (event.defaultPrevented || event.target.isContentEditable ||
+          event.target.closest?.("input:not([type=file]), textarea, select, [role=textbox]")) return;
+      const files = clipboardFiles(event.clipboardData);
+      if (!files.length) return;
+      event.preventDefault();
+      addFiles(files);
+    });
+  }
+
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     if (busy) return;
@@ -1027,11 +1233,6 @@
       return;
     }
     const files = Array.from(fileInput.files || []);
-    const limits = {
-      maxFiles: Number(form.dataset.maxFiles),
-      maxFileBytes: Number(form.dataset.maxFileBytes),
-      maxBatchBytes: Number(form.dataset.maxBatchBytes),
-    };
     const validationError = validateFiles(files, limits);
     if (validationError) {
       status.textContent = validationError;
@@ -1052,20 +1253,7 @@
       button.textContent = "Загружаю партию…";
       status.textContent = "Проверяю файлы и сохраняю план партии…";
       try {
-        // Reuse only within this submission; every later attempt reads fresh bytes.
-        const fingerprints = new WeakMap();
-        await resolveBatchKeys(files, generatedBaseKey, Number(form.dataset.filesPerRequest), {
-          cryptoApi: root.crypto,
-          storage: batchStorage,
-          fallbackStorage: legacyBatchStorage || pageStorage,
-          legacyStorage: legacyBatchStorage,
-          storageKey,
-          newRun: false,
-          checkOnly: true,
-          requireResolved: true,
-          fingerprints,
-        });
-        await processSharedTransport(files, selectedTransportBatch, Boolean(newRunInput && newRunInput.checked), fingerprints);
+        await processSharedTransport(files, selectedTransportBatch, Boolean(newRunInput && newRunInput.checked));
       } catch (error) {
         if (recoveryOptions) recoveryOptions.open = true;
         await refreshTransportBatches();

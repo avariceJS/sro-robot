@@ -85,6 +85,30 @@ input[type="checkbox"] {
   .app-worklist > .search-only { @apply px-4 py-3; }
   .app-filters.panel { @apply mb-4; }
   .office-record > [data-sro-person-preview] { @apply mb-4; }
+  .registry-intake { @apply mb-4; }
+  .registry-drop {
+    @apply flex cursor-pointer items-center justify-center gap-5 rounded-lg border-2 border-dashed border-slate-300 bg-white px-5 py-6 text-sro-ink;
+  }
+  .registry-drop:hover, .registry-drop.dragover, .registry-drop:focus-within { @apply border-sro-brand bg-blue-50; }
+  .registry-drop:focus-within { @apply outline-2 outline-offset-2 outline-sro-brand; }
+  .registry-drop input { @apply sr-only; }
+  .registry-drop svg { @apply shrink-0 text-sro-brand; }
+  .registry-drop .btn { @apply shrink-0 rounded-md text-sm font-medium; }
+  .registry-paste { @apply mt-1 block text-sm text-slate-600; }
+  .registry-paste kbd { @apply ml-1 inline-block rounded border border-slate-300 bg-slate-50 px-1.5 font-sans font-medium; }
+  .registry-intake [role="status"]:not(:empty) { @apply mt-2 text-sm; overflow-wrap: anywhere; }
+  .registry-results { @apply mt-2 flex items-start rounded-md border border-slate-200 bg-white px-4 py-2; }
+  .registry-results ul { @apply m-0 min-w-0 flex-1 list-none p-0; }
+  .registry-results li { @apply flex flex-wrap items-center gap-x-4 gap-y-1 py-2 text-sm; }
+  .registry-results li + li { @apply border-t border-slate-200; }
+  .registry-results strong { @apply mr-auto font-medium; overflow-wrap: anywhere; }
+  #registry-results { max-height: 45vh; overflow-y: auto; }
+  .registry-results li button { @apply rounded-md text-sm font-medium text-sro-brand; }
+  .registry-results > button { @apply ml-3 border-0 bg-transparent px-2 py-1 text-xl text-slate-600; }
+  @media (max-width: 700px) {
+    .registry-drop { @apply flex-col gap-3 p-4 text-center; }
+    .registry-results strong { @apply basis-full; }
+  }
   .debtor-worklist .mobile-label { display: none; }
   .app-filters label { @apply mb-0 min-w-0 max-w-none text-sm font-medium text-gray-700; }
   .app-filters input[type="search"], .app-filters select { @apply mt-1.5 block w-full min-w-0 max-w-none rounded-lg border border-gray-300 bg-white p-2.5 text-sm text-gray-900 shadow-sm focus:border-blue-600 focus:ring-blue-600; }

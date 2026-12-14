@@ -2,7 +2,22 @@
 
 This guide describes the local staff workflow for uploading court documents, checking extraction, and preparing internal debtor cards. The workflow does not create or change records in SROArbitr.
 
-## Upload and resume
+## Registry upload
+
+In **Физические лица** or **Юрлица и ИП**, drag files into the area above the
+list, paste an image outside a text field (Ctrl+V or Command+V), or use
+**Выбрать файлы**. Each file is a separate document. A selection starts
+local OCR immediately using the shared upload receipts. Opening a registry
+does not determine the debtor type. The original and extracted data are
+available through **Проверить данные**.
+
+The tab remembers up to eight recent batch IDs per employee and registry
+when session storage is available. Dismissing a result hides the panel only.
+For an interrupted batch, **Выбрать те же файлы и продолжить** checks the
+original order, names, sizes and hashes before sending missing chunks.
+The shared manual upload history remains available for earlier receipts.
+
+## Dashboard upload and resume
 
 1. Sign in and open the task dashboard. Select PDF or image documents, or drop them into the upload area.
 2. The browser submits bounded chunks sequentially. New shared batches use two files per chunk (or a lower configured server limit); existing manifests retain their original chunk boundaries on resume. Default server admission allows up to 100 selected files, 20 files per request, 25 MiB per file and 100 MiB per selection. Deployment settings govern server limits; the selection limit cannot exceed 100 files.

@@ -11,6 +11,14 @@ appointments and mixed upload. The header is the single entry point for
 general section navigation. On small screens open **Разделы**. Keep
 contextual actions on the page when they open an upload control, carry
 forward a case or date, or return to a specific batch or OCR attempt.
+
+Both debtor registries accept pasted images, dropped files and a file picker
+directly above the list. Each selection starts local recognition immediately.
+The status row links directly to the document for review. Pasting into search
+keeps normal editing behavior. The assignment debtor picker and manual entry
+form do not listen for files. The [upload guide](BULK_PROCESSING.md) covers
+interrupted selections and recovery.
+
 Person cards and organization/IP cards are separate
 internal records. Appointment drafts are separate records: debtor-linked drafts
 reference a selected reviewed card, while applicant-role source drafts can await explicit

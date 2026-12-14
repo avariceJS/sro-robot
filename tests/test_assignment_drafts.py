@@ -769,6 +769,7 @@ class AssignmentDraftRouteTests(unittest.TestCase):
         self.app.include_router(routes_assignments.router)
         self.app.mount("/static", StaticFiles(directory="app/web/static"), name="static")
         self.app.add_api_route("/", lambda: {}, name="tasks_page")
+        self.app.add_api_route("/upload", lambda: {}, name="upload_documents")
         self.app.add_api_route("/debtors/intake", lambda: {}, name="debtor_intake_page")
         self.app.add_api_route("/logout", lambda: {}, name="logout")
         self.app.add_api_route("/tasks/{task_id}", lambda task_id: {}, name="task_page")
@@ -1052,7 +1053,66 @@ class AssignmentDraftRouteTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertIn("Физические лица", response.text)
         self.assertIn("Создать карточку вручную", response.text)
-        self.assertIn("/debtors/intake?registry=persons#document-upload", response.text)
+        self.assertIn('data-inline-registry="persons"', response.text)
+
+    def test_registry_starts_ocr_from_paste_drop_or_picker_without_leaving_the_list(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        base = "http://127.0.0.1"
+        url = base + "/debtors?registry=organizations"
+        sent = []
+        batch = "a" * 32
+
+        def local_only(route):
+            request = route.request
+            path = request.url.removeprefix(base)
+            if request.method == "POST":
+                sent.append(path)
+            if path == "/upload-batches":
+                route.fulfill(json={"id": batch, "file_count": 1, "files_per_chunk": 2,
+                                    "chunks": [{"index": 0, "accepted": False}]})
+            elif path.startswith("/upload-batches?request_key="):
+                route.fulfill(json={"batches": []})
+            elif path == f"/upload-batches/{batch}/chunks/0":
+                route.fulfill(json={"batch_id": batch, "chunk_index": 0, "operation_id": 1, "task_ids": [7]})
+            elif path == f"/upload-batches/{batch}/recognition":
+                route.fulfill(json=[{"filename": "test.png", "task_id": 7, "status": "needs_review"}])
+            elif request.url == url or path.startswith("/static/"):
+                response = self.client.get(request.url)
+                route.fulfill(body=response.content, content_type=response.headers["content-type"])
+            else:
+                route.abort()
+
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch()
+            for method in ("paste", "drop", "picker"):
+                with self.subTest(method=method):
+                    sent.clear()
+                    page = browser.new_page()
+                    page.route("**/*", local_only)
+                    page.goto(url)
+                    page.evaluate("""() => {
+                        const files = new DataTransfer();
+                        files.items.add(new File(['test'], 'test.png', {type:'image/png'}));
+                        window.paste = target => target.dispatchEvent(new ClipboardEvent('paste',
+                            {bubbles:true, cancelable:true, clipboardData:files}));
+                        window.drop = () => document.querySelector('#document-drop-zone')
+                            .dispatchEvent(new DragEvent('drop', {bubbles:true, cancelable:true, dataTransfer:files}));
+                    }""")
+                    self.assertTrue(page.locator('input[type="search"]').evaluate("el => window.paste(el)"))
+                    if method == "paste":
+                        self.assertFalse(page.evaluate("window.paste(document.body)"))
+                    elif method == "drop":
+                        page.evaluate("window.drop()")
+                    else:
+                        page.locator("#document-files").set_input_files(
+                            {"name": "test.png", "mimeType": "image/png", "buffer": b"test"})
+                    link = page.get_by_role("link", name="Проверить данные")
+                    expect(link).to_have_attribute("href", "/tasks/7?registry=organizations")
+                    self.assertEqual(page.url, url)
+                    self.assertEqual(sent, ["/upload-batches", f"/upload-batches/{batch}/chunks/0"])
+                    page.close()
+            browser.close()
 
     def test_staff_pages_use_the_section_menu_for_general_navigation(self):
         for path in ("/debtors", "/debtors?registry=organizations", "/debtors/new",
@@ -1079,15 +1139,21 @@ class AssignmentDraftRouteTests(unittest.TestCase):
             self.assertIn("entity_kind IN", sql)
             for kind in kinds:
                 self.assertIn("'" + kind + "'", sql)
-            self.assertIn("registry=" + registry + "#document-upload", response.text)
+            self.assertNotIn("#document-upload", response.text.split('<main id="main-content"')[1])
+            self.assertIn(f'data-inline-registry="{registry}"', response.text)
+            self.assertIn('data-recognition-only="true"', response.text)
+            self.assertEqual(response.text.count('id="document-drop-zone"'), 1)
+            self.assertIn('id="document-files" type="file" name="files" multiple', response.text)
+            self.assertIn('upload-batch.js?v=', response.text)
+            self.assertNotIn("mixed-batches.js", response.text)
             navigation = response.text.split('aria-label="Разделы"')[1].split('</nav>')[0]
             self.assertNotIn("Папки дел", navigation)
             self.assertNotIn("Документы и распознавание", navigation)
 
-    def test_manual_card_form_offers_upload_and_three_explicit_actions(self):
+    def test_manual_card_form_stays_focused_on_three_explicit_actions(self):
         response = self.client.get("/debtors/new")
         self.assertEqual(response.status_code, 200)
-        self.assertIn('registry=persons#document-upload">Загрузить документ', response.text)
+        self.assertNotIn("#document-upload", response.text.split('<main id="main-content"')[1])
         self.assertIn('<option value="" selected>Не установлен</option>', response.text)
         self.assertIn('value="draft"', response.text)
         self.assertIn('value="confirm"', response.text)
@@ -1486,6 +1552,7 @@ class AssignmentDraftRouteTests(unittest.TestCase):
             response = self.client.get("/debtors?source_task_id=41")
         self.assertEqual(response.status_code, 200)
         self.assertIn("Выберите проверенную карточку", response.text)
+        self.assertNotIn("document-drop-zone", response.text)
         self.assertIn("preparation_state", str(self.db.scalars.call_args.args[0]))
 
     def test_out_of_range_source_task_id_is_not_sent_to_database(self):

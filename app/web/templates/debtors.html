@@ -6,10 +6,33 @@
 <section class="page-heading app-page-heading">
   <div><h1>{{ 'Выбрать лицо для назначения' if source_task else registry_title }} <span class="result-count">Всего {{ total }}</span></h1></div>
   <div class="actions">
-    <a class="btn" href="/debtors/intake{{ registry_query }}#document-upload">Загрузить документы</a>
-    <a class="btn btn-primary" href="{{ url_for('new_debtor_card_page') }}?entity_kind={{ 'legal_entity' if registry == 'organizations' else 'person' }}">Создать карточку вручную</a>
+    <a class="btn" href="{{ url_for('new_debtor_card_page') }}?entity_kind={{ 'legal_entity' if registry == 'organizations' else 'person' }}">Создать карточку вручную</a>
   </div>
 </section>
+{% if not source_task %}
+<section class="registry-intake" aria-label="Распознавание документов">
+  <form id="document-upload-form" method="post" action="{{ url_for('upload_documents') }}" enctype="multipart/form-data"
+        data-inline-registry="{{ registry }}" data-employee="{{ user.id }}" data-recognition-only="true"
+        data-files-per-request="{{ upload_max_files }}" data-max-files="{{ upload_max_batch_files }}"
+        data-max-file-bytes="{{ upload_max_file_bytes }}" data-max-batch-bytes="{{ upload_max_batch_bytes }}">
+    <input type="hidden" name="idempotency_key" value="{{ upload_idempotency_key }}">
+    <label class="registry-drop" id="document-drop-zone" for="document-files">
+      <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M12 16V3m-5 5 5-5 5 5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/>
+      </svg>
+      <span><strong>Перетащите фото или PDF для распознавания</strong>
+        <span class="registry-paste">или вставьте из буфера <kbd>Ctrl + V</kbd></span>
+      </span>
+      <span class="btn btn-primary">Выбрать файлы</span>
+      <input id="document-files" type="file" name="files" multiple required accept=".pdf,.jpg,.jpeg,.png,.heic,.tif,.tiff,.bmp,.webp">
+    </label>
+    <noscript><button type="submit">Распознать</button></noscript>
+    <div id="document-upload-status" role="status"></div>
+  </form>
+  <div id="registry-results" aria-live="polite"></div>
+</section>
+<script src="{{ url_for('static', path='upload-batch.js') }}?v={{ review_asset_versions['upload-batch.js'] }}" defer></script>
+{% endif %}
 <div class="panel app-worklist debtor-worklist">
   {% if source_task %}<div class="field-warning" role="status">Выберите проверенную карточку для задания {{ source_task.id }}{% if source_task.case_number %} · дело {{ source_task.case_number }}{% endif %}. Будет создан отдельный черновик.</div>{% endif %}
   <form method="get" action="{{ url_for('debtor_cards_page') }}" class="filters app-filters">

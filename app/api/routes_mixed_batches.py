@@ -490,6 +490,18 @@ async def reconcile_mixed_local_finalization(
                         headers={"Cache-Control": "private, no-store"})
 
 
+@router.get("/upload-batches/{batch_id}/recognition")
+def upload_recognition_status(
+    batch_id: str,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_session),
+) -> JSONResponse:
+    """Poll exact file occurrences without loading review fields or external actions."""
+    batch = _require_batch(db, batch_id)
+    return JSONResponse(mixed_intake.batch_recognition_status(db, batch.id),
+                        headers={"Cache-Control": "private, no-store"})
+
+
 @router.get("/upload-batches/{batch_id}/mixed", name="get_mixed_upload_batch")
 def get_mixed_upload_batch(
     batch_id: str,

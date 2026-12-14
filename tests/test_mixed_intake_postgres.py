@@ -17,7 +17,7 @@ from app.db.models import (
     User,
 )
 from app.services import outbox, tasks, upload_transport
-from app.services.mixed_intake import batch_registry_groups
+from app.services.mixed_intake import batch_recognition_status, batch_registry_groups
 from tests.postgres_safety import assert_disposable_postgres
 
 
@@ -105,6 +105,9 @@ class MixedIntakePostgresTests(unittest.TestCase):
             self.unrelated_id = unrelated_tasks[0].id
 
         with session_scope() as db:
+            status = batch_recognition_status(db, batch_id)
+            self.assertEqual([row["task_id"] for row in status], [*self.accepted_ids, None])
+            self.assertEqual([row["status"] for row in status], ["needs_review", "needs_review", None])
             grouped = batch_registry_groups(db, batch_id)
             self.assertEqual(grouped["total"], 3)
             self.assertEqual(grouped["counts"]["persons"], 1)
