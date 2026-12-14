@@ -176,7 +176,32 @@ def _address_rows(client, profile: _AddressProfile = _FIRM):
     client.settle()
     add = client.el(profile.add)
     add.wait_for(state="visible", timeout=client.cfg.timeout_ms)
-    return add.locator("xpath=../following-sibling::table[1]//tr")
+    rows = add.locator("xpath=../following-sibling::table[1]//tr")
+    if (profile is _PERSON and getattr(client, "_resumed_person_form_url", None)
+            and rows.count() == 0):
+        # A missing table alone is not evidence of an empty list. Require
+        # the known Contacts anchors and no rendered row between them.
+        empty = client.el("person_contacts_panel").evaluate(
+            """(panel, selectors) => {
+                const [add, phone, comment] = selectors.map(s => panel.querySelector(s));
+                if (![add, phone, comment].every(e => e?.getClientRects().length)
+                    || !(add.compareDocumentPosition(phone) & Node.DOCUMENT_POSITION_FOLLOWING)
+                    || !(phone.compareDocumentPosition(comment) & Node.DOCUMENT_POSITION_FOLLOWING))
+                    return false;
+                const area = document.createRange();
+                area.setStartAfter(add);
+                area.setEndBefore(phone);
+                const text = panel.innerText.split(add.innerText.trim()).pop();
+                return add.innerText.trim() && text.includes('Телефоны')
+                    && !/Копировать|адрес|[0-9]/i.test(text.split('Телефоны')[0])
+                    && ![...panel.querySelectorAll('a,button,[role=link]')].some(e =>
+                        e !== add && area.intersectsNode(e) && e.getClientRects().length);
+            }""",
+            [client.sel(profile.add), client.sel("person_contact_phone"), client.sel("person_contact_comment")],
+        )
+        if not empty or not client.resumed_person_form_bound(client.page.url):
+            raise SroError("Person address list could not be verified", code="person_address_save_unknown")
+    return rows
 
 
 def read_address_baseline(client, *, profile: _AddressProfile = _FIRM) -> int:

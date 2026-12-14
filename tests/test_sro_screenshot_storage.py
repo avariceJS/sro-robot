@@ -31,9 +31,12 @@ class SroScreenshotStorageTests(unittest.TestCase):
               <h1 style="margin:0">Фамилия не указана</h1>
               <div id="{ids['person_tabs']}">
                 <a id="{ids['person_contacts_tab']}">Контакты</a>
+                <div id="{ids['person_contacts_panel']}">
                 <div><a id="{ids['person_address_add']}">Добавить адрес</a></div>
                 <table><tr><td>Адрес регистрации</td><td><a>{line}</a> | Копировать</td></tr></table>
+                Телефоны <input id="{ids['person_contact_phone']}">
                 <textarea id="{ids['person_contact_comment']}"></textarea>
+                </div>
               </div>
               <button id="{ids['close_button']}">Закрыть</button>
             </div></form>"""
@@ -58,6 +61,12 @@ class SroScreenshotStorageTests(unittest.TestCase):
             self.assertIsNone(observed_person_address(client, line, "registration"))
             with self.assertRaises(SroError):
                 saved_person_address_shot(client, receipt)
+            page.locator("table").evaluate("t => t.outerHTML='<div><a>Копировать</a></div>'")
+            with self.assertRaises(SroError):
+                observed_person_address(client, line, "registration")
+            client.el("person_contact_phone").evaluate("phone => phone.remove()")
+            with self.assertRaises(SroError):
+                observed_person_address(client, line, "registration")
             browser.close()
 
     def test_shot_writes_exclusive_private_file_and_syncs(self):
