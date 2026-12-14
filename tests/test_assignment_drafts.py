@@ -771,6 +771,7 @@ class AssignmentDraftRouteTests(unittest.TestCase):
         self.app.add_api_route("/", lambda: {}, name="tasks_page")
         self.app.add_api_route("/upload", lambda: {}, name="upload_documents")
         self.app.add_api_route("/debtors/intake", lambda: {}, name="debtor_intake_page")
+        self.app.add_api_route("/intake-history", lambda: {}, name="intake_history_page")
         self.app.add_api_route("/logout", lambda: {}, name="logout")
         self.app.add_api_route("/tasks/{task_id}", lambda task_id: {}, name="task_page")
         self.app.add_api_route("/tasks/{task_id}/prepare-sro-form", lambda task_id: {}, methods=["POST"], name="task_prepare_sro_form")
@@ -1074,7 +1075,7 @@ class AssignmentDraftRouteTests(unittest.TestCase):
             elif path.startswith("/upload-batches?request_key="):
                 route.fulfill(json={"batches": []})
             elif path == f"/upload-batches/{batch}/chunks/0":
-                route.fulfill(json={"batch_id": batch, "chunk_index": 0, "operation_id": 1, "task_ids": [7]})
+                chunk_requests.append(route)
             elif path == f"/upload-batches/{batch}/recognition":
                 route.fulfill(json=progress)
             elif path == f"/upload-batches/{'b' * 32}/recognition":
@@ -1087,13 +1088,18 @@ class AssignmentDraftRouteTests(unittest.TestCase):
 
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch()
-            for method in ("paste", "drop", "picker"):
+            for method in ("paste", "drop", "picker", "dismiss"):
                 with self.subTest(method=method):
                     sent.clear()
-                    progress = [{"filename": "test.png", "task_id": 7, "status": "needs_review"}]
-                    page = browser.new_page()
+                    chunk_requests = []
+                    progress = [{"filename": "test.png", "task_id": None, "status": None}]
+                    context = browser.new_context()
+                    page = context.new_page()
                     page.route("**/*", local_only)
                     page.goto(url)
+                    watching = context.new_page()
+                    watching.route("**/*", local_only)
+                    watching.goto(url)
                     page.evaluate("""() => {
                         const files = new DataTransfer();
                         files.items.add(new File(['test'], 'test.png', {type:'image/png'}));
@@ -1110,27 +1116,59 @@ class AssignmentDraftRouteTests(unittest.TestCase):
                     else:
                         page.locator("#document-files").set_input_files(
                             {"name": "test.png", "mimeType": "image/png", "buffer": b"test"})
+                    expect(watching.get_by_role("button", name="Выбрать те же файлы и продолжить")).to_be_visible()
+                    self.assertEqual(len(chunk_requests), 1)
+                    if method == "dismiss":
+                        watching.evaluate("""() => window.addEventListener('storage', event => {
+                            if (event.key?.endsWith('-updated')) window.uploadFinished = true;
+                        })""")
+                        watching.get_by_role("button", name="Скрыть результаты загрузки").click()
+                    progress[0].update(task_id=7, status="needs_review")
+                    chunk_requests[0].fulfill(json={"batch_id": batch, "chunk_index": 0,
+                                                    "operation_id": 1, "task_ids": [7]})
+                    if method == "dismiss":
+                        watching.wait_for_function("window.uploadFinished === true")
+                        expect(page.locator("#document-upload-status")).to_be_empty()
+                        expect(page.locator(".registry-results")).to_have_count(0)
+                        expect(watching.locator(".registry-results")).to_have_count(0)
+                        context.close()
+                        continue
+                    expect(watching.get_by_role("link", name="Проверить данные")).to_be_visible()
                     link = page.get_by_role("link", name="Проверить данные")
                     expect(link).to_have_attribute("href", "/tasks/7?registry=organizations")
                     self.assertEqual(page.url, url)
-                    # Saving the internal card can leave its task waiting for an external preview.
+                    progress.extend({"filename": "test.png", "task_id": n, "status": "needs_review"}
+                                    for n in (8, 10, 11))
                     progress[0].update(status="awaiting_preview", card_reviewed=True)
-                    progress.append({"filename": "test.png", "task_id": 8, "status": "needs_review"})
-                    page.reload()
-                    expect(link).to_have_attribute("href", "/tasks/8?registry=organizations")
-                    expect(page.locator(".registry-results li")).to_have_count(1, timeout=1500)
-                    progress[1].update(status="approved", card_reviewed=True)
-                    page.evaluate("window.dispatchEvent(new PageTransitionEvent('pageshow', {persisted:true}))")
-                    expect(page.locator(".registry-results")).to_have_count(0, timeout=1500)
+                    progress[2].update(status="approved", card_reviewed=True)
+                    copied = page.context.new_page()
+                    copied.route("**/*", local_only)
+                    copied.goto(url)
+                    expect(copied.locator(".registry-results li a")).to_have_count(2, timeout=1500)
+                    self.assertEqual(copied.locator(".registry-results li a").evaluate_all(
+                        "links => links.map(link => link.getAttribute('href'))"),
+                        ["/tasks/8?registry=organizations", "/tasks/11?registry=organizations"])
+                    expect(copied.get_by_role("link", name="История загрузок")).to_have_attribute(
+                        "href", base + "/intake-history")
+
+                    # Legacy IDs are imported when an old tab next loads this page.
                     slot = "sro-registry-uploads:7:organizations"
-                    self.assertFalse(page.evaluate("key => sessionStorage.getItem(key)", slot))
-                    page.evaluate("key => sessionStorage.setItem(key, 'b'.repeat(32)+','+'a'.repeat(32))", slot)
+                    page.evaluate("key => sessionStorage.setItem(key, 'b'.repeat(32))", slot)
+                    page.reload()
+                    expect(page.get_by_text("other.png")).to_be_visible(timeout=1500)
+
+                    progress[1].update(status="approved", card_reviewed=True)
+                    progress[3].update(status="approved", card_reviewed=True)
                     page.evaluate("window.dispatchEvent(new PageTransitionEvent('pageshow', {persisted:true}))")
-                    expect(link).to_have_attribute("href", "/tasks/9?registry=organizations")
-                    page.wait_for_function("key => sessionStorage.getItem(key) === 'b'.repeat(32)", arg=slot, timeout=1500)
+                    expect(page.locator(".registry-results li")).to_have_count(1, timeout=1500)
+                    expect(page.get_by_role("link", name="Проверить данные")).to_have_attribute(
+                        "href", "/tasks/9?registry=organizations")
+                    copied.reload()
+                    expect(copied.locator(".registry-results li")).to_have_count(1, timeout=1500)
+                    expect(copied.get_by_text("other.png")).to_be_visible()
                     expect(page.locator("#document-upload-status")).to_be_empty()
                     self.assertEqual(sent, ["/upload-batches", f"/upload-batches/{batch}/chunks/0"])
-                    page.close()
+                    context.close()
             browser.close()
 
     def test_staff_pages_use_the_section_menu_for_general_navigation(self):

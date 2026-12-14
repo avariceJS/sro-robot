@@ -30,6 +30,7 @@
     <div id="document-upload-status" role="status"></div>
   </form>
   <div id="registry-results" aria-live="polite"></div>
+  <div class="mt-2 text-right text-sm"><a href="{{ url_for('intake_history_page') }}">История загрузок</a></div>
 </section>
 <script src="{{ url_for('static', path='upload-batch.js') }}?v={{ review_asset_versions['upload-batch.js'] }}" defer></script>
 {% endif %}

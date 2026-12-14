@@ -1069,18 +1069,57 @@
     const storageSlot = `sro-registry-uploads:${form.dataset.employee}:${registry}`;
     const shortcut = dropZone.querySelector("kbd");
     if (/Mac|iPhone|iPad/.test(root.navigator.platform)) shortcut.textContent = "⌘ V";
-    // Only opaque receipt IDs survive a trip to review in this tab.
-    let stored = true;
-    const visibleIds = () => Array.from(container.children, (node) => node.dataset.batch).join(",");
-    function rememberResults() {
+    const batchPrefix = storageSlot + ":";
+    const updateKey = storageSlot + "-updated";
+    const validBatch = (id) => /^[a-f0-9]{32}$/.test(id);
+    // One key per batch prevents two tabs from overwriting each other's uploads.
+    // Keep an in-page fallback when persistent storage is blocked.
+    const unsynced = new Map();
+    function storeBatch(id, order) {
       try {
-        root.sessionStorage.setItem(storageSlot, visibleIds());
-        stored = true;
-      } catch (_) { stored = false; }
+        if (order === null) root.localStorage.removeItem(batchPrefix + id);
+        else root.localStorage.setItem(batchPrefix + id, String(order));
+        unsynced.delete(id);
+        return true;
+      } catch (_) {
+        unsynced.set(id, order);
+        return false;
+      }
+    }
+
+    try {
+      const legacy = root.sessionStorage.getItem(storageSlot);
+      if (legacy !== null) {
+        const ids = legacy.split(",").filter(validBatch);
+        const now = Date.now();
+        const migrated = ids.map((id, index) => {
+          try { if (root.localStorage.getItem(batchPrefix + id) !== null) return true; } catch (_) {}
+          return storeBatch(id, now - index);
+        });
+        if (migrated.every(Boolean)) root.sessionStorage.removeItem(storageSlot);
+      }
+    } catch (_) {}
+
+    const pendingRefresh = new Set();
+    let activeRefreshes = 0;
+    function runRefreshes() {
+      while (pendingRefresh.size && activeRefreshes < 4) {
+        const refresh = pendingRefresh.values().next().value;
+        pendingRefresh.delete(refresh);
+        activeRefreshes++;
+        refresh().finally(() => {
+          activeRefreshes--;
+          runRefreshes();
+        });
+      }
+    }
+    function scheduleRefresh(refresh) {
+      pendingRefresh.add(refresh);
+      runRefreshes();
     }
 
     function showResults(id, justUploaded = false) {
-      if (!/^[a-f0-9]{32}$/.test(id)) return;
+      if (!validBatch(id)) return;
       container.querySelector(`[data-batch="${id}"]`)?.remove();
       const panel = document.createElement("div");
       panel.className = "registry-results";
@@ -1090,14 +1129,14 @@
       close.type = "button";
       close.textContent = "×";
       close.setAttribute("aria-label", "Скрыть результаты загрузки");
-      close.onclick = () => { panel.remove(); rememberResults(); };
+      close.onclick = () => { panel.remove(); storeBatch(id, null); };
       panel.append(list, close);
       container.prepend(panel);
-      if (container.children.length > 8) container.lastElementChild.remove();
 
       let last = "";
       let timer;
       let generation = 0;
+      const schedule = () => scheduleRefresh(refresh);
       async function refresh() {
         if (!panel.isConnected || document.hidden) return;
         root.clearTimeout(timer);
@@ -1112,7 +1151,7 @@
           const rows = received.filter((row) => row.card_reviewed !== true);
           if (!rows.length && received.length) {
             panel.remove();
-            rememberResults();
+            storeBatch(id, null);
             if (justUploaded && !busy && !status.textContent) {
               status.textContent = received.length === 1 ? "Карточка уже сохранена." : "Карточки уже сохранены.";
             }
@@ -1156,37 +1195,67 @@
             }
             last = snapshot;
           }
-          if (rows.some((row) => ["new", "recognizing"].includes(row.status))) timer = root.setTimeout(refresh, 2500);
+          if (rows.some((row) => ["new", "recognizing"].includes(row.status))) timer = root.setTimeout(schedule, 2500);
         } catch (_) {
           if (current !== generation || !panel.isConnected) return;
           const retry = document.createElement("button");
           retry.type = "button";
           retry.textContent = "Обновить";
-          retry.onclick = refresh;
+          retry.onclick = schedule;
           const item = document.createElement("li");
           item.append("Не удалось получить состояние файлов.", retry);
           list.replaceChildren(item);
           last = "";
         }
       }
-      panel.addEventListener("refresh-results", refresh);
-      refresh();
+      panel.addEventListener("refresh-results", schedule);
+      schedule();
     }
     function restoreResults() {
       if (document.hidden) return;
-      // A newer page in this tab may have added or dismissed batches while
-      // this page was frozen in the browser's back/forward cache.
-      let recent;
-      try { recent = root.sessionStorage.getItem(storageSlot) || ""; } catch (_) {}
-      if (stored && recent !== undefined && recent !== visibleIds()) {
-        container.replaceChildren();
-        recent.split(",").slice(0, 8).reverse().forEach((id) => showResults(id));
-        return;
+      const orders = new Map();
+      try {
+        for (const key of Object.keys(root.localStorage)) {
+          if (!key.startsWith(batchPrefix)) continue;
+          const id = key.slice(batchPrefix.length);
+          const order = root.localStorage.getItem(key);
+          if (validBatch(id) && order !== null) orders.set(id, Number(order));
+        }
+      } catch (_) {
+        for (const panel of container.children) orders.set(panel.dataset.batch, 0);
       }
-      for (const panel of container.children) panel.dispatchEvent(new Event("refresh-results"));
+      for (const [id, order] of unsynced) {
+        if (order === null) orders.delete(id);
+        else orders.set(id, order);
+      }
+      for (const panel of Array.from(container.children)) {
+        if (!orders.has(panel.dataset.batch)) panel.remove();
+      }
+      const batches = [...orders.keys()].sort((a, b) => orders.get(a) - orders.get(b));
+      for (const id of batches) {
+        const panel = container.querySelector(`[data-batch="${id}"]`);
+        if (panel) {
+          if (container.firstElementChild !== panel) container.prepend(panel);
+          panel.dispatchEvent(new Event("refresh-results"));
+        } else {
+          showResults(id);
+        }
+      }
     }
     document.addEventListener("visibilitychange", restoreResults);
     root.addEventListener("pageshow", (event) => { if (event.persisted) restoreResults(); });
+    root.addEventListener("storage", (event) => {
+      if (document.hidden || event.storageArea !== root.localStorage) return;
+      if (event.key === null) return restoreResults();
+      const updated = event.key === updateKey;
+      if (!updated && !event.key.startsWith(batchPrefix)) return;
+      const id = updated ? event.newValue?.split(":")[0] : event.key.slice(batchPrefix.length);
+      if (!validBatch(id)) return;
+      const panel = container.querySelector(`[data-batch="${id}"]`);
+      if (root.localStorage.getItem(batchPrefix + id) === null) panel?.remove();
+      else if (panel) panel.dispatchEvent(new Event("refresh-results"));
+      else showResults(id);
+    });
     restoreResults();
 
     const queue = [];
@@ -1205,14 +1274,26 @@
           const { files: selection, resume: selected } = queue.shift();
           status.textContent = "Проверяем файлы…";
           const { batch } = await resolveSharedTransport(selection, selected, false);
+          storeBatch(batch.id, Date.now());
           status.textContent = "Загружаем файлы…";
-          const result = await uploadTransportChunks({
-            endpoint: form.action, batch, files: selection,
-            formDataFactory: () => new FormData(), fetchImpl: root.fetch.bind(root),
-            onProgress: (done, total) => { status.textContent = `Загружено ${done} из ${total}`; },
-          });
-          showResults(batch.id, result.complete);
-          rememberResults();
+          let result;
+          try {
+            result = await uploadTransportChunks({
+              endpoint: form.action, batch, files: selection,
+              formDataFactory: () => new FormData(), fetchImpl: root.fetch.bind(root),
+              onProgress: (done, total) => { status.textContent = `Загружено ${done} из ${total}`; },
+            });
+          } finally {
+            // Notify other tabs without recreating a batch they have dismissed.
+            try {
+              root.localStorage.setItem(updateKey, `${batch.id}:${root.crypto.randomUUID()}`);
+            } catch (_) {}
+          }
+          let visible = true;
+          try {
+            visible = unsynced.has(batch.id) || root.localStorage.getItem(batchPrefix + batch.id) !== null;
+          } catch (_) {}
+          if (visible) showResults(batch.id, result.complete);
           if (!result.complete) throw new Error("Загрузка не подтверждена. Добавьте те же файлы для продолжения.");
           status.textContent = "";
         }
