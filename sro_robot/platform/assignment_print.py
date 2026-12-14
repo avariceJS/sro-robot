@@ -24,6 +24,8 @@ _EXPORT = "/register/gf.ashx"
 _PREFIX = "ctl00_pContent_TabContainer1_TabPanel1_"
 _SEARCH = _PREFIX + "ctrl_search_type_"
 _SEARCH_FIELD = _SEARCH + "txtSearch"
+_SEARCH_NAME = "ctl00$pContent$TabContainer1$TabPanel1$ctrl_search_type$txtSearch"
+_KIND_NAME = "ctl00$pContent$TabContainer1$TabPanel1$ctrl_search_type$dd_type"
 _PRINT_FIELD = _PREFIX + "dd_print_form"
 _SEARCH_TARGET = "ctl00$pContent$TabContainer1$TabPanel1$ctrl_search_type$BtnSearch"
 _PRINT_TARGET = "ctl00$pContent$TabContainer1$TabPanel1$btnPrint"
@@ -192,14 +194,17 @@ class AssignmentPrintClient(SroClient):
         finally:
             self._post = None
 
-    def find_assignment(self, docket: str) -> str:
+    def _open_search(self, docket: str) -> None:
         self.page.goto(_ORIGIN + _LIST, wait_until="domcontentloaded")
         if not _official_url(self.page.url, _LIST) or not self.is_logged_in():
             raise SroError("Войдите в СРО-робот заново, чтобы подключить СРОАрбитр.")
         if self.page.locator("#" + _SEARCH + "dd_type option:checked").inner_text().strip() != "№":
             raise SroError("В СРОАрбитр недоступен поиск назначения по номеру дела.")
         self.page.locator("#" + _SEARCH_FIELD).fill(docket)
-        self._postback(_SEARCH_TARGET, "ctl00$pContent$TabContainer1$TabPanel1$ctrl_search_type$txtSearch", docket)
+
+    def find_assignment(self, docket: str) -> str:
+        self._open_search(docket)
+        self._postback(_SEARCH_TARGET, _SEARCH_NAME, docket)
         self.page.wait_for_load_state("domcontentloaded")
         self.settle(pause=0)
         total = re.search(r"Найдено записей:\s*(\d+)", self.page.locator("body").inner_text())
@@ -244,6 +249,69 @@ class AssignmentPrintClient(SroClient):
             raise SroError("СРОАрбитр не выдал готовый файл. Проверьте печать в карточке назначения.") from None
         finally:
             self._receiving_export = False
+
+
+class AssignmentRegistryClient(AssignmentPrintClient):
+    """One explicit docket search. No card, print, export or redirect."""
+
+    _reject_redirects = True
+    _opened = False
+    _kind = None
+
+    def _guard_prepare_only_request(self, route) -> None:
+        request = route.request
+        url = _ORIGIN + _LIST
+        if (request.url == url and request.is_navigation_request()
+                and request.frame == self.page.main_frame):
+            if request.method == "GET" and not self._opened:
+                self._opened = True
+                return super()._guard_prepare_only_request(route)
+            if (request.method == "POST" and self._post and self._kind is not None
+                    and self._post[:3] == (url, _SEARCH_TARGET, _SEARCH_NAME)):
+                fields = _form_fields(request.headers.get("content-type", ""), request.post_data_buffer)
+                if fields.get(_KIND_NAME) == [self._kind]:
+                    return super()._guard_prepare_only_request(route)
+        if request.method == "GET" and not request.is_navigation_request():
+            path = urlsplit(request.url).path.lower()
+            if path.endswith((".js", ".css", "/webresource.axd", "/scriptresource.axd")):
+                return super()._guard_prepare_only_request(route)
+        route.abort("blockedbyclient")
+
+    def inspect_docket(self, docket: str) -> str:
+        if self._opened or not _DOCKET.fullmatch(docket) or normalize_case_number(docket) != docket:
+            raise SroError("Проверьте номер дела и начните проверку заново.")
+        self._open_search(docket)
+        kind = "#" + _SEARCH + "dd_type"
+        self._kind = self.page.locator(kind).input_value()
+        # A partial response cannot establish that the visible results were replaced.
+        self._post = (_ORIGIN + _LIST, _SEARCH_TARGET, _SEARCH_NAME, docket)
+        try:
+            with self.page.expect_navigation(wait_until="domcontentloaded") as navigation:
+                self.page.locator(f'a[href="javascript:__doPostBack(\'{_SEARCH_TARGET}\',\'\')"]').click()
+            response = navigation.value
+        finally:
+            self._post = None
+        self.settle(pause=0)
+        if (not response or response.request.method != "POST" or response.status != 200
+                or self.page.url != _ORIGIN + _LIST or not self.is_logged_in()
+                or self.page.locator(kind).input_value() != self._kind
+                or self.page.locator(kind + " option:checked").inner_text().strip() != "№"
+                or self.page.locator("#" + _SEARCH_FIELD).input_value() != docket):
+            raise SroError("СРОАрбитр не подтвердил поиск по этому номеру дела.")
+        text = self.page.locator("body").inner_text()
+        totals = re.findall(r"(?m)^\s*Найдено записей:[ \t\xa0]*([0-9]{1,8})\s*$", text)
+        links = self.page.locator('a[href*="assignment_card.aspx?" i]').evaluate_all(
+            "(links) => links.map(link => [link.href, link.closest('tr')?.innerText || ''])"
+        )
+        if totals == ["0"] and not links and not _DOCKET.search(text):
+            return "not_found"
+        if len(totals) == 1 and int(totals[0]) > 1:
+            return "multiple"
+        if (totals == ["1"] and len({url for url, _ in links}) == 1
+                and len(_matching_cards(links, docket)) == 1
+                and {normalize_case_number(m[0]) for _, row in links for m in _DOCKET.finditer(row)} == {docket}):
+            return "candidate"
+        raise SroError("Невозможно однозначно сверить результаты поиска в реестре.")
 
 
 class PractitionerCardClient(AssignmentPrintClient):

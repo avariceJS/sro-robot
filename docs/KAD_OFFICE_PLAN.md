@@ -42,9 +42,16 @@ stored OCR, and first versus current readiness for linked assignments.
 See [workspace measurements](WORKSPACE_UI.md#kad-office-measurements).
 Keep legacy uploads without a source-run link outside the denominator.
 
-Next: finish the local-to-external appointment handoff on fixtures and
-verify cross-employee reuse. Keep competing acts explicit and distinguish
-general orders from specific appointment grounds.
+Ready appointments now prepare grouped fields from the saved review and
+support an explicit read-only search for the docket. The lookup is scoped
+to current debtor and assignment revisions. Synthetic Chromium exercises
+replacement of WebForms controls and separate zero, one, multiple and
+unconfirmed results. The native blank remains unqualified. See
+[appointment boundaries](APPOINTMENTS.md#external-sroarbitr-boundary).
+
+Next: verify cross-employee reuse across concurrent approvals and processing
+generations. Keep competing acts explicit and distinguish general orders
+from specific appointment grounds.
 
 ## Acceptance checklist
 
@@ -59,7 +66,7 @@ general orders from specific appointment grounds.
 - [ ] One journey. Review the debtor once, reuse a confirmed match and
   carry the verified act into the appointment. Preserve separate refusal and
   standard paths, employee choices, save-and-exit and next-case navigation.
-- [ ] SROArbitr. Prepare the appointment from the reviewed local draft.
+- [x] SROArbitr. Prepare the appointment from the reviewed local draft.
   Verify field ownership and WebForms postbacks on isolated fixtures.
   Keep ambiguous outcomes separate from success. No external Save, Send,
   assignment Add, existing-record edit or bypass of write guards.

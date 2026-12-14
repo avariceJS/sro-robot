@@ -1740,13 +1740,16 @@ def _render_assignment_page(
         missing_completion_fields = {key for key, _label in assignments.missing_office_completion_fields(
             displayed_case, displayed_values, displayed_values.get("workflow_mode"),
         )}
-    sro_assignment_list_url = (
-        urljoin(Config.base_url, ASSIGNMENT_LIST_PATH)
-        if draft.status == "ready_for_review"
-        and not settings.sro_recognition_only and not settings.sro_existing_card_test_mode
-        and form_values is None and not error and not assignment_documents.package_missing(db, draft)
-        else ""
-    )
+    registry = None
+    registry_error = ""
+    if (draft.status == "ready_for_review" and form_values is None and not error
+            and not settings.sro_recognition_only and not settings.sro_existing_card_test_mode):
+        try:
+            registry = assignment_documents.registry_preparation(db, draft)
+        except assignment_documents.ManualRegistryOnly as exc:
+            registry_error = str(exc)
+        except assignment_documents.DocumentError:
+            pass
     return templates.TemplateResponse(
         request,
         "assignment.html",
@@ -1787,7 +1790,9 @@ def _render_assignment_page(
             "appointment_source_pages": source_pages,
             "completion_fields": completion_fields,
             "missing_completion_fields": missing_completion_fields,
-            "sro_assignment_list_url": sro_assignment_list_url,
+            "registry": registry,
+            "registry_error": registry_error,
+            "sro_assignment_list_url": urljoin(Config.base_url, ASSIGNMENT_LIST_PATH) if registry or registry_error else "",
         },
     )
 

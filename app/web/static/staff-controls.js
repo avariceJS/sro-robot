@@ -295,20 +295,70 @@
     const form = document.getElementById("assignment-edit-form");
     const warning = document.getElementById("assignment-transfer-unsaved");
     const status = transfer.querySelector("[data-transfer-status]");
+    const check = document.getElementById("assignment-registry-check");
+    const result = document.getElementById("assignment-registry-result");
+    let revision = 0;
+    let stale = false;
+    const clearCheck = () => {
+      revision++;
+      if (result) result.textContent = "";
+    };
     const refresh = () => {
       const dirty = form.dataset.unsavedInitiallyDirty === "true" || hasUnsavedChanges(form);
-      transfer.hidden = dirty;
-      warning.hidden = !dirty;
-      if (dirty) status.textContent = "";
-      return !dirty;
+      transfer.hidden = dirty || stale;
+      warning.hidden = !transfer.hidden;
+      if (transfer.hidden) {
+        status.textContent = "";
+        clearCheck();
+      }
+      return !transfer.hidden;
     };
     form.addEventListener("input", refresh);
     form.addEventListener("change", refresh);
-    window.addEventListener("pageshow", refresh);
+    window.addEventListener("pageshow", () => { clearCheck(); refresh(); });
     transfer.addEventListener("click", (event) => {
       if (!refresh()) event.preventDefault();
     }, true);
     refresh();
+    if (check && result) {
+      check.hidden = false;
+      check.addEventListener("click", async (event) => {
+        if (event.defaultPrevented || check.disabled || !refresh()) return;
+        const current = ++revision;
+        check.disabled = true;
+        result.textContent = "Проверяем номер дела…";
+        const messages = new Map([
+          ["candidate", "Есть назначение с этим номером дела. Сверьте должника и дату акта в реестре."],
+          ["multiple", "Поиск вернул несколько записей. Сверьте их в реестре."],
+          ["not_found", "По этому номеру дела реестр не показал записей."],
+        ]);
+        try {
+          const response = await fetch(check.dataset.url, {
+            method: "POST", credentials: "same-origin", redirect: "error",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ scope: check.dataset.scope }),
+            signal: AbortSignal.timeout(65000),
+          });
+          if (response.status === 409 || response.status === 403) {
+            stale = true;
+            warning.textContent = "Данные или доступ изменились. Обновите страницу для сверки.";
+            refresh();
+            return;
+          }
+          const payload = await response.json();
+          if (current !== revision || !refresh()) return;
+          if (!response.ok || !messages.has(payload.result)) {
+            result.textContent = typeof payload.detail === "string" ? payload.detail : "Проверьте дело в реестре вручную.";
+            return;
+          }
+          result.textContent = messages.get(payload.result);
+        } catch {
+          if (current === revision) result.textContent = "Ответ не получен. Проверьте дело в реестре вручную.";
+        } finally {
+          check.disabled = false;
+        }
+      });
+    }
     if (navigator.clipboard?.writeText) {
       for (const button of transfer.querySelectorAll("[data-transfer-copy]")) {
         button.hidden = false;

@@ -21,7 +21,9 @@ from starlette.datastructures import UploadFile
 from ..db.base import get_session
 from ..db.models import AssignmentDocument, AssignmentDraft, DebtorCardDraft, User
 from sro_robot.core.validators import normalize_case_number
-from sro_robot.platform.assignment_print import PRINT_FORMS, AssignmentPrintClient, PractitionerCardClient
+from sro_robot.platform.assignment_print import (
+    PRINT_FORMS, AssignmentPrintClient, AssignmentRegistryClient, PractitionerCardClient,
+)
 from sro_robot.platform.errors import SroError
 
 from ..services import assignment_documents as documents, auth
@@ -152,6 +154,48 @@ def assignment_documents_page(
         "consent_valid_through": consent.valid_through if consent else None,
         "reviewed_count": sum(state == "reviewed" for _, _, state in rows),
     })
+
+
+class RegistryCheck(BaseModel):
+    scope: str = Field(pattern=r"^[a-f0-9]{64}$")
+
+
+@router.post("/registry-check", name="check_assignment_registry")
+def check_assignment_registry(
+    assignment_id: DatabaseId,
+    selection: RegistryCheck,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_session),
+):
+    def checked_docket() -> str:
+        if settings.sro_recognition_only or settings.sro_existing_card_test_mode:
+            raise HTTPException(403, "Проверка реестра в этом режиме недоступна.")
+        draft = _require_assignment(db, assignment_id, lock=True)
+        try:
+            prepared = documents.registry_preparation(db, draft)
+        except documents.DocumentError as exc:
+            raise HTTPException(409, str(exc)) from None
+        if selection.scope != prepared.scope:
+            raise HTTPException(409, "Данные назначения изменились. Обновите страницу.")
+        return prepared.docket
+
+    if not _sro_print_slots.acquire(blocking=False):
+        raise HTTPException(503, "СРОАрбитр занят. Повторите проверку позже.")
+    try:
+        docket = checked_docket()
+        external = auth.active_external_state(db, user.id, settings.secret_key)
+        db.rollback()
+        if external is None:
+            raise HTTPException(401, "Войдите заново для подключения к СРОАрбитру.")
+        try:
+            with AssignmentRegistryClient(external[1]) as client:
+                result = client.inspect_docket(docket)
+        except (SroError, BrowserError, OSError):
+            raise HTTPException(502, "Не удалось проверить дело. Сверьте номер в реестре СРОАрбитра.") from None
+        checked_docket()
+        return JSONResponse({"result": result}, headers={"Cache-Control": "no-store"})
+    finally:
+        _sro_print_slots.release()
 
 
 @router.post("/from-sro", name="receive_assignment_forms")

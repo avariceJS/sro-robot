@@ -3,14 +3,18 @@ import unittest
 from unittest.mock import Mock, patch
 from urllib.parse import urlencode
 
+from playwright.sync_api import sync_playwright
+
 from sro_robot.platform.assignment_print import (
     AssignmentPrintClient,
+    AssignmentRegistryClient,
     COMMON_SELECTORS,
     PERSON_LIST_PATH,
     PERSON_SELECTORS,
     PractitionerCardClient,
     _EXPORT,
     _LIST,
+    _KIND_NAME,
     _ORIGIN,
     _PERSON_SEARCH_TARGET,
     _PRINT_TARGET,
@@ -72,6 +76,70 @@ class AssignmentPrintBoundaryTests(unittest.TestCase):
         self.request(_ORIGIN + _EXPORT + "?file=../other.docx&delete=y").abort.assert_called_once()
         self.request(_ORIGIN + _EXPORT_PATH).continue_.assert_called_once()
         self.request(_ORIGIN + _EXPORT_PATH).abort.assert_called_once()
+
+    def test_registry_check_forbids_cards_exports_redirects_replay_and_changed_search_type(self):
+        self.client = AssignmentRegistryClient(b"{}")
+        self.client.page = SimpleNamespace(main_frame=object())
+        url = _ORIGIN + _LIST
+        self.request(url).fulfill.assert_called_once()
+        for forbidden in (url, url + "?cmd=add", _CARD_URL, _CARD_URL.split("?")[0], _ORIGIN + _EXPORT_PATH):
+            self.request(forbidden).abort.assert_called_once()
+        self.client._kind = "case"
+        self.client._post = (url, _SEARCH_TARGET, _SEARCH_FIELD, _CASE)
+        fields = {"__EVENTTARGET": _SEARCH_TARGET, _SEARCH_FIELD: _CASE, _KIND_NAME: "case"}
+        for other in ({"__EVENTTARGET": _PRINT_TARGET}, {_KIND_NAME: ["case", "other"]},
+                      {_SEARCH_FIELD: "other"}, {"ctl00$BtnAdd": "1"}):
+            self.request(url, "POST", {**fields, **other}).abort.assert_called_once()
+        self.request(url, "POST", fields, status=302, location=_LIST).abort.assert_called_once()
+        self.request(url, "POST", fields).abort.assert_called_once()
+
+    def test_offline_webforms_rechecks_the_replaced_search_and_avoids_false_negatives(self):
+        def form(value, total, row=""):
+            return f"""<!doctype html><meta charset="utf-8">Вы вошли как Тест
+                <form method="post"><input type="hidden" name="__EVENTTARGET">
+                <select id="{_KIND_NAME.replace('$', '_')}" name="{_KIND_NAME}"><option value="case">№</option></select>
+                <input id="{_SEARCH_FIELD.replace('$', '_')}" name="{_SEARCH_FIELD}" value="{value}">
+                <a href="javascript:__doPostBack('{_SEARCH_TARGET}','')">Поиск</a></form>
+                <script>function __doPostBack(target) {{
+                  document.forms[0].elements.__EVENTTARGET.value=target;document.forms[0].submit()
+                }}</script><div>Найдено записей: {total}</div>{row}"""
+
+        row = f'<table><tr><td><a href="{_CARD_URL}">{_CASE}</a></td></tr></table>'
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch()
+            for after, expected in (
+                (form(_CASE, 0), "not_found"), (form(_CASE, 1, row), "candidate"),
+                (form(_CASE, 2, row), "multiple"), (form("", 0), None),
+                (form(_CASE, 0, row), None), (form(_CASE, 1, row.replace(_CASE, "А40-33/2099")), None),
+                (form(_CASE, "?"), None), (form(_CASE, 0).replace(">№<", ">ФИО<"), None),
+            ):
+                with self.subTest(expected=expected):
+                    page = browser.new_page(offline=True, service_workers="block")
+                    page.set_default_timeout(2500)
+                    client = AssignmentRegistryClient(b"{}")
+                    client.page = page
+                    requests = []
+
+                    def respond(route):
+                        requests.append((route.request.method, route.request.url))
+                        body = after if route.request.method == "POST" else form("", 9)
+                        # Exercise the guard with a local transport that cannot issue a request.
+                        client._guard_prepare_only_request(SimpleNamespace(
+                            request=route.request, abort=route.abort,
+                            fetch=lambda **kw: SimpleNamespace(status=200, headers={}),
+                            fulfill=lambda **kw: route.fulfill(content_type="text/html", body=body),
+                        ))
+
+                    page.route("**/*", respond)
+                    with patch.object(client, "settle"):
+                        if expected:
+                            self.assertEqual(client.inspect_docket(_CASE), expected)
+                        else:
+                            with self.assertRaises(SroError):
+                                client.inspect_docket(_CASE)
+                    self.assertEqual(requests, [(method, _ORIGIN + _LIST) for method in ("GET", "POST")])
+                    page.close()
+            browser.close()
 
     def test_print_cannot_redirect_a_post_or_open_a_new_appointment(self):
         self.client._post = (_CARD_URL, _PRINT_TARGET, _PRINT_FIELD, "approved-template")

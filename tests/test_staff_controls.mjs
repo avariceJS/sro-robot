@@ -500,3 +500,58 @@ test("SRO transfer copies only the chosen saved value and blocks stale fields", 
   await handlers.copy({});
   assert.match(status.textContent, /вручную/);
 });
+
+test("SRO registry checks are explicit, scoped and invalidated by edits or a new saved revision", async () => {
+  const handlers = {}, warning = {}, result = {}, requests = [];
+  const number = { tagName: "INPUT", type: "text", value: "17/99", defaultValue: "17/99" };
+  const form = {
+    dataset: {}, elements: [number],
+    addEventListener(name, fn) { handlers[name] = fn; },
+  };
+  const transfer = { querySelector: () => ({}), addEventListener() {} };
+  const check = {
+    dataset: { url: "/check", scope: "a".repeat(64) },
+    addEventListener(name, fn) { handlers.lookup = fn; },
+  };
+  const document = {
+    getElementById: id => ({
+      "assignment-transfer": transfer, "assignment-transfer-unsaved": warning, "assignment-edit-form": form,
+      "assignment-registry-check": check, "assignment-registry-result": result,
+    })[id],
+    querySelectorAll: () => [], addEventListener() {},
+  };
+  const fetch = (url, options) => new Promise(resolve => requests.push({ url, options, resolve }));
+  const source = await readFile(new URL("../app/web/static/staff-controls.js", import.meta.url), "utf8");
+  vm.runInNewContext(source, {
+    document, navigator: {}, fetch, AbortSignal,
+    window: { addEventListener(name, fn) { handlers[name] = fn; } },
+  });
+  assert.equal(requests.length, 0);
+  const pending = handlers.lookup({});
+  await handlers.lookup({});
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].url, "/check");
+  assert.deepEqual(JSON.parse(requests[0].options.body), { scope: check.dataset.scope });
+  number.value = "18/99";
+  handlers.input();
+  number.value = number.defaultValue;
+  handlers.input();
+  const reply = result => ({ status: 200, ok: true, json: async () => ({ result }) });
+  requests[0].resolve(reply("not_found"));
+  await pending;
+  assert.equal(result.textContent, "");
+  const next = handlers.lookup({});
+  requests[1].resolve(reply("candidate"));
+  await next;
+  assert.match(result.textContent, /Сверьте должника/);
+  handlers.pageshow();
+  assert.equal(result.textContent, "");
+  const last = handlers.lookup({});
+  requests[2].resolve({ status: 409, ok: false });
+  await last;
+  handlers.input();
+  assert.equal(transfer.hidden, true);
+  assert.match(warning.textContent, /Обновите/);
+  await handlers.lookup({});
+  assert.equal(requests.length, 3);
+});

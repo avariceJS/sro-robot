@@ -29,7 +29,7 @@ from sro_robot.core.validators import normalize_case_number
 
 from ..db.models import AssignmentDocument, AssignmentDraft, Task
 from . import assignments
-from .assignment_catalog import canonical_act_date
+from .assignment_catalog import canonical_act_date, resolve_practitioner
 
 MAX_FILE_BYTES = 10 * 1024 * 1024
 MAX_PDF_PAGES = 30
@@ -160,6 +160,68 @@ def package_missing(db: Session, draft: AssignmentDraft) -> list[str]:
     except assignments.DraftNotReady as exc:
         missing.append(str(exc))
     return missing
+
+
+class ManualRegistryOnly(DocumentError):
+    """The reviewed package can open the list, but lacks a current transfer binding."""
+
+
+@dataclass(frozen=True)
+class RegistryPreparation:
+    docket: str
+    groups: dict[str, list[tuple[str, str]]]
+    scope: str
+
+
+def registry_preparation(db: Session, draft: AssignmentDraft) -> RegistryPreparation:
+    """Prepare local values only. A selector label is never an external record ID."""
+    docket = normalize_case_number(draft.case_number)
+    if draft.status != "ready_for_review":
+        raise DocumentError("Завершите назначение.")
+    missing = package_missing(db, draft)
+    if missing:
+        raise DocumentError("Проверьте данные назначения. " + ", ".join(missing))
+    if not _CASE.fullmatch(docket):
+        raise ManualRegistryOnly("Проверьте номер дела.")
+    values, card = draft.values, draft.debtor_card
+    mode = values.get("workflow_mode")
+    if mode not in {"normal", "refusal"}:
+        raise ManualRegistryOnly("Выберите решение по назначению.")
+    if values.get("outgoing_debtor_card_id") != str(draft.debtor_card_id):
+        raise ManualRegistryOnly("Сверьте исходящий номер с карточкой должника и сохраните назначение.")
+    decision = [("Решение", "Отказ" if mode == "refusal" else "Представить кандидатуру")]
+    if mode == "normal":
+        practitioner = resolve_practitioner(values["practitioner_reference"])
+        if not practitioner or practitioner["name"] != values.get("practitioner"):
+            raise ManualRegistryOnly("Не удалось подтвердить управляющего. Сверьте выбор со справочником СРО.")
+        decision.extend([
+            ("Арбитражный управляющий", practitioner["name"]),
+            ("Номер в реестре АУ", practitioner.get("registry_number")),
+            ("Дата назначения АУ", values.get("practitioner_appointment_date")),
+            ("Следующее заседание", values.get("next_hearing")),
+        ])
+    groups = {
+        "Дело и участники": [
+            ("Номер дела", docket), ("Дата акта", values.get("case_date")),
+            ("Суд", values.get("arbitration_court")), ("Судья", values.get("judge_name")),
+            ("Шифр судьи", values.get("judge_code")),
+            ("Должник", card.display_name), ("ИНН должника", card.inn),
+            ("Заявитель", values.get("applicant")), ("Адрес заявителя", values.get("applicant_address")),
+        ],
+        "Решение и протокол": decision + [
+            ("Номер протокола", values.get("protocol_number")),
+            ("Пункт протокола", values.get("protocol_item_number")),
+            ("Дата протокола", values.get("protocol_date")),
+        ],
+        "Делопроизводство": [
+            ("Входящий номер", values.get("incoming_number")),
+            ("Исходящий номер", values.get("outgoing_number")),
+        ],
+    }
+    groups = {title: [(key, value) for key, value in rows if value] for title, rows in groups.items()}
+    snapshot = [draft.id, draft.version, draft.source_task_id, draft.source_role, draft.debtor_card_id,
+                card.version, values.get("practitioner_reference"), groups]
+    return RegistryPreparation(docket, groups, sha256(json.dumps(snapshot, ensure_ascii=False).encode()).hexdigest())
 
 
 def document_scope(draft: AssignmentDraft, kind: str) -> str:

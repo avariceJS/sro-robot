@@ -410,11 +410,30 @@ hearing capture modes are mutually exclusive.
 
 ## External SROArbitr boundary
 
-From a ready reviewed appointment, **Открыть назначения в СРОАрбитре** opens
-the native registry. Staff check the case there and create and save the record
-in SROArbitr. **Реквизиты для ручного переноса** offers individual saved
-values for explicit copying. Unsaved edits hide the transfer controls.
-Refusals omit practitioner and hearing information.
+From a ready reviewed appointment, **Проверить дело в СРОАрбитре** searches
+the native registry with the employee's session. Only an explicit click
+starts a search. The server derives the docket from the saved appointment,
+rechecks the source, debtor, outgoing-number binding and practitioner choice,
+and compares the saved revision before and after the lookup. The check needs
+complete office fields, independently of any later official document uploads.
+
+The client permits a single full list search postback with the observed
+number filter. It checks the replaced controls, count and case evidence.
+A candidate needs comparison of the debtor and act. Multiple results require
+manual review. An empty response, redirect, partial update, changed filter
+or inconsistent count cannot establish absence. A zero result is specific
+to that list search and grants no creation authority. Offline Chromium covers
+these boundaries in `tests/test_assignment_print.py`. Live compatibility
+with the operator's current list and search response remains unverified.
+
+**Открыть реестр назначений** opens the list for manual verification, including
+legacy ready entries whose saved bindings cannot support the automatic check.
+**Реквизиты для переноса** groups saved office fields for explicit copying.
+The debtor comes from the linked card, the applicant from the assignment and
+the practitioner number from the matching catalogue reference. Refusals omit
+practitioner and hearing information. Unsaved edits hide the prepared controls.
+The paper outgoing number remains an office reference. Its external selector
+and the event-date controls have no qualified write mapping.
 The office retains the local draft and does not issue an Add or
 Save request. Automatic assignment creation still requires qualification of
 the Add form, mapped fields and verified saved-record identity. Reconcile any

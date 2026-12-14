@@ -29,6 +29,67 @@ class AssignmentDocumentTests(unittest.TestCase):
         self.draft.values["workflow_mode"] = "refusal"
         self.assertEqual(list(documents.document_plan(self.draft)), ["refusal_extract", "refusal_cover"])
 
+    def test_registry_check_uses_only_saved_docket_and_rechecks_after_webforms(self):
+        draft = self.draft
+        draft.id, draft.version, draft.source_role = 2, 1, "debtor"
+        draft.debtor_card.inn = ""
+        draft.status = "ready_for_review"
+        draft.values.update(workflow_mode="refusal", outgoing_debtor_card_id="5",
+                            outgoing_number="77", arbitration_court="Суд", case_date="01.01.2026",
+                            protocol_number="1", protocol_date="02.01.2026", protocol_item_number="1")
+        db, user = Mock(), SimpleNamespace(id=12)
+        db.get.return_value = None
+        with (
+            patch.object(routes, "_require_assignment", return_value=draft) as load,
+            patch.object(routes.auth, "active_external_state", return_value=(8, b"synthetic")) as session,
+            patch.object(routes, "AssignmentRegistryClient") as browser,
+            patch.object(routes.settings, "sro_recognition_only", False),
+            patch.object(routes.settings, "sro_existing_card_test_mode", False),
+        ):
+            selection = routes.RegistryCheck(scope=documents.registry_preparation(db, draft).scope)
+            def perform():
+                return routes.check_assignment_registry(2, selection, user, db)
+
+            with patch.object(routes.settings, "sro_existing_card_test_mode", True):
+                with self.assertRaises(routes.HTTPException) as blocked:
+                    perform()
+                self.assertEqual(blocked.exception.status_code, 403)
+            draft.version += 1
+            with self.assertRaises(routes.HTTPException) as stale:
+                perform()
+            self.assertEqual(stale.exception.status_code, 409)
+            session.assert_not_called()
+            draft.version -= 1
+            session.return_value = None
+            with self.assertRaises(routes.HTTPException) as expired:
+                perform()
+            self.assertEqual(expired.exception.status_code, 401)
+            browser.assert_not_called()
+            session.return_value = (8, b"synthetic")
+            client = browser.return_value.__enter__.return_value
+            client.inspect_docket.return_value = "candidate"
+            load.reset_mock()
+            self.assertEqual(json.loads(perform().body), {"result": "candidate"})
+            session.assert_called_with(db, user.id, routes.settings.secret_key)
+            browser.assert_called_once_with(b"synthetic")
+            self.assertEqual(load.call_count, 2)
+            client.inspect_docket.assert_called_once_with(draft.case_number)
+            client.download.assert_not_called()
+            client.inspect_docket.side_effect = routes.SroError("sensitive source")
+            with self.assertRaises(routes.HTTPException) as unknown:
+                perform()
+            self.assertEqual(unknown.exception.status_code, 502)
+            self.assertNotIn("sensitive", unknown.exception.detail)
+            def changed(docket):
+                draft.debtor_card.version += 1
+                return "not_found"
+
+            client.inspect_docket.side_effect = changed
+            with self.assertRaises(routes.HTTPException) as conflict:
+                perform()
+            self.assertEqual(conflict.exception.status_code, 409)
+            db.commit.assert_not_called()
+
     def test_sro_receive_requests_only_selected_forms_and_keeps_a_partial_success(self):
         selected = routes.SroFormRequest(forms=[
             routes.SroFormSelection(kind=kind, scope=documents.document_scope(self.draft, kind), version="0")

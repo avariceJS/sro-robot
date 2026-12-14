@@ -1614,29 +1614,52 @@ class AssignmentDraftRouteTests(unittest.TestCase):
 
     def test_completed_assignment_can_open_the_external_list_without_creating_a_record(self):
         self.db.get.return_value = SimpleNamespace(
-            id=5, debtor_card_id=9, source_task_id=None, case_number="А99-123/2026",
+            id=5, debtor_card_id=9, source_task_id=None, source_role="debtor", case_number="А99-123/2026",
             status="ready_for_review", version=1, values={
                 "workflow_mode": "normal", "practitioner": "Макетов А. Б.", "outgoing_number": "17/99",
+                "practitioner_reference": "chosen", "outgoing_debtor_card_id": "9",
+                "case_date": "01.01.2026", "arbitration_court": "Тестовый суд",
+                "protocol_number": "12", "protocol_item_number": "3", "protocol_date": "03.01.2026",
+                "practitioner_appointment_date": "04.01.2026", "next_hearing": "15.02.2026",
+                "applicant": "Заявитель", "applicant_address": "Адрес заявителя в акте",
             },
-            debtor_card=SimpleNamespace(display_name="Synthetic debtor", source_task_id=None),
+            debtor_card=SimpleNamespace(display_name="Synthetic debtor", source_task_id=None, inn="0000000000",
+                                        version=2, preparation_state="reviewed"),
         )
         expected = 'href="https://sroarbitr.sro-service.ru/register/assignment_list.aspx"'
-        with patch.object(routes_assignments.assignment_documents, "package_missing", return_value=[]):
+        practitioner = {"id": "chosen", "name": "Макетов А. Б.", "registry_number": "99123"}
+        with patch.object(routes_assignments.assignment_documents, "resolve_practitioner", return_value=practitioner):
             response = self.client.get("/assignments/5")
             self.assertEqual(response.status_code, 200)
             self.assertIn(expected, response.text)
             self.assertNotIn("/register/assignment_card.aspx", response.text)
             table = response.text.split('id="assignment-transfer"')[1].split('</section>')[0]
-            for value in ("А99-123/2026", "Synthetic debtor", "Макетов А. Б.", "17/99"):
+            self.assertIn("/assignments/5/documents/registry-check", table)
+            for value in ("А99-123/2026", "Synthetic debtor", "Макетов А. Б.", "17/99",
+                          "99123", "Адрес заявителя в акте", "04.01.2026", "15.02.2026"):
                 self.assertIn(f'data-transfer-value>{value}</td>', table)
             self.db.get.return_value.values["workflow_mode"] = "refusal"
             refusal = self.client.get("/assignments/5").text.split('id="assignment-transfer"')[1].split('</section>')[0]
             self.assertIn("Отказ", refusal)
-            self.assertNotIn("Макетов", refusal)
+            for value in ("Макетов", "99123", "04.01.2026", "15.02.2026"):
+                self.assertNotIn(value, refusal)
             with patch.object(routes_assignments.settings, "sro_recognition_only", True):
                 blocked = self.client.get("/assignments/5").text
                 self.assertNotIn(expected, blocked)
                 self.assertNotIn('id="assignment-transfer"', blocked)
+            self.db.get.return_value.values["workflow_mode"] = "normal"
+            practitioner["name"] = "Другой управляющий"
+            changed = self.client.get("/assignments/5").text
+            self.assertIn(expected, changed)
+            self.assertNotIn("assignment-registry-check", changed)
+            self.assertNotIn("data-transfer-value", changed)
+            self.db.get.return_value.values.pop("outgoing_debtor_card_id")
+            legacy = self.client.get("/assignments/5").text
+            self.assertIn(expected, legacy)
+            self.assertIn("Сверьте исходящий номер", legacy)
+            self.assertNotIn("assignment-registry-check", legacy)
+            self.db.get.return_value.debtor_card.preparation_state = "draft"
+            self.assertNotIn(expected, self.client.get("/assignments/5").text)
 
     def test_manual_assignment_does_not_use_debtor_card_source_as_evidence(self):
         self.db.get.return_value = SimpleNamespace(
