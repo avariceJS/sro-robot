@@ -9,6 +9,7 @@
   let panel;
   let status;
   let choices;
+  let stop;
   const messages = {
     document_date_missing: 'У части PDF дата акта не подтверждена. Автоматический выбор остановлен.',
     document_date_not_found: 'PDF с указанной датой судебного акта не найден.',
@@ -19,7 +20,9 @@
     'gateway-after-submit': 'КАД показал ошибку сервера после команды «Найти». Поиск не повторялся.',
     'wasm-error': 'Ошибка загрузки модуля КАД. Поиск не завершён.',
     'script-error': 'Ошибка сценария страницы КАД. Поиск не завершён.',
-    'timeout': 'КАД не подтвердил результат за отведённое время. Поиск не повторялся.',
+    'timeout': 'Ответ не подтверждён за 75 секунд. Можно проверить результат вручную.',
+    'search-controls': 'Форма поиска не загрузилась. Номер дела не отправлен.',
+    'search-button': 'Кнопка «Найти» недоступна. Номер дела не отправлен.',
     'card-identity': 'Номер или адрес карточки не совпал с запросом. Открытие остановлено.',
     'card-chronology': 'Не удалось определить раскрываемую хронологию для номера дела.',
     'documents-timeout': 'Хронология раскрыта, но КАД не показал в ней доступные PDF-документы.',
@@ -48,7 +51,7 @@
       status = document.createElement('p');
       status.setAttribute('role', 'status');
       choices = document.createElement('div');
-      const stop = document.createElement('button');
+      stop = document.createElement('button');
       stop.textContent = 'Остановить';
       stop.addEventListener('click', () => {
         abort.abort();
@@ -165,13 +168,24 @@
   async function stopWithError(error) {
     show(messages[error?.code] || (error?.code ? error.message : null) || 'Помощник остановлен: страница или состояние запуска изменились. Проверьте КАД и запустите новый поиск из сервиса.');
     choices.replaceChildren();
+    if (error?.code === 'timeout') {
+      stop.hidden = true;
+      const close = document.createElement('button');
+      close.textContent = 'Скрыть';
+      close.addEventListener('click', () => panel.remove());
+      choices.append(close);
+    }
     if (job) await send('stop', {reason: error?.code}).catch(() => {});
   }
-  async function recoverGateway(error) {
-    if (error?.code !== 'gateway-unavailable' || abort.signal.aborted || !job) return false;
+  async function recoverPage(error) {
+    if (abort.signal.aborted || !job) return false;
+    const controls = error?.code === 'search-controls';
+    if (!controls && error?.code !== 'gateway-unavailable') return false;
+    if (controls && (job.phase !== 'searching' || job.gatewayReloads || !document.querySelector('#sug-cases, #b-form-submit') ||
+        A.inspectPage(document).state !== 'ok')) return false;
     let response;
     try {
-      response = await send('gateway-reload');
+      response = await send('gateway-reload', {reason: error.code});
     } catch (reloadError) {
       if (reloadError.code !== 'gateway-unavailable') throw reloadError;
       show(messages['gateway-unavailable']);
@@ -180,19 +194,40 @@
     }
     const attempt = response.job?.gatewayReloads || 1;
     const limit = response.reloadLimit || 2;
-    show(`КАД временно недоступен. Обновляю страницу, попытка ${attempt} из ${limit}…`);
+    show(controls ? 'Форма КАД не загрузилась. Обновляю страницу…'
+      : `КАД временно недоступен. Обновляю страницу, попытка ${attempt} из ${limit}…`);
     const delay = Number.isInteger(response.delayMs) ? Math.min(Math.max(response.delayMs, 0), 10000) : 2000;
     for (let i = 0; i < Math.ceil(delay / 250); i++) {
       if (abort.signal.aborted) return true;
       await sleep();
     }
-    if (!abort.signal.aborted) location.reload();
+    if (!abort.signal.aborted) {
+      const state = A.inspectPage(document).state;
+      if (state !== 'ok' && state !== 'gateway-unavailable') throw Object.assign(new Error(state), {code: state});
+      if (controls && state === 'ok' && A.searchControls(document)) {
+        job = (await send('gateway-resumed')).job;
+        if (!abort.signal.aborted) await continueSearch();
+        return true;
+      }
+      location.reload();
+    }
     return true;
   }
+  function manualSearch(event) {
+    if (!event.isTrusted || abort.signal.aborted || (job && job.phase !== 'searching')) return;
+    if (event.type === 'click' && !event.target.closest?.('#b-form-submit, button[type=submit]')) return;
+    if (event.type === 'keydown' && event.key !== 'Enter') return;
+    if (event.target.closest?.('#sro-kad-helper')) return;
+    abort.abort();
+    panel?.remove();
+    if (job) send('stop', {reason: 'manual-search'}).catch(() => {});
+  }
   async function continueSearch() {
+    if (abort.signal.aborted) return;
     show(`Ищу дело ${job.caseNumber}…`);
     const result = await A.runSearch(document, job.caseNumber, {
-      signal: abort.signal, timeoutMs: 45000, sleep,
+      signal: abort.signal, timeoutMs: 45000, resultTimeoutMs: 75000, sleep,
+      beforeSubmit: () => send('claim-search'),
       onProgress: stage => show({
         ready: 'Ожидаю загрузку страницы КАД…',
         input: 'Ожидаю поле номера дела…',
@@ -201,6 +236,7 @@
         submitted: 'Команда «Найти» отправлена. Ожидаю результат КАД…',
       }[stage]),
     });
+    if (abort.signal.aborted) return;
     if (result.state !== 'matched') {
       show(result.state === 'no-results' ? 'КАД подтвердил: дел по этому номеру не найдено.' : 'КАД показал неоднозначный результат. Проверьте его вручную.');
       await send('stop');
@@ -211,18 +247,23 @@
     if (!abort.signal.aborted) location.assign(cardUrl);
   }
   async function main() {
+    if (location.pathname === '/' && !location.search)
+      for (const type of ['click', 'input', 'keydown'])
+        document.addEventListener(type, manualSearch, {capture: true, signal: abort.signal});
     const params = new URLSearchParams(location.hash.slice(1));
     if (location.pathname === '/' && params.get('sro_robot') === '1') {
       // Remove the handoff from browser history before any navigation.
       history.replaceState(null, '', location.pathname + location.search);
       const started = await send('begin', {caseNumber: params.get('case'), requestId: params.get('run'), actDate: params.get('act_date')});
       job = started.job;
+      if (abort.signal.aborted) return send('stop', {reason: 'manual-search'});
       if (started.replay) throw new Error('interrupted');
       await continueSearch();
       return;
     }
     job = (await send('get')).job;
     if (!job) return;
+    if (abort.signal.aborted && job.phase === 'searching') return send('stop', {reason: 'manual-search'});
     if (job.gatewayResume && job.phase === 'searching' && location.pathname === '/' && !location.search) {
       // Only the helper's own reload sets this flag. A manual refresh does not.
       await send('gateway-resumed');
@@ -251,11 +292,12 @@
     if (!abort.signal.aborted) await showDocuments(candidates);
   }
   main().catch(async error => {
+    if (abort.signal.aborted) return;
     try {
-      if (await recoverGateway(error)) return;
+      if (await recoverPage(error)) return;
     } catch (recoveryError) {
       error = recoveryError;
     }
-    await stopWithError(error);
+    if (!abort.signal.aborted) await stopWithError(error);
   });
 })();

@@ -11,6 +11,11 @@ to the authenticated office service. The browser retains an encrypted plan
 and recovery markers in office site storage, with no PDF bytes. Restore in
 the same browser profile. Accepted rows are checked against office receipts.
 
+Version 0.3.7 opens a local progress page while KAD loads. The helper can
+refresh an incomplete search form once before Find. A slow result gets
+its own 75-second window. On timeout, check the retained KAD tab before
+starting a new request. The helper never repeats Find for the same run.
+
 ## Store builds
 
 The release builder is `app/kad_helper_package.py`; it has no dependency on app

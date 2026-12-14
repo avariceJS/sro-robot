@@ -217,6 +217,14 @@
     if (!settled) fail("page-ready", "KAD page scripts did not settle before timeout");
   }
 
+  function searchControls(doc) {
+    const input = doc.querySelector(CASE_INPUT);
+    const add = doc.querySelector("#sug-cases .tag > i.b-icon.add");
+    const setter = Object.getOwnPropertyDescriptor(doc.defaultView.HTMLInputElement.prototype, "value")?.set;
+    return visibleOutsideHelper(input, doc) && visibleOutsideHelper(add, doc) && typeof add.click === "function" && setter
+      ? {input, add, setter} : null;
+  }
+
   async function runSearch(doc, caseNumber, options = {}) {
     const q = normalizeCase(caseNumber);
     if (!/^А\d+-\d+\/\d{4}$/.test(q)) fail("invalid-case", "Case number format is not supported");
@@ -236,19 +244,20 @@
         fail(page.state, `KAD page state: ${page.state}`);
       };
       await waitForPageReady(doc, monitor, {signal, deadline, now, sleep, pollIntervalMs, settleMs});
-      let input, add, setter;
+      let controls;
       onProgress("input");
       while (now() <= deadline) {
         abortIfNeeded(signal);
         rejectPage();
-        input = doc.querySelector(CASE_INPUT);
-        add = doc.querySelector("#sug-cases .tag > i.b-icon.add");
-        setter = Object.getOwnPropertyDescriptor(doc.defaultView.HTMLInputElement.prototype, "value")?.set;
-        if (visibleOutsideHelper(input, doc) && visibleOutsideHelper(add, doc) && typeof add.click === "function" && setter) break;
-        input = add = setter = null;
+        controls = searchControls(doc);
+        if (controls) break;
         await sleep(pollIntervalMs);
       }
-      if (!input || !add || !setter) fail("timeout", "KAD search controls did not become ready before timeout");
+      if (!controls) {
+        rejectPage();
+        fail("search-controls", "KAD search controls did not become ready before timeout");
+      }
+      const {input, add, setter} = controls;
       abortIfNeeded(signal);
       input.focus?.();
       setter.call(input, q);
@@ -281,19 +290,29 @@
       if (!filterConfirmed()) fail("search-filter", "KAD did not commit the case criterion; search was not submitted");
       onProgress("button");
 
-      let button = null;
-      while (now() <= deadline) {
-        abortIfNeeded(signal);
-        rejectPage();
+      const findButton = () => {
         const scoped = Array.from(doc.querySelectorAll('#b-form-submit button[type="submit"]'));
         const candidates = scoped.length ? scoped : Array.from(doc.querySelectorAll('button[type="submit"]'));
         const labelled = candidates.filter(el => !el.disabled && visibleOutsideHelper(el, doc) &&
           String(el.innerText || el.textContent || "").trim().toLowerCase() === "найти");
-        if (labelled.length === 1 && typeof labelled[0].click === "function") button = labelled[0];
+        return labelled.length === 1 && typeof labelled[0].click === "function" ? labelled[0] : null;
+      };
+      let button = null;
+      while (now() <= deadline) {
+        abortIfNeeded(signal);
+        rejectPage();
+        button = findButton();
         if (button) break;
         await sleep(pollIntervalMs);
       }
-      if (!button) fail("timeout", "A unique visible KAD search button did not become ready before timeout");
+      if (!button) fail("search-button", "A unique visible KAD search button did not become ready before timeout");
+      // Claim Find before dispatch, so a delayed reload or a stale document
+      // cannot obtain a second attempt for this search.
+      if (options.beforeSubmit) await options.beforeSubmit();
+      abortIfNeeded(signal);
+      rejectPage();
+      if (button !== findButton() || button.isConnected === false)
+        fail("search-button", "Search button changed before submission");
       if (!filterConfirmed()) fail("search-filter", "Case criterion changed before submission");
       const before = snapshot(doc);
       abortIfNeeded(signal);
@@ -301,8 +320,9 @@
       submitted = true;
       onProgress("submitted");
 
+      const resultDeadline = now() + (options.resultTimeoutMs ?? timeoutMs);
       let lastState = "unchanged";
-      while (now() <= deadline) {
+      while (now() <= resultDeadline) {
         abortIfNeeded(signal);
         rejectPage();
         const after = snapshot(doc);
@@ -542,5 +562,5 @@
 
   return { KadAutomationError, normalizeCase, validateCardUrl, inspectPage, installScriptErrorMonitor,
     snapshot, resultStateChanged, exactFreshIds, collectExactCaseLinks, collectPdfCandidates,
-    collectOpenChronologyCandidates, currentChronologyPage, runSearch, runCard };
+    collectOpenChronologyCandidates, currentChronologyPage, searchControls, runSearch, runCard };
 });

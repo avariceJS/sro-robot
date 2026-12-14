@@ -25,7 +25,7 @@
     return url.origin;
   }
   async function get(key) { return (await api.storage.session.get(key))[key]; }
-  async function cleanup(serviceTab, binding) {
+  async function cleanup(serviceTab, binding, keepTab = false) {
     controllers.get(binding.tabId)?.abort();
     await globalThis.SroKadWithLock(binding.tabId, async () => {
       buffers.delete(binding.tabId);
@@ -33,7 +33,24 @@
       acquisitions.delete(binding.tabId);
       await api.storage.session.remove([serviceKey(serviceTab), kadKey(binding.tabId)]);
     });
-    await api.tabs.remove(binding.tabId).catch(() => {});
+    if (!keepTab) await api.tabs.remove(binding.tabId).catch(() => {});
+  }
+  async function showOpeningPage(tabId) {
+    // Let the local document commit before starting a potentially slow navigation.
+    // Never issue a second navigation when the employee has left this page.
+    const opening = api.runtime.getURL('opening.html');
+    for (let attempt = 0; attempt < 40; attempt++) {
+      const tab = await api.tabs.get(tabId);
+      if (tab.pendingUrl && tab.pendingUrl !== opening) throw new Error('invalid_binding');
+      if (tab.url === opening && tab.status === 'complete') return;
+      if (!tab.url && tab.status === 'complete') {
+        const ack = await api.runtime.sendMessage({type: 'opening-check', tabId}).catch(() => null);
+        if (ack?.tabId === tabId) return;
+      }
+      if (tab.url && tab.url !== opening && tab.url !== 'about:blank') throw new Error('invalid_binding');
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+    throw new Error('invalid_binding');
   }
   async function receive(message, sender) {
     const origin = serviceURL(sender.url, message.type);
@@ -65,17 +82,20 @@
       if (verifyPrintedDate && !actDate) throw new Error('invalid_act_date');
       const employee = message.employee;
       if (employee !== undefined && (typeof employee !== 'string' || !/^[1-9]\d{0,18}$/.test(employee))) throw new Error('invalid_service');
-      const tab = await api.tabs.create({url: 'about:blank', active: false, windowId: sender.tab.windowId});
+      const tab = await api.tabs.create({url: api.runtime.getURL('opening.html'), active: false, windowId: sender.tab.windowId});
       binding = {requestId, tabId: tab.id, origin, ...(employee ? {employee} : {})};
       const job = {requestId, caseNumber, actDate, phase: 'prepared', startedAt: Date.now(),
                    ...(message.inspectSingle === true && employee && !actDate ? {inspectSingle: true} : {}),
                    ...(verifyPrintedDate ? {verifyPrintedDate} : {}),
                    bridge: {serviceTab: sender.tab.id, origin}};
+      let confirmed = false;
       try {
         await api.storage.session.set({[key]: binding, [kadKey(tab.id)]: job});
+        await showOpeningPage(tab.id);
+        confirmed = true;
         await api.tabs.update(tab.id, {url: P.launchURL(caseNumber, requestId, actDate)});
       } catch (error) {
-        await cleanup(sender.tab.id, binding);
+        await cleanup(sender.tab.id, binding, !confirmed);
         throw error;
       }
       return {phase: 'searching'};
@@ -100,7 +120,7 @@
     }
     if (message.type === 'bridge-finish') {
       // The service has an acknowledged task, or explicitly stopped after error.
-      await cleanup(sender.tab.id, binding);
+      await cleanup(sender.tab.id, binding, job?.phase === 'stopped' && job.keepTab === true);
       return {ok: true};
     }
     if (message.type === 'bridge-select') {
@@ -131,6 +151,14 @@
         ...(job.verifyPrintedDate ? {verifyPrintedDate: true} : {}),
         candidateInventoryComplete: false,
         candidates: job.candidates.map(({url, label, actDate}) => ({url, label, ...(actDate ? {actDate} : {})}))});
+    if (job.phase === 'prepared' && Date.now() - job.startedAt >= 8000)
+      status.notice = 'КАД загружается дольше обычного. Номер дела ещё не отправлен.';
+    if (job.phase === 'searching' && !job.searchClaimedAt && Date.now() - job.startedAt >= 8000)
+      status.notice = 'Жду форму поиска КАД. Номер дела ещё не отправлен.';
+    if (job.phase === 'searching' && job.searchClaimedAt)
+      status.notice = Date.now() - job.searchClaimedAt >= 15000
+        ? 'КАД отвечает дольше обычного. Жду результат первого запроса…'
+        : 'Ожидаю ответ КАД по номеру дела…';
     if (job.gatewayResume && (job.phase === 'searching' || job.phase === 'card'))
       status.notice = 'КАД временно недоступен. Обновляю страницу…';
     return status;

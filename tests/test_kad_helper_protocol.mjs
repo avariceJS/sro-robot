@@ -27,6 +27,7 @@ async function harness({browserOnly = false, withImportScripts = true, nativeCap
   const extensionApi = {
     runtime: {
       id: 'synthetic-extension-id',
+      getURL: name => 'chrome-extension://synthetic-extension-id/' + name,
       getBrowserInfo: async () => ({name: 'Firefox'}),
       onMessage: { addListener(fn) { listener = fn; } },
     },
@@ -39,7 +40,7 @@ async function harness({browserOnly = false, withImportScripts = true, nativeCap
     tabs: {
       onRemoved: { addListener(fn) { removedListeners.push(fn); } },
       async create(options) {
-        const tab = {id: nextTabId++, ...options};
+        const tab = {id: nextTabId++, status: 'complete', ...options};
         tabs.set(tab.id, tab);
         return {...tab};
       },
@@ -302,7 +303,7 @@ test('Chrome reports person preview support only on local office record pages', 
 
 test('extension manifest declares compatible dual MV3 background formats and the Chrome debugger permission', async () => {
   const manifest = JSON.parse(await readFile(new URL('manifest.json', ROOT), 'utf8'));
-  assert.equal(manifest.version, '0.3.6');
+  assert.equal(manifest.version, '0.3.7');
   assert.equal(manifest.minimum_chrome_version, '121');
   assert.equal(manifest.browser_specific_settings.gecko.strict_min_version, '128');
   assert.deepEqual(manifest.background.scripts, ['protocol.js', 'native-pdf.js', 'bridge.js', 'person-preview.js', 'background.js']);
@@ -648,6 +649,50 @@ test('incomplete candidate inventories always require explicit employee selectio
   }
 });
 
+
+test('a late response retains only the inspection tab and never grants another Find', async () => {
+  const h = await harness();
+  const service = h.sender(44, {url: 'http://localhost:8000/'});
+  const office = type => h.send({type, requestId: RUN, caseNumber: CASE}, service);
+  assert.equal((await office('bridge-start')).phase, 'searching');
+  const id = h.stored.get('service:44').tabId;
+  const job = () => h.stored.get(`kad:${id}`);
+  const send = (type, reason) => h.send({type, requestId: RUN, caseNumber: CASE, reason}, h.sender(id));
+  job().startedAt -= 20000;
+  assert.match((await office('bridge-status')).notice, /ещё не отправлен/);
+  await send('begin');
+  assert.equal((await send('gateway-reload', 'search-controls')).job.gatewayResume, true);
+  assert.ok((await send('claim-search')).error);
+  await send('gateway-resumed');
+  assert.ok((await send('gateway-reload', 'search-controls')).error);
+  const claims = await Promise.all([send('claim-search'), send('claim-search')]);
+  assert.equal(claims.filter(item => item.job).length, 1);
+  assert.ok((await send('gateway-reload', 'gateway-unavailable')).error);
+  job().searchClaimedAt -= 19000;
+  assert.match((await office('bridge-status')).notice, /первого запроса/);
+  await send('stop', 'timeout');
+  assert.match((await office('bridge-status')).reason, /75 секунд/);
+  await office('bridge-finish');
+  assert.equal(h.stored.has('service:44'), false);
+  assert.equal(job(), undefined);
+  assert.equal(h.tabs.has(id), true);
+});
+
+test('a manual search keeps the original tab even between the card decision and navigation', async () => {
+  const h = await harness();
+  const service = h.sender(44, {url: 'http://localhost:8000/'});
+  await h.send({type: 'bridge-start', requestId: RUN, caseNumber: CASE}, service);
+  const id = h.stored.get('service:44').tabId;
+  const kad = h.sender(id);
+  await h.send({type: 'begin', requestId: RUN, caseNumber: CASE}, kad);
+  await h.send({type: 'claim-search', requestId: RUN}, kad);
+  const card = await h.send({type: 'card', requestId: RUN, cardUrl: CARD}, kad);
+  assert.equal(card.job.phase, 'card');
+  await h.send({type: 'stop', requestId: RUN, reason: 'manual-search'}, kad);
+  await h.send({type: 'bridge-finish', requestId: RUN}, service);
+  assert.equal(h.stored.has('service:44'), false);
+  assert.equal(h.tabs.has(id), true);
+});
 
 test('gateway reload is limited to the same search or card page and does not restart a submitted search', async () => {
   const h = await harness();

@@ -20,6 +20,7 @@ class Element {
     this.textContent = '';
   }
   append(...elements) { this.children.push(...elements); }
+  remove() { this.removed = true; }
   replaceChildren(...elements) { this.children = [...elements]; }
   addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); }
   setAttribute(name, value) { this.attributes[name] = value; }
@@ -34,7 +35,7 @@ class Element {
 async function runContent({
   path = '/', hash = '', search = '', storedJob = null, searchResult = null,
   exerciseSleep = false, beginError = false, currentPageState = 'ok', visibleCandidates = null, browserOnly = false, selectError = false, afterSelect = () => {},
-  searchError = null, cardError = null,
+  searchError = null, cardError = null, shell = false, lateControls = false, manualInput = false,
 } = {}) {
   const messages = [];
   const elements = [];
@@ -45,6 +46,9 @@ async function runContent({
   let current = storedJob ? {...storedJob} : null;
   const document = {
     body: new Element('body'),
+    listeners: {},
+    addEventListener(type, fn) { this.listeners[type] = fn; },
+    querySelector(selector) { return selector === '#sug-cases, #b-form-submit' && shell ? {} : null; },
     createElement(tag) { const el = new Element(tag); elements.push(el); return el; },
   };
   const location = {
@@ -70,7 +74,10 @@ async function runContent({
     if (message.type === 'candidates') { current = { ...current, phase: 'documents', candidates: message.candidates }; return { job: current }; }
     if (message.type === 'select') { afterSelect(); return selectError ? {error: 'selection_error'} : {job: current}; }
     if (message.type === 'acquire') return {job: {...current, phase: 'ready'}};
-    if (message.type === 'tick') return {ok: true};
+    if (message.type === 'tick') {
+      if (manualInput) document.listeners.input({type: 'input', target: {}, isTrusted: true});
+      return {ok: true};
+    }
     if (message.type === 'stop') return { job: current };
     if (message.type === 'gateway-reload') {
       const attempts = current?.gatewayReloads || 0;
@@ -85,9 +92,11 @@ async function runContent({
     return { error: 'unexpected_message' };
   } } };
   const automation = {
+    searchControls() { return lateControls; },
     async runSearch(doc, number, options) {
       if (exerciseSleep) await options.sleep(250);
-      if (searchError) throw Object.assign(new Error(searchError), {code: searchError});
+      if (searchError && !(lateControls && current.gatewayReloads))
+        throw Object.assign(new Error(searchError), {code: searchError});
       return searchResult;
     },
     async runCard(doc, number, options) {
@@ -265,6 +274,25 @@ test('resumed searching state does not repeat search or navigate', async () => {
   assert.deepEqual(h.reloads, []);
   const status = h.elements.find(element => element.attributes.role === 'status');
   assert.match(status.textContent, /Предыдущий запуск завершён или прерван/);
+});
+
+test('only an incomplete recognizable form can reload once before Find', async () => {
+  const options = {hash: launchHash, searchError: 'search-controls', shell: true};
+  const first = await runContent(options);
+  assert.equal(first.reloads.length, 1);
+  assert.equal(first.messages.find(m => m.type === 'gateway-reload').reason, 'search-controls');
+  for (const extra of [{shell: false}, {currentPageState: 'challenge'}, {currentPageState: 'rate-limited'},
+    {searchError: 'timeout'}, {searchError: 'search-button'}, {searchError: 'gateway-after-submit'}]) {
+    const stopped = await runContent({...options, ...extra});
+    assert.equal(stopped.reloads.length, 0);
+    assert.equal(stopped.messages.at(-1).type, 'stop');
+  }
+  const late = await runContent({...options, lateControls: true, searchResult: {state: 'matched', links: [{href: CARD}]}});
+  assert.equal(late.reloads.length, 0);
+  assert.deepEqual(late.assignments, [CARD]);
+  const manual = await runContent({...options, manualInput: true});
+  assert.equal(manual.reloads.length, 0);
+  assert.equal(manual.messages.at(-1).reason, 'manual-search');
 });
 
 test('a gateway error reloads before search and only the helper resume flag continues it', async () => {

@@ -119,6 +119,25 @@ directly to its document review. The uploaded file keeps its manual intake
 receipt and staff verify the docket and date against the PDF. If transfer may
 already have started, reconcile the KAD receipt before uploading that file.
 
+### Slow KAD pages (0.3.7)
+
+The employee browser opens KAD for both the loopback development app and
+the HTTPS office build. Moving the office service to a VPS does not move
+KAD access to that host. Distribute the origin-pinned package separately
+and refresh open office pages after updating the extension.
+
+The initial navigation shows a local progress page. Once the KAD script
+starts, form preparation has 45 seconds. A recognizable incomplete form
+can refresh once after a short recheck. A late form continues in place.
+Gateway errors still share a two-reload ceiling. Stop on an access check
+or throttling. Manual input hands control to the employee.
+
+The worker reserves one Find before dispatch. The result has a separate
+75-second wait within the five-minute office run. After an unconfirmed
+result timeout the browser releases the office binding and keeps the KAD
+tab open. Inspect the result there before deciding on a new search.
+No PDF is imported by a late response in a released tab.
+
 ### List search (0.3.6)
 
 On the main search page, **Поиск по списку дел** accepts up to 50 distinct

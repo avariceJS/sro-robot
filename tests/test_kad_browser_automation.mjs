@@ -212,6 +212,43 @@ test('runSearch commits the input as an active filter before returning a fresh u
   assert.ok(fixture.added);
 });
 
+test('slow KAD controls leave a full response window after the only Find click', async () => {
+  let time = 0, deliver, clickedAt;
+  const fixture = searchDoc({clickBehavior: ({doc, setRows, committedCase}) => {
+    clickedAt = time;
+    deliver = () => {
+      setRows([row(doc, committedCase, [link(doc, committedCase, CARD)])]);
+      doc.body.innerText = 'Найдено 1 дело';
+    };
+  }});
+  const query = fixture.doc.querySelector;
+  fixture.doc.querySelector = selector => time < 20000 ? null : query(selector);
+  const result = await kad.runSearch(fixture.doc, CASE, {
+    timeoutMs: 45000, resultTimeoutMs: 75000, now: () => time,
+    sleep: async ms => {
+      time += ms;
+      if (time - clickedAt === 50000) deliver();
+    },
+  });
+  assert.equal(result.state, 'matched');
+  assert.equal(fixture.button.clicks, 1);
+});
+
+test('a change during the Find claim prevents dispatch', async () => {
+  for (const code of ['search-button', 'challenge', 'aborted']) {
+    const fixture = searchDoc();
+    const controller = new AbortController();
+    await assert.rejects(kad.runSearch(fixture.doc, CASE, {
+      ...quickOptions(), signal: controller.signal, beforeSubmit: async () => {
+        if (code === 'aborted') controller.abort();
+        if (code === 'search-button') fixture.button.disabled = true;
+        if (code === 'challenge') fixture.doc.body.innerText = 'Проверка, что вы не робот';
+      },
+    }), error => error.code === code);
+    assert.equal(fixture.button.clicks, 0);
+  }
+});
+
 test('runSearch waits for initial controls and uses only the exact visible Найти fallback', async () => {
   const fixture = searchDoc({ clickBehavior: ({ doc, setRows, committedCase }) => {
     setRows([row(doc, committedCase, [link(doc, committedCase, CARD)])]);
@@ -332,7 +369,7 @@ test('runSearch aborts before any DOM click and times out if controls never beco
   const missing = searchDoc();
   missing.doc.querySelector = selector => selector === 'input[placeholder="например, А50-5568/08"]' ? null
     : selector === '#sug-cases .tag > i.b-icon.add' ? null : selector === '#sug-cases' ? null : null;
-  await assert.rejects(kad.runSearch(missing.doc, CASE, quickOptions()), e => e.code === 'timeout' && /controls did not become ready/.test(e.message));
+  await assert.rejects(kad.runSearch(missing.doc, CASE, quickOptions()), e => e.code === 'search-controls' && /controls did not become ready/.test(e.message));
   assert.equal(missing.button.clicks, 0);
 });
 
@@ -435,7 +472,7 @@ test('gateway text on the KAD shell is ignored, and access checks still win', as
     selectors: { 'input[placeholder="например, А50-5568/08"]': new Element('номер') },
   });
   assert.equal(kad.inspectPage(shell).state, 'ok');
-  await assert.rejects(kad.runSearch(shell, CASE, quickOptions()), error => error.code === 'timeout');
+  await assert.rejects(kad.runSearch(shell, CASE, quickOptions()), error => error.code === 'search-controls');
   assert.equal(kad.inspectPage(makeDoc({ title: '503 Service Unavailable', bodyText: 'Проверка, что вы не робот' })).state, 'challenge');
   assert.equal(kad.inspectPage(makeDoc({ title: '503 Service Unavailable', bodyText: 'Ошибка 429' })).state, 'rate-limited');
   const helper = new Element('', { id: 'sro-kad-helper' });

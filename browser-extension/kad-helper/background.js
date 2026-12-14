@@ -14,6 +14,7 @@ function withLock(id, action) {
 }
 globalThis.SroKadWithLock = withLock;
 const stopReasons = {
+  'manual-search': 'Поиск продолжен вручную во вкладке КАД. Помощник остановлен.',
   challenge: 'КАД требует проверку доступа. Автоматический повтор запрещён.',
   'rate-limited': 'КАД ограничил запросы (429). Автоматический повтор запрещён.',
   'gateway-unavailable': 'КАД временно недоступен. Повторная загрузка страницы не помогла.',
@@ -74,7 +75,9 @@ const stopReasons = {
   not_pdf: 'Ответ КАД не содержит PDF-документ.',
   pdf_too_large: 'PDF превышает допустимый размер.',
   helper_state: 'Потеряна связь с состоянием запуска помощника.',
-  timeout: 'КАД не подтвердил результат вовремя. Поиск не повторялся.',
+  timeout: 'КАД не подтвердил результат за 75 секунд. Проверьте открытую вкладку КАД. Повторного запроса не было.',
+  'search-controls': 'Форма поиска КАД не загрузилась. Номер дела не отправлен.',
+  'search-button': 'Кнопка «Найти» недоступна. Номер дела не отправлен.',
   'search-filter': 'КАД не закрепил номер в фильтре. Кнопка «Найти» не нажималась.',
   'page-ready': 'Элементы страницы КАД не стали готовы вовремя. Поиск не отправлен.',
   'card-identity': 'Номер или адрес карточки не совпал с запросом.',
@@ -116,14 +119,21 @@ async function handle(message, sender) {
       // timers. This is not a durable scheduler; a lost worker stops the run.
       await new Promise(resolve => setTimeout(resolve, 250));
       return {ok: true};
+    } else if (message.type === 'claim-search') {
+      if (job.phase !== 'searching' || job.searchClaimedAt || job.gatewayResume ||
+          !onGatewayPage(job.phase, url)) throw new Error('invalid_transition');
+      job = {...job, searchClaimedAt: Date.now()};
     } else if (message.type === 'card') {
       if (job.phase !== 'searching' || url.pathname !== '/') throw new Error('invalid_transition');
       job = {...job, phase: 'card', cardUrl: P.cardURL(message.cardUrl), gatewayReloads: 0, gatewayResume: false};
     } else if (message.type === 'gateway-reload') {
       // Same-document reload only. This does not repeat a submitted search and
       // does not apply to an access check or a rate limit.
-      if (!onGatewayPage(job.phase, url, job.cardUrl)) throw new Error('invalid_transition');
+      if (!onGatewayPage(job.phase, url, job.cardUrl) || (job.phase === 'searching' && job.searchClaimedAt))
+        throw new Error('invalid_transition');
       const attempts = Number.isInteger(job.gatewayReloads) && job.gatewayReloads > 0 ? job.gatewayReloads : 0;
+      if (message.reason === 'search-controls' && (job.phase !== 'searching' || attempts > 0))
+        throw new Error('search-controls');
       if (attempts >= GATEWAY_RELOAD_LIMIT) throw new Error('gateway-unavailable');
       job = {...job, gatewayReloads: attempts + 1, gatewayResume: true};
       await extensionApi.storage.session.set({[key]: job});
@@ -133,7 +143,12 @@ async function handle(message, sender) {
       job = {...job, gatewayResume: false};
     } else if (message.type === 'stop') {
       if (SroKadBridge.importStarted(sender.tab.id, message.requestId)) throw new Error('import_started');
-      job = {...job, phase: 'stopped', reason: stopReasons[message.reason] || 'КАД не подтвердил документ или запуск остановлен. Откройте обычный режим расширения для проверки.'};
+      // The card transition may already be recorded while its sender is still
+      // on the search page. A manual takeover there owns the tab.
+      const manual = message.reason === 'manual-search' && ['searching', 'card'].includes(job.phase) &&
+        url.pathname === '/' && !url.search;
+      const keepTab = manual || (job.phase === 'searching' && message.reason === 'timeout' && !!job.searchClaimedAt);
+      job = {...job, phase: 'stopped', gatewayResume: false, keepTab, reason: stopReasons[message.reason] || 'КАД не подтвердил документ или запуск остановлен. Откройте обычный режим расширения для проверки.'};
     } else if (message.type === 'candidates') {
       if (job.phase !== 'card' || P.cardURL(url.href) !== job.cardUrl) throw new Error('invalid_transition');
       if (message.inventoryComplete !== false) throw new Error('incomplete_inventory');

@@ -36,6 +36,7 @@ async function harness({
   const extensionApi = {
     runtime: {
       id: 'synthetic-extension-id',
+      getURL: name => 'chrome-extension://synthetic-extension-id/' + name,
       getManifest() { return {version: '0.3.0'}; },
       ...(browserAvailable ? {getBrowserInfo: async () => ({name: 'Synthetic Firefox'})} : {}),
     },
@@ -51,7 +52,7 @@ async function harness({
     tabs: {
       onRemoved: { addListener(fn) { removedListeners.push(fn); } },
       async create(options) {
-        const tab = {id: nextTab++, ...options};
+        const tab = {id: nextTab++, status: 'complete', ...options};
         tabs.set(tab.id, tab);
         return {...tab};
       },
@@ -94,6 +95,23 @@ async function harness({
 
 const serviceSender = (tabId = 1, url = 'http://localhost:8000/') => ({
   tab: {id: tabId, windowId: 7}, url,
+});
+
+test('opening checks a redacted tab and leaves a redirected tab alone', async () => {
+  const h = await harness();
+  let probes = 0;
+  h.extensionApi.tabs.get = async id => ({id, status: 'complete'});
+  h.extensionApi.runtime.sendMessage = async ({type, tabId}) => {
+    assert.equal(type, 'opening-check');
+    return {tabId: ++probes === 1 ? tabId + 1 : tabId};
+  };
+  await started(h);
+  assert.equal(probes, 2);
+  h.extensionApi.tabs.get = async id => ({id, status: 'loading', pendingUrl: 'https://example.test/'});
+  await assert.rejects(started(h, {serviceTab: 2}), /invalid_binding/);
+  assert.equal(h.tabs.has(101), true);
+  assert.equal(h.stored.has('kad:101'), false);
+  assert.equal(h.stored.has('service:2'), false);
 });
 
 async function started(h, {serviceTab = 1, serviceUrl = 'http://localhost:8000/'} = {}) {
