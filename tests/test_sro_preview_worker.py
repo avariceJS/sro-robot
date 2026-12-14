@@ -16,6 +16,82 @@ from sro_robot.scenarios.legal_card import FirmScenarioResult
 
 
 class SroPreviewWorkerTests(unittest.TestCase):
+    def test_unknown_save_recovery_requires_same_blank_and_one_verified_manual_attempt(self):
+        user = SimpleNamespace(id=12, is_active=True, sro_login="synthetic")
+        dest = dict(mode="manual", resume=True, submission="old", session_id=7, debtor_card_id=17, version=1,
+                    native_address_preview=True, address_write="verified", address_write_verified_at=101,
+                    address_receipt={"row_count": "1", "row_sha256": "a" * 64}, address_kind="registration",
+                    prior_address_attempt={"kind": "actual", "result": "unconfirmed"},
+                    principal=person_submission.tasks._sro_principal_digest(user.sro_login),
+                    form="https://sroarbitr.sro-service.ru/register/person_card.aspx?id=01234567-89ab-cdef-0123-456789012345")
+        task = SimpleNamespace(id=42, scenario="person_card", preview_mode="live_session", record_url="",
+                               status=TaskStatus.awaiting_preview, dry_run=False, approved_by_id=user.id,
+                               browser_decision="save_unknown", preview_destination=dest, recognized={}, values={},
+                               screenshots=["one_person_general_review.png", "two_person_address_saved.png"])
+        task.preview_screenshot_sha256 = [hashlib.sha256(p.encode()).hexdigest() for p in task.screenshots]
+        token = person_submission.tasks.preview_token(task)
+        db = MagicMock()
+        db.get.side_effect = lambda model, _id, **kw: task if model is Task else user
+        kinds = ["preview_save_unknown", "preview_save_started", "decision_save", "preview_started"]
+        events = [SimpleNamespace(kind=kind, id=10-i, user_id=user.id,
+                                  payload={"preview_token": token} if i else {}) for i, kind in enumerate(kinds)]
+        events[-1].payload["screenshot_count"] = 2
+        db.scalars.return_value.all.return_value = events
+        card = SimpleNamespace(address_kind=SimpleNamespace(value="actual"), address=SimpleNamespace(value="Примерск"))
+        with (
+            patch.dict("os.environ", SRO_NATIVE_ADDRESS_PREVIEW_TASK_ID="42", SRO_ADDRESS_ONLY_SAVE_TASK_ID="42"),
+            patch.object(person_submission, "enabled", return_value=True),
+            patch.object(person_submission, "sro_account_lease") as lease,
+            patch.object(person_submission, "session_scope", side_effect=lambda: nullcontext(db)),
+            patch.object(person_submission, "read_screenshot", side_effect=lambda p: p.encode()),
+            patch.object(person_submission.tasks, "approval_matches", return_value=True),
+            patch.object(person_submission.assignments, "person_window_bound_card",
+                         return_value=SimpleNamespace(source_task_id=42, version=1)),
+            patch.object(person_submission.auth, "active_external_state", return_value=(7, b"session")),
+            patch.object(person_submission, "card_of", return_value=card),
+            patch.object(person_submission, "scenario_of") as scenario,
+            patch.object(person_submission, "SroClient") as factory,
+            patch.object(person_submission.sro_person_preview, "existing_target") as lookup,
+        ):
+            scenario.return_value.validate.return_value = scenario.return_value.submission_blockers.return_value = []
+            recover = person_submission.recover_unknown_preview
+            events[2].user_id = 99
+            with self.assertRaises(ValueError):
+                recover(42, 12, token)
+            events[2].user_id = 12
+            factory.assert_not_called()
+            lookup.return_value = dest["form"]
+            with self.assertRaises(ValueError):
+                recover(42, 12, token)
+            scenario.return_value._reopen_empty_submission.assert_not_called()
+            lookup.return_value = None
+            verify = scenario.return_value._verify_resume_address_and_general
+            verify.side_effect = lambda *_a, **_kw: setattr(task, "browser_decision", "save_started")
+            with self.assertRaises(ValueError):
+                recover(42, 12, token)
+            self.assertEqual(task.browser_decision, "save_started")
+            self.assertFalse(task.dry_run)
+            task.browser_decision = "save_unknown"
+            verify.side_effect = None
+            nonce = recover(42, 12, token)
+            lease.assert_called_with(12, shared=False)
+            factory.assert_called_with(dry_run=True, prepare_only=True, session_state=b"session",
+                                       operator_save_enabled=False, owned_add_required=True)
+            client = factory.return_value.__enter__.return_value
+            lookup.assert_called_with(client, card, before_add=True)
+            reopen = scenario.return_value._reopen_empty_submission
+            reopen.assert_called_with(client, dest["form"])
+            verify.assert_called_with(client, dest["form"], reopen.return_value, address_receipt=dest["address_receipt"])
+            client.authorize_resumed_person_save.assert_not_called()
+            self.assertTrue(person_submission.resume_pending(task))
+            self.assertTrue(task.dry_run)
+            self.assertEqual(task.preview_destination["address_write"], "verified")
+            self.assertEqual(task.preview_destination["submission"], nonce)
+            self.assertNotEqual(token, person_submission.tasks.preview_token(task))
+            task.browser_decision, task.dry_run = "save_unknown", False
+            with self.assertRaises(ValueError):
+                recover(42, 12, person_submission.tasks.preview_token(task))
+
     def test_scoped_manual_creation_reopens_bound_guid_once_before_address_save(self):
         url = "https://sroarbitr.sro-service.ru/register/person_card.aspx?id=01234567-89ab-cdef-0123-456789012345"
         card = SimpleNamespace(address=SimpleNamespace(value="Примерск"),
