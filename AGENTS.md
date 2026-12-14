@@ -36,8 +36,11 @@ or reports. Do not add cosmetic work unrelated to the requested outcome.
   edits, nested address actions, assignment Add, or an uncertain retry.
 - Reconcile an unknown external outcome read-only before any retry. Filling or
   closing a form is not persistence or verified completion.
-- All document OCR/extraction stays on our infrastructure. No documents, OCR,
-  identifiers or credentials in cloud AI, issues, logs, Git or real-data fixtures.
+- Owner authorization (2026-12-15) permits the office recognition worker to send
+  intake documents or their extracted text to the official DeepSeek API when
+  configured. The local recognizer remains available as fallback. Expert review
+  research and corpus captures remain local. Keep documents, OCR, identifiers
+  and credentials out of issues, logs, Git and real-data fixtures.
 - Preserve `samples`, user uploads, databases, secrets and required configuration.
   Never print/read `.env` contents; use synthetic values in tests. Keep browser
   profiles private. Do not stop unrelated services or clear shared caches.

@@ -3,8 +3,12 @@
 from __future__ import annotations
 
 import logging
+import os
+from pathlib import Path
 import time
 
+from sro_robot.config import _read_private_env
+from sro_robot.core.deepseek import DeepSeek, DeepSeekUnavailable, ENGINE
 from sro_robot.documents import get_profile
 from sro_robot.core.ocr import OcrBudget
 from sro_robot.core.native_tesseract import configure_native_tesseract
@@ -15,7 +19,7 @@ from sro_robot.scenarios import get_scenario
 from ..db.base import engine, session_scope
 from ..db.models import Task, TaskStatus, User
 from ..db.schema import require_current_schema_revision
-from ..services.kad_import import SOURCE_KEY, check_case
+from ..services.kad_import import KadDocumentMismatch, SOURCE_KEY, check_case
 from ..services import runner
 from ..services import leases
 from ..services import tasks as task_service
@@ -48,6 +52,42 @@ def _require_current_worker_schema(task_id: int) -> None:
             type(exc).__name__,
         )
         raise WorkerSchemaUnavailable("Worker database schema is not current") from None
+
+
+def _recognize_document(profile, path, budget, *, kad_source: dict | None):
+    limits = dict(max_pdf_pages=settings.ocr_max_pdf_pages,
+                  max_image_pixels=settings.ocr_max_image_pixels,
+                  max_tiff_frames=settings.ocr_max_tiff_frames)
+    expected_case = kad_source.get("caseNumber") if isinstance(kad_source, dict) else None
+    engine = "local"
+    try:
+        key_path = os.environ.get("DEEPSEEK_API_KEY_FILE")
+        key = (_read_private_env(Path(key_path)) or "").strip() if key_path else ""
+    except (ValueError, OSError):
+        key = ""
+        logger.warning("DeepSeek credential unavailable; using local recognition")
+    if key:
+        try:
+            card = DeepSeek(key, budget).parse(path, **limits, expected_kad_case=expected_case)
+            check_case(kad_source, card)
+        except DeepSeekUnavailable as exc:
+            logger.warning("DeepSeek recognition unavailable reason=%s; using local recognition", exc)
+            engine = "local_fallback"
+        except KadDocumentMismatch as exc:
+            if exc.field != "act date caption":
+                raise
+            # A matching model answer alone cannot certify a dated KAD PDF.
+            # Retain the established independent fallback for caption proof.
+            logger.warning("DeepSeek did not verify the KAD caption; using local recognition")
+            engine = "local_fallback"
+        else:
+            card.recognition_engine = ENGINE
+            return card
+    card = profile.parse(
+        path, **limits, budget=budget, appointment_caption=True, expected_kad_case=expected_case,
+    )
+    card.recognition_engine = engine
+    return card
 
 
 def recognize(task_id: int) -> None:
@@ -94,14 +134,9 @@ def recognize(task_id: int) -> None:
         else:
             # A long-lived dev worker may still hold an older budget class.
             configure_native_tesseract()
-        card = profile.parse(
-            path,
-            max_pdf_pages=settings.ocr_max_pdf_pages,
-            max_image_pixels=settings.ocr_max_image_pixels,
-            max_tiff_frames=settings.ocr_max_tiff_frames,
-            budget=ocr_budget,
-            appointment_caption=True,
-            expected_kad_case=kad_source.get("caseNumber") if isinstance(kad_source, dict) else None,
+        card = _recognize_document(
+            profile, path, ocr_budget,
+            kad_source=kad_source,
         )
         check_case(kad_source, card)
     except Exception as exc:

@@ -1,10 +1,31 @@
-# Local OCR processing
+# Office recognition and local OCR fallback
 
-Tesseract (`rus`, primary PSM 3) remains the supported OCR. No additional neural
-runtime, experimental model download or experiment environment is required.
-Install the service's existing requirements and system Tesseract/Poppler.
+The office OCR worker uses DeepSeek Flash first when it can read
+`DEEPSEEK_API_KEY_FILE`. Supply a service-owned mode-0600 file containing only
+the API key. The local launcher defaults to `.local-run/deepseek-api-key`.
+The fixed destination is `https://api.deepseek.com`. Documents use inline
+requests without the Files API. PDFs with usable text send that text. Image
+pages in PDFs use DeepSeek OCR, and photographs and TIFF use Flash vision.
+Poppler and the existing file size, page and pixel limits remain in use.
 
-## Primary reading and recovery
+The current review screens show the proposed fields and supporting excerpts.
+Only matched source text receives offsets. Native PDF spans retain Poppler
+geometry. Model-reported photo quotes have no verified boxes. For a dated KAD
+selection, a matching case number and date still require existing caption
+proof. If DeepSeek cannot establish that proof, use the local fallback.
+Dates or case numbers contradicted by the response still fail the KAD check.
+Model assertions carry no locally verified debtor-role marker and cannot
+automatically prepare a debtor card. Appointment suggestions require agreement
+with the existing operative-clause checks.
+
+Remove the key configuration to run locally. Transport or provider failures,
+unusable responses and bounded-input failures at the provider use the existing
+Tesseract/parser path. The OCR result records the engine under
+`_recognition_engine`. Private research and expert reviewer tools continue
+using their own local recognition path. Install the existing Tesseract and
+Poppler packages to retain the fallback.
+
+## Local reading and recovery
 
 Useful PDF text keeps the existing fast path. Scanned PDF pages retain bounded
 300-DPI raster batches and binary preparation. TIFF frames are decoded sequentially

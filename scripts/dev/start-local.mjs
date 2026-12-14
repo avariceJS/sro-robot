@@ -148,6 +148,7 @@ function localChildEnv(values, { migration = false } = {}) {
   }
   Object.assign(env, values, { SRO_ROBOT_ENV_FILE: envPath, PYTHONUNBUFFERED: "1" });
   env.SRO_ASSIGNMENT_CATALOG ||= path.join(runtimeDir, "assignment-catalog.json");
+  env.DEEPSEEK_API_KEY_FILE ||= path.join(runtimeDir, "deepseek-api-key");
   if (migration) env.MIGRATION_DATABASE_URL = values.DATABASE_URL;
   else delete env.MIGRATION_DATABASE_URL;
   return env;

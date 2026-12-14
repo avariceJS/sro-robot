@@ -1,0 +1,185 @@
+"""Cloud worker routing and evidence trust boundaries using synthetic data."""
+
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import Mock, patch
+
+from app.services import kad_import
+from app.services.assignments import automatic_preparation_reason
+from app.workers import jobs
+from sro_robot.core import deepseek, ocr
+from sro_robot.core.extract import ACT_CAPTION_DATE_SOURCE
+from sro_robot.core.models import DebtorCard
+from tests.test_kad_browser_import import CASE_NUMBER, PDF_URL, source_payload
+
+LIMITS = dict(max_pdf_pages=80, max_image_pixels=12_000_000, max_tiff_frames=80)
+TEXT = (
+    "Арбитражный суд Учебной области\nОПРЕДЕЛЕНИЕ\n"
+    f"Дело № {CASE_NUMBER}\n10.02.2026\n"
+    "Арбитражный суд Учебной области в составе судьи.\n"
+    "Должник: Тестов (Пробный) Иван Иванович (ИНН 990000000041).\n"
+    "УСТАНОВИЛ:\n"
+)
+
+
+def fields(**values):
+    return {name: {"value": values[name][0], "quote": values[name][1], "page": 1}
+            if name in values else {"value": None}
+            for name in deepseek.REQUEST_FIELDS}
+
+
+class DeepSeekRecognitionTests(unittest.TestCase):
+    def setUp(self):
+        self.remote = deepseek.DeepSeek("synthetic-key", ocr.OcrBudget())
+        self.fields = fields(
+            last_name=("Тестов (Пробный)", "Тестов (Пробный) Иван Иванович"),
+            first_name=("Иван", "Тестов (Пробный) Иван Иванович"),
+            middle_name=("Иванович", "Тестов (Пробный) Иван Иванович"),
+            case_number=(CASE_NUMBER, f"Дело № {CASE_NUMBER}"),
+            doc_date=("10.02.2026", "10.02.2026"),
+            doc_type=("Определение", "ОПРЕДЕЛЕНИЕ"),
+            inn=("990000000041", "ИНН 990000000041"),
+        )
+
+    def test_native_pdf_is_sent_as_text_and_proves_caption(self):
+        source = source_payload(
+            actDate="2026-02-10", selectionReason=kad_import.PDF_DATE_CHECK,
+            candidates=[{"url": PDF_URL, "label": "Synthetic act", "actDate": "2026-02-12"}],
+        )
+        with (
+            patch.object(ocr, "_pdf_page_metadata", return_value=(1, [])),
+            patch.object(ocr, "pdf_text_layer", return_value=TEXT + "\f"),
+            patch.object(ocr, "_record_pdf_source_locations"),
+            patch.object(self.remote, "_extract", return_value=self.fields) as request,
+            patch.object(self.remote, "_read_pages") as cloud_ocr,
+        ):
+            card = self.remote.parse(Path("synthetic.pdf"), **LIMITS, expected_kad_case=CASE_NUMBER)
+        cloud_ocr.assert_not_called()
+        self.assertIn(TEXT, request.call_args.args[0][0]["text"])
+        self.assertEqual(card.doc_date.source, ACT_CAPTION_DATE_SOURCE)
+        self.assertEqual(card.last_name.value, "Тестов")
+        self.assertIn("Пробный", card.last_name.source_excerpt)
+        self.assertEqual(automatic_preparation_reason(card), "debtor_role_uncertain")
+        self.assertIsNone(kad_import.check_case(source, card))
+
+    def test_model_cannot_certify_a_different_date_or_missing_first_page_text(self):
+        self.fields["doc_date"]["value"] = "11.02.2026"
+        card = deepseek._to_card(self.fields, [TEXT])
+        deepseek._bind_native_caption(card, card.raw_text, {1}, CASE_NUMBER)
+        self.assertEqual(card.doc_date.value, "11.02.2026")
+        self.assertNotEqual(card.doc_date.source, ACT_CAPTION_DATE_SOURCE)
+        unbound = deepseek._to_card(self.fields, [])
+        self.assertIsNone(unbound.doc_date.source_page)
+        self.assertIsNone(unbound.doc_date.source_start)
+
+    def test_short_case_year_requires_native_caption_agreement(self):
+        expected = CASE_NUMBER[:-4] + "2025"
+        short = expected[:-4] + "25"
+        text = (
+            "Арбитражный суд Учебной области\nОПРЕДЕЛЕНИЕ\n"
+            f"10 февраля 2026 года          Дело № {short}\n"
+            "Арбитражный суд Учебной области в составе судьи.\n"
+            "УСТАНОВИЛ:\n"
+        )
+        self.fields["case_number"] = {"value": short, "quote": short, "page": 1}
+        self.fields["doc_date"]["quote"] = "10 февраля 2026 года"
+        card = deepseek._to_card(self.fields, [text])
+        deepseek._bind_native_caption(card, card.raw_text, {1}, expected)
+        self.assertEqual(card.case_number.value, expected)
+        self.assertEqual(card.raw_text[card.case_number.source_start:card.case_number.source_end], short)
+
+    def test_wrong_identifier_is_flagged_even_with_a_citation(self):
+        self.fields["inn"] = {"value": "990000000040", "quote": "ИНН 990000000041", "page": 1}
+        card = deepseek._to_card(self.fields, [TEXT])
+        self.assertTrue(card.inn.warning)
+        self.assertFalse(card.form_inn)
+
+    def test_partial_or_empty_model_response_requires_fallback(self):
+        for content in (" ", json.dumps({"fields": {"case_number": {"value": "incomplete"}}})):
+            with (
+                self.subTest(content=content),
+                patch.object(self.remote, "_post", return_value={
+                    "choices": [{"finish_reason": "stop", "message": {"content": content}}],
+                }),
+                self.assertRaisesRegex(deepseek.DeepSeekUnavailable, "invalid_extraction"),
+            ):
+                self.remote._extract([])
+
+    def test_scanned_pdf_uses_cloud_ocr_without_native_caption_privilege(self):
+        with tempfile.TemporaryDirectory() as parent:
+            path = Path(parent) / "scan.pdf"
+            path.write_bytes(b"synthetic scan")
+            with (
+                patch.object(ocr, "_pdf_page_metadata", return_value=(1, [(600, 800)])),
+                patch.object(ocr, "pdf_text_layer", return_value=""),
+                patch.object(ocr, "_check_pdf_page_pixel_limits"),
+                patch.object(self.remote, "_read_pages", return_value=[TEXT]) as cloud_ocr,
+                patch.object(self.remote, "_extract", return_value=self.fields),
+            ):
+                card = self.remote.parse(path, **LIMITS)
+        cloud_ocr.assert_called_once_with(b"synthetic scan", filename="document.pdf",
+                                           mime="application/pdf", page_count=1)
+        self.assertNotEqual(card.doc_date.source, ACT_CAPTION_DATE_SOURCE)
+        self.assertEqual(card.case_number.source_page, 1)
+
+
+class WorkerEngineTests(unittest.TestCase):
+    def test_success_and_availability_failure_use_distinct_engines(self):
+        profile = Mock()
+        profile.parse.return_value = DebtorCard()
+        cloud_card = DebtorCard()
+        with (
+            patch.dict("os.environ", {"DEEPSEEK_API_KEY_FILE": "/synthetic/key"}),
+            patch.object(jobs, "_read_private_env", return_value="synthetic-key"),
+            patch.object(jobs, "DeepSeek") as provider,
+        ):
+            provider.return_value.parse.side_effect = [cloud_card, deepseek.DeepSeekUnavailable("http_429")]
+            card = jobs._recognize_document(profile, "fake.png", ocr.OcrBudget(), kad_source=None)
+            self.assertIs(card, cloud_card)
+            self.assertEqual(card.recognition_engine, "deepseek-flash")
+            profile.parse.assert_not_called()
+            with self.assertLogs(jobs.logger, level="WARNING") as logs:
+                card = jobs._recognize_document(profile, "fake.png", ocr.OcrBudget(), kad_source=None)
+            self.assertIn("http_429", logs.output[0])
+            self.assertNotIn("synthetic-key", logs.output[0])
+        self.assertEqual(card.recognition_engine, "local_fallback")
+        profile.parse.assert_called_once()
+
+    def test_only_unproven_caption_can_use_local_kad_fallback(self):
+        source = source_payload(
+            actDate="2026-02-10", selectionReason=kad_import.PDF_DATE_CHECK,
+            candidates=[{"url": PDF_URL, "label": "Synthetic act", "actDate": "2026-02-12"}],
+        )
+        cloud_card = deepseek._to_card(fields(
+            case_number=(CASE_NUMBER, CASE_NUMBER), doc_date=("10.02.2026", "10.02.2026"),
+        ), [])
+        profile = Mock()
+        profile.parse.return_value = DebtorCard()
+        with (
+            patch.dict("os.environ", {"DEEPSEEK_API_KEY_FILE": "/synthetic/key"}),
+            patch.object(jobs, "_read_private_env", return_value="synthetic-key"),
+            patch.object(jobs, "DeepSeek") as provider,
+        ):
+            provider.return_value.parse.return_value = cloud_card
+            with self.assertLogs(jobs.logger, level="WARNING"):
+                result = jobs._recognize_document(profile, "fake.pdf", ocr.OcrBudget(), kad_source=source)
+            self.assertEqual(result.recognition_engine, "local_fallback")
+            profile.parse.reset_mock()
+            cloud_card.doc_date.value = "11.02.2026"
+            with self.assertRaises(kad_import.KadDocumentMismatch):
+                jobs._recognize_document(profile, "fake.pdf", ocr.OcrBudget(), kad_source=source)
+            profile.parse.assert_not_called()
+
+    def test_document_admission_error_does_not_repeat_with_fallback(self):
+        profile = Mock()
+        with (
+            patch.dict("os.environ", {"DEEPSEEK_API_KEY_FILE": "/synthetic/key"}),
+            patch.object(jobs, "_read_private_env", return_value="synthetic-key"),
+            patch.object(jobs, "DeepSeek") as provider,
+            self.assertRaises(ocr.PdfPageLimitExceeded),
+        ):
+            provider.return_value.parse.side_effect = ocr.PdfPageLimitExceeded(81, 80)
+            jobs._recognize_document(profile, "fake.pdf", ocr.OcrBudget(), kad_source=None)
+        profile.parse.assert_not_called()

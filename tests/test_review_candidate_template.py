@@ -32,8 +32,9 @@ class ReviewCandidateTemplateTests(unittest.TestCase):
                 submission_card=card, approval_current=True, submission_prepare_address=enabled,
             )
             self.assertEqual('name="prepare_address" value="true"' in html, enabled)
-            self.assertEqual("запишет адрес при подготовке и покажет оба снимка" in html, enabled)
-            self.assertEqual("Адрес вносится при сохранении." in html, not enabled)
+            self.assertEqual("Адрес будет записан при подготовке." in html, enabled)
+            self.assertIn("Карточка сохранится после нажатия «Сохранить» под снимками.", html)
+            self.assertIn("При отмене в СРОАрбитре может остаться пустой бланк.", html)
             self.assertNotIn('name="save_address_only"', html)
 
     def test_person_preview_album_moves_between_two_cropped_images(self):

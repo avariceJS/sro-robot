@@ -28,6 +28,7 @@ class KadDocumentMismatch(ValueError):
     """The local parser did not confirm the requested case or act date."""
 
     def __init__(self, field: str):
+        self.field = field
         self.employee_message = MISMATCH_MESSAGES[field]
         super().__init__(f"KAD document {field} mismatch")
 
