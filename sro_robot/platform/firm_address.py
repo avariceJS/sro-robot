@@ -201,7 +201,12 @@ def _address_rows(client, profile: _AddressProfile = _FIRM) -> tuple[int, str]:
             const text = parts[1].split('Телефоны')[0].trim();
             const area = document.createRange();
             area.setStartAfter(add);
-            area.setEndBefore(phone);
+            // The first phone number sits in a nested table after a separate header row.
+            const phones = [...panel.querySelectorAll('th')].find(e =>
+                visible(e) && e.innerText.trim() === 'Телефоны'
+                && (add.compareDocumentPosition(e) & Node.DOCUMENT_POSITION_FOLLOWING)
+                && (e.compareDocumentPosition(phone) & Node.DOCUMENT_POSITION_FOLLOWING));
+            area.setEndBefore(phones?.closest('tr') || phone);
             const inside = e => e !== add && area.intersectsNode(e) && visible(e);
             const controls = [...panel.querySelectorAll('a,button,[role=link]')].filter(inside);
             const rows = [...panel.querySelectorAll('tr')].filter(e => inside(e)
