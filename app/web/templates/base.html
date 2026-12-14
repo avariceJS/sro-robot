@@ -7,175 +7,42 @@
   <script src="{{ url_for('static', path='/htmx.min.js') }}"></script>
   <script src="{{ url_for('static', path='staff-controls.js') }}?v={{ review_asset_versions['staff-controls.js'] }}" defer></script>
   {% block extra_head %}{% endblock %}
-  <style>
-    :root {
-      --bg: #f5f7fa;
-      --surface: #fff;
-      --text: #172033;
-      --muted: #667085;
-      --border: #dce2ea;
-      --accent: #2457a7;
-      --accent-soft: #edf4ff;
-      --warn-bg: #fef9c3;
-      --danger-bg: #fef2f2;
-      --danger-border: #fca5a5;
-      --error: #b91c1c;
-    }
-    * { box-sizing: border-box; }
-    body {
-      margin: 0;
-      font-family: system-ui, -apple-system, sans-serif;
-      font-size: 15px;
-      line-height: 1.5;
-      color: var(--text);
-      background: var(--bg);
-    }
-    h1 { margin: 0 0 .35rem; font-size: clamp(1.6rem, 2.4vw, 2.15rem); letter-spacing: -.025em; }
-    h2 { margin: 0 0 .8rem; font-size: 1.15rem; letter-spacing: -.01em; }
-    p { margin-top: .45rem; }
-    .page-heading { display: flex; align-items: end; justify-content: space-between; gap: 1.5rem; margin: .25rem 0 1.35rem; }
-    .page-heading p { color: var(--muted); margin: .25rem 0 0; }
-    .eyebrow { color: var(--accent) !important; text-transform: uppercase; letter-spacing: .08em; font-size: .72rem; font-weight: 750; margin: 0 0 .3rem !important; }
-    .muted, small { color: var(--muted); }
-    .section-heading { display: flex; justify-content: space-between; align-items: center; gap: 1rem; margin-bottom: .85rem; }
-    .section-heading h2, .section-heading p { margin: 0; }
-    a { color: var(--accent); text-decoration: none; }
-    a:hover { text-decoration: underline; }
-    table {
-      width: 100%;
-      border-collapse: collapse;
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: 10px;
-      overflow: hidden;
-    }
-    th, td {
-      padding: 0.6rem 0.75rem;
-      text-align: left;
-      border-bottom: 1px solid var(--border);
-    }
-    th { background: #eef0f4; font-weight: 600; font-size: 0.85rem; }
-    tr:last-child td { border-bottom: none; }
-    input[type="text"], input[type="password"], select {
-      width: 100%;
-      max-width: 28rem;
-      padding: 0.45rem 0.55rem;
-      border: 1px solid var(--border);
-      border-radius: 4px;
-      font: inherit;
-    }
-    input[type="file"] { font: inherit; }
-    button, .btn {
-      display: inline-block;
-      padding: 0.45rem 0.9rem;
-      font: inherit;
-      border: 1px solid var(--border);
-      border-radius: 4px;
-      background: var(--surface);
-      cursor: pointer;
-      color: inherit;
-      text-decoration: none;
-    }
-    button[type="submit"], .btn-primary {
-      background: var(--accent);
-      color: #fff;
-      border-color: var(--accent);
-    }
-    button.btn-secondary { background: #fff; color: var(--text); border-color: var(--border); }
-    .btn-danger {
-      background: var(--error);
-      color: #fff;
-      border-color: var(--error);
-    }
-    button:disabled { opacity: 0.45; cursor: not-allowed; }
-    .panel {
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: 6px;
-      padding: 1rem 1.25rem;
-      margin-bottom: 1.1rem;
-      box-shadow: 0 1px 2px rgb(16 24 40 / 4%);
-    }
-    .panel-preview {
-      background: #eff6ff;
-      border: 2px solid var(--accent);
-    }
-    .panel-danger {
-      background: var(--danger-bg);
-      border: 2px solid var(--danger-border);
-      color: var(--error);
-    }
-    .msg-error { color: var(--error); margin: 0.5rem 0; }
-    .field-warning { color: var(--error); font-size: 0.85rem; margin-left: 0.5rem; }
-    .field-evidence { color: var(--muted); display: block; font-size: 0.8rem; margin-top: 0.2rem; }
-    tr.uncertain td { background: var(--warn-bg); }
-    .status { font-weight: 500; }
-    .actions { display: flex; gap: 0.5rem; flex-wrap: wrap; margin-top: 1rem; align-items: center; }
-    form.inline { display: inline; margin: 0; }
-    .shots { display: flex; flex-direction: column; gap: 0.75rem; margin: 1rem 0; }
-    .shots a { display: block; }
-    .shots img { max-width: 100%; border: 1px solid var(--border); border-radius: 4px; }
-    .table-wrap { width: 100%; overflow-x: auto; }
-    table { min-width: 760px; }
-    th { position: sticky; top: 0; z-index: 1; }
-    td small { display: block; }
-    .task-status-filters { display: flex; flex-wrap: wrap; gap: .4rem; margin: .75rem 0; }
-    .task-status-filters a { padding: .3rem .6rem; border: 1px solid var(--border); border-radius: 6px; }
-    .task-status-filters a[aria-current="page"] { border-color: var(--accent); color: var(--text); font-weight: 650; }
-    .primary-link { color: var(--text); font-weight: 650; }
-    .badge { display: inline-flex; align-items: center; padding: .2rem .6rem; border-radius: 999px; background: #eef2f7; color: #344054; font-size: .78rem; font-weight: 650; white-space: nowrap; }
-    .badge-draft, .badge-awaiting_information { background: #fff4d6; color: #805b00; }
-    .badge-prepared { background: #fff0e6; color: #963c00; }
-    .badge-reviewed, .badge-ready_for_review { background: #e7f6ed; color: #11643a; }
-    .empty-state { border: 1px dashed var(--border); background: #fbfcfe; border-radius: 8px; padding: 1.5rem; color: var(--muted); }
-    .filters { display: flex; align-items: end; flex-wrap: wrap; gap: .75rem; margin: 1rem 0; }
-    .pagination { display: flex; align-items: center; justify-content: center; gap: .9rem; margin-top: 1.1rem; }
-    .filters label { flex: 1 1 15rem; max-width: 30rem; }
-    .form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .9rem 1.1rem; }
-    .form-grid > [hidden] { display: none; }
-    .form-grid > label, .form-grid p { margin: 0; }
-    .form-grid input, .form-grid textarea, .form-grid select, textarea { width: 100%; max-width: none; padding: .65rem .7rem; border: 1px solid var(--border); border-radius: 6px; font: inherit; background: #fff; }
-    .form-actions { grid-column: 1 / -1; display: flex; justify-content: flex-end; gap: .65rem; border-top: 1px solid var(--border); padding-top: 1rem; }
-    .notice { display: flex; flex-direction: column; gap: .25rem; border-radius: 7px; padding: .8rem 1rem; margin: .8rem 0; }
-    #assignment-missing-notice[hidden] { display: none; }
-    .notice.info { background: var(--accent-soft); color: #183b70; }
-    .missing-field-list { margin-top: .2rem; }
-    .missing-field-list summary { cursor: pointer; }
-    .missing-field-list ul { margin: .35rem 0 0; padding-left: 1.5rem; }
-    .assignment-missing-fields { display: flex; flex-wrap: wrap; column-gap: 1.25rem; row-gap: .25rem; margin: 0; padding: 0; list-style: none; }
-    .drop-zone { display: flex; min-height: 9rem; cursor: pointer; flex-direction: column; align-items: center; justify-content: center; gap: .35rem; border: 2px dashed #b5c4d8; border-radius: 10px; background: #f8fbff; color: var(--text); }
-    .drop-zone:hover, .drop-zone.dragover { background: var(--accent-soft); border-color: var(--accent); }
-    .drop-zone span { color: var(--muted); }
-    .drop-zone input { margin-top: .4rem; max-width: 20rem; }
-    .drop-selection { font-weight: 600; }
-    .document-preview { width: 100%; height: min(75vh, 900px); min-height: 32rem; border: 1px solid var(--border); border-radius: 8px; background: #eef1f5; }
-    .tiff-page-tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem; margin: .5rem 0; }
-    .tiff-page-tools [data-tiff-page-label] { color: var(--muted); text-align: center; }
-    .tiff-page-tools button { flex: 0 0 auto; }
-    [data-tiff-page-retry][hidden] { display: none; }
-    .review-workspace { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(32rem, .9fr); align-items: start; gap: 1rem; }
-    .assignment-evidence-workspace { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(28rem, .9fr); align-items: start; gap: 1rem; }
-    .assignment-source { min-width: 0; margin: 0; }
-    .assignment-source select { width: 100%; max-width: none; padding: .65rem .7rem; border: 1px solid var(--border); border-radius: 6px; font: inherit; background: #fff; }
-    .review-source { position: sticky; top: 1rem; min-width: 0; }
-    .review-fields-jump { display: none; }
-    .image-tools { display: flex; flex-wrap: wrap; gap: .4rem; margin: .6rem 0; }
-    .image-preview-viewport { display: flex; align-items: center; justify-content: center; width: 100%; height: min(75vh, 900px); min-height: 32rem; overflow: auto; border: 1px solid var(--border); border-radius: 8px; background: #eef1f5; }
-    .image-preview-viewport img { display: block; max-width: 100%; max-height: 100%; object-fit: contain; transform-origin: center; transition: transform .12s ease; }
-    @media (max-width: 1200px) { .review-workspace, .assignment-evidence-workspace { grid-template-columns: minmax(0, 1fr); } .review-source { position: static; } .review-fields-jump { display: inline; } }
-    @media (max-width: 820px) { .page-heading { align-items: start; flex-direction: column; } }
-    @media (max-width: 620px) { .form-grid { grid-template-columns: 1fr; } .form-actions { justify-content: stretch; flex-wrap: wrap; } .document-preview, .image-preview-viewport { min-height: 22rem; } }
-  </style>
   <link rel="stylesheet" href="{{ url_for('static', path='app.css') }}?v={{ review_asset_versions['app.css'] }}">
   {% block head %}{% endblock %}
 </head>
-<body class="bg-sro-canvas text-sro-ink antialiased">
+<body>
+  {% macro brand() %}
+    <span class="app-brand">
+      <svg aria-hidden="true" width="32" height="32" viewBox="0 0 32 32" fill="none">
+        <rect width="32" height="32" rx="9" fill="currentColor"/>
+        <path d="M22 8H12a5 5 0 0 0-5 5v8" stroke="#fff" stroke-width="3"/>
+        <path d="M10 24h10a5 5 0 0 0 5-5v-8" stroke="#fff" stroke-width="3"/>
+        <path d="m12 16 3 3 6-7" stroke="#fff" stroke-width="2.3" stroke-linejoin="round"/>
+      </svg>СРО-робот
+    </span>
+  {% endmacro %}
+  {% macro icon(key) -%}
+    {% set paths = {
+      'kad':'M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 0 1 15 0ZM16 16l5 5',
+      'persons':'M13 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0ZM2 21v-1a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v1M17 5a4 4 0 0 1 0 7m1 4q4 1 4 5',
+      'organizations':'M2 21h20M4 21V4h10v17m0-12h6v12M8 8h2m-2 4h2m-2 4h2',
+      'assignments':'M8 5H5v16h14V5h-3M8 3h8v4H8zM8 14l3 3 5-6',
+      'mixed':'M12 16V3m-5 5 5-5 5 5M3 15v5h18v-5',
+      'logout':'M10 4H4v16h6m-1-8h12m-5-5 5 5-5 5',
+      'plus':'M5 12h14M12 5v14',
+      'history':'M3 4v6h6M3 10a9 9 0 1 1 1 7m8-10v5l3 2',
+      'folder':'M3 5h7l3 3h8v12H3Z',
+      'metrics':'M5 20v-6m7 6V4m7 16V9',
+      'file':'M5 3h9l5 5v13H5ZM14 3v6h5M9 13h6m-6 4h4'
+    } %}
+    <svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="{{ paths[key] }}"/></svg>
+  {%- endmacro %}
   <a class="skip-link" href="#main-content">Перейти к содержимому</a>
   {% set current_path = request.url.path %}
   {% set registry = registry|default(request.query_params.get('registry', 'persons')) %}
-  {% set mixed_upload_active = (current_path == '/debtors/intake' and registry == 'mixed') or current_path.startswith('/upload-batches/') %}
+  {% set mixed_upload_active = (current_path == '/debtors/intake' and registry == 'mixed') or current_path.startswith('/upload-batches/') or (current_path.startswith('/intake-history') and request.query_params.get('source') != 'kad') %}
   {% if mixed_upload_active %}{% set section_active = 'mixed' %}
-  {% elif current_path.startswith('/assignments') %}{% set section_active = 'assignments' %}
+  {% elif current_path.startswith(('/assignments', '/assignment-workdays')) %}{% set section_active = 'assignments' %}
   {% elif current_path.startswith('/case-packages') %}{% set section_active = 'kad' %}
   {% elif current_path == '/intake-history' and request.query_params.get('source') == 'kad' %}{% set section_active = 'kad' %}
   {% elif current_path in ('/debtors/intake', '/debtors/intake/metrics', '/kad-helper') and not request.query_params.get('registry') and not request.query_params.get('intake') %}{% set section_active = 'kad' %}
@@ -188,22 +55,20 @@
   <div class="app-shell">
     {% if user is defined and user %}
     <header class="app-topbar">
-      <span class="app-brand">
-        <svg aria-hidden="true" width="32" height="32" viewBox="0 0 32 32" fill="none">
-          <path d="M4 5h10l4 4h10v17H4z" stroke="currentColor" stroke-width="2.3" stroke-linejoin="round"/>
-          <path d="M10 17l4 4 8-8" stroke="#65e1cb" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
-        </svg>СРО-робот
-      </span>
+      {{ brand() }}
       <nav class="app-nav" aria-label="Разделы">
         <button type="button" id="app-nav-toggle" class="app-nav-toggle" aria-controls="app-navigation" aria-expanded="false" hidden>Разделы</button>
         <ul class="app-nav-list" id="app-navigation">
         {% for title, target, section in menu %}
-          <li><a href="{{ target }}" class="app-nav-link{% if section_active == section %} is-current current{% endif %}"{% if section_active == section %} aria-current="page"{% endif %}>{{ title }}</a></li>
+          <li><a href="{{ target }}" class="app-nav-link{% if section_active == section %} is-current current{% endif %}"{% if section_active == section %} aria-current="page"{% endif %}>{{ icon(section) }}{{ title }}</a></li>
         {% endfor %}
         </ul>
       </nav>
-      <div class="app-user-bar"><span>{{ user.full_name or user.login }}</span>
-        <form class="inline" method="post" action="{{ url_for('logout') }}"><button class="app-logout" type="submit">Выйти</button></form>
+      {% set employee = user.full_name or user.login|default('') %}
+      <div class="app-user-bar">
+        <span class="avatar" aria-hidden="true">{{ employee[:1]|upper }}</span>
+        <span class="employee" title="{{ employee }}">{{ employee }}</span>
+        <form class="inline" method="post" action="{{ url_for('logout') }}"><button class="app-logout" type="submit" title="Выйти">{{ icon("logout") }}<span class="sr-only">Выйти</span></button></form>
       </div>
     </header>
     {% endif %}

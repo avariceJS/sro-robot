@@ -2334,6 +2334,8 @@ class BulkProcessingPostgresTests(unittest.TestCase):
         test_app.include_router(router)
         test_app.mount("/static", StaticFiles(directory="app/web/static"), name="static")
         test_app.add_api_route("/", lambda: {}, name="tasks_page")
+        test_app.add_api_route("/upload", lambda: {}, methods=["POST"], name="upload_documents")
+        test_app.add_api_route("/intake-history", lambda: {}, name="intake_history_page")
         test_app.add_api_route("/debtors/intake", lambda: {}, name="debtor_intake_page")
         test_app.add_api_route("/logout", lambda: {}, name="logout")
         test_app.add_api_route("/tasks/{task_id}", lambda task_id: {}, name="task_page")
@@ -2439,6 +2441,8 @@ class BulkProcessingPostgresTests(unittest.TestCase):
             first = client.get("/debtors", params={"q": tag})
             debtor_first_page_ms = (time.perf_counter() - start) * 1000
             self.assertEqual(first.status_code, 200)
+            self.assertIn('href="http://testserver/intake-history"', first.text)
+            self.assertIn('action="http://testserver/upload"', first.text)
             self.assertIn("Всего 1005", first.text)
             self.assertIn("Страница 1 из 21", first.text)
             collected = set(map(int, re.findall(r"/debtors/(\d+)", " ".join(

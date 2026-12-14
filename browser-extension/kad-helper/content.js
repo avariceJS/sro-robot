@@ -60,13 +60,15 @@
     if (!panel) {
       panel = document.createElement('section');
       panel.id = 'sro-kad-helper';
-      panel.style.cssText = 'position:fixed;right:12px;bottom:12px;z-index:2147483647;width:380px;max-width:90vw;max-height:60vh;overflow:auto;background:white;color:#111;border:2px solid #236799;padding:14px;font:14px/1.5 sans-serif;box-shadow:0 2px 10px #777';
+      panel.style.cssText = 'position:fixed;right:16px;bottom:16px;z-index:2147483647;box-sizing:border-box;width:380px;max-width:90vw;max-height:60vh;overflow:auto;overflow-wrap:anywhere;background:white;color:#191e30;border:1px solid #dfe2eb;border-radius:12px;padding:20px;font:15px/1.5 system-ui,sans-serif;box-shadow:0 6px 24px #191e3026';
       const title = document.createElement('strong');
+      title.style.cssText = 'font:650 16px system-ui,sans-serif;color:#4347cb';
       title.textContent = 'СРО Робот — КАД · ' + extensionApi.runtime.getManifest().version;
       status = document.createElement('p');
       status.setAttribute('role', 'status');
       choices = document.createElement('div');
       stop = document.createElement('button');
+      stop.style.cssText = 'background:white;color:#b22b3b;border:1px solid #efb4bd;border-radius:8px;padding:8px 14px;font:550 14px system-ui,sans-serif;cursor:pointer';
       stop.textContent = 'Остановить';
       stop.addEventListener('click', () => {
         abort.abort();
@@ -144,6 +146,7 @@
       }
       const link = document.createElement('a');
       link.textContent = `${candidate.label} · ${dateLabel} · проверить этот PDF`;
+      link.style.cssText = 'color:#4347cb;font:550 14px/1.5 system-ui,sans-serif';
       link.href = candidate.url;
       link.addEventListener('click', event => {
         event.preventDefault();

@@ -206,6 +206,13 @@
       const heading = documentApi.createElement("h3");
       text(heading, `${GROUP_LABELS[groupName] || groupName} (${(rows || []).length})`);
       section.append(heading);
+      if (rows.some(row => row.role_review_required)) {
+        const note = documentApi.createElement("p");
+        note.className = "role-guidance";
+        note.setAttribute("role", "note");
+        text(note, "Сверьте отмеченные роли по оригиналу. Автоматическое распределение не заменяет проверку сотрудника.");
+        section.append(note);
+      }
       const list = documentApi.createElement("div");
       list.className = "mixed-batch-rows";
       for (const row of rows || []) {
@@ -236,6 +243,7 @@
     const article = documentApi.createElement("article");
     article.className = "mixed-batch-row";
     article.dataset.fileIndex = String(row.file_index);
+    article.dataset.state = row.status || "pending";
     const head = documentApi.createElement("div");
     head.className = "mixed-batch-row-head";
     const title = documentApi.createElement("div");
@@ -288,7 +296,7 @@
     actions.className = "mixed-batch-actions";
     const reviewLink = link(documentApi, row.preview_url || row.task_url,
       ["new", "recognizing", "failed"].includes(row.status) ? "Открыть задание" : "Сверить поля");
-    if (reviewLink) reviewLink.className = "btn btn-primary";
+    if (reviewLink) reviewLink.className = "review-link";
     appendAction(actions, reviewLink);
     appendAction(actions, link(documentApi, row.source_url, "Исходный файл"));
     appendAction(actions, link(documentApi, row.assignment_url, "Открыть черновик назначения"));
@@ -339,11 +347,10 @@
       article.append(reason);
     }
     if (row.role_review_required) {
-      const roleWarning = documentApi.createElement("p");
-      roleWarning.className = "field-warning";
-      roleWarning.setAttribute("role", "note");
-      text(roleWarning, "Сверьте предложенную роль по оригиналу. Автоматическое распределение не заменяет проверку сотрудника.");
-      article.append(roleWarning);
+      const roleWarning = documentApi.createElement("span");
+      roleWarning.className = "role-check";
+      text(roleWarning, "Сверить роль");
+      title.append(roleWarning);
     }
     if (!recognitionOnly && !isApplicant && row.prepare_block_reason && !row.can_prepare && row.status !== "awaiting_preview") {
       const blocked = documentApi.createElement("p");
@@ -565,6 +572,33 @@
         await refresh();
       },
     };
+    // Only the recognition queue supports filtering. Never hide a selection
+    // from an employee preparing a batch save.
+    const tools = rootNode.querySelector(".batch-tools");
+    function filterRows() {
+      if (!tools) return;
+      const query = tools.querySelector("[data-batch-query]").value.trim().toLowerCase();
+      const filter = tools.querySelector("[data-batch-filter]").value;
+      let visible = 0;
+      for (const group of rootNode.querySelectorAll(".mixed-batch-group")) {
+        let matches = 0;
+        for (const row of group.querySelectorAll(".mixed-batch-row")) {
+          const name = row.querySelector("strong").textContent.toLowerCase();
+          const state = row.dataset.state;
+          const accepted = !filter || (filter === "pending"
+            ? ["new", "recognizing", "pending"].includes(state) : state === filter);
+          row.hidden = !accepted || !name.includes(query);
+          if (!row.hidden) matches++;
+        }
+        group.hidden = !matches;
+        visible += matches;
+      }
+      text(tools.querySelector("[data-batch-found]"), query || filter ? `Найдено: ${visible}` : "");
+    }
+    if (tools) {
+      tools.hidden = false;
+      tools.addEventListener("input", filterRows);
+    }
     const refresh = createListRefresher(
       () => getState(rootNode.dataset.apiUrl, fetchImpl),
       (state) => {
@@ -574,6 +608,7 @@
           if (!row || !row.can_save || !row.preview_token) selected.delete(index);
         }
         render(rootNode, latestState, handlers);
+        filterRows();
       },
       (error) => {
         const progress = rootNode.querySelector("[data-mixed-progress]");

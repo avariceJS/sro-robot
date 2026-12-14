@@ -55,7 +55,7 @@
           {% endif %}
         </td>
         <td role="cell">{{ row.summary or "—" }}</td>
-        <td role="cell">{{ row.act_date or "—" }}</td>
+        <td role="cell" class="act-date">{{ row.act_date or "—" }}</td>
         <td role="cell"><span class="status" data-state="{{ row.task.status.value }}">{{ row.status_ru }}</span></td>
         <td role="cell">
           <div class="task-row-links">

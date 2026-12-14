@@ -22,13 +22,13 @@ class _URL(str):
 
 def test_mixed_registry_entry_renders_upload_only_page():
     template = Environment(loader=DictLoader({
-        "base.html": "{% block title %}{% endblock %}{% block extra_head %}{% endblock %}{% block content %}{% endblock %}",
+        "base.html": (TEMPLATES / "base.html").read_text(),
         "tasks.html": (TEMPLATES / "tasks.html").read_text(),
     })).get_template("tasks.html")
     rendered = template.render(
-        request=SimpleNamespace(query_params={"registry": "mixed"}),
+        request=SimpleNamespace(query_params={"registry": "mixed"}, url=SimpleNamespace(path="/debtors/intake")),
         url_for=_url_for,
-        review_asset_versions={"upload-batch.js": "1"},
+        review_asset_versions={"upload-batch.js": "1", "staff-controls.js": "1", "app.css": "1"},
         upload_idempotency_key="0" * 48,
         upload_max_files=20,
         upload_max_batch_files=100,
@@ -104,6 +104,10 @@ def test_batch_work_exposes_exact_same_batch_registry_folders():
     assert "Все документы" in rendered
     assert 'data-recognition-only="false"' in rendered
     assert "registry=mixed#document-upload" in rendered
+
+    assert "data-batch-query" not in rendered
+    recognition = template.render(**context, recognition_only=True)
+    assert "data-batch-query" in recognition and "data-batch-filter" in recognition
 
     filtered = template.render(**{**context, "selected_registry": "persons"})
     assert 'aria-current="page">Физические лица · 2' in filtered

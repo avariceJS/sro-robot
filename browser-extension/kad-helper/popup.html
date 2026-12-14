@@ -1,7 +1,24 @@
-<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Помощник КАД</title>
-<body style="font:14px system-ui,sans-serif;min-width:280px;margin:0;padding:18px;color:#172033"><p style="margin:0;color:#2457a7;font-weight:700">СРО Робот</p><h1 style="font-size:19px;margin:6px 0 8px">Помощник КАД</h1>
-<p style="line-height:1.5;color:#475569">Поиск начинается на странице документов. Выберите документ в видимой хронологии; PDF будет передан на офисный сервер для проверки и OCR.</p>
-<p id="status" role="status" aria-live="polite" style="padding:10px;background:#f1f5f9;border-radius:8px;line-height:1.45">Проверяем разрешение браузера для передачи PDF…</p>
-<button id="open-office" type="button" style="width:100%;padding:10px;border:0;border-radius:8px;background:#2457a7;color:white;font-weight:700;cursor:pointer">Открыть СРО Робот</button>
-<button id="enable-pdf" type="button" style="display:none;width:100%;margin-top:8px;padding:9px;border:1px solid #cbd5e1;border-radius:8px;background:white;color:#172033">Разрешить передачу PDF</button>
-<script src="popup.js"></script></body></html>
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Помощник КАД</title>
+<style>
+  body { margin: 0; width: 310px; padding: 20px; font: 14px/1.5 system-ui,sans-serif; color: #50586c; }
+  strong { color: #4347cb; }
+  h1 { margin: 12px 0 6px; font-size: 21px; letter-spacing: -.03em; color: #191e30; }
+  p { margin: 0 0 16px; }
+  #status { background: #f0f2fb; color: #353d51; padding: 12px; border-radius: 8px; }
+  button { width: 100%; padding: 10px; font: inherit; font-weight: 600; cursor: pointer; border: 1px solid #c8cdda; border-radius: 8px; color: #191e30; background: white; }
+  #open-office { background: #4347cb; color: white; border-color: transparent; }
+  #enable-pdf { display: none; margin-top: 8px; }
+  button:focus-visible { outline: 2px solid #4347cb; outline-offset: 3px; }
+</style>
+<strong>СРО-робот</strong>
+<h1>Помощник КАД</h1>
+<p>Укажите номер дела в разделе «Поиск в КАД». Выбранный PDF поступит на офисный сервер для распознавания и проверки.</p>
+<p id="status" role="status" aria-live="polite">Проверяем разрешение браузера для передачи PDF…</p>
+<button id="open-office" type="button">Открыть СРО Робот</button>
+<button id="enable-pdf" type="button">Разрешить передачу PDF</button>
+<script src="popup.js"></script>
+</html>

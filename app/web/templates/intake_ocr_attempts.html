@@ -17,8 +17,9 @@
   <a class="btn-primary" href="{{ url_for('intake_ocr_retry_reviews_page', operation_id=operation.id) }}">Проверить результаты повторов</a>
 </section>
 {% endif %}
+<div class="panel receipt-list">
 {% for receipt in receipts %}
-<section class="panel" aria-label="Поступление {{ receipt.item.filename }}">
+<section aria-label="Поступление {{ receipt.item.filename }}">
   <h2>{{ receipt.item.filename }}</h2>
   <p>Часть загрузки принята {{ received_time(operation.created_at) }}.</p>
   {% if receipt.item.received_by %}<p>Принял: {{ receipt.item.received_by.full_name or receipt.item.received_by.login }}.</p>{% endif %}
@@ -30,4 +31,5 @@
   {% endif %}
 </section>
 {% endfor %}
+</div>
 {% endblock %}

@@ -335,7 +335,7 @@ test('popup uses the browser namespace to open the office search without requiri
   await open();
   assert.equal(context.chrome, undefined);
   assert.equal(opened, 'http://localhost:8000/debtors/intake');
-  assert.match(elements['#status'].textContent, /нужный реестр/);
+  assert.match(elements['#status'].textContent, /Укажите номер дела и нажмите «Найти дело в КАД»/);
 });
 
 test('Chrome popup checks the install-time debugger permission and does not request it', async () => {

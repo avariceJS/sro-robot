@@ -1227,7 +1227,7 @@ class AssignmentDraftRouteTests(unittest.TestCase):
             ("synthetic.jpg", "source-image"),
             ("synthetic.jpeg", "source-image"),
             ("synthetic.png", "source-image"),
-            ("synthetic.pdf", "document-preview"),
+            ("synthetic.pdf", 'id="debtor-source-preview"'),
             ("synthetic.gif", "Встроенный просмотр поддерживает PDF, JPEG и PNG"),
         ):
             with self.subTest(filename=filename):
@@ -2078,7 +2078,8 @@ class AssignmentDraftRouteTests(unittest.TestCase):
         self.assertIn("Новый &amp; точный заявитель", response.text)
         self.assertIn("Арбитражный управляющий", response.text)
         self.assertIn("Протоколы", response.text)
-        self.assertIn("white-space: pre-wrap", response.text)
+        self.assertIn('class="revision-value"', response.text)
+        self.assertRegex(self.client.get("/static/app.css").text, r"\.revision-value[^{]*\{[^}]*white-space: pre-wrap")
         self.assertIn("Протокол № 1\nПродолжение", response.text)
         self.assertIn("Готово к проверке", response.text)
         self.assertIn("пусто", response.text)

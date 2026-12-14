@@ -8,6 +8,7 @@
 {% endblock %}
 {% block title %}Задание {{ task.id }} — СРО-робот{% endblock %}
 {% block content %}
+<p id="poll-warning" class="notice danger" aria-live="polite" hidden>Не удалось обновить состояние. Данные на экране могли устареть.</p>
 {% set review_editable = task.status in (TaskStatus.needs_review, TaskStatus.approved) and not review_conflict and not person_chrome_autostart %}
 {% set registry_tasks_url = url_for('tasks_page').include_query_params(**({'registry': request.query_params.get('registry')} if request.query_params.get('registry') else {})) %}
 {% set from_registry = request.query_params.get('from_registry') %}
@@ -31,18 +32,18 @@
     {% for f in fields %}<input type="hidden" name="{{ f.attr }}" value="{{ submitted_review_values.get(f.attr, '') }}">{% endfor %}
     <button class="btn-primary" type="submit">Сверить исправления с текущей версией</button>
   </form>
-  <table>
+  <div class="table-wrap"><table>
     <thead><tr><th>Поле</th><th>Сохранено сейчас</th><th>Введено, но не сохранено</th></tr></thead>
     <tbody>
       {% for f in fields %}
       <tr>
         <th scope="row">{{ f.title }}</th>
-        <td><pre class="review-conflict-value" style="white-space: pre-wrap; overflow-wrap: anywhere">{{ current_review_values.get(f.attr, "") }}</pre></td>
-        <td><pre class="review-conflict-value" style="white-space: pre-wrap; overflow-wrap: anywhere">{{ submitted_review_values.get(f.attr, "") }}</pre></td>
+        <td><pre class="review-conflict-value">{{ current_review_values.get(f.attr, "") }}</pre></td>
+        <td><pre class="review-conflict-value">{{ submitted_review_values.get(f.attr, "") }}</pre></td>
       </tr>
       {% endfor %}
     </tbody>
-  </table>
+  </table></div>
 </div>
 {% endif %}
 {% if review_recovery %}
@@ -59,8 +60,8 @@
       {% if submitted_review_values.get(f.attr, current_review_values.get(f.attr, '')) != current_review_values.get(f.attr, '') %}
       <tr>
         <th scope="row">{{ f.title }}</th>
-        <td><pre class="review-conflict-value" style="white-space: pre-wrap; overflow-wrap: anywhere">{{ current_review_values.get(f.attr, '') }}</pre></td>
-        <td><pre class="review-conflict-value" style="white-space: pre-wrap; overflow-wrap: anywhere">{{ submitted_review_values.get(f.attr, '') }}</pre></td>
+        <td><pre class="review-conflict-value">{{ current_review_values.get(f.attr, '') }}</pre></td>
+        <td><pre class="review-conflict-value">{{ submitted_review_values.get(f.attr, '') }}</pre></td>
         {% if task.status in (TaskStatus.needs_review, TaskStatus.approved) %}<td>
           {% if f.attr in copyable_review_values %}<button type="button" data-conflict-copy data-form="review-form" data-target="{{ f.attr }}" data-value="{{ copyable_review_values[f.attr] }}">Перенести в форму</button>
           {% elif f.choices %}<small>Это значение отсутствует среди допустимых вариантов; выберите вариант вручную.</small>
@@ -251,7 +252,7 @@
       hx-swap="innerHTML"
       {% endif %}
     >
-      <span class="status">{% if recognition_only and manual_sro_preview_enabled and task.status == TaskStatus.writing %}Подготавливается форма СРО и снимки{% elif recognition_only and manual_sro_preview_enabled and task.status == TaskStatus.awaiting_preview %}Снимки формы СРО готовы для ручной сверки; сохранение отключено{% elif recognition_only and task.status in (TaskStatus.writing, TaskStatus.awaiting_preview) %}Данные распознаны; проверьте поля и оригинал{% else %}{{ status_ru }}{% endif %}</span>
+      <span class="status" data-task-state="{{ task.status.value }}">{% if recognition_only and manual_sro_preview_enabled and task.status == TaskStatus.writing %}Подготавливается форма СРО и снимки{% elif recognition_only and manual_sro_preview_enabled and task.status == TaskStatus.awaiting_preview %}Снимки формы СРО готовы для ручной сверки; сохранение отключено{% elif recognition_only and task.status in (TaskStatus.writing, TaskStatus.awaiting_preview) %}Данные распознаны; проверьте поля и оригинал{% else %}{{ status_ru }}{% endif %}</span>
     </span>
     </div>
     {% if kad_source %}

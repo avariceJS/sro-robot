@@ -89,6 +89,7 @@ test("assignment edit warns before leaving changed values, but allows restore an
     },
     querySelectorAll(selector) {
       if (selector === "time[data-local-time]") return [];
+      if (selector === "table[data-sortable]") return [];
       if (selector === "[data-tiff-preview]") return [];
       if (selector === "form[data-unsaved-guard]") return [form];
       if (selector === "form[data-unsaved-submit-target]") return [];
@@ -154,6 +155,7 @@ test("explicit review recovery submit protects proposals without a false leave w
     addEventListener() {},
     querySelectorAll(selector) {
       if (selector === "time[data-local-time]") return [];
+      if (selector === "table[data-sortable]") return [];
       if (selector === "[data-tiff-preview]") return [];
       if (selector === "form[data-unsaved-guard]") return [guardedForm];
       if (selector === "form[data-unsaved-submit-target]") return [recoveryForm];
@@ -198,6 +200,7 @@ test("server-returned unsaved values still warn before leaving the form", async 
     addEventListener() {},
     querySelectorAll(selector) {
       if (selector === "time[data-local-time]") return [];
+      if (selector === "table[data-sortable]") return [];
       if (selector === "[data-tiff-preview]") return [];
       if (selector === "form[data-unsaved-guard]") return [form];
       if (selector === "form[data-unsaved-submit-target]") return [];
@@ -554,4 +557,48 @@ test("SRO registry checks are explicit, scoped and invalidated by edits or a new
   assert.match(warning.textContent, /Обновите/);
   await handlers.lookup({});
   assert.equal(requests.length, 3);
+});
+
+test("registry sorting keeps row actions attached and restores the original cursor order", async () => {
+  const header = (cellIndex, sort) => ({
+    cellIndex, dataset: { sort },
+    replaceChildren(button) { this.button = button; },
+    setAttribute(name, value) { this[name] = value; },
+    getAttribute(name) { return this[name]; },
+    removeAttribute(name) { delete this[name]; },
+  });
+  const name = header(0, "name");
+  const date = header(1, "date");
+  const row = (id, day) => ({
+    id, cells: [
+      { querySelector: () => ({ textContent: "ООО " + id }) },
+      { querySelector: () => ({ dateTime: "2026-01-" + day }) },
+    ],
+  });
+  const original = [row(3, 10), row(12, 12), row(2, 11)];
+  const body = { rows: original, append(...rows) { this.rows = rows; } };
+  const table = { tBodies: [body], parentElement: {}, querySelectorAll: () => [name, date] };
+  const document = {
+    querySelectorAll: selector => selector === "table[data-sortable]" ? [table] : [],
+    createElement: () => ({
+      setAttribute() {},
+      addEventListener(event, callback) { this[event] = callback; },
+    }),
+    getElementById() { return null; },
+    addEventListener() {},
+  };
+  const source = await readFile(new URL("../app/web/static/staff-controls.js", import.meta.url), "utf8");
+  vm.runInNewContext(source, { document, window: { addEventListener() {} }, Event });
+  const order = () => body.rows.map(item => item.id);
+  name.button.click();
+  assert.deepEqual(order(), [2, 3, 12]);
+  date.button.click();
+  assert.equal(name["aria-sort"], undefined);
+  assert.equal(date["aria-sort"], "ascending");
+  assert.deepEqual(order(), [3, 2, 12]);
+  date.button.click();
+  assert.deepEqual(order(), [12, 2, 3]);
+  date.button.click();
+  assert.equal(date["aria-sort"], undefined);
+  original.forEach((item, index) => assert.equal(body.rows[index], item));
 });

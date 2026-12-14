@@ -12,6 +12,16 @@ general section navigation. On small screens open **Разделы**. Keep
 contextual actions on the page when they open an upload control, carry
 forward a case or date, or return to a specific batch or OCR attempt.
 
+On desktop, select a name, case or date column in the debtor or assignment
+registry to sort the visible page. Select it again to reverse the order and
+a third time to restore the server order. Search and state filters apply to
+the registry. Pagination continues to use the original server cursor.
+
+In recognition-only batch results, filename and state filters stay active
+during refresh. Group totals describe the full batch. The match count shows
+the filtered subset. The separate external-action workflow keeps selections
+visible. Each flagged document retains a role check beside the filename.
+
 Both debtor registries accept pasted images, dropped files and a file picker
 directly above the list. Each selection starts local recognition immediately.
 The status row links directly to the document for review. Pasting into search
@@ -172,9 +182,17 @@ real record or qualify an unverified flow.
 
 - Keep internal card, appointment, source task, and external SRO receipt states
   distinct in labels and actions.
-- The office uses the existing Flowbite 4.0.2 and Tailwind 4.3.0 build with
-  Jinja templates. Rebuild the local stylesheet with `npm run build:css` when
-  changing its classes. Native controls keep the browser's built-in semantics.
+- `app/web/styles/foundation.css` defines tokens, typography, shell, forms and
+  feedback. `worklists.css` owns tables, search and intake. `app.css` combines
+  these with evidence controls and workflow-specific styles. Use the shared
+  Jinja shell and native controls. Do not mount a second component runtime.
+- Run `npm ci` and `npm run build:css` after dependency changes. Rebuild after
+  template or style edits. Commit generated CSS, local icons, Inter Latin and
+  Cyrillic subsets and the OFL notice. The build uses Tailwind 4.3.0, Flowbite
+  4.0.2 and Fontsource Inter 5.3.2. The browser requests local assets only.
+- HTMX replaces the task list. Keep the document scroll position on the page
+  and feedback outside the replaced fragment. Check polling failures, restored
+  connectivity, keyboard sorting, mobile rows and preserved form edits.
 - Keep destructive or external decisions explicit and attributable to the
   initiating employee. Preserve unsaved edits and stale-write conflicts.
 - Keep unknown external outcomes on hold for read-only reconciliation.

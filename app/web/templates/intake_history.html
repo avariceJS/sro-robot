@@ -25,15 +25,15 @@
 <div class="panel" role="status">В этой загрузке нет заданий, которые сейчас можно безопасно вернуть в очередь. Текущие задания не изменены.</div>
 {% endif %}
 {% if operations %}
-<div class="table-wrap"><table>
-  <thead><tr><th>Принята</th><th>Сотрудник</th><th>Файлы</th><th>Задания и состояние</th><th></th></tr></thead>
-  <tbody>
+<div class="table-wrap history-list"><table role="table">
+  <thead role="rowgroup"><tr role="row"><th role="columnheader">Принята</th><th role="columnheader">Сотрудник</th><th role="columnheader">Файлы</th><th role="columnheader">Задания и состояние</th><th role="columnheader"></th></tr></thead>
+  <tbody role="rowgroup">
     {% for operation in operations %}
-    <tr>
-      <td>{{ received_time(operation.created_at) }}</td>
-      <td>{{ operation.operator }}</td>
-      <td>
-        {{ operation.item_count }}
+    <tr role="row">
+      <td role="cell">{{ received_time(operation.created_at) }}</td>
+      <td role="cell">{{ operation.operator }}</td>
+      <td role="cell">
+        <span class="mobile-label" aria-hidden="true">Файлы</span>{{ operation.item_count }}
         {% if filename_query %}
           <span class="muted">совпавших файлов: {{ operation.matching_filename_count }}</span>
           {% if operation.matching_filenames %}<ul>{% for filename in operation.matching_filenames %}<li>{{ filename }}</li>{% endfor %}</ul>{% endif %}
@@ -43,18 +43,18 @@
           {% if operation.omitted_filename_count %}<span class="muted">и ещё {{ operation.omitted_filename_count }}</span>{% endif %}
         {% endif %}
       </td>
-      <td>
-        {{ operation.task_count }}
+      <td role="cell">
+        <span class="mobile-label" aria-hidden="true">Задания</span>{{ operation.task_count }}
         {% if operation.status_counts %}<ul>{% for status in operation.status_counts %}<li>{{ status.label }}: {{ status.count }}</li>{% endfor %}</ul>{% endif %}
       </td>
-      <td>
+      <td role="cell">
         <a class="btn-primary" href="{{ url_for('tasks_page').include_query_params(intake=operation.operation_id) }}">Открыть задания</a>
         {% if operation.failed_count %}
         <a class="btn" href="{{ url_for('intake_ocr_attempts_page', operation_id=operation.operation_id) }}">Ошибки и попытки OCR ({{ operation.failed_count }})</a>
         {% endif %}
         {% if operation.recoverable_count %}
         <form method="post" action="{{ url_for('recover_intake_operation', operation_id=operation.operation_id) }}">
-          <button type="submit">Восстановить доставку OCR ({{ operation.recoverable_count }})</button>
+          <button class="btn-secondary" type="submit">Восстановить доставку OCR ({{ operation.recoverable_count }})</button>
         </form>
         <small class="muted">Только задания со статусом «принят». Файлы и задания не создаются повторно.</small>
         {% endif %}
@@ -67,10 +67,10 @@
   </tbody>
 </table></div>
 {% else %}
-<div class="panel"><p>Принятых загрузок пока нет.</p></div>
+<p class="panel empty-state">Принятых загрузок пока нет.</p>
 {% endif %}
 {% if pages > 1 %}
-<nav aria-label="Страницы истории загрузок">
+<nav class="pagination" aria-label="Страницы истории загрузок">
   {% if page > 1 %}<form class="inline" method="post" action="{{ url_for('intake_history_page') }}"><input type="hidden" name="page" value="{{ page - 1 }}"><input type="hidden" name="filename" value="{{ filename_query }}"><button type="submit">← Новее</button></form>{% endif %}
   <span>Страница {{ page }} из {{ pages }}</span>
   {% if page < pages %}<form class="inline" method="post" action="{{ url_for('intake_history_page') }}"><input type="hidden" name="page" value="{{ page + 1 }}"><input type="hidden" name="filename" value="{{ filename_query }}"><button type="submit">Старее →</button></form>{% endif %}

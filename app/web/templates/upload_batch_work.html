@@ -5,7 +5,7 @@
 <section class="page-heading app-page-heading">
   <div>
     <h1 id="mixed-batch-title">Результаты загрузки</h1>
-    {% if missing_chunks %}<p>Принято частей: {{ operations|length }} из {{ batch.chunk_count }}.</p>{% endif %}
+    <p>{% if operations %}Принято частей: {{ operations|length }} из {{ batch.chunk_count }}.{% else %}В этой партии пока нет принятых частей.{% endif %}</p>
   </div>
 </section>
 
@@ -59,33 +59,21 @@
          data-reconcile-url="{{ mixed_reconcile_url }}"
          data-recognition-only="{{ 'true' if recognition_only else 'false' }}"
          aria-labelledby="mixed-batch-title">
+  {% if recognition_only %}
+  <div class="batch-tools" hidden>
+    <label>Поиск в партии<input type="search" data-batch-query placeholder="Имя файла" autocomplete="off"></label>
+    <label>Состояние<select data-batch-filter>
+      <option value="">Все документы</option>
+      <option value="needs_review">Требуют проверки</option>
+      <option value="pending">Ожидают обработки</option>
+      <option value="failed">Ошибки</option>
+    </select></label>
+    <span role="status" data-batch-found></span>
+  </div>
+  {% endif %}
   <p class="mixed-batch-progress" data-mixed-progress role="status" aria-live="polite">Проверяем состояние обработки…</p>
   <div data-mixed-content aria-live="polite"></div>
 </section>
-<style>
-  .mixed-batch { margin: 1rem 0; padding: 1rem; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); }
-  .mixed-batch-folders { display: flex; flex-wrap: wrap; gap: .5rem; margin: 1rem 0; }
-  .mixed-batch-folders a { display: inline-block; padding: .45rem .7rem; border: 1px solid var(--border); border-radius: 7px; background: var(--surface); color: var(--text); text-decoration: none; }
-  .mixed-batch-folders a[aria-current="page"] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
-  .mixed-batch-toolbar, .mixed-batch-row-head { display: flex; align-items: flex-start; justify-content: space-between; gap: .8rem; }
-  .mixed-batch-progress { margin: 0; color: var(--muted); }
-  .mixed-batch-groups { display: grid; gap: 1rem; margin-top: 1rem; }
-  .mixed-batch-group { border-top: 1px solid var(--border); padding-top: .8rem; }
-  .mixed-batch-group h3 { margin: 0 0 .6rem; font-size: 1.05rem; }
-  .mixed-batch-rows { display: grid; gap: .6rem; }
-  .mixed-batch-row { border: 1px solid var(--border); border-radius: 8px; padding: .8rem; background: #fff; min-width: 0; }
-  .mixed-batch-row-head { align-items: center; }
-  .mixed-batch-row-title { display: flex; align-items: center; gap: .6rem; min-width: 0; overflow-wrap: anywhere; }
-  .mixed-batch-row-title strong { overflow-wrap: anywhere; }
-  .mixed-batch-state { color: var(--muted); font-size: .9rem; }
-  .mixed-batch-shots { display: grid; grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr)); gap: .6rem; margin-top: .6rem; }
-  .mixed-batch-shots img { display: block; width: 100%; border: 1px solid var(--border); border-radius: 5px; }
-  .mixed-batch-toolbar { align-items: center; margin: .5rem 0; }
-  .mixed-batch-actions { display: flex; flex-wrap: wrap; gap: .45rem; }
-  .mixed-batch-selection { display: flex; align-items: center; gap: .35rem; }
-  .mixed-batch-result { margin: .5rem 0 0; }
-  @media (max-width: 620px) { .mixed-batch-toolbar, .mixed-batch-row-head { display: block; } .mixed-batch-progress { text-align: left; } }
-</style>
 <script src="{{ url_for('static', path='mixed-batches.js') }}?v={{ review_asset_versions.get('mixed-batches.js', '') }}" defer></script>
 {% endif %}
 

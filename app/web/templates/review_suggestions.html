@@ -1,11 +1,11 @@
 {% if review_suggestions %}
 {% set suggestion_labels = {"fio":"ФИО в тексте документа", "last_name":"Фамилия (нормализованное предложение)", "first_name":"Имя (нормализованное предложение)", "middle_name":"Отчество (нормализованное предложение)", "inn":"ИНН", "address":"Адрес (фрагмент для сверки)", "address_kind":"Тип адреса", "birth_date":"Дата рождения (только для сверки)", "birth_place":"Место рождения (только для сверки)"} %}
-<section class="panel field-warning" aria-labelledby="review-suggestions-heading">
+<section class="panel suggestion-panel" aria-labelledby="review-suggestions-heading">
   <h2 id="review-suggestions-heading">Найден кандидат для ручной сверки</h2>
   <p>Эти сведения встретились в тексте документа, но их связь с должником не подтверждена. Совпадающие во всех вариантах OCR значения уже подставлены в редактируемые поля как черновик. Проверьте их по оригиналу, исправьте или очистите перед подтверждением. Дата и место рождения показаны только для сверки и не переносятся в карточку СРО.</p>
   {% for suggestion in review_suggestions %}
   <p class="field-warning">{{ suggestion.warning }}</p>
-  <table>
+  <div class="table-wrap"><table>
     <thead><tr><th>Поле для сверки</th><th>Предложение</th></tr></thead>
     <tbody>
       {% for attr, candidate in suggestion.fields.items() if attr != "snils" %}
@@ -23,7 +23,7 @@
       </tr>
       {% endfor %}
     </tbody>
-  </table>
+  </table></div>
   {% endfor %}
 </section>
 {% if review_editable %}<script src="{{ url_for('static', path='review-suggestions.js') }}" defer></script>{% endif %}

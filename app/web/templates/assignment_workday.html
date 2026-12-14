@@ -12,7 +12,7 @@
 </div>
 <p id="workday-folder-status" role="status" aria-live="polite" hidden></p>
 <script src="{{ url_for('static', path='assignment-workday.js') }}?v={{ review_asset_versions['assignment-workday.js'] }}" defer></script>
-<form class="filters" method="get" action="{{ url_for('assignment_workday_page') }}">
+<form class="panel filters workday-picker" method="get" action="{{ url_for('assignment_workday_page') }}">
   <label>Дата протокола <input type="date" name="day" required value="{{ day.isoformat() }}"></label>
   <button type="submit">Открыть день</button>
 </form>

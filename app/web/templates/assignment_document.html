@@ -1,15 +1,5 @@
 {% extends "base.html" %}
 {% block title %}{{ label }} — СРО-робот{% endblock %}
-{% block head %}
-<style>
-  .court-file-context {
-    display: grid; grid-template-columns: minmax(0, .85fr) minmax(0, 1.15fr);
-    gap: .35rem .75rem; overflow-wrap: anywhere;
-  }
-  .court-file-context dt { color: var(--muted); }
-  .court-file-context dd { margin: 0; }
-</style>
-{% endblock %}
 {% block content %}
 <p><a href="{{ url_for('assignment_documents_page', assignment_id=draft.id) }}">← Комплект для суда</a></p>
 <div class="page-heading">

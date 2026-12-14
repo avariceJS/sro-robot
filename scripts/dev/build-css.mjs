@@ -1,4 +1,4 @@
-import { readFile, writeFile, mkdir } from 'node:fs/promises';
+import { copyFile, readFile, writeFile, mkdir } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { createHash } from 'node:crypto';
 import postcss from 'postcss';
@@ -43,3 +43,10 @@ if (/url\(\s*["']?https?:\/\//i.test(builtCss)) {
 }
 await writeFile(output, builtCss);
 console.log(`Built ${output}; extracted ${extractedIcons} SVG references into ${icons.size} local icons; no data or remote asset URLs.`);
+
+const inter = resolve('node_modules/@fontsource-variable/inter');
+for (const subset of ['latin', 'cyrillic']) {
+  const name = `inter-${subset}-wght-normal.woff2`;
+  await copyFile(resolve(inter, 'files', name), resolve(dirname(output), name));
+}
+await copyFile(resolve(inter, 'LICENSE'), resolve(dirname(output), 'licenses/inter-OFL.txt'));

@@ -6,7 +6,8 @@
 <section class="page-heading app-page-heading">
   <div><h1>{{ 'Выбрать лицо для назначения' if source_task else registry_title }} <span class="result-count">Всего {{ total }}</span></h1></div>
   <div class="actions">
-    <a class="btn" href="{{ url_for('new_debtor_card_page') }}?entity_kind={{ 'legal_entity' if registry == 'organizations' else 'person' }}">Создать карточку вручную</a>
+    {% if not source_task %}<a class="quiet-link" href="{{ url_for('intake_history_page') }}">{{ icon('history') }}История загрузок</a>{% endif %}
+    <a class="btn btn-primary" href="{{ url_for('new_debtor_card_page') }}?entity_kind={{ 'legal_entity' if registry == 'organizations' else 'person' }}">{{ icon('plus') }}Создать карточку вручную</a>
   </div>
 </section>
 {% if not source_task %}
@@ -23,14 +24,14 @@
       <span><strong>Перетащите фото или PDF для распознавания</strong>
         <span class="registry-paste">или вставьте из буфера <kbd>Ctrl + V</kbd></span>
       </span>
-      <span class="btn btn-primary">Выбрать файлы</span>
+      <span class="btn">Выбрать файлы</span>
       <input id="document-files" type="file" name="files" multiple required accept=".pdf,.jpg,.jpeg,.png,.heic,.tif,.tiff,.bmp,.webp">
     </label>
     <noscript><button type="submit">Распознать</button></noscript>
     <div id="document-upload-status" role="status"></div>
   </form>
   <div id="registry-results" aria-live="polite"></div>
-  <div class="mt-2 text-right text-sm"><a href="{{ url_for('intake_history_page') }}">История загрузок</a></div>
+
 </section>
 <script src="{{ url_for('static', path='upload-batch.js') }}?v={{ review_asset_versions['upload-batch.js'] }}" defer></script>
 {% endif %}
@@ -46,13 +47,13 @@
   </form>
   {% if notice %}<p role="status">{{ notice }}</p>{% endif %}
   {% if cards %}
-  <div class="table-wrap app-table-wrap"><table role="table"><thead role="rowgroup"><tr role="row"><th scope="col" role="columnheader">Должник</th><th scope="col" role="columnheader">ИНН</th><th scope="col" role="columnheader">Дело</th><th scope="col" role="columnheader">Статус</th><th scope="col" role="columnheader">СРОАрбитр</th><th scope="col" role="columnheader">Обновлено</th>{% if source_task %}<th scope="col" role="columnheader">Выбор</th>{% endif %}</tr></thead><tbody role="rowgroup">
+  <div class="table-wrap app-table-wrap"><table role="table" data-sortable><thead role="rowgroup"><tr role="row"><th scope="col" role="columnheader" data-sort="name">Должник</th><th scope="col" role="columnheader">ИНН</th><th scope="col" role="columnheader" data-sort="case">Дело</th><th scope="col" role="columnheader">Статус</th><th scope="col" role="columnheader">СРОАрбитр</th><th scope="col" role="columnheader" data-sort="date">Обновлено</th>{% if source_task %}<th scope="col" role="columnheader">Выбор</th>{% endif %}</tr></thead><tbody role="rowgroup">
     {% for card in cards %}<tr role="row">
       {% set status_label = {'draft':'Черновик','prepared':'Требует проверки','reviewed':'Данные подтверждены'} %}
       {% set person_progress = card_progress_by_id.get(card.id) if card.entity_kind == 'person' else none %}
       {% set card_url = url_for('task_page', task_id=card.review_task_id).include_query_params(from_registry=registry) if card.review_task_id else url_for('debtor_card_page', debtor_id=card.id) %}
-      <td role="cell"><a class="primary-link" href="{{ card_url }}">{{ card.display_name }}</a><small>{{ entity_kinds.get(card.entity_kind, 'Неизвестный тип') }}</small>{% if card.earlier_card_id %}<small><a href="{{ url_for('debtor_card_page', debtor_id=card.earlier_card_id) }}">Предыдущий черновик</a></small>{% endif %}</td><td role="cell"><span class="mobile-label" aria-hidden="true">ИНН</span>{{ card.inn or "—" }}</td><td role="cell"><span class="mobile-label" aria-hidden="true">Дело</span>{{ card.values.get('case_number', {}).get('value') or "—" }}</td><td role="cell"><span class="badge badge-{{ card.preparation_state }}">{{ status_label.get(card.preparation_state, card.preparation_state) }}</span></td><td role="cell"><span class="mobile-label" aria-hidden="true">СРОАрбитр</span><span class="muted">{% if person_progress and person_progress.record_url %}<a href="{{ person_progress.record_url }}" target="_blank" rel="noopener">Открыть запись</a>{% elif person_progress and person_progress.state == 'reconcile' %}Требуется сверка{% else %}Не связана{% endif %}</span></td>
-        <td role="cell"><span class="mobile-label" aria-hidden="true">Обновлено</span>{{ card.updated_at.strftime("%d.%m.%Y %H:%M") }}</td>{% if source_task %}<td role="cell">
+      <td role="cell"><a class="primary-link" href="{{ card_url }}">{{ card.display_name }}</a>{% if registry == 'organizations' %}<small>{{ entity_kinds.get(card.entity_kind, 'Неизвестный тип') }}</small>{% endif %}{% if card.earlier_card_id %}<small><a href="{{ url_for('debtor_card_page', debtor_id=card.earlier_card_id) }}">Предыдущий черновик</a></small>{% endif %}</td><td role="cell"><span class="mobile-label" aria-hidden="true">ИНН</span>{{ card.inn or "—" }}</td><td role="cell"><span class="mobile-label" aria-hidden="true">Дело</span>{{ card.values.get('case_number', {}).get('value') or "—" }}</td><td role="cell"><span class="badge badge-{{ card.preparation_state }}">{{ status_label.get(card.preparation_state, card.preparation_state) }}</span></td><td role="cell"><span class="mobile-label" aria-hidden="true">СРОАрбитр</span><span class="muted">{% if person_progress and person_progress.record_url %}<a href="{{ person_progress.record_url }}" target="_blank" rel="noopener">Открыть запись</a>{% elif person_progress and person_progress.state == 'reconcile' %}Требуется сверка{% else %}Не связана{% endif %}</span></td>
+        <td role="cell"><span class="mobile-label" aria-hidden="true">Обновлено</span><time datetime="{{ card.updated_at.isoformat() }}">{{ card.updated_at.strftime("%d.%m.%Y %H:%M") }}</time></td>{% if source_task %}<td role="cell">
           {% if card.preparation_state == 'reviewed' %}<form method="post" action="{{ url_for('link_assignment_to_debtor', task_id=source_task.id, debtor_id=card.id) }}"><button type="submit">Выбрать должника</button></form>{% endif %}</td>{% endif %}
     </tr>{% endfor %}
   </tbody></table></div>

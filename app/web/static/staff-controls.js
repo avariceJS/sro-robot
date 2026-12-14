@@ -1,9 +1,54 @@
 (function () {
   "use strict";
+  // Preserve the server's cursor order on reset. Only reorder the current page.
+  for (const table of document.querySelectorAll("table[data-sortable]")) {
+    const body = table.tBodies[0];
+    const original = Array.from(body.rows);
+    const headers = table.querySelectorAll("th[data-sort]");
+    const collator = new Intl.Collator("ru", { numeric: true, sensitivity: "base" });
+    for (const header of headers) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = header.textContent;
+      button.title = "Сортировать на этой странице";
+      button.setAttribute("aria-label", button.textContent + ". Сортировать на этой странице");
+      header.replaceChildren(button);
+      button.addEventListener("click", () => {
+        const previous = header.getAttribute("aria-sort");
+        for (const item of headers) item.removeAttribute("aria-sort");
+        const rows = [...original];
+        if (previous !== "descending") {
+          const direction = previous === "ascending" ? -1 : 1;
+          header.setAttribute("aria-sort", direction === 1 ? "ascending" : "descending");
+          const value = row => {
+            const cell = row.cells[header.cellIndex];
+            return header.dataset.sort === "date" ? cell.querySelector("time").dateTime
+              : cell.querySelector(".primary-link")?.textContent || cell.innerText.trim();
+          };
+          rows.sort((a, b) => direction * collator.compare(value(a), value(b)));
+        }
+        body.append(...rows);
+        table.parentElement.scrollTop = 0;
+      });
+    }
+  }
+
+  const pollWarning = document.getElementById("poll-warning");
+  if (pollWarning) {
+    for (const event of ["htmx:sendError", "htmx:responseError", "htmx:timeout", "htmx:afterSwap"]) {
+      document.addEventListener(event, () => { pollWarning.hidden = event === "htmx:afterSwap"; });
+    }
+  }
 
   const navToggle = document.getElementById("app-nav-toggle");
   if (navToggle) {
     navToggle.hidden = false;
+    navToggle.parentElement.addEventListener("keydown", event => {
+      if (event.key === "Escape" && navToggle.getAttribute("aria-expanded") === "true") {
+        navToggle.setAttribute("aria-expanded", "false");
+        navToggle.focus();
+      }
+    });
     navToggle.addEventListener("click", () => {
       navToggle.setAttribute("aria-expanded", String(navToggle.getAttribute("aria-expanded") !== "true"));
     });

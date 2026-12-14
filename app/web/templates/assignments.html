@@ -4,8 +4,8 @@
 <section class="page-heading app-page-heading">
   <h1>Назначения <span class="result-count">Всего {{ total }}</span></h1>
   <div class="actions">
-    <a class="btn btn-primary" href="{{ url_for('new_assignment_page') }}">Создать из карточки должника</a>
-    <a class="btn" href="{{ url_for('assignment_workday_page') }}">Документы за день</a>
+    <a class="btn btn-primary" href="{{ url_for('new_assignment_page') }}">{{ icon('plus') }}Создать из карточки должника</a>
+    <a class="btn" href="{{ url_for('assignment_workday_page') }}">{{ icon('file') }}Документы за день</a>
   </div>
 </section>
 {% if saved_assignment %}
@@ -27,14 +27,14 @@
     {% if query or selected_status or exact_outgoing %}<a href="{{ url_for('assignments_page') }}">Сбросить</a>{% endif %}
     <label class="outgoing-lookup"><input type="checkbox" name="exact_outgoing" value="1"{% if exact_outgoing %} checked{% endif %}> Точный исходящий номер</label>
   </form>
-{% if drafts %}<div class="table-wrap app-table-wrap"><table role="table">
+{% if drafts %}<div class="table-wrap app-table-wrap"><table role="table" data-sortable>
   <thead role="rowgroup">
     <tr role="row">
-      <th scope="col" role="columnheader">Должник / заявитель</th>
-      <th scope="col" role="columnheader">Дело</th>
+      <th scope="col" role="columnheader" data-sort="name">Должник / заявитель</th>
+      <th scope="col" role="columnheader" data-sort="case">Дело</th>
       <th scope="col" role="columnheader">Статус</th>
       <th scope="col" role="columnheader">Арбитражный управляющий</th>
-      <th scope="col" role="columnheader">Последнее действие</th>
+      <th scope="col" role="columnheader" data-sort="date">Последнее действие</th>
       <th scope="col" role="columnheader"><span class="sr-only">Действия</span></th>
     </tr>
   </thead>
@@ -43,6 +43,7 @@
     <tr role="row">
       <td role="cell">
         {% if draft.debtor_card %}<a class="primary-link" href="{{ url_for('debtor_card_page', debtor_id=draft.debtor_card_id) }}">{{ draft.debtor_card.display_name }}</a>{% else %}<strong>Должник не выбран</strong>{% endif %}
+        {% if draft.values.get('workflow_mode') == 'refusal' %}<small>Отказ</small>{% endif %}
         {% if draft.source_role == 'applicant' %}<br><small>Заявитель: {{ draft.values.get('applicant') or "не указан" }}</small>{% endif %}
       </td>
       <td role="cell">
@@ -51,8 +52,8 @@
         {% if draft.values.get('outgoing_number') %}<small class="block" style="overflow-wrap: anywhere">Исх. {{ draft.values['outgoing_number'] }}</small>{% endif %}
       </td>
       <td role="cell"><span class="badge badge-{{ draft.status }}">{{ statuses.get(draft.status, draft.status) }}</span></td>
-      <td role="cell" class="assignment-worklist-meta">{{ draft.values.get('practitioner') or ('Не указан' if draft.source_role == 'applicant' and draft.values.get('workflow_mode') != 'refusal' else '—') }}</td>
-      <td role="cell" class="assignment-worklist-meta">{{ draft.updated_at.strftime("%d.%m.%Y %H:%M") }} · {{ draft.updated_by.full_name or draft.updated_by.login }}</td>
+      <td role="cell" class="assignment-worklist-meta"><span class="mobile-label" aria-hidden="true">Управляющий</span>{{ draft.values.get('practitioner') or ('Не указан' if draft.source_role == 'applicant' and draft.values.get('workflow_mode') != 'refusal' else '—') }}</td>
+      <td role="cell" class="assignment-worklist-meta"><span class="mobile-label" aria-hidden="true">Обновлено</span><time datetime="{{ draft.updated_at.isoformat() }}">{{ draft.updated_at.strftime("%d.%m.%Y %H:%M") }}</time><small>{{ draft.updated_by.full_name or draft.updated_by.login }}</small></td>
       <td role="cell">
         <a href="{{ url_for('assignment_page', assignment_id=draft.id) }}">{{ 'Продолжить заполнение' if saved_assignment and saved_assignment.id == draft.id and incomplete else 'Открыть' }}</a>
         {% if source_batch_work_urls.get(draft.id) %}<br><a href="{{ source_batch_work_urls[draft.id] }}">Папка этой партии</a>{% endif %}

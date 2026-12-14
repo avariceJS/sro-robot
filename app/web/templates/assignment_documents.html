@@ -1,19 +1,5 @@
 {% extends "base.html" %}
 {% block title %}Комплект для суда — СРО-робот{% endblock %}
-{% block head %}
-<style>
-  .court-package-files { margin: 0 0 1rem; padding: 0; list-style: none; }
-  .court-package-files li {
-    display: flex; flex-wrap: wrap; justify-content: space-between;
-    gap: .25rem 1rem; padding: .7rem 0; border-top: 1px solid var(--border);
-  }
-  .court-package-upload input[type="file"] { max-width: 100%; }
-  .court-package-upload__files p { overflow-wrap: anywhere; }
-  .court-package-context, #court-package-summary details { overflow-wrap: anywhere; }
-  .court-package-upload__files label { display: block; }
-  .court-package-upload__files select { margin-top: .25rem; }
-</style>
-{% endblock %}
 {% block content %}
 <p><a href="{{ url_for('assignment_page', assignment_id=draft.id) }}">← К назначению №{{ draft.id }}</a></p>
 <div class="page-heading">
@@ -31,7 +17,7 @@
   {% endif %}
 </div>
 {% if missing %}
-<div class="notice info" role="status">
+<div class="notice info package-missing" role="status">
   <strong>Заполните и сохраните данные назначения</strong>
   <ul>{% for field in missing %}<li>{{ field }}</li>{% endfor %}</ul>
 </div>
@@ -46,7 +32,7 @@
     {% for kind, label, state in rows %}
     <li>
       <a href="{{ url_for('assignment_document_page', assignment_id=draft.id, kind=kind) }}">{{ label }}</a>
-      <span class="muted">
+      <span class="badge badge-{{ state }}">
         {{ states[state] }}
         {% if kind == 'consent' and consent_valid_through and state in ['reviewed', 'expired'] %}
           · {% if state == 'reviewed' %}действует по {% endif %}

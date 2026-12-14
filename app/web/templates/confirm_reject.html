@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Отклонить задание {{ task.id }} — СРО-робот{% endblock %}
 {% block content %}
-<div class="panel">
+<div class="panel decision">
   <h1>Отклонить задание №{{ task.id }}?</h1>
   {% if task.document %}<p class="muted">{{ task.intake_item.filename if task.intake_item else task.document.filename }}</p>{% endif %}
   <p>Задание уйдёт из очереди проверки. Исходный документ и история останутся доступны.</p>

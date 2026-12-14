@@ -7,9 +7,9 @@
 {% set install_store_url = chrome_store_url or edge_store_url or firefox_store_url %}
 {% set install_browser = 'Chrome' if chrome_store_url else 'Edge' if edge_store_url else 'Firefox' if firefox_store_url else '' %}
 {% set install_store_name = 'Chrome Web Store' if install_browser == 'Chrome' else 'Microsoft Edge Add-ons' if install_browser == 'Edge' else 'Firefox Add-ons' if install_browser == 'Firefox' else '' %}
-<div class="mx-auto max-w-3xl space-y-5">
-  <section class="rounded-2xl border border-slate-200 bg-white p-6 shadow-card sm:p-8">
-    <p class="text-sm font-semibold text-blue-700">СРО Робот</p>
+<div class="reading">
+  <section class="panel">
+    {{ brand() if not user else "" }}
     <h1 class="mt-1 text-2xl font-bold tracking-tight text-slate-900">Помощник поиска в КАД</h1>
     <p class="mt-2 text-sm leading-6 text-slate-600">Найдите дело в КАД и передайте выбранный PDF в СРО Робот для распознавания.</p>
 
@@ -25,14 +25,14 @@
 
     {% if local_development %}
     <div class="mt-5">
-      <a href="{{ url_for('kad_helper_download') }}" class="kad-helper-primary inline-flex items-center rounded-lg bg-blue-700 px-5 py-3 text-sm font-semibold text-white hover:bg-blue-800">Скачать локальную сборку помощника</a>
+      <a href="{{ url_for('kad_helper_download') }}" class="kad-helper-primary">Скачать локальную сборку помощника</a>
       <p class="mt-2 text-sm text-slate-600">Сборка подключается к этому стенду из тестового профиля Chromium.</p>
     </div>
     {% endif %}
 
     {% if install_store_url %}
     <div id="kad-helper-install" class="mt-5" hidden>
-      <a data-kad-store-link href="{{ install_store_url }}" target="_blank" rel="noopener noreferrer" class="kad-helper-primary inline-flex items-center rounded-lg bg-blue-700 px-5 py-3 text-sm font-semibold text-white hover:bg-blue-800">Установить помощник</a>
+      <a data-kad-store-link href="{{ install_store_url }}" target="_blank" rel="noopener noreferrer" class="kad-helper-primary">Установить помощник</a>
       <p id="kad-helper-install-note" class="mt-2 text-sm text-slate-600">Откроется {{ install_store_name }}; подтвердите установку в {{ install_browser }}.</p>
       {% if (chrome_store_url and install_browser != 'Chrome') or (edge_store_url and install_browser != 'Edge') or (firefox_store_url and install_browser != 'Firefox') %}
       <details class="mt-3 text-sm">
