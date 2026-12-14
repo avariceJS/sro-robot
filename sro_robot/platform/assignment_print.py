@@ -1,7 +1,5 @@
 """Retrieve official forms using the read-only SROArbitr appointment controls."""
 
-from email import policy
-from email.parser import BytesParser
 from pathlib import Path
 import re
 from urllib.parse import parse_qs, urljoin, urlsplit
@@ -14,6 +12,7 @@ from ..core.validators import normalize_case_number
 from .client import SroClient
 from .errors import SroError
 from .pages import ASSIGNMENT_LIST_PATH, COMMON_SELECTORS, PERSON_LIST_PATH, PERSON_SELECTORS
+from .webforms import form_fields as _form_fields
 
 
 _ORIGIN = "https://sroarbitr.sro-service.ru"
@@ -43,38 +42,6 @@ PRINT_FORMS = {
 _GUID_CARD = re.compile(r"\?id=[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.I)
 _DOCKET = re.compile(rf"\b{CASE_NUMBER_TOKEN}\b", re.I)
 _BUTTON = re.compile(r"(?:^|[$_])btn", re.I)
-_MAX_POST_BYTES = 2 * 1024 * 1024
-
-
-def _form_fields(content_type: str, raw: bytes | None) -> dict[str, list[str]]:
-    if not raw or len(raw) > _MAX_POST_BYTES or re.search(r"[\r\n]", content_type):
-        return {}
-    form_type = content_type.partition(";")[0].strip().lower()
-    try:
-        if form_type == "application/x-www-form-urlencoded":
-            return parse_qs(raw.decode("utf-8"), keep_blank_values=True, max_num_fields=256)
-        if form_type != "multipart/form-data":
-            return {}
-        message = BytesParser(policy=policy.default).parsebytes(
-            b"Content-Type: " + content_type.encode("ascii") + b"\r\n\r\n" + raw
-        )
-        if not message.is_multipart() or message.defects:
-            return {}
-        fields: dict[str, list[str]] = {}
-        for part in message.iter_parts():
-            name = part.get_param("name", header="content-disposition")
-            value = part.get_payload(decode=True)
-            if not isinstance(name, str) or part.get_content_disposition() != "form-data" or value is None:
-                return {}
-            filename = part.get_filename()
-            if filename is not None:
-                if filename or value:
-                    return {}
-                continue
-            fields.setdefault(name, []).append(value.decode("utf-8"))
-        return fields
-    except (UnicodeError, ValueError):
-        return {}
 
 
 def _official_url(url: str, path: str) -> bool:

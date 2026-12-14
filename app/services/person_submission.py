@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import hashlib
+import logging
 import os
+import re
 import secrets
 import time
 from urllib.parse import urlsplit
@@ -17,6 +19,8 @@ from . import assignments, auth, tasks
 from .artifacts import read_screenshot
 from .browser_gate import DbReviewGate, POLL_S
 from .fields import card_of, scenario_of
+
+logger = logging.getLogger(__name__)
 
 
 def enabled() -> bool:
@@ -54,6 +58,7 @@ def can_resume(task, user) -> bool:
         enabled() and task.status == TaskStatus.awaiting_preview and task.scenario == "person_card"
         and getattr(task, "preview_mode", None) == "live_session"
         and getattr(task, "dry_run", False) and not getattr(task, "record_url", None)
+        and dest.get("address_write") != "started"
         and getattr(task, "error", "") not in (tasks.SRO_PREVIEW_FAILURE_MESSAGES[key] for key in nonblank)
         and (task.browser_decision in ("closed", "preview_failed")
              or (task.browser_decision == "expired"
@@ -75,11 +80,26 @@ def native_address_preview_allowed(task) -> bool:
     return os.environ.get("SRO_NATIVE_ADDRESS_PREVIEW_TASK_ID") == str(task.id)
 
 
-def resume(db, task, user, preview_token: str) -> str:
+def address_only_save_allowed(task) -> bool:
+    return os.environ.get("SRO_ADDRESS_ONLY_SAVE_TASK_ID") == str(task.id)
+
+
+def can_save_address_only(task, user) -> bool:
+    if (not address_only_save_allowed(task) or not can_resume(task, user)
+            or task.preview_destination.get("address_write") == "verified"):
+        return False
+    card = card_of(task)
+    scenario = scenario_of(task)
+    return bool((card.address.value or "").strip() and not scenario.submission_blockers(card))
+
+
+def resume(db, task, user, preview_token: str, *, save_address_only: bool = False) -> str:
     tasks.lock_task_for_update(db, task)
     if (not can_resume(task, user) or not preview_token
             or preview_token != tasks.preview_token(task) or not tasks.approval_matches(db, task)):
         raise ValueError("Этот бланк нельзя возобновить. Обновите задание и проверьте его состояние.")
+    if save_address_only and not can_save_address_only(task, user):
+        raise ValueError("Отдельное сохранение адреса для этого бланка недоступно.")
     external = auth.active_external_state(db, user.id, settings.secret_key)
     if not external:
         raise ValueError("Войдите заново для подключения к СРОАрбитру.")
@@ -87,11 +107,16 @@ def resume(db, task, user, preview_token: str) -> str:
     if not matches(db, task, user, dest["submission"], dest.get("session_id")):
         raise ValueError("Внутренняя карточка изменилась. Сверьте её с заданием.")
     nonce = secrets.token_hex(24)
-    task.preview_destination = {
+    next_destination = {
         **dest, "submission": nonce, "mode": "manual", "resume": True,
         "session_id": external[0], "expires": int(time.time()) + 600,
         "native_address_preview": native_address_preview_allowed(task),
     }
+    if save_address_only:
+        next_destination["address_write"] = "requested"
+    elif dest.get("address_write") != "verified":
+        next_destination.pop("address_write", None)
+    task.preview_destination = next_destination
     task.browser_decision = "resume_requested"
     task.error = ""
     tasks.log(db, task, "writing_started", "Запрошено продолжение в том же бланке СРО",
@@ -171,12 +196,49 @@ class SubmissionGate(DbReviewGate):
                 raise tasks.InvalidTaskTransition("Person request changed before recording the form")
             task.preview_destination = {**task.preview_destination, "form": url}
 
+    def _address_write_task(self, db, url: str, state: str):
+        task = db.get(Task, self.task_id, with_for_update=True)
+        if (task is None or task.status != TaskStatus.awaiting_preview
+                or task.browser_decision != "preparing" or url != _record_url(task)
+                or not self.client.resumed_person_form_bound(url) or not self._current(db, task)
+                or not address_only_save_allowed(task) or not task.preview_destination.get("resume")
+                or task.preview_destination.get("mode") != "manual"
+                or task.preview_destination.get("address_write") != state
+                or task.preview_destination.get("address_receipt")):
+            raise tasks.InvalidTaskTransition("SRO address-only Save is not authorized")
+        return task
+
+    def claim_address_save(self, url: str) -> None:
+        with session_scope() as db:
+            task = self._address_write_task(db, url, "requested")
+            if time.time() >= task.preview_destination["expires"]:
+                raise tasks.InvalidTaskTransition("SRO address-only Save authorization expired")
+            task.preview_destination = {
+                **task.preview_destination, "address_write": "started",
+                "address_write_started_at": int(time.time()),
+            }
+        logger.info("SRO address-only Save claimed task_id=%s", self.task_id)
+
+    def record_saved_address(self, url: str, receipt: dict[str, str]) -> None:
+        if (not isinstance(receipt, dict) or set(receipt) != {"row_count", "row_sha256"}
+                or receipt["row_count"] != "1" or not isinstance(receipt["row_sha256"], str)
+                or not re.fullmatch(r"[0-9a-f]{64}", receipt["row_sha256"])):
+            raise tasks.InvalidTaskTransition("SRO address Save receipt is invalid")
+        with session_scope() as db:
+            task = self._address_write_task(db, url, "started")
+            task.preview_destination = {
+                **task.preview_destination, "address_write": "verified", "address_receipt": receipt,
+                "address_write_verified_at": int(time.time()),
+            }
+        logger.info("SRO address-only Save verified task_id=%s", self.task_id)
+
     def ask(self, screenshots):
         url = self.client.page.url
         with session_scope() as db:
             task = db.get(Task, self.task_id, with_for_update=True)
             if (task.browser_decision != "preparing" or not self._current(db, task)
-                    or time.time() >= task.preview_destination["expires"]):
+                    or time.time() >= task.preview_destination["expires"]
+                    or task.preview_destination.get("address_write") in ("requested", "started")):
                 raise tasks.InvalidTaskTransition("Person request changed or expired")
             resumed = task.preview_destination.get("resume") is True
             bound = url == _record_url(task) and (

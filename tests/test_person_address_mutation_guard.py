@@ -9,7 +9,7 @@ from urllib.parse import urlencode
 
 from sro_robot.platform.client import (
     PERSON_ADDRESS_ADD_TARGET, PERSON_ADDRESS_CANCEL_TARGET,
-    PERSON_ADDRESS_SAVE_SELECTOR, PERSON_ADDRESS_SAVE_TARGET, SroClient,
+    PERSON_ADDRESS_SAVE_SELECTOR, PERSON_ADDRESS_SAVE_TARGET, PERSON_SAVE_TARGET, SroClient,
 )
 from sro_robot.platform.errors import SroError
 
@@ -19,16 +19,28 @@ FORM = BASE + "/register/person_card.aspx?id=01234567-89ab-cdef-0123-456789abcde
 PATH = "/register/person_card.aspx?id=01234567-89ab-cdef-0123-456789abcdef"
 
 
-def _post(client, path, target, *, frame=None, argument="", status=200, named=False, extra=None):
+def _post(client, path, target, *, frame=None, argument="", status=200, named=False,
+          extra=None, multipart=False):
     route = MagicMock()
     route.fetch.return_value.status = status
     fields = {"__EVENTTARGET": "" if named else target, "__EVENTARGUMENT": argument}
     if named:
         fields[target] = "Control"
     fields.update(extra or {})
+    body = urlencode(fields, doseq=True)
+    content_type = "application/x-www-form-urlencoded"
+    if multipart:
+        content_type = "multipart/form-data; boundary=SyntheticBoundary"
+        parts = []
+        for key, value in fields.items():
+            for entry in value if isinstance(value, list) else [value]:
+                parts.append(f'--SyntheticBoundary\r\nContent-Disposition: form-data; name="{key}"\r\n\r\n{entry}\r\n')
+        parts.append('--SyntheticBoundary\r\nContent-Disposition: form-data; name="empty_upload"; filename=""\r\n'
+                     'Content-Type: application/octet-stream\r\n\r\n\r\n')
+        body = "".join(parts) + "--SyntheticBoundary--\r\n"
     route.request = SimpleNamespace(
         method="POST", url=BASE + path,
-        post_data=urlencode(fields),
+        post_data=body, post_data_buffer=body.encode(), headers={"content-type": content_type},
         frame=client.page.main_frame if frame is None else frame,
         response=lambda: SimpleNamespace(status=status),
     )
@@ -118,6 +130,81 @@ class PersonAddressMutationGuardTests(unittest.TestCase):
             client.complete_live_person_address_preview(FORM)
         with self.assertRaises(SroError):
             client.authorize_resumed_person_save(FORM)
+
+    def test_live_multipart_add_and_cancel_require_unambiguous_scoped_controls(self):
+        client = self.client()
+        client.bind_resumed_person_preview(FORM)
+        client.bind_live_person_address_preview(FORM)
+        client.arm_owned_person_address_add()
+        for extra in (
+            {"__EVENTTARGET": [PERSON_ADDRESS_ADD_TARGET, PERSON_SAVE_TARGET]},
+            {"__eventtarget": PERSON_SAVE_TARGET},
+            {"__EVENTARGUMENT": ["", ""]},
+            {PERSON_SAVE_TARGET: "Unexpected"},
+        ):
+            with self.subTest(extra=extra):
+                _post(client, PATH, PERSON_ADDRESS_ADD_TARGET, multipart=True, extra=extra).abort.assert_called_once()
+        _post(client, PATH + "-other", PERSON_ADDRESS_ADD_TARGET, multipart=True).abort.assert_called_once()
+        _post(client, PATH, PERSON_ADDRESS_ADD_TARGET, multipart=True, frame=object()).abort.assert_called_once()
+        _post(client, PATH, PERSON_ADDRESS_ADD_TARGET, multipart=True).fulfill.assert_called_once()
+        client.arm_owned_person_address_cancel()
+        _post(client, PATH, PERSON_ADDRESS_CANCEL_TARGET, multipart=True, named=True,
+              extra={PERSON_ADDRESS_CANCEL_TARGET: ["Cancel", "Cancel"]}).abort.assert_called_once()
+        _post(client, PATH, PERSON_ADDRESS_CANCEL_TARGET, multipart=True, named=True).fulfill.assert_called_once()
+        client.complete_live_person_address_preview(FORM)
+
+    def test_multipart_child_save_releases_only_after_delivery_and_cannot_repeat(self):
+        client = self.client()
+        client.bind_resumed_person_preview(FORM)
+        client.authorize_resumed_person_address_save(FORM)
+        with self.assertRaises(SroError):
+            client.finish_resumed_person_address_save(FORM)
+        with self.assertRaises(SroError):
+            client.arm_resumed_person_address_write(FORM)
+        with self.assertRaises(SroError):
+            client.arm_operator_person_save(FORM)
+        _post(client, PATH, PERSON_SAVE_TARGET, named=True, multipart=True).abort.assert_called_once()
+        client.arm_operator_person_address_add()
+        _post(client, PATH, PERSON_ADDRESS_ADD_TARGET, multipart=True).fulfill.assert_called_once()
+        with self.assertRaises(SroError):
+            client.click_operator_person_address_save()
+        client._person_address_save_pending = True
+        _post(client, PATH, PERSON_ADDRESS_SAVE_TARGET, named=True, multipart=True).abort.assert_called_once()
+        client._person_address_save_pending = False
+        with self.assertRaises(SroError):
+            client.arm_resumed_person_address_write(FORM + "-other")
+        client.arm_resumed_person_address_write(FORM)
+        with self.assertRaises(SroError):
+            client.arm_resumed_person_address_write(FORM)
+        with self.assertRaises(SroError):
+            client.arm_operator_person_save(FORM)
+
+        def click_child_save():
+            _post(client, PATH, PERSON_ADDRESS_SAVE_TARGET, multipart=True,
+                  extra={PERSON_ADDRESS_SAVE_TARGET: "Unexpected"}).abort.assert_called_once()
+            _post(client, PATH, PERSON_ADDRESS_SAVE_TARGET, named=True, multipart=True,
+                  extra={PERSON_ADDRESS_SAVE_TARGET: ["Save", "Save"]}).abort.assert_called_once()
+            _post(client, PATH, PERSON_ADDRESS_SAVE_TARGET, named=True, multipart=True,
+                  extra={PERSON_SAVE_TARGET: "Unexpected"}).abort.assert_called_once()
+            _post(client, PATH, PERSON_ADDRESS_SAVE_TARGET, named=True, multipart=True).fulfill.assert_called_once()
+
+        client.page.locator.return_value.click.side_effect = click_child_save
+        client.click_operator_person_address_save()
+        client.finish_resumed_person_address_save(FORM)
+        self.assertFalse(client.operator_save_enabled)
+        self.assertTrue(client.resumed_person_form_bound(FORM))
+        with self.assertRaises(SroError):
+            client.authorize_resumed_person_address_save(FORM)
+        _post(client, PATH, PERSON_ADDRESS_SAVE_TARGET, multipart=True).abort.assert_called_once()
+        client.authorize_resumed_person_save(FORM)
+        with self.assertRaises(SroError):
+            client.arm_operator_person_address_add()
+        client.arm_operator_person_save(FORM)
+        client.page.locator.return_value.click.side_effect = lambda: _post(
+            client, PATH, PERSON_SAVE_TARGET, named=True, multipart=True,
+        ).fulfill.assert_called_once()
+        client.click_operator_person_save()
+        _post(client, PATH, PERSON_SAVE_TARGET, named=True, multipart=True).abort.assert_called_once()
 
     def test_new_submission_needs_actual_add_and_same_guid_before_address_write(self):
         client = self.client()

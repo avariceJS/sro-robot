@@ -1520,8 +1520,18 @@ def _preview_snapshot_matches(db: Session, task: Task, user_id: int, token: str)
             expected_count = 2 if (card_of(task).address.value or "").strip() else 1
             if len(task.screenshots) != expected_count:
                 return False
-            if (expected_count == 2 and task.preview_destination.get("native_address_preview") is True
-                    and not str(task.screenshots[1]).endswith("_person_address_filled.png")):
+            address_write = task.preview_destination.get("address_write")
+            if address_write in ("requested", "started"):
+                return False
+            if address_write == "verified":
+                receipt = task.preview_destination.get("address_receipt")
+                if (not isinstance(receipt, dict) or set(receipt) != {"row_count", "row_sha256"}
+                        or receipt["row_count"] != "1" or not isinstance(receipt["row_sha256"], str)
+                        or not re.fullmatch(r"[0-9a-f]{64}", receipt["row_sha256"])
+                        or expected_count != 2 or not str(task.screenshots[1]).endswith("_person_address_saved.png")):
+                    return False
+            elif (expected_count == 2 and task.preview_destination.get("native_address_preview") is True
+                  and not str(task.screenshots[1]).endswith("_person_address_filled.png")):
                 return False
         hashes = getattr(task, "preview_screenshot_sha256", None)
         if not isinstance(hashes, list) or len(hashes) != len(task.screenshots):
@@ -2427,7 +2437,7 @@ def fail_sro_preview(db: Session, task: Task, user_id: int, *, failure_code: str
         task.error = SRO_PREVIEW_FAILURE_MESSAGES.get(
             failure_code, "Подготовка или закрытие формы СРО не завершены; требуется проверка."
         )
-        destination = task.preview_destination or {}
+        destination = getattr(task, "preview_destination", None) or {}
         if (task.status == TaskStatus.writing and task.scenario == "person_card" and task.dry_run
                 and destination.get("submission") and _verified_person_record_url(destination.get("form"))):
             transition_task_status(task, TaskStatus.awaiting_preview)

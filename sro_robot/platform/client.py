@@ -22,6 +22,7 @@ from playwright.sync_api import Error as BrowserError, Locator, Page, TimeoutErr
 from ..config import Config
 from .errors import SroError
 from .pages import COMMON_SELECTORS
+from .webforms import form_fields
 
 logger = logging.getLogger(__name__)
 
@@ -126,6 +127,7 @@ class SroClient:
         self._owned_person_form_url: str | None = None
         self._owned_person_preview_url: str | None = None
         self._resumed_person_form_url: str | None = None
+        self._resumed_person_address_save_state = ""
         self._owned_firm_form_url: str | None = None
         self._owned_firm_preview_url: str | None = None
         self._firm_add_pending = False
@@ -224,13 +226,45 @@ class SroClient:
         if method != "POST" or (target.scheme, target.netloc) != (base.scheme, base.netloc):
             route.abort("blockedbyclient")
             return
-        values = parse_qs(request.post_data or "", keep_blank_values=True)
+        path = target.path.casefold()
+        content_type = getattr(request, "headers", {}).get("content-type", "")
+        multipart_person = (path == "/register/person_card.aspx" and isinstance(content_type, str)
+                            and content_type.partition(";")[0].strip().lower() == "multipart/form-data")
+        if multipart_person:
+            if request.url not in {
+                self._new_person_form_url, self._owned_person_form_url, self._owned_person_preview_url,
+                self._live_person_address_preview_url, self._operator_save_url,
+            }:
+                route.abort("blockedbyclient")
+                return
+            values = form_fields(content_type, request.post_data_buffer)
+        else:
+            values = parse_qs(request.post_data or "", keep_blank_values=True)
         event_targets = values.get("__EVENTTARGET", [])
         event_target = event_targets[0] if len(event_targets) == 1 else ""
         if len(event_targets) > 1:
             route.abort("blockedbyclient")
             return
         control_fields = [key for key in values if re.search(r"(?:^|[$_])btn", key, re.I)]
+        if multipart_person and (len(values.get("__EVENTARGUMENT", [])) > 1
+                                 or any(key.upper() in {"__EVENTTARGET", "__EVENTARGUMENT"}
+                                        and key not in {"__EVENTTARGET", "__EVENTARGUMENT"} for key in values)
+                                 or any(len(values[key]) != 1 for key in control_fields)
+                                 or (event_target and control_fields)):
+            route.abort("blockedbyclient")
+            return
+        address_save_state = self._resumed_person_address_save_state
+        if address_save_state in {"preview", "authorized"}:
+            address_controls = {PERSON_ADDRESS_ADD_TARGET, PERSON_ADDRESS_CANCEL_TARGET}
+            if address_save_state == "authorized":
+                address_controls.add(PERSON_ADDRESS_SAVE_TARGET)
+            named_address_save = multipart_person and not event_target and control_fields == [PERSON_ADDRESS_SAVE_TARGET]
+            if named_address_save:
+                event_target = PERSON_ADDRESS_SAVE_TARGET
+            if (request.url != self._owned_person_form_url or event_target not in address_controls
+                    or (control_fields and not named_address_save)):
+                route.abort("blockedbyclient")
+                return
         if self._operator_save_request_pending and request.url == self._operator_save_url:
             save_target = self._operator_save_target
             save_fields = values.get(save_target, []) if save_target else []
@@ -250,7 +284,6 @@ class SroClient:
                 else:
                     route.continue_()
                 return
-        path = target.path.casefold()
         person_address_controls = {PERSON_ADDRESS_ADD_TARGET, PERSON_ADDRESS_CANCEL_TARGET, PERSON_ADDRESS_SAVE_TARGET}
         if (self._live_person_address_preview_url is not None and not self.operator_save_enabled
                 and (event_target in person_address_controls or person_address_controls.intersection(control_fields))):
@@ -541,6 +574,7 @@ class SroClient:
                     self._owned_person_form_url = None
                     self._owned_person_preview_url = None
                     self._resumed_person_form_url = None
+                    self._resumed_person_address_save_state = ""
                     self._owned_firm_form_url = None
                     self._owned_firm_preview_url = None
                     self._firm_add_pending = False
@@ -850,13 +884,46 @@ class SroClient:
             raise SroError("The live person form does not match the authorized continuation")
         self._authorize_live_person_save(form_url)
 
+    def authorize_resumed_person_address_save(self, form_url: str) -> None:
+        """Allow opening and cancelling the child editor on the resumed form."""
+        if self._resumed_person_address_save_state or not self.resumed_person_form_bound(form_url):
+            raise SroError("The live person form does not match the authorized address Save")
+        self._authorize_live_person_save(form_url)
+        self._resumed_person_address_save_state = "preview"
+
+    def arm_resumed_person_address_write(self, form_url: str) -> None:
+        """Enable only the nested Save after the durable write claim."""
+        if (self._resumed_person_address_save_state != "preview"
+                or not self.resumed_person_form_bound(form_url)
+                or form_url != self._owned_person_form_url or not self._live_person_save_bound()
+                or not self._person_address_add_used or self._person_address_add_pending
+                or self._person_address_cancel_pending or self._person_address_cancel_used
+                or self._person_address_save_pending or self._person_address_save_used
+                or self._person_address_save_click_used):
+            raise SroError("The resumed person address is not ready for Save")
+        self._resumed_person_address_save_state = "authorized"
+
+    def finish_resumed_person_address_save(self, form_url: str) -> None:
+        """Release the child-only mode after the nested Save was delivered."""
+        if (self._resumed_person_address_save_state != "authorized"
+                or not self.resumed_person_form_bound(form_url)
+                or form_url != self._owned_person_form_url or self.page.url != form_url
+                or not self._person_address_save_click_used or not self._person_address_save_used
+                or self._person_address_save_pending or self._person_address_save_request is None):
+            raise SroError("The live person address Save delivery is unknown")
+        self._resumed_person_address_save_state = "delivered"
+        self._person_address_save_request = None
+        self._owned_person_form_url = None
+        self.operator_save_enabled = False
+
     def _authorize_live_person_save(self, form_url: str) -> None:
         if (not self.prepare_only or self.operator_save_enabled
                 or not PERSON_GUID_QUERY.fullmatch(urlsplit(form_url).query) or self.page.url != form_url
                 or (self._live_person_address_preview_url is not None
                     and (self._live_person_address_preview_url != form_url
                          or self._live_person_address_preview_state != "verified"))
-                or self._operator_save_used or self._person_address_add_used):
+                or self._operator_save_url is not None or self._operator_save_used
+                or (self._person_address_add_used and self._resumed_person_address_save_state != "delivered")):
             raise SroError("The live person form cannot be authorized for Save")
         self.operator_save_enabled = True
         try:
@@ -947,6 +1014,7 @@ class SroClient:
         if (
             not self._person_address_authorized() or not self.prepare_only
             or not self.owned_add_required or not self.operator_save_enabled
+            or self._resumed_person_address_save_state == "preview"
             or self._operator_save_url is not None
             or not self._person_address_add_used
             or self._person_address_cancel_used
@@ -1089,6 +1157,7 @@ class SroClient:
         if (
             not self.prepare_only
             or not self.operator_save_enabled
+            or self._resumed_person_address_save_state in {"preview", "authorized"}
             or self._operator_save_used
             or self._operator_save_url is not None
             or self.page.url != form_url
@@ -1107,6 +1176,7 @@ class SroClient:
         if (
             not self.operator_save_enabled
             or not self.prepare_only
+            or self._resumed_person_address_save_state in {"preview", "authorized"}
             or (self.owned_add_required and self._operator_save_url != self._owned_person_form_url)
             or self._operator_save_used
             or self._operator_save_url is None

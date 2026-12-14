@@ -202,14 +202,21 @@ A person submission with a reviewed address requires both images for Save.
 After a close or a preparation failure, the approving employee can continue
 using the same technical form. Office binds this request to the previous
 snapshot and the original GUID, and the worker checks the general fields and
-address rows before filling. Resumed reviews require a manual Save decision
-and a fresh check of the empty record immediately before applying it.
+address rows before filling. Resumed reviews require a manual decision and a
+fresh check of the record immediately before applying it.
+With `SRO_ADDRESS_ONLY_SAVE_TASK_ID` enabled for that task on the web and worker,
+the approving employee can explicitly save the reviewed address first. The
+worker commits a one-shot claim on the same GUID before opening the editor.
+It verifies the saved row by a fresh GET and commits the row receipt before
+photographing Contacts. The subsequent General decision uses the saved-address
+receipt and sends only the top-level Save. Closing the review keeps the
+verified address. An uncertain address-only write blocks another request.
 An uncertain Save remains held for reconciliation.
 Opening a form may allocate a blank even on cancellation. After the committed
 Save claim, the worker opens the address editor on the same technical GUID and
 fills, verifies and writes the reviewed values.
-An uncertain result requires reconciliation without replay. The controlled
-tests use a synthetic vendor. No real Save was used for qualification.
+An uncertain result requires reconciliation without replay. Automated checks
+use a synthetic vendor.
 This path does not submit an appointment or operate the numbered print dialog.
 
 ### Daily committee documents

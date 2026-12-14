@@ -16,6 +16,7 @@ from ..platform.firm_address import (
     person_address_review_shot,
     preview_person_address,
     save_person_address,
+    saved_person_address_shot,
     verify_person_address_blank,
     verify_person_no_address_change,
     verify_saved_person_address,
@@ -144,6 +145,8 @@ class PersonCardScenario(Scenario):
             on_submission_form=None,
             resume_record_url: str | None = None,
             native_address_preview: bool = False,
+            save_address_only: bool = False,
+            saved_address_receipt: dict[str, str] | None = None,
             owned_record_url: str | None = None,
             expected_baseline: dict[str, str] | None = None) -> ScenarioResult:
         result = ScenarioResult()
@@ -156,6 +159,12 @@ class PersonCardScenario(Scenario):
             raise SroError("Person continuation requires a reviewed submission", code="person_payload_invalid")
         if native_address_preview and (not submission or resume_record_url is None):
             raise SroError("Native address review requires continuation of the authorized blank",
+                           code="person_payload_invalid")
+        if (save_address_only or saved_address_receipt is not None) and (
+            not submission or resume_record_url is None or not has_address
+            or (save_address_only and saved_address_receipt is not None)
+        ):
+            raise SroError("Address-only Save requires the exact reviewed continuation",
                            code="person_payload_invalid")
         if submission:
             if (owned_flow or not client.prepare_only or operator_save or gate is None
@@ -178,7 +187,12 @@ class PersonCardScenario(Scenario):
 
         client.ensure_logged_in()
         if resume_record_url is not None:
-            resume_baseline = self._reopen_empty_submission(client, resume_record_url)
+            if saved_address_receipt is None:
+                resume_baseline = self._reopen_empty_submission(client, resume_record_url)
+            else:
+                resume_baseline = self._reopen_empty_submission(
+                    client, resume_record_url, address_receipt=saved_address_receipt,
+                )
             submission_baseline = resume_baseline
         elif owned_record_url is not None:
             if (not client.prepare_only or on_add is not None
@@ -235,7 +249,31 @@ class PersonCardScenario(Scenario):
                     on_add(add_return_url, baseline)
 
         address_screenshot = None
-        if native_address_preview and has_address:
+        if save_address_only:
+            client.authorize_resumed_person_address_save(resume_record_url)
+
+            def authorize_address_write() -> None:
+                gate.claim_address_save(resume_record_url)
+                client.arm_resumed_person_address_write(resume_record_url)
+
+            saved_address_receipt = save_person_address(
+                client, card.address.value, card.address_kind.value or "",
+                before_save=authorize_address_write,
+            )
+            self.verify_owned_blank_after_close(
+                client, resume_record_url, resume_baseline, check_address=False,
+            )
+            verify_saved_person_address(client, saved_address_receipt)
+            client.finish_resumed_person_address_save(resume_record_url)
+            gate.record_saved_address(resume_record_url, saved_address_receipt)
+
+        if saved_address_receipt is not None:
+            address_screenshot = saved_person_address_shot(client, saved_address_receipt)
+            result.filled["Адрес"] = card.address.value
+            self.verify_owned_blank_after_close(
+                client, resume_record_url, resume_baseline, check_address=False,
+            )
+        elif native_address_preview and has_address:
             # WebForms serializes general fields during child postbacks.
             # Photograph and cancel the address editor while General is empty.
             form_url = client.page.url
@@ -299,7 +337,10 @@ class PersonCardScenario(Scenario):
                 self.verify_owned_blank_after_close(
                     client, resume_record_url, resume_baseline, check_address=False,
                 )
-                verify_person_address_blank(client)
+                if saved_address_receipt is None:
+                    verify_person_address_blank(client)
+                else:
+                    verify_saved_person_address(client, saved_address_receipt)
                 client.goto(self.list_path)
             if client.prepare_only:
                 closed_url = urlsplit(client.page.url)
@@ -315,7 +356,9 @@ class PersonCardScenario(Scenario):
                         code="person_close_unverified",
                     )
             result.ok = True
-            result.message = "Форма заполнена и закрыта; сохранение полей не выполнялось"
+            result.message = ("Адрес сохранён, основная форма закрыта"
+                              if saved_address_receipt is not None else
+                              "Форма заполнена и закрыта; сохранение полей не выполнялось")
             return result
 
         if operator_save:
@@ -332,13 +375,15 @@ class PersonCardScenario(Scenario):
                 self.verify_owned_blank_after_close(
                     client, resume_record_url, resume_baseline, check_address=False,
                 )
-                self._verify_resume_address_and_general(client, resume_record_url, resume_baseline)
+                self._verify_resume_address_and_general(
+                    client, resume_record_url, resume_baseline, address_receipt=saved_address_receipt,
+                )
                 self._fill_general_fields(client, card, sex, form_inn)
                 self._verify_general_fields(client, card, sex, expected_inn=form_inn)
                 if self._general_field_snapshot(client) != preview_values:
                     raise SroError("Форма СРО изменилась после просмотра; сохранение не выполнено")
-            address_receipt = None
-            if has_address and (owned_flow or submission):
+            address_receipt = saved_address_receipt
+            if address_receipt is None and has_address and (owned_flow or submission):
                 # The task's one-shot save_started claim precedes this child
                 # write. Any uncertain child or main Save must remain held.
                 if resume_record_url is None:
@@ -392,7 +437,8 @@ class PersonCardScenario(Scenario):
         filled["Статус"] = CARD_STATUS
         return filled
 
-    def _reopen_empty_submission(self, client: SroClient, form_url: str) -> dict[str, str]:
+    def _reopen_empty_submission(self, client: SroClient, form_url: str, *,
+                                 address_receipt: dict[str, str] | None = None) -> dict[str, str]:
         target = urlsplit(form_url)
         if (not self._is_verified_person_record_url(form_url, urlsplit(client.cfg.base_url))
                 or not client_module.PERSON_GUID_QUERY.fullmatch(target.query)):
@@ -405,12 +451,16 @@ class PersonCardScenario(Scenario):
         client.settle()
         baseline = self._blank_baseline(client)
         client.bind_resumed_person_preview(form_url)
-        self._verify_resume_address_and_general(client, form_url, baseline)
+        self._verify_resume_address_and_general(client, form_url, baseline, address_receipt=address_receipt)
         return baseline
 
     def _verify_resume_address_and_general(self, client: SroClient, form_url: str,
-                                           baseline: dict[str, str] | None) -> None:
-        verify_person_address_blank(client)
+                                           baseline: dict[str, str] | None, *,
+                                           address_receipt: dict[str, str] | None = None) -> None:
+        if address_receipt is None:
+            verify_person_address_blank(client)
+        else:
+            verify_saved_person_address(client, address_receipt)
         # Address read-back uses Contacts. Reopen General by GET and
         # recheck the baseline before entering any fields.
         self.verify_owned_blank_after_close(client, form_url, baseline, check_address=False)

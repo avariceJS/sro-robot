@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import re
+from collections.abc import Callable
 from contextlib import contextmanager
 from dataclasses import dataclass
 from html import escape
@@ -301,7 +302,11 @@ def read_saved_address_receipt(client, *, expected_label: str | None = None,
                                expected_values: dict[str, str] | None = None,
                                profile: _AddressProfile = _FIRM) -> dict[str, str]:
     """Read one displayed child row on the exact owned firm card."""
-    _require_owned_save(client, profile)
+    if (profile is _PERSON and not client.operator_save_enabled
+            and client.resumed_person_form_bound(client.page.url)):
+        _require_owned_preview(client, profile)
+    else:
+        _require_owned_save(client, profile)
     rows = _address_rows(client, profile)
     if rows.count() != 1:
         raise SroError("SRO address Save row count is uncertain", code=_code(profile, "save_unknown"))
@@ -327,6 +332,7 @@ def verify_saved_address(client, receipt: dict[str, str], *,
     """After top-level Save and fresh GET, require the same displayed child row."""
     if (not isinstance(receipt, dict) or set(receipt) != {"row_count", "row_sha256"}
             or receipt["row_count"] != "1"
+            or not isinstance(receipt["row_sha256"], str)
             or not re.fullmatch(r"[0-9a-f]{64}", receipt["row_sha256"])):
         raise SroError("SRO address receipt is invalid", code=_code(profile, "save_unknown"))
     if read_saved_address_receipt(client, profile=profile) != receipt:
@@ -334,7 +340,8 @@ def verify_saved_address(client, receipt: dict[str, str], *,
 
 
 def save_address(client, raw: str, address_kind: str, *,
-                 profile: _AddressProfile = _FIRM) -> dict[str, str]:
+                 profile: _AddressProfile = _FIRM,
+                 before_save: Callable[[], None] | None = None) -> dict[str, str]:
     """Use the employee's one-shot decision to persist one nested address."""
     label = _address_label(raw, address_kind, profile)
     _require_owned_save(client, profile)
@@ -349,6 +356,8 @@ def save_address(client, raw: str, address_kind: str, *,
         _require_owned_save(client, profile)
         _fill_editor(client, raw, label, profile)
         _require_owned_save(client, profile)
+        if before_save is not None:
+            before_save()
         nested_save_started = True
         getattr(client, f"click_operator_{profile.kind}_address_save")()
     finally:
@@ -366,6 +375,13 @@ def save_address(client, raw: str, address_kind: str, *,
 def preview_person_address(client, raw: str, address_kind: str, *,
                            native_crop: bool = False) -> tuple[dict[str, str], str]:
     return preview_address(client, raw, address_kind, profile=_PERSON, native_crop=native_crop)
+
+
+def saved_person_address_shot(client, receipt: dict[str, str]) -> str:
+    """Photograph the vendor's persisted address row in Contacts."""
+    verify_saved_address(client, receipt, profile=_PERSON)
+    table = client.el(_PERSON.add).locator("xpath=../following-sibling::table[1]")
+    return str(client.shot("person_address_saved", element=table))
 
 
 def person_address_review_shot(client, raw: str, address_kind: str) -> str:
@@ -482,8 +498,9 @@ def verify_person_address_blank(client) -> None:
     verify_owned_address_blank(client, profile=_PERSON)
 
 
-def save_person_address(client, raw: str, address_kind: str) -> dict[str, str]:
-    return save_address(client, raw, address_kind, profile=_PERSON)
+def save_person_address(client, raw: str, address_kind: str, *,
+                        before_save: Callable[[], None] | None = None) -> dict[str, str]:
+    return save_address(client, raw, address_kind, profile=_PERSON, before_save=before_save)
 
 
 def verify_saved_person_address(client, receipt: dict[str, str]) -> None:

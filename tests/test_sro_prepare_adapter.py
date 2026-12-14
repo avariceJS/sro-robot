@@ -262,6 +262,72 @@ class SroPrepareAdapterTests(unittest.TestCase):
             )
         self.assertFalse(any(event.startswith("fill:") for event in nonblank.events + address.events))
 
+    def test_address_only_resume_reads_saved_address_before_photo_and_separate_main_save(self):
+        card = self.card()
+        card.address = Field("Синтетический адрес", 1.0, "synthetic")
+        card.address_kind = Field("actual", 1.0, "synthetic")
+        adapter = OperatorSaveAdapter(saved_url=RESUME_URL)
+        adapter.operator_save_enabled = False
+        receipt = {"row_count": "1", "row_sha256": "a" * 64}
+
+        def claim(url):
+            self.assertEqual(url, RESUME_URL)
+            adapter.events.append("address_claimed")
+
+        def authorize(url):
+            adapter.bind_owned_person_form(url)
+            adapter.operator_save_enabled = True
+
+        def save_address(client, _raw, _kind, *, before_save):
+            self.assertTrue(client.operator_save_enabled)
+            self.assertFalse(client.values.get("first_name"))
+            before_save()
+            self.assertIn("address_claimed", client.events)
+            self.assertEqual(client.events[-1], "address_armed")
+            client.events.append("address_saved")
+            return receipt
+
+        def verify_address(client, saved_receipt):
+            self.assertEqual(saved_receipt, receipt)
+            self.assertEqual(client.page.url, RESUME_URL)
+            client.events.append("address_verified")
+
+        def record(url, saved_receipt):
+            self.assertEqual((url, saved_receipt), (RESUME_URL, receipt))
+            self.assertEqual(adapter.events[-1], "address_verified")
+            adapter.events.append("address_receipt_committed")
+
+        def photograph(client, saved_receipt):
+            self.assertEqual(saved_receipt, receipt)
+            self.assertEqual(client.events[-1], "address_receipt_committed")
+            self.assertFalse(client.operator_save_enabled)
+            return "synthetic://preview/person_address_saved"
+
+        def approve(shots):
+            self.assertEqual(shots, [
+                "synthetic://preview/person_general_review", "synthetic://preview/person_address_saved",
+            ])
+            self.assertNotIn("operator_save", adapter.events)
+            authorize(RESUME_URL)
+            return "save"
+
+        adapter.authorize_resumed_person_address_save = authorize
+        adapter.arm_resumed_person_address_write = lambda _url: adapter.events.append("address_armed")
+        adapter.finish_resumed_person_address_save = lambda _url: setattr(adapter, "operator_save_enabled", False)
+        gate = SimpleNamespace(ask=approve, claim_address_save=claim, record_saved_address=record)
+        with (
+            patch.object(person_card_module, "verify_person_address_blank"),
+            patch.object(person_card_module, "save_person_address", side_effect=save_address) as child,
+            patch.object(person_card_module, "verify_saved_person_address", side_effect=verify_address),
+            patch.object(person_card_module, "saved_person_address_shot", side_effect=photograph),
+        ):
+            result = PersonCardScenario().run(
+                adapter, card, gate, submission=True, resume_record_url=RESUME_URL, save_address_only=True,
+            )
+        self.assertTrue(result.saved)
+        child.assert_called_once()
+        self.assertEqual(adapter.events.count("operator_save"), 1)
+
     def test_resumed_save_rechecks_stored_blank_after_approval(self):
         card = self.card()
         card.address = Field("Синтетический адрес", 1.0, "synthetic")
