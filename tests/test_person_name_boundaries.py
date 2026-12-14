@@ -14,6 +14,22 @@ def person_suggestions(card):
 
 
 class PersonNameBoundaryTests(unittest.TestCase):
+    def test_parenthetical_role_is_not_a_former_surname(self):
+        for role in ("Кредитор", "управляющий", "Представитель должника"):
+            text = f"Гражданин Иванов ({role}) Иван Петрович (ИНН {INN})."
+            self.assertFalse(person_suggestions(parse([text])))
+
+    def test_occupation_survives_a_soft_line_break_in_both_person_fallbacks(self):
+        for name in ("Иванов Иван Петрович", "Макетов Иван Петрович"):
+            for role in ("Арбитражный управляющий", "Представитель должника", "Кредитор"):
+                with self.subTest(role=role, name=name):
+                    text = f"Сведения о должнике. {role}\n{name} (ИНН {INN})."
+                    self.assertFalse(person_suggestions(parse([text])))
+                    narrative = text.replace(f"{role}\n", f"{role} не явился\nГражданин ")
+                    self.assertEqual(person_suggestions(parse([narrative]))[0]["fields"]["inn"]["value"], INN)
+                    separate = text.replace(f"{role}\n", f"{role}.\nГражданин ")
+                    self.assertEqual(person_suggestions(parse([separate]))[0]["fields"]["inn"]["value"], INN)
+
     def test_self_filer_keeps_the_literal_subject_name_in_review(self):
         name = "Караева Алтину Петровна"
         caption = (f"Дело № А91-13/2099\nРассмотрев заявление {name} (ИНН {INN}), "

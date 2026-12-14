@@ -28,6 +28,8 @@ class ReviewCandidateTemplateTests(unittest.TestCase):
             open_sro_form_available=True, review_token="current",
         )
         template = templates.env.get_template("review.html")
+        self.assertIn("Открыть последнее задание по акту №17", template.render(**context, newer_kad_review=17))
+        self.assertNotIn("предыдущий результат", template.render(**context))
         for staged in (None, SimpleNamespace(id=9, values={"_kad_prepared": True})):
             html = template.render(**context, internal_assignment=staged)
             form = html.split('id="review-form"')[1].split('</form>')[0]

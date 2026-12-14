@@ -1550,6 +1550,25 @@ def _application_candidates(
     return blocks, truncated or block_truncated
 
 
+_WRAPPED_FOREIGN_ROLE = re.compile(
+    rf"\b{_OTHER_PERSON_CONTEXT.pattern}(?:[ \t]+должника)?[ \t]*[:–—-]?[ \t]*\r?\n[ \t]*\Z", re.I,
+)
+
+
+def wrapped_foreign_role(prefix: str) -> bool:
+    """A line wrap immediately after an occupational role does not end it."""
+    return bool(_WRAPPED_FOREIGN_ROLE.search(prefix))
+
+
+_FORMER_SURNAME_GAP = re.compile(rf"[ \t]*\(({WORD})\)[ \t]*(?:\r?\n[ \t]*)?")
+
+
+def _former_surname_gap(text: str, start: int, end: int) -> bool:
+    match = _FORMER_SURNAME_GAP.fullmatch(text, start, end)
+    return bool(match and len(match[1]) <= 40 and not ROLE_BOUNDARY.search(match[1])
+                and not _OTHER_PERSON_CONTEXT.search(match[1]))
+
+
 def _identifier_block_person_candidates(text: str) -> tuple[list[_ApplicationCandidate], bool]:
     """Expose one occurrence's FIO and valid personal ID for employee review.
 
@@ -1586,6 +1605,8 @@ def _identifier_block_person_candidates(text: str) -> tuple[list[_ApplicationCan
     # plain token pass above intentionally cannot span their punctuation.
     parenthetical = [match for match in NAME_TRIPLE.finditer(text, 0, scan_end) if "\f" not in match[0]]
     for match in parenthetical:
+        if "(" in match[0] and not _former_surname_gap(text, match.end(1), match.start(2)):
+            continue
         if _PATRONYMIC_SHAPE.fullmatch(match.group(3)):
             triples.setdefault(match.span(), match.groups())
     # A second name can have a damaged patronymic and still delimit the first
@@ -1619,8 +1640,8 @@ def _identifier_block_person_candidates(text: str) -> tuple[list[_ApplicationCan
     for (name_start, name_end), parts in sorted(triples.items()):
         if any(len(part) > 40 for part in parts):
             continue
-        prefix = re.split(r"[\n\f.;,]", text[max(0, name_start - 100):name_start])[-1]
-        if _OTHER_PERSON_CONTEXT.search(prefix):
+        prefix = text[max(0, name_start - 100):name_start]
+        if wrapped_foreign_role(prefix) or _OTHER_PERSON_CONTEXT.search(re.split(r"[\n\f.;,]", prefix)[-1]):
             continue
         adjacent = [
             (match, value) for match, value in identifiers
@@ -1682,10 +1703,17 @@ def _morphological_person_candidates(
     tokens = list(re.compile(WORD).finditer(text, 0, scan_end))
     birthplace_spans = [item.span() for item in _BIRTHPLACE_SPAN.finditer(text, 0, scan_end)]
     pair_starts = tuple(match.start("name") for match in _unlabeled_pair_id_clauses(text, 0, scan_end))
-    for first, second, third in zip(tokens, tokens[1:], tokens[2:]):
+    for index, (first, second, third) in enumerate(zip(tokens, tokens[1:], tokens[2:])):
         if any(start <= first.start() < end for start, end in birthplace_spans):
             continue
-        separator_a = text[first.end():second.start()]
+        # Keep the current surname and the full source span, skipping one
+        # parenthesized former surname only in a surname-first reading.
+        former = index + 3 < len(tokens) and _former_surname_gap(text, first.end(), third.start())
+        surname_end = first.end()
+        if former:
+            surname_end = second.end() + 1  # closing parenthesis
+            second, third = third, tokens[index + 3]
+        separator_a = text[surname_end:second.start()]
         separator_b = text[second.end():third.start()]
         if (not separator_a.isspace() or not separator_b.isspace() or "\f" in separator_a + separator_b
                 or "\n\n" in separator_a + separator_b
@@ -1704,7 +1732,7 @@ def _morphological_person_candidates(
             break
         normalized = morph.person_triplet(parts)
         order = "surname_first"
-        if normalized is None:
+        if normalized is None and not former:
             normalized = morph.person_triplet((parts[2], parts[0], parts[1]))
             order = "surname_last"
         if normalized is not None:
@@ -1719,11 +1747,9 @@ def _morphological_person_candidates(
             continue
         if not _outside_quotes(text, name_start):
             continue
-        # A preceding occupational role belongs to this occurrence, not to a
-        # prior person. Keep the check within the current clause or OCR line.
         prefix = text[max(0, name_start - 100):name_start]
         clause_prefix = re.split(r"[\n\f.;,]", prefix)[-1]
-        if _OTHER_PERSON_CONTEXT.search(clause_prefix):
+        if wrapped_foreign_role(prefix) or _OTHER_PERSON_CONTEXT.search(clause_prefix):
             continue
         if re.search(r"\b(?:место\s+рождения|урожен\w*|суд\w*|город\w*)\s*[:—-]?\s*$", clause_prefix, re.I):
             continue

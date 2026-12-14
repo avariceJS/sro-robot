@@ -1127,7 +1127,10 @@ def task_page(
         else {"eligible": False, "reason": "preview_not_ready"}
     )
     kad_date_retry_available = kad_operations.stored_date_retry_source(task) is not None
-    newer_kad_review = kad_operations.newer_review_for_run(db, task.id) if kad_date_retry_available else None
+    check_newer_run = kad_date_retry_available or (
+        task.status == TaskStatus.needs_review and kad_import.SOURCE_KEY in (task.recognized or {})
+    )
+    newer_kad_review = kad_operations.newer_review_for_run(db, task.id) if check_newer_run else None
     address_hint = fields.partial_address_hint(task, review_fields, selected_occurrence) or {}
     saved_person_url = tasks.saved_sro_record_url(task) if task.scenario == "person_card" else None
     if saved_person_url and internal_card is None:

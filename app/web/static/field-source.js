@@ -80,6 +80,14 @@
   function render() {
     for (const item of fields) {
       item.stale = item.input.value !== item.marker.dataset.sourceValue;
+      if (item.jump) {
+        const page = enabled && !unavailable && !item.stale && item.sourcePage;
+        item.jump.hidden = !page || page === loadedPage;
+        if (!item.jump.hidden) {
+          item.jump.textContent = `Стр. ${page}`;
+          item.jump.setAttribute("aria-label", `Показать источник поля «${item.marker.dataset.fieldSourceTitle}» на странице ${page}`);
+        }
+      }
     }
     if (!enabled) {
       imageOverlay?.remove(); imageOverlay = null;
@@ -218,7 +226,8 @@
     const group = marker.parentElement;
     const label = group?.querySelector("label");
     const notice = group?.querySelector("[data-field-source-notice]");
-    const item = { marker, input, label, notice, stale: false,
+    const jump = pageViewer && group?.querySelector("[data-field-source-jump]");
+    const item = { marker, input, label, notice, jump, stale: false,
       get sourcePage() {
         const pages = new Set(boxesFor(marker, null).map((box) => Number(box.page)));
         return pages.size === 1 ? pages.values().next().value : null;
@@ -229,7 +238,7 @@
     input.addEventListener("focus", () => setHover(item)); input.addEventListener("blur", () => { hovered = null; setActive(); });
     input.addEventListener("mouseenter", () => setHover(item)); input.addEventListener("mouseleave", () => { hovered = null; setActive(); });
     label?.addEventListener("mouseenter", () => setHover(item)); label?.addEventListener("mouseleave", () => { hovered = null; setActive(); });
-    label?.addEventListener("click", event => {
+    function selectSource(event) {
       if (!enabled || item.stale || unavailable) return;
       interruptPage();
       const sourcePage = item.sourcePage;
@@ -245,7 +254,9 @@
           pageViewer.scrollIntoView({ block: "nearest" });
         }
       }
-    });
+    }
+    label?.addEventListener("click", selectSource);
+    jump?.addEventListener("click", selectSource);
     if (label) label.style.cursor = "pointer";
     input.addEventListener("input", () => {
       item.stale = input.value !== marker.dataset.sourceValue;
@@ -282,6 +293,7 @@
     imageOverlay?.remove(); imageOverlay = null; pointers?.remove(); pointers = null;
     setActive();
     for (const item of fields) {
+      if (item.jump) item.jump.hidden = true;
       item.previewError = !item.stale;
       if (!item.stale) report(item, "Предпросмотр документа недоступен.");
     }

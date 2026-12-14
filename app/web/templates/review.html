@@ -143,6 +143,11 @@
 <p class="panel" role="status">Открыта ранее созданная попытка OCR.</p>
 {% endif %}
 {% set kad_source = (task.recognized or {}).get('_kad_source_v1') %}
+{% if kad_source and task.status == TaskStatus.needs_review and newer_kad_review %}
+<p class="panel field-warning" role="status">Вы открыли предыдущий результат распознавания.
+  <a class="primary-link" href="{{ url_for('task_page', task_id=newer_kad_review) }}">Открыть последнее задание по акту №{{ newer_kad_review }}</a>
+</p>
+{% endif %}
 {% if task.status == TaskStatus.failed %}
 <div class="panel" role="alert">
   {% if kad_source %}
@@ -511,6 +516,7 @@
             <label for="{{ f.attr }}">{{ f.title }}{% if f.required %} *{% endif %}</label>
             {% if f.attr != 'address_kind' and f.source_boxes and document_preview_kind in ['.pdf', '.jpg', '.jpeg', '.png', '.heic', '.bmp', '.webp'] %}
             <span class="field-source-marker" data-field-source-marker="{{ f.attr }}" data-field-source-title="{{ f.title|forceescape }}" data-source-boxes="{{ f.source_boxes|tojson|forceescape }}" data-source-value="{{ f.source_value|default(f.value, true)|forceescape }}" aria-hidden="true"></span>
+            <button type="button" class="primary-link" data-field-source-jump hidden></button>
             <small class="field-source-notice" data-field-source-notice="{{ f.attr }}" role="status" aria-live="polite" hidden></small>
             {% endif %}
           </div>

@@ -48,7 +48,8 @@ task or field.
 Important omissions and uncertain values are marked directly on the form.
 An ambiguous date keeps the field highlight. Conflicting OCR readings retain
 their specific inline warnings. Selecting a field label reveals the mapped
-source, including navigation to another page when known. A later selection
+source, including navigation to another page when known. A field with a
+single mapped source page outside the current view also has a page button. A later selection
 supersedes pending navigation, including a response still decoding.
 
 Zoom, rotation, scrolling, and resizing recalculate positions. Clipped words do
@@ -61,6 +62,11 @@ original. An initial or newly selected document with no decoded page shows
 no highlights.
 Successful page changes clear the pin. Names use separate
 component spans only when the parser has an unambiguous component boundary.
+In fallback person review, a parenthesized former surname stays inside the
+original name span. Keep the three current name components separate. A role
+immediately before a soft line break still belongs to the name after it.
+Old proposals with that explicit role in the saved excerpt are excluded from
+prefill. A fresh run is required to recover a missing debtor biography.
 
 ## Maintainer contract
 

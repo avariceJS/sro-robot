@@ -110,6 +110,23 @@ def review_suggestions(task: Task) -> list[dict]:
     return suggestions
 
 
+def _has_foreign_role(item: dict) -> bool:
+    """Veto old fallback proposals with an explicit role across a line wrap."""
+    if item.get("role") == "debtor" and item.get("role_location"):
+        return False
+    fields = item.get("fields")
+    fio = fields.get("fio") if isinstance(fields, dict) else None
+    if not isinstance(fio, dict):
+        return False
+    start, excerpt = fio.get("source_start"), fio.get("source_excerpt")
+    if type(start) is not int or start < 0 or not isinstance(excerpt, str):
+        return False
+    # _person_review_suggestion retains at most 45 characters before the
+    # exact name. Never search for a different occurrence of the same name.
+    from sro_robot.core.extract import wrapped_foreign_role
+    return wrapped_foreign_role(excerpt[:min(45, start)])
+
+
 def review_fields_with_occurrence(task: Task) -> tuple[list[ReviewField], tuple[int, dict] | None]:
     """Select one coherent OCR occurrence, including non-editable evidence."""
     scenario = scenario_of(task)
@@ -202,6 +219,8 @@ def review_fields_with_occurrence(task: Task) -> tuple[list[ReviewField], tuple[
     if person_suggestions:
         groups: dict[tuple[str, ...], list[tuple[int, dict]]] = {}
         for index, item in enumerate(person_suggestions):
+            if _has_foreign_role(item):
+                continue
             name = tuple(
                 (candidate_field(item, attr) or {}).get("value", "").strip().casefold()
                 for attr in ("last_name", "first_name", "middle_name")
@@ -210,6 +229,8 @@ def review_fields_with_occurrence(task: Task) -> tuple[list[ReviewField], tuple[
             key = name if all(name) else (f"_candidate_{index}",)
             groups.setdefault(key, []).append((index, item))
 
+        if not groups:
+            return rows, None
         identity_attrs = ("last_name", "first_name", "middle_name")
         identity_constraints = {
             attr: rows_by_attr[attr].value.strip().casefold()
@@ -573,6 +594,8 @@ def alternate_person_inn(task: Task, rows: list[ReviewField]) -> dict | None:
     foreign_inn = False
     for suggestion in (task.recognized or {}).get("_review_suggestions_v1", []):
         if not isinstance(suggestion, dict) or suggestion.get("kind") != "application_person":
+            continue
+        if _has_foreign_role(suggestion):
             continue
         fields = suggestion.get("fields") or {}
         if not isinstance(fields, dict):

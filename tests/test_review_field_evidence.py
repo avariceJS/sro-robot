@@ -61,6 +61,26 @@ class ReviewFieldEvidenceTests(unittest.TestCase):
             "fields": fields,
         }
 
+    def test_old_wrapped_manager_is_not_offered_or_renumbered_as_debtor(self):
+        manager = self.person_suggestion(variant=0, start=80, inn="772881234508")
+        manager["fields"]["fio"] = {
+            "source_start": 80,
+            "source_excerpt": "Арбитражного управляющего\n".rjust(45) + "Макетов Иван Иванович",
+        }
+        stored = [manager]
+        task = SimpleNamespace(scenario="person_card", recognized={"_review_suggestions_v1": stored}, values={})
+        rows, selected = review_fields_with_occurrence(task)
+        self.assertIsNone(selected)
+        self.assertFalse(any(row.value for row in rows))
+        task.values = {"last_name": "Макетов", "first_name": "Иван", "middle_name": "Иванович"}
+        rows = review_fields(task)
+        self.assertIsNone(office_fields.alternate_person_inn(task, rows))
+        self.assertEqual(next(row.value for row in rows if row.attr == "first_name"), "Иван")
+        task.values = {}
+        debtor = self.person_suggestion(variant=0, start=150, last_name="Петров")
+        stored.append(debtor)
+        self.assertEqual(review_fields_with_occurrence(task)[1], (1, debtor))
+
     def test_partial_address_hint_keeps_a_matched_identity_and_rejects_conflicts(self) -> None:
         candidate = self.person_suggestion(
             variant=0, start=30, inn="990014232035", snils="112-233-445 95",
@@ -349,6 +369,10 @@ class ReviewFieldEvidenceTests(unittest.TestCase):
             self.assertEqual(fields[key].source_page, 1)
             self.assertEqual(source[fields[key].source_start:fields[key].source_end], value)
         self.assertEqual(fields["address_kind"].value, "")
+
+        wrapped = parse([source.replace(f"управляющего {declined}", f"управляющего\n{declined}")])
+        task.recognized = {**card_to_fields(wrapped), "_review_suggestions_v1": wrapped.review_suggestions}
+        self.assertEqual(next(row.value for row in review_fields(task) if row.attr == "inn"), inn)
 
         for changed in (
             caption + report + finding.replace(debtor, "Петрова Анна Ивановна"),

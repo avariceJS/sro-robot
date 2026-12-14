@@ -165,6 +165,29 @@ class SourceLocationTests(unittest.TestCase):
         self.assertEqual(len(date.source_boxes), 3)
         self.assertEqual({box["y"] for box in date.source_boxes}, {.5})
 
+    def test_former_surname_and_wrapped_practitioner_keep_debtor_sources_together(self):
+        card, _ = self._native_layout_card((
+            "РЕШЕНИЕ", "Дело № А99-999/2026",
+            "Иванова (Петрова) Анна Сергеевна (ИНН 772881234508,",
+            "СНИЛС 112-233-445 95, адрес регистрации: г. Тула,",
+            "ул. Лесная, д. 12/3, кв.4)",
+            "Утвердить финансовым управляющим должника арбитражного управляющего",
+            "Сидорова Ивана Петровича (ИНН 500100732259).",
+        ))
+        self.assertIsNone(card.fio_raw.value)
+        suggestion, = card.review_suggestions
+        fields = suggestion["fields"]
+        for key, value, x in (
+            ("last_name", "Иванова", .1), ("first_name", "Анна", .3),
+            ("middle_name", "Сергеевна", .4), ("inn", "772881234508", .6),
+        ):
+            self.assertEqual(fields[key]["value"], value)
+            box, = fields[key]["source_boxes"]
+            self.assertEqual((box["page"], box["x"], box["y"]), (1, x, .3))
+        self.assertIn("address", suggestion["copyable_fields"])
+        self.assertEqual(fields["address"]["value"], "г. Тула, ул. Лесная, д. 12/3, кв.4")
+        self.assertEqual([box["y"] for box in fields["address"]["source_boxes"]], [.4] * 2 + [.5] * 5)
+
     def _native_layout_card(self, lines):
         text = "\n".join(lines) + "\n\f"
         words = []
