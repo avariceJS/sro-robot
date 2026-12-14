@@ -19,7 +19,9 @@ class ReviewCandidateTemplateTests(unittest.TestCase):
         task = SimpleNamespace(
             id=16, status=TaskStatus.awaiting_preview, scenario="person_card", document=None,
             approved_by_id=1, browser_decision="", preview_mode="live_session", recognized={},
-            screenshots=["general.png", "address.png"], preview_destination={"submission": "test", "mode": "manual"},
+            screenshots=["general.png", "two_person_address_saved.png"],
+            preview_destination={"submission": "test", "mode": "manual", "address_write": "verified",
+                                 "address_receipt": {"row_count": "1", "row_sha256": "a" * 64}},
         )
         html = templates.env.get_template("review.html").render(
             task=task, TaskStatus=TaskStatus, fields=[], user=SimpleNamespace(id=1),
@@ -39,9 +41,11 @@ class ReviewCandidateTemplateTests(unittest.TestCase):
             previous = album.get_by_role("button", name="Предыдущий снимок")
             next_shot = album.get_by_role("button", name="Следующий снимок")
             self.assertTrue(main.is_visible())
+            self.assertEqual(album.locator("[data-shot-title]").inner_text(), "Общая информация")
             self.assertFalse(address.is_visible())
             self.assertEqual(previous.get_attribute("aria-disabled"), "true")
             next_shot.click()
+            self.assertEqual(album.locator("[data-shot-title]").inner_text(), "Контакты")
             self.assertTrue(address.is_visible())
             self.assertFalse(main.is_visible())
             next_shot.press("ArrowLeft")
@@ -50,7 +54,7 @@ class ReviewCandidateTemplateTests(unittest.TestCase):
             previous.click()
             self.assertTrue(main.is_visible())
             self.assertFalse(address.is_visible())
-            self.assertTrue(page.get_by_role("button", name="Сохранить в СРОАрбитре").is_visible())
+            self.assertTrue(page.get_by_role("button", name="Сохранить основную форму").is_visible())
             browser.close()
 
     def test_kad_save_and_open_uses_the_review_form_even_when_chrome_is_available(self):

@@ -4,15 +4,14 @@ from __future__ import annotations
 
 from urllib.parse import parse_qs, urljoin, urlsplit
 
-from playwright.sync_api import TimeoutError as PWTimeout
-
-from ..core.address import split_address
 from ..core.models import DebtorCard
 from ..core.morph import guess_sex
 from ..core.validators import digits
 from ..platform import SroClient, SroError
 from ..platform import client as client_module
 from ..platform.firm_address import (
+    observed_person_address,
+    person_contacts_crop,
     person_address_review_shot,
     preview_person_address,
     save_person_address,
@@ -23,16 +22,6 @@ from ..platform.firm_address import (
 )
 from ..platform.pages import PERSON_LIST_PATH, PERSON_SELECTORS
 from .base import FieldSpec, Preflight, ReviewGate, Scenario, ScenarioResult
-
-ADDRESS_FIELD_KEYS = {
-    "index": "addr_index",
-    "area": "addr_area",
-    "district": "addr_district",
-    "city": "addr_city",
-    "street": "addr_street",
-    "build": "addr_build",
-    "room": "addr_room",
-}
 
 ADDRESS_KIND_OPTIONS = {
     "postal": "Почтовый адрес",
@@ -190,13 +179,17 @@ class PersonCardScenario(Scenario):
             raise SroError("Owned person preview fields are incomplete", code="person_payload_invalid")
 
         client.ensure_logged_in()
+        observed_receipt = None
         if resume_record_url is not None:
-            if saved_address_receipt is None:
-                resume_baseline = self._reopen_empty_submission(client, resume_record_url)
-            else:
-                resume_baseline = self._reopen_empty_submission(
-                    client, resume_record_url, address_receipt=saved_address_receipt,
+            resume_baseline = self._reopen_empty_submission(client, resume_record_url)
+            if address_review_only:
+                observed_receipt = observed_person_address(
+                    client, card.address.value, card.address_kind.value or "",
                 )
+            self._verify_resume_address_and_general(
+                client, resume_record_url, resume_baseline,
+                address_receipt=observed_receipt or saved_address_receipt,
+            )
             submission_baseline = resume_baseline
         elif owned_record_url is not None:
             if (not client.prepare_only or on_add is not None
@@ -264,12 +257,31 @@ class PersonCardScenario(Scenario):
                 client, card.address.value, card.address_kind.value or "",
                 before_save=authorize_address_write,
             )
+            # The postback can show a row that disappears on a fresh GET.
+            # Keep its native pixels in memory until the separate readback.
+            postback = None
+            if native_address_preview:
+                postback = person_contacts_crop(client, saved_address_receipt).screenshot(
+                    timeout=client.cfg.timeout_ms,
+                )
             self.verify_owned_blank_after_close(
                 client, resume_record_url, resume_baseline, check_address=False,
             )
-            verify_saved_person_address(client, saved_address_receipt)
-            client.finish_resumed_person_address_save(resume_record_url)
-            gate.record_saved_address(resume_record_url, saved_address_receipt)
+            try:
+                verify_saved_person_address(client, saved_address_receipt)
+            except SroError as exc:
+                if postback is None or exc.code != "person_address_save_unknown":
+                    raise
+                verify_person_address_blank(client)
+                address_screenshot = str(client.shot("person_address_postback", captured=postback))
+                address_review_only = True
+                saved_address_receipt = None
+                self.verify_owned_blank_after_close(
+                    client, resume_record_url, resume_baseline, check_address=False,
+                )
+            else:
+                client.finish_resumed_person_address_save(resume_record_url)
+                gate.record_saved_address(resume_record_url, saved_address_receipt)
 
         if saved_address_receipt is not None:
             address_screenshot = saved_person_address_shot(client, saved_address_receipt)
@@ -277,7 +289,13 @@ class PersonCardScenario(Scenario):
             self.verify_owned_blank_after_close(
                 client, resume_record_url, resume_baseline, check_address=False,
             )
-        elif native_address_preview and has_address:
+        elif observed_receipt is not None:
+            # A matching row on two fresh reads is review evidence only.
+            address_screenshot = saved_person_address_shot(client, observed_receipt, observed=True)
+            self.verify_owned_blank_after_close(
+                client, resume_record_url, resume_baseline, check_address=False,
+            )
+        elif native_address_preview and has_address and not address_screenshot:
             # WebForms serializes general fields during child postbacks.
             # Photograph and cancel the address editor while General is empty.
             form_url = client.page.url
@@ -346,7 +364,9 @@ class PersonCardScenario(Scenario):
                 self.verify_owned_blank_after_close(
                     client, resume_record_url, resume_baseline, check_address=False,
                 )
-                if saved_address_receipt is None:
+                if observed_receipt is not None:
+                    verify_saved_person_address(client, observed_receipt)
+                elif saved_address_receipt is None:
                     verify_person_address_blank(client)
                 else:
                     verify_saved_person_address(client, saved_address_receipt)
@@ -446,8 +466,7 @@ class PersonCardScenario(Scenario):
         filled["Статус"] = CARD_STATUS
         return filled
 
-    def _reopen_empty_submission(self, client: SroClient, form_url: str, *,
-                                 address_receipt: dict[str, str] | None = None) -> dict[str, str]:
+    def _reopen_empty_submission(self, client: SroClient, form_url: str) -> dict[str, str]:
         target = urlsplit(form_url)
         if (not self._is_verified_person_record_url(form_url, urlsplit(client.cfg.base_url))
                 or not client_module.PERSON_GUID_QUERY.fullmatch(target.query)):
@@ -460,7 +479,6 @@ class PersonCardScenario(Scenario):
         client.settle()
         baseline = self._blank_baseline(client)
         client.bind_resumed_person_preview(form_url)
-        self._verify_resume_address_and_general(client, form_url, baseline, address_receipt=address_receipt)
         return baseline
 
     def _verify_resume_address_and_general(self, client: SroClient, form_url: str,
@@ -671,23 +689,11 @@ class PersonCardScenario(Scenario):
         client.select_by_text("address_kind_select", kind)
         filled["Тип адреса"] = kind
 
-        parts = split_address(card.address.value)
-        placed = False
-        for part_key, selector_key in ADDRESS_FIELD_KEYS.items():
-            value = parts.get(part_key)
-            if not value:
-                continue
-            try:
-                if client.fill(selector_key, value):
-                    filled[part_key] = value
-                    placed = True
-            except (SroError, PWTimeout):
-                continue
-
-        if not placed:
-            # Как при ручном вводе: весь адрес одной строкой в поле «Улица».
-            client.fill("addr_street", card.address.value)
-            filled["Улица"] = card.address.value
+        line = " ".join(card.address.value.split())
+        client.fill("addr_street", line)
+        if client.el("addr_street").input_value() != line:
+            raise SroError("Address line was truncated", code="person_address_readback_mismatch")
+        filled["Улица"] = line
 
         client.click_save(anchor_key="address_kind_select")
         client.settle(0.6)

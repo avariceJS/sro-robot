@@ -13,11 +13,53 @@ from playwright.sync_api import sync_playwright
 
 from sro_robot.platform.client import SroClient
 from sro_robot.platform.errors import SroError
-from sro_robot.platform.firm_address import PERSON_ADDRESS_FIELD_KEYS, person_address_review_shot
+from sro_robot.platform.firm_address import (
+    PERSON_ADDRESS_FIELD_KEYS, observed_person_address, person_address_review_shot,
+    saved_person_address_shot,
+)
 from sro_robot.platform.pages import PERSON_SELECTORS
 
 
 class SroScreenshotStorageTests(unittest.TestCase):
+    def test_native_contacts_crop_preserves_tabs_and_closed_row_only_on_exact_match(self):
+        url = "https://synthetic.invalid/register/person_card.aspx?id=01234567-89ab-cdef-0123-456789012345"
+        line = "123456, г. Примерск, ул. Учебная, д. 7, корп. 2"
+        ids = {key: value[1:] for key, value in PERSON_SELECTORS.items()}
+        source = f"""
+            <header style="height:100px">Unrelated navigation</header>
+            <form><div style="width:810px;height:420px">
+              <h1 style="margin:0">Фамилия не указана</h1>
+              <div id="{ids['person_tabs']}">
+                <a id="{ids['person_contacts_tab']}">Контакты</a>
+                <div><a id="{ids['person_address_add']}">Добавить адрес</a></div>
+                <table><tr><td>Адрес регистрации</td><td><a>{line}</a> | Копировать</td></tr></table>
+                <textarea id="{ids['person_contact_comment']}"></textarea>
+              </div>
+              <button id="{ids['close_button']}">Закрыть</button>
+            </div></form>"""
+        with TemporaryDirectory() as output, sync_playwright() as pw:
+            browser = pw.chromium.launch()
+            page = browser.new_page()
+            page.route(url, lambda route: route.fulfill(body=source, content_type="text/html; charset=utf-8"))
+            page.goto(url)
+            client = SroClient(cfg=SimpleNamespace(base_url=url, out_dir=Path(output),
+                               timeout_ms=1000, selectors={}), prepare_only=True, owned_add_required=True)
+            client.register_selectors(PERSON_SELECTORS)
+            client.page = page
+            client.bind_resumed_person_preview(url)
+            client.settle = lambda: None
+            receipt = observed_person_address(client, line, "registration")
+            with Image.open(saved_person_address_shot(client, receipt)) as image:
+                self.assertEqual(image.size, (810, 420))
+            for other, kind in ((line, "postal"), (line[:-1] + "3", "registration")):
+                with self.assertRaises(SroError):
+                    observed_person_address(client, other, kind)
+            page.locator("tr").evaluate("row => row.remove()")
+            self.assertIsNone(observed_person_address(client, line, "registration"))
+            with self.assertRaises(SroError):
+                saved_person_address_shot(client, receipt)
+            browser.close()
+
     def test_shot_writes_exclusive_private_file_and_syncs(self):
         with TemporaryDirectory() as directory:
             client = SroClient(cfg=SimpleNamespace(out_dir=Path(directory)))

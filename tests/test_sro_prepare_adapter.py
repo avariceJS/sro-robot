@@ -328,6 +328,39 @@ class SroPrepareAdapterTests(unittest.TestCase):
         child.assert_called_once()
         self.assertEqual(adapter.events.count("operator_save"), 1)
 
+    def test_address_postback_without_persistence_keeps_only_the_native_photo(self):
+        card = self.card()
+        card.address = Field("Синтетический адрес", 1.0, "synthetic")
+        card.address_kind = Field("registration", 1.0, "synthetic")
+        adapter = SyntheticSroFormAdapter()
+        adapter.authorize_resumed_person_address_save = MagicMock()
+        adapter.finish_resumed_person_address_save = MagicMock()
+        adapter.goto = MagicMock(side_effect=lambda path: (
+            setattr(adapter.page, "url", "https://synthetic.invalid" + path), adapter.values.clear()))
+        gate = MagicMock()
+        gate.ask.return_value = "close"
+        with (
+            patch.object(person_card_module, "verify_person_address_blank"),
+            patch.object(person_card_module, "save_person_address") as save,
+            patch.object(person_card_module, "person_contacts_crop") as crop,
+            patch.object(person_card_module, "verify_saved_person_address",
+                         side_effect=SroError("no row", code="person_address_save_unknown")),
+            patch.object(person_card_module, "preview_person_address") as editor,
+            patch.object(adapter, "shot", side_effect=lambda name, **kwargs: name) as shot,
+        ):
+            crop.return_value.screenshot.return_value = b"native contacts"
+            result = PersonCardScenario().run(
+                adapter, card, gate, submission=True, resume_record_url=RESUME_URL,
+                native_address_preview=True, save_address_only=True,
+            )
+        self.assertEqual(result.screenshots, ["person_general_review", "person_address_postback"])
+        shot.assert_any_call("person_address_postback", captured=b"native contacts")
+        self.assertFalse(result.saved)
+        save.assert_called_once()
+        editor.assert_not_called()
+        adapter.finish_resumed_person_address_save.assert_not_called()
+        gate.record_saved_address.assert_not_called()
+
     def test_resumed_save_rechecks_stored_blank_after_approval(self):
         card = self.card()
         card.address = Field("Синтетический адрес", 1.0, "synthetic")

@@ -86,6 +86,7 @@ def address_only_save_allowed(task) -> bool:
 
 def can_save_address_only(task, user) -> bool:
     if (not address_only_save_allowed(task) or not can_resume(task, user)
+            or task.preview_destination.get("prior_address_attempt")
             or task.preview_destination.get("address_write") in ("started", "verified")):
         return False
     card = card_of(task)
@@ -93,13 +94,34 @@ def can_save_address_only(task, user) -> bool:
     return bool((card.address.value or "").strip() and not scenario.submission_blockers(card))
 
 
-def resume(db, task, user, preview_token: str, *, save_address_only: bool = False) -> str:
+def can_correct_registration(task, user) -> bool:
+    """Offer one changed type only after a completed, same-form empty readback."""
+    dest = getattr(task, "preview_destination", None) or {}
+    if not (dest.get("address_write") == "started" and dest.get("address_review_only") is True
+            and dest.get("empty_address_review") == dest.get("submission")
+            and dest.get("address_write_started_at") and not dest.get("address_receipt")
+            and not dest.get("prior_address_attempt") and dest.get("mode") == "manual"
+            and dest.get("resume") is True and dest.get("native_address_preview") is True
+            and task.browser_decision in ("closed", "expired") and can_resume(task, user)
+            and address_only_save_allowed(task) and native_address_preview_allowed(task)
+            and len(task.screenshots or []) == 2
+            and str(task.screenshots[1]).endswith("_person_address_filled.png")):
+        return False
+    card = card_of(task)
+    return bool(card.address_kind.value == "actual" and (card.address.value or "").strip()
+                and not scenario_of(task).submission_blockers(card))
+
+
+def resume(db, task, user, preview_token: str, *, save_address_only: bool = False,
+           correct_registration: bool = False) -> str:
     tasks.lock_task_for_update(db, task)
     if (not can_resume(task, user) or not preview_token
             or preview_token != tasks.preview_token(task) or not tasks.approval_matches(db, task)):
         raise ValueError("Этот бланк нельзя возобновить. Обновите задание и проверьте его состояние.")
     if save_address_only and not can_save_address_only(task, user):
         raise ValueError("Отдельное сохранение адреса для этого бланка недоступно.")
+    if correct_registration and (save_address_only or not can_correct_registration(task, user)):
+        raise ValueError("Сначала проверьте адрес в том же бланке без записи.")
     external = auth.active_external_state(db, user.id, settings.secret_key)
     if not external:
         raise ValueError("Войдите заново для подключения к СРОАрбитру.")
@@ -112,8 +134,26 @@ def resume(db, task, user, preview_token: str, *, save_address_only: bool = Fals
         "session_id": external[0], "expires": int(time.time()) + 600,
         "native_address_preview": native_address_preview_allowed(task),
     }
-    if save_address_only:
+    next_destination.pop("empty_address_review", None)
+    if correct_registration:
+        next_destination["prior_address_attempt"] = {
+            "started_at": next_destination.pop("address_write_started_at"),
+            "result": "unconfirmed", "empty_review": dest["submission"], "kind": "actual",
+        }
+        next_destination.pop("address_review_only")
         next_destination["address_write"] = "requested"
+        next_destination["address_kind"] = "registration"
+        tasks.log(db, task, "writing_started", "Подтверждён адрес регистрации для того же бланка СРО",
+                  user_id=user.id, payload={"address_only": True})
+    elif save_address_only:
+        next_destination["address_write"] = "requested"
+    elif dest.get("prior_address_attempt") and dest.get("address_write") == "requested":
+        # A correction never claimed by the worker did not replace the first hold.
+        prior = next_destination.pop("prior_address_attempt")
+        next_destination.pop("address_kind")
+        next_destination["address_write_started_at"] = prior["started_at"]
+        next_destination["address_write"] = "started"
+        next_destination["address_review_only"] = True
     elif dest.get("address_write") == "started":
         next_destination["address_review_only"] = True
     elif dest.get("address_write") != "verified":
@@ -239,11 +279,21 @@ class SubmissionGate(DbReviewGate):
         with session_scope() as db:
             task = db.get(Task, self.task_id, with_for_update=True)
             destination = task.preview_destination or {}
+            postback_only = (
+                len(screenshots) == 2 and str(screenshots[1]).endswith("_person_address_postback.png")
+                and destination.get("resume") is True and destination.get("native_address_preview") is True
+                and address_only_save_allowed(task) and destination.get("address_write_started_at")
+                and not destination.get("address_review_only")
+            )
             held_address_review = (
                 destination.get("address_write") == "started"
-                and destination.get("address_review_only") is True
                 and native_address_preview_allowed(task) and destination.get("mode") == "manual"
-                and len(screenshots) == 2 and str(screenshots[1]).endswith("_person_address_filled.png")
+                and (postback_only or (
+                    destination.get("address_review_only") is True
+                    and len(screenshots) == 2 and str(screenshots[1]).endswith(
+                        ("_person_address_filled.png", "_person_address_observed.png")
+                    )
+                ))
             )
             if (task.browser_decision != "preparing" or not self._current(db, task)
                     or time.time() >= task.preview_destination["expires"]
@@ -257,6 +307,9 @@ class SubmissionGate(DbReviewGate):
             )
             if not (bound and tasks._verified_person_record_url(url) and screenshots):
                 raise tasks.InvalidTaskTransition("Person form is not identified")
+            if held_address_review and resumed and str(screenshots[1]).endswith("_person_address_filled.png"):
+                # The scenario got the same blank again after discarding the editor.
+                task.preview_destination = {**destination, "empty_address_review": self.nonce}
             task.preview_screenshot_sha256 = [hashlib.sha256(read_screenshot(path)).hexdigest() for path in screenshots]
             db.flush()
             tasks.begin_preview(db, task, screenshots, self.user_id, resumed=resumed)

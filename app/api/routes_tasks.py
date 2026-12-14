@@ -1178,6 +1178,9 @@ def task_page(
                                 if autostart or getattr(task, "browser_decision", "") == "chrome_ready" else ""),
             "submission_retry": person_submission.can_redeliver(task, user.id),
             "submission_resume": person_submission.can_resume(task, user),
+            "registration_correction": (
+                fields.card_of(task).address.value if person_submission.can_correct_registration(task, user) else None
+            ),
             "submission_address_only_card": (
                 fields.card_of(task) if person_submission.can_save_address_only(task, user) else None
             ),
@@ -1661,12 +1664,13 @@ def resume_person_card(
     user: User = Depends(current_user),
     db: Session = Depends(get_session),
     save_address_only: Annotated[bool, Form()] = False,
+    correct_registration: Annotated[bool, Form()] = False,
 ):
     task = _require_task(db, task_id)
     try:
-        nonce = (
-            person_submission.resume(db, task, user, preview_token, save_address_only=True)
-            if save_address_only else person_submission.resume(db, task, user, preview_token)
+        nonce = person_submission.resume(
+            db, task, user, preview_token, save_address_only=save_address_only,
+            correct_registration=correct_registration,
         )
     except tasks.InvalidTaskTransition:
         raise HTTPException(409, "Задание изменилось. Обновите страницу.") from None

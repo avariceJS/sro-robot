@@ -2734,8 +2734,8 @@ class WorkflowConcurrencyPostgreSQLTests(unittest.TestCase):
                         preview = http.get(path).text
                         self.assertIn('value="save"', preview)
                         self.assertIn('id="sro-shot-album"', preview)
-                        caption = "Адрес в СРОАрбитре" if native else "Адрес для переноса в СРОАрбитр"
-                        self.assertLess(preview.index('data-shot-slide="Основная форма"'),
+                        caption = "Контакты · редактор адреса" if native else "Адрес для переноса в СРОАрбитр"
+                        self.assertLess(preview.index('data-shot-slide="Общая информация"'),
                                         preview.index(f'data-shot-slide="{caption}"'))
                         actor.id += 1
                         self.assertEqual(http.post(path + "/decision", data=payload).status_code, 409)

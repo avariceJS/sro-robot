@@ -206,11 +206,18 @@ address rows before filling. Resumed reviews require a manual decision and a
 fresh check of the record immediately before applying it.
 With `SRO_ADDRESS_ONLY_SAVE_TASK_ID` enabled for that task on the web and worker,
 the approving employee can explicitly save the reviewed address first. The
-worker commits a one-shot claim on the same GUID before opening the editor.
-It verifies the saved row by a fresh GET and commits the row receipt before
-photographing Contacts. The subsequent General decision uses the saved-address
+worker reads the empty list on the same GUID, fills the entire reviewed line
+in Street and checks all fields before claiming the one-shot child Save.
+The native Contacts crop includes the tabs and contact details. If the exact
+row appears only in the postback, the photo is for review only. A matching
+fresh GET is required before committing a receipt. The General decision uses the saved-address
 receipt and sends only the top-level Save. Closing the review keeps the
-verified address. An uncertain address-only write blocks another request.
+verified address. An uncertain address-only write blocks replay. A scoped
+read-only refresh can show an exact existing row without attributing it to a
+write. With both task flags enabled, a completed empty refresh permits one
+explicit correction from actual to registration on the same blank. This
+changes only the submission, retains the first unresolved attempt and requires
+fresh empty checks before the child write. No automatic retry is allowed.
 An uncertain Save remains held for reconciliation.
 Opening a form may allocate a blank even on cancellation. After the committed
 Save claim, the worker opens the address editor on the same technical GUID and

@@ -22,9 +22,10 @@ class _Element:
         self.client.actions.append(self.key)
         if self.key in {"firm_address_add", "person_address_add"}:
             self.client.editor_open = True
+            prefix = "firm_" if self.key == "firm_address_add" else ""
             self.client.values.update({
-                "firm_addr_build": "дом", "firm_addr_box": "корпус",
-                "firm_addr_room": "офис",
+                prefix + "addr_build": "дом", prefix + "addr_box": "корпус",
+                prefix + "addr_room": "офис",
             })
         elif self.key in {"firm_address_cancel", "person_address_cancel"}:
             self.client.editor_open = self.client.linger_on_cancel
@@ -262,7 +263,8 @@ class FirmAddressAdapterTests(unittest.TestCase):
                 client, "123456, г. Примерск, ул. Учебная, д. 7", "registration",
             )
         self.assertEqual(screenshot, "synthetic://person_address_filled")
-        self.assertEqual(filled["addr_city"], "г. Примерск")
+        self.assertEqual(filled["addr_street"], "123456, г. Примерск, ул. Учебная, д. 7")
+        self.assertEqual([k for k, v in client.shot_values.items() if v], ["addr_street"])
         self.assertIn("person_address_cancel", client.actions)
         self.assertNotIn("firm_address_add", client.actions)
 
@@ -305,7 +307,7 @@ class FirmAddressAdapterTests(unittest.TestCase):
                         self.assertEqual(screenshot, "synthetic://person_address_filled")
 
                 self.assertEqual(client.shot_element, "person_address_panel")
-                self.assertEqual(client.shot_values["addr_city"], "г. Примерск")
+                self.assertEqual(client.shot_values["addr_street"], "г. Примерск")
                 self.assertLess(client.actions.index("shot:person_address_filled"),
                                 client.actions.index("person_address_cancel"))
                 self.assertLess(client.actions.index("person_address_cancel"),

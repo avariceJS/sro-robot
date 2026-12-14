@@ -347,12 +347,19 @@ def _prepare_sro_form_locked(task_id: int, user_id: int, *, open_sro_form: bool 
             if not did_claim:
                 return
             claimed = True
+            destination = getattr(task, "preview_destination", None) or {}
             if submission and (
                     time.time() >= destination["expires"] or scenario.submission_blockers(card_of(task))
                     or (destination.get("native_address_preview") is True
                         and not (resuming and person_submission.native_address_preview_allowed(task)))
                     or (destination.get("address_write") == "requested"
                         and not (resuming and person_submission.address_only_save_allowed(task)))
+                    or (destination.get("prior_address_attempt") and not (
+                        resuming and destination.get("mode") == "manual"
+                        and destination.get("address_kind") == "registration"
+                        and destination.get("address_write") in ("requested", "started", "verified")
+                        and destination.get("native_address_preview") is True
+                        and card_of(task).address_kind.value == "actual"))
                     or (destination.get("address_write") == "started"
                         and not (resuming and destination.get("address_review_only") is True
                                  and destination.get("native_address_preview") is True
@@ -456,6 +463,9 @@ def _prepare_sro_form_locked(task_id: int, user_id: int, *, open_sro_form: bool 
                         gate = person_submission.SubmissionGate(task_id, user_id, submission, client)
                         if resuming:
                             address_options = {}
+                            if destination.get("prior_address_attempt"):
+                                # The explicit correction belongs only to this SRO submission.
+                                card.address_kind.value = destination["address_kind"]
                             if destination.get("address_write") == "requested":
                                 address_options["save_address_only"] = True
                             elif destination.get("address_write") == "verified":

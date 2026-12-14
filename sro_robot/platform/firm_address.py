@@ -119,10 +119,12 @@ def _owned_record_url(url: str, base_url: str, profile: _AddressProfile) -> bool
 
 
 def address_field_values(raw: str, *, profile: _AddressProfile = _FIRM) -> dict[str, str]:
-    """Map the local splitter; keep the full line if it drops any segment."""
+    """Keep the reviewed person line intact. Split only firm addresses."""
     text = " ".join(raw.split())
     if not text:
         return {}
+    if profile is _PERSON:
+        return {"addr_street": text}
     parts = split_address(text)
     normalized_values = [re.sub(r"\W+", "", value).casefold() for value in parts.values()]
     segments = [re.sub(r"\W+", "", value).casefold()
@@ -305,6 +307,7 @@ def preview_address(client, raw: str, address_kind: str, *,
 
 def read_saved_address_receipt(client, *, expected_label: str | None = None,
                                expected_values: dict[str, str] | None = None,
+                               expected_line: str | None = None,
                                profile: _AddressProfile = _FIRM) -> dict[str, str]:
     """Read one displayed child row on the exact owned firm card."""
     if (profile is _PERSON and not client.operator_save_enabled
@@ -318,6 +321,12 @@ def read_saved_address_receipt(client, *, expected_label: str | None = None,
     rendered = " ".join(rows.first.inner_text().split())
     if not rendered:
         raise SroError("SRO address Save row is empty", code=_code(profile, "save_unknown"))
+    if expected_line is not None:
+        # A token set cannot distinguish a different house/apartment order.
+        line = rendered.removesuffix("Копировать").rstrip().removesuffix("|").rstrip()
+        line = line.replace(f"{expected_label}, ", f"{expected_label} ", 1)
+        if line != f"{expected_label} {expected_line}":
+            raise SroError("SRO address line differs from review", code=_code(profile, "save_unknown"))
     if expected_label is not None:
         stem = _TYPE_STEMS.get(expected_label)
         if stem is None or stem not in rendered.casefold():
@@ -359,7 +368,7 @@ def save_address(client, raw: str, address_kind: str, *,
     nested_save_started = False
     try:
         _require_owned_save(client, profile)
-        _fill_editor(client, raw, label, profile)
+        values = _fill_editor(client, raw, label, profile)
         _require_owned_save(client, profile)
         if before_save is not None:
             before_save()
@@ -373,7 +382,8 @@ def save_address(client, raw: str, address_kind: str, *,
             client.settle()
     return read_saved_address_receipt(
         client, expected_label=label,
-        expected_values=address_field_values(raw, profile=profile), profile=profile,
+        expected_line=values["addr_street"] if profile is _PERSON else None,
+        expected_values=None if profile is _PERSON else values, profile=profile,
     )
 
 
@@ -384,11 +394,36 @@ def preview_person_address(client, raw: str, address_kind: str, *,
                            discard_by_reload=discard_by_reload)
 
 
-def saved_person_address_shot(client, receipt: dict[str, str]) -> str:
-    """Photograph the vendor's persisted address row in Contacts."""
+def observed_person_address(client, raw: str, address_kind: str) -> dict[str, str] | None:
+    """Read an uncertain write without authorizing a retry or attributing it to Office."""
+    if not client.resumed_person_form_bound(client.page.url):
+        raise SroError("Person address is not bound to this continuation", code="person_address_unbound")
+    if read_address_baseline(client, profile=_PERSON) == 0:
+        return None
+    return read_saved_address_receipt(
+        client, profile=_PERSON, expected_label=_address_label(raw, address_kind, _PERSON),
+        expected_line=" ".join(raw.split()),
+    )
+
+
+def person_contacts_crop(client, receipt: dict[str, str]):
+    """Keep the active Contacts tab and the full contact block in the native crop."""
     verify_saved_address(client, receipt, profile=_PERSON)
-    table = client.el(_PERSON.add).locator("xpath=../following-sibling::table[1]")
-    return str(client.shot("person_address_saved", element=table))
+    client.el(_PERSON.type_select).wait_for(state="hidden", timeout=client.cfg.timeout_ms)
+    client.el(_PERSON.contacts_tab).wait_for(state="visible", timeout=client.cfg.timeout_ms)
+    client.el("person_contact_comment").wait_for(state="visible", timeout=client.cfg.timeout_ms)
+    tabs = client.el("person_tabs")
+    tabs.wait_for(state="visible", timeout=client.cfg.timeout_ms)
+    # Prefer the card with its heading and footer. Never widen to the whole page.
+    card = tabs.locator(
+        "xpath=ancestor::div[.//h1 or .//h2][not(.//nav or .//header or .//form)][1]"
+    ).filter(has=client.el("close_button"))
+    return card if card.count() else tabs
+
+
+def saved_person_address_shot(client, receipt: dict[str, str], *, observed: bool = False) -> str:
+    name = "person_address_observed" if observed else "person_address_saved"
+    return str(client.shot(name, element=person_contacts_crop(client, receipt)))
 
 
 def person_address_review_shot(client, raw: str, address_kind: str) -> str:

@@ -6,6 +6,7 @@ import unittest
 from unittest.mock import MagicMock, patch
 
 from app.db.models import Task, TaskStatus
+from app.services import person_submission
 from app.workers import jobs
 from app.services.sro_account_lock import SroAccountBusy
 from sro_robot.platform.errors import SroError
@@ -14,6 +15,55 @@ from sro_robot.scenarios.legal_card import FirmScenarioResult
 
 
 class SroPreviewWorkerTests(unittest.TestCase):
+    def test_registration_correction_requires_fresh_empty_review_and_cannot_repeat(self):
+        user = SimpleNamespace(id=12, is_active=True, sro_login="synthetic")
+        dest = dict(mode="manual", resume=True, native_address_preview=True, address_write="started",
+                    address_write_started_at=100, address_review_only=True, submission="fresh",
+                    principal=person_submission.tasks._sro_principal_digest(user.sro_login),
+                    form="https://sroarbitr.sro-service.ru/register/person_card.aspx?id=01234567-89ab-cdef-0123-456789012345")
+        task = SimpleNamespace(id=42, scenario="person_card", preview_mode="live_session",
+                               status=TaskStatus.awaiting_preview, dry_run=True, approved_by_id=user.id,
+                               browser_decision="closed", preview_destination=dest,
+                               screenshots=["one.png", "two_person_address_filled.png"])
+        card = SimpleNamespace(address=SimpleNamespace(value="Примерск"), address_kind=SimpleNamespace(value="actual"))
+        with (
+            patch.dict("os.environ", SRO_NATIVE_ADDRESS_PREVIEW_TASK_ID="42", SRO_ADDRESS_ONLY_SAVE_TASK_ID="42"),
+            patch.object(person_submission, "enabled", return_value=True),
+            patch.object(person_submission, "matches", return_value=True),
+            patch.object(person_submission, "card_of", return_value=card),
+            patch.object(person_submission, "scenario_of") as scenario,
+            patch.object(person_submission.auth, "active_external_state", return_value=(8, {})),
+            patch.object(person_submission, "tasks", wraps=person_submission.tasks) as tasks,
+        ):
+            tasks.lock_task_for_update = MagicMock()
+            tasks.log = MagicMock()
+            tasks.preview_token.return_value = "current"
+            tasks.approval_matches.return_value = True
+            tasks._sro_principal_digest.return_value = dest["principal"]
+            scenario.return_value.submission_blockers.return_value = []
+            db = MagicMock()
+            for proof in (None, "old"):
+                dest["empty_address_review"] = proof
+                with self.assertRaises(ValueError):
+                    person_submission.resume(db, task, user, "current", correct_registration=True)
+            dest["empty_address_review"] = "fresh"
+            self.assertFalse(person_submission.can_save_address_only(task, user))
+            self.assertTrue(person_submission.can_correct_registration(task, user))
+            for key, wrong in (("address_receipt", {"row_count": "1"}), ("mode", "auto"),
+                               ("prior_address_attempt", {"result": "unconfirmed"})):
+                with patch.dict(dest, {key: wrong}):
+                    self.assertFalse(person_submission.can_correct_registration(task, user))
+            with self.assertRaises(ValueError):
+                person_submission.resume(db, task, user, "stale", correct_registration=True)
+            person_submission.resume(db, task, user, "current", correct_registration=True)
+            current = task.preview_destination
+            self.assertEqual(current["address_kind"], "registration")
+            self.assertEqual(current["address_write"], "requested")
+            self.assertEqual(current["form"], dest["form"])
+            self.assertEqual(current["prior_address_attempt"]["started_at"], 100)
+            self.assertFalse(person_submission.can_correct_registration(task, user))
+            self.assertFalse(person_submission.can_save_address_only(task, user))
+
     def test_chrome_handoff_waits_for_the_final_guid_from_add(self):
         client = MagicMock()
         scenario = MagicMock()
