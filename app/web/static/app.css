@@ -40,6 +40,7 @@
     --breakpoint-2xl: 96rem;
     --container-sm: 24rem;
     --container-3xl: 48rem;
+    --container-4xl: 56rem;
     --text-xs: 0.75rem;
     --text-xs--line-height: calc(1 / 0.75);
     --text-sm: 0.875rem;
@@ -1663,7 +1664,12 @@ input[type="checkbox"] {
 }
 .source-image-overlay [data-source-index].is-active {
   opacity: 1;
-  stroke-width: 2.25;
+  stroke-width: 3;
+}
+.review-fields label.is-source-active {
+  background: #e4effd;
+  color: #174e92;
+  border-radius: .2rem;
 }
 .image-tools .source-visibility-toggle {
   display: inline-flex;
@@ -2314,6 +2320,73 @@ input[type="checkbox"] {
 .upload-panel {
   padding: calc(var(--spacing) * 4);
   box-shadow: none;
+}
+.common-upload-heading {
+  max-width: var(--container-4xl);
+  align-items: center;
+}
+.common-upload-heading a {
+  font-size: var(--text-sm);
+  line-height: var(--tw-leading, var(--text-sm--line-height));
+  --tw-font-weight: var(--font-weight-medium);
+  font-weight: var(--font-weight-medium);
+}
+.common-upload {
+  max-width: var(--container-4xl);
+}
+.common-upload-drop {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: calc(var(--spacing) * 2);
+  border-radius: var(--radius-lg);
+  border-style: var(--tw-border-style);
+  border-width: 2px;
+  --tw-border-style: dashed;
+  border-style: dashed;
+  border-color: var(--color-slate-300);
+  background-color: var(--color-slate-50);
+  padding: calc(var(--spacing) * 6);
+  text-align: center;
+}
+.common-upload-drop.dragover, .common-upload-drop:focus-within {
+  border-color: var(--color-sro-brand);
+  background-color: var(--color-blue-50);
+}
+.common-upload-drop > strong {
+  font-size: var(--text-lg);
+  line-height: var(--tw-leading, var(--text-lg--line-height));
+}
+.common-upload-choices, .common-upload-submit {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: calc(var(--spacing) * 3);
+}
+.common-upload-choices {
+  margin-top: calc(var(--spacing) * 2);
+  justify-content: center;
+}
+.common-upload-choices label {
+  cursor: pointer;
+}
+.common-upload-submit {
+  margin-top: calc(var(--spacing) * 4);
+}
+.common-upload-mode {
+  margin-top: calc(var(--spacing) * 2);
+  margin-bottom: calc(var(--spacing) * 2);
+  font-size: var(--text-sm);
+  line-height: var(--tw-leading, var(--text-sm--line-height));
+}
+.common-upload #document-upload-status:empty {
+  display: none;
+}
+.common-upload #upload-options, .common-upload #upload-batch-options {
+  border-top-style: var(--tw-border-style);
+  border-top-width: 1px;
+  border-color: var(--color-slate-200);
+  padding-top: calc(var(--spacing) * 2);
 }
 .upload-panel .drop-zone {
   min-height: calc(var(--spacing) * 0);

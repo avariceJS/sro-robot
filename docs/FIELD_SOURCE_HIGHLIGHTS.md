@@ -9,19 +9,20 @@ page. The pointer locates text; it does not establish identity, debtor role,
 correctness, or confidence. Review-only suggestions keep their own source spans.
 
 The review page supports source marks for PDF, JPEG, PNG, and HEIC previews.
-PDF locations are available from recognized PDF text boxes; raster locations
-are available when the image OCR pass records word boxes. No location is guessed
-for older tasks, unmatched text, unsupported formats, or OCR paths that did not
-record geometry. In particular, TIFF has no field-source controls, and scanned
-PDF OCR does not currently provide the same location coverage as text PDFs.
+PDF locations come from the text layer and from word positions recorded in
+the same OCR invocation for scanned pages. Photo locations come from the
+OCR pass for the displayed source image. Files previously processed without
+coordinates need a new OCR run to show those locations. Unmatched text and
+unsupported formats such as TIFF have no inferred source mark.
 The original document remains the authority for review.
 
 Marks are open underlines that follow OCR word baselines, grouped by printed
 line. In the side-by-side layout only the active field has a visible
 connector from its final underline. Inactive lines do not intercept clicks.
 In the stacked layout the underlines remain visible. The address-type selector has no separate pointer. Hovering a
-connector, field, or label emphasizes the corresponding source. Clicking a
-connector or label pins that emphasis for the current page. A focused connector
+connector, field, or label emphasizes the corresponding source and field
+label. A different hovered or focused field takes precedence over a prior pin.
+Clicking a connector or label pins that emphasis for the current page. A focused connector
 also responds to Enter and Space. The **Подсветка полей** switch hides or
 restores marks for the current page. Pinning is view-only and never saves a
 task or field.

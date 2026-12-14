@@ -320,6 +320,36 @@ class OCRPathTests(unittest.TestCase):
         self.assertEqual(raster.call_args.args[:4], (Path("synthetic-mixed.pdf"), 2, 2, 300))
         self.assertEqual(recognize.call_count, 1)
 
+    def test_pdf_source_words_keep_blank_page_offsets_and_ignore_scan_hidden_text(self) -> None:
+        cover = "Источник " + "синтетический текст страницы. " * 7
+        scanned = "Должник: Иванова Анна Сергеевна, данные синтетического примера"
+        embedded = "\f" + cover + "\fДолжник:\f"
+        boxes = (
+            '<html><page width="100" height="100"/>'
+            '<page width="100" height="200">'
+            '<word xMin="10" yMin="5" xMax="35" yMax="10">Источник</word></page>'
+            '<page width="100" height="100">'
+            '<word xMin="1" yMin="1" xMax="2" yMax="2">Должник:</word></page></html>'
+        )
+        tsv = "left\ttop\twidth\theight\tconf\ttext\n20\t30\t40\t10\t95\tДолжник:\n"
+        collector = SourceLocationCollector()
+        with (
+            patch.object(ocr, "pdf_text_layer", return_value=embedded),
+            patch.object(ocr, "pdfinfo_from_path", return_value=pdfinfo_with_pages(3)),
+            patch.object(ocr, "_load_pdf_pages", side_effect=[
+                [Image.new("L", (100, 100), 255)], [Image.new("L", (100, 100), 0)],
+            ]),
+            patch.object(ocr, "_tesseract_with_source", return_value=(scanned, tsv)) as recognize,
+            patch.object(ocr.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, stdout=boxes)),
+        ):
+            variants = ocr.recognize(Path("synthetic-layout-and-scan.pdf"), source_location_collector=collector)
+        self.assertEqual(variants, ["\n\f\n" + cover.strip() + "\n\f\n" + scanned])
+        recognize.assert_called_once()
+        for value, expected_page, xpos in (("Источник", 2, .1), ("Должник:", 3, .2)):
+            start = variants[0].index(value)
+            matches = collector.boxes_for_span(0, start, start + len(value))
+            self.assertEqual([(box["page"], box["x"]) for box in matches], [(expected_page, xpos)])
+
     def test_searchable_multipage_pdf_keeps_fast_path(self) -> None:
         embedded = ("synthetic searchable page " * 12) + "\f" + ("second searchable page " * 12)
         with (

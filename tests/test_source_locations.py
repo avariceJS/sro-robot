@@ -36,6 +36,38 @@ class SourceLocationTests(unittest.TestCase):
             self.assertEqual(len(boxes), 1)
             self.assertEqual(boxes[0]["page"], page)
 
+    def test_rotated_pdf_matches_repeated_words_in_reading_order(self):
+        collector = SourceLocationCollector()
+        text = "Repeat First\nRepeat Second"
+        xml = """<html><page width="300" height="200">
+          <word xMin="119" yMin="35" xMax="130" yMax="90">Second</word>
+          <word xMin="159" yMin="35" xMax="170" yMax="80">First</word>
+          <word xMin="119" yMin="5" xMax="130" yMax="30">Repeat</word>
+          <word xMin="159" yMin="5" xMax="170" yMax="30">Repeat</word>
+          </page></html>"""
+        collector.record_pdf_text(0, text, xml, page_rotations={1: 90})
+        self.assertEqual(collector.boxes_for_span(0, 0, 6)[0]["x"], 159 / 200)
+        second = text.rindex("Repeat")
+        self.assertEqual(collector.boxes_for_span(0, second, second + 6)[0]["x"], 119 / 200)
+        collector.record_pdf_text(1, "Repeat Second\nRepeat First", xml, page_rotations={1: 90})
+        self.assertEqual(collector.boxes_for_span(1, 0, 6), [])
+
+    def test_word_without_usable_geometry_does_not_take_later_repeated_word(self):
+        collector = SourceLocationCollector()
+        text = "Repeat Repeat"
+        xml = """<html><page width="300" height="200">
+          <word xMin="130" yMin="-1" xMax="137" yMax="15">Repeat</word>
+          <word xMin="130" yMin="25" xMax="137" yMax="40">Repeat</word>
+          </page></html>"""
+        collector.record_pdf_text(0, text, xml, page_rotations={1: 90})
+        self.assertEqual(collector.boxes_for_span(0, 0, 6), [])
+        self.assertEqual(collector.boxes_for_span(0, 7, 13)[0]["y"], 25 / 300)
+        tsv = ("left\ttop\twidth\theight\tconf\ttext\n"
+               "-1\t10\t12\t10\t90\tRepeat\n"
+               "25\t10\t12\t10\t90\tRepeat\n")
+        word, = words_from_tsv(tsv, text, page_size=(100, 100))
+        self.assertEqual((word.start, word.end), (7, 13))
+
     def test_maps_tsv_words_to_parser_normalized_text_and_unit_boxes(self):
         words = words_from_tsv(TSV, "\tДело\u00a0 123\n", page_size=(100, 50))
         self.assertEqual([(word.start, word.end) for word in words], [(1, 5), (6, 9)])

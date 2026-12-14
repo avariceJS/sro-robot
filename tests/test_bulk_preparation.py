@@ -79,7 +79,10 @@ class BulkPreparationTests(unittest.TestCase):
             patch.object(ocr, "pdf_text_layer", return_value=text + "\f\f"),
             patch.object(ocr, "pdfinfo_from_path", return_value=pdfinfo_with_pages(2)),
             patch.object(ocr, "_load_pdf_pages", return_value=[page]),
-            patch.object(ocr, "_tesseract", return_value="Служебное приложение без сведений об участниках") as run,
+            patch.object(ocr, "_record_pdf_source_locations"),
+            patch.object(ocr, "_tesseract_with_source", return_value=(
+                "Служебное приложение без сведений об участниках", "",
+            )) as run,
         ):
             card = parse_file("synthetic-mixed.pdf", budget=budget)
         self.assertEqual(budget.text_layer_pages, {1})

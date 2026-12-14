@@ -299,3 +299,22 @@ test("locate pins a matching source, survives repeated use and hides on unavaila
   h.imgListeners.load();
   assert.equal(h.locate.hidden, false);
 });
+
+test("a second field shows its own source while the first is pinned", async () => {
+  const h = harness();
+  const second = harness({ field: "last_name" });
+  const primaryLookup = h.document.getElementById;
+  h.document.getElementById = (id) => primaryLookup(id) || second.document.getElementById(id);
+  h.document.querySelectorAll = () => [h.marker, second.marker];
+  vm.runInNewContext(await h.source, { document: h.document, window: { addEventListener() {} } });
+  const active = () => h.stage.children.at(-1).children
+    .filter((child) => child.classes.has("is-active")).map((child) => child.dataset.sourceIndex);
+  h.label.listeners.click({ preventDefault() {} });
+  assert.deepEqual(active(), ["0"]);
+  second.label.listeners.mouseenter();
+  assert.deepEqual(active(), ["1"]);
+  second.label.listeners.mouseleave();
+  assert.deepEqual(active(), ["0"]);
+  second.input.listeners.focus();
+  assert.deepEqual(active(), ["1"]);
+});

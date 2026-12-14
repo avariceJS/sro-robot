@@ -75,6 +75,7 @@
     if (!enabled) {
       imageOverlay?.remove(); imageOverlay = null;
       pointers?.remove(); pointers = null;
+      setActive();
       return;
     }
     if (unavailable || image.isConnected === false || !(image.naturalWidth > 0 && image.naturalHeight > 0)) return;
@@ -156,8 +157,9 @@
     setActive();
   }
   function setActive() {
-    let item = pinned || hovered;
-    if (item && (item.stale || !item.available || unavailable)) item = null;
+    const usable = (item) => item?.available && !item.stale;
+    const item = enabled && !unavailable && (usable(hovered) ? hovered : usable(pinned) ? pinned : null);
+    for (const field of fields) field.label?.classList?.toggle("is-source-active", field === item);
     for (const el of [imageOverlay, pointers]) if (el) {
       el.classList.toggle("has-active", Boolean(item));
       for (const node of el.querySelectorAll("[data-source-index]")) node.classList.toggle("is-active", Number(node.dataset.sourceIndex) === fields.indexOf(item));
@@ -187,7 +189,7 @@
   function togglePin(item) {
     if (!enabled || item.stale || !item.available || unavailable) return false;
     pinned = pinned === item ? null : item;
-    if (!pinned) hovered = null;
+    hovered = null;
     setActive();
     for (const hit of pointers?.querySelectorAll(".source-pointer-hit") || []) hit.setAttribute("aria-pressed", String(Number(hit.dataset.sourceIndex) === fields.indexOf(pinned)));
     return true;
@@ -240,6 +242,7 @@
       report(item, item.stale ? "Значение изменено вручную. Источник для него не размечен." : ""); render();
     });
   }
+  if (visibilityToggle && !fields.length) visibilityToggle.hidden = true;
   workspace?.addEventListener("source-reveal", event => {
     if (pinned?.input !== event.target) pinned = null;
     if (pendingPin?.input !== event.target) interruptPage();
@@ -266,6 +269,7 @@
   image.addEventListener("error", () => {
     unavailable = true; pinned = null; pendingPin = null; hovered = null;
     imageOverlay?.remove(); imageOverlay = null; pointers?.remove(); pointers = null;
+    setActive();
     for (const item of fields) {
       if (item.locate) item.locate.hidden = true;
       item.previewError = !item.stale;

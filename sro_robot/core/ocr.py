@@ -855,7 +855,7 @@ def _pdf_text_pages(text: str) -> list[str]:
 
 def _recognize_pdf_pages(
     path: Path, text_pages: list[str], dpi: int, budget: OcrBudget | None = None,
-    recovery_decider=None,
+    recovery_decider=None, source_location_collector=None,
 ) -> list[str]:
     """Keep usable PDF text and OCR other pages in bounded raster batches."""
     # A short hidden layer often contains only stray glyphs from a scanned page.
@@ -871,6 +871,16 @@ def _recognize_pdf_pages(
         return ["\n\f\n".join(page_text)]
 
     by_mode: dict[int, list[str]] = {3: list(page_text), 6: ["" for _ in page_text]}
+    geometry: dict[tuple[int, int], tuple[str, tuple[int, int]]] = {}
+
+    def read(image, psm, mode, page_index):
+        config = f"--psm {psm}"
+        if source_location_collector is None:
+            return _tesseract(image, config, budget).strip()
+        text, tsv = _tesseract_with_source(image, config, budget)
+        if text.strip() and tsv:
+            geometry[mode, page_index] = tsv, image.size
+        return text.strip()
     # Peak RSS measured about 574 MiB for a four-page synthetic scan at 300 DPI.
     # Two pages reduce retained raster memory while avoiding per-page Poppler runs.
     batch_size = PDF_RASTER_BATCH_SIZE
@@ -895,7 +905,7 @@ def _recognize_pdf_pages(
                 binary = gray.point(lambda pixel: 255 if pixel >= 215 else 0)
                 budget.ocr_pages.add(index + 1)
                 try:
-                    recognized = _tesseract(binary, "--psm 3", budget).strip()
+                    recognized = read(binary, 3, 3, index)
                 except pytesseract.TesseractError:
                     recognized = ""
                 by_mode[3][index] = recognized or page_text[index]
@@ -904,7 +914,7 @@ def _recognize_pdf_pages(
                     psm, original, reason = choice
                     budget.recovery_reasons.append(reason)
                     try:
-                        by_mode[6][index] = _tesseract(image if original else binary, f"--psm {psm}", budget).strip()
+                        by_mode[6][index] = read(image if original else binary, psm, 6, index)
                     except pytesseract.TesseractError:
                         by_mode[6][index] = ""
                     except OcrProcessingTimeout as exc:
@@ -914,8 +924,17 @@ def _recognize_pdf_pages(
             image.close()
         batch_start += len(batch)
 
-    variants = ["\n\f\n".join(by_mode[psm]) for psm in (3, 6)]
-    variants = [variant for variant in variants if variant.strip()]
+    variants = []
+    for mode, pages in by_mode.items():
+        text = "\n\f\n".join(pages)
+        if not text.strip():
+            continue
+        if source_location_collector is not None:
+            source_location_collector.record_variant(len(variants), [
+                (page, *geometry.get((mode, index), ("", (0, 0))))
+                for index, page in enumerate(pages)
+            ], pdf=True)
+        variants.append(text)
     if variants:
         return variants
     # Preserve embedded text when the scanned pages yield no OCR output. The
@@ -926,7 +945,10 @@ def _recognize_pdf_pages(
     raise RuntimeError(f"Не удалось распознать текст в {path}")
 
 
-def _record_pdf_source_locations(path: Path, text: str, budget: OcrBudget, collector) -> None:
+def _record_pdf_source_locations(
+    path: Path, text: str, budget: OcrBudget, collector, *,
+    page_rotations: dict[int, int], pages_to_add: set[int] | None = None,
+) -> None:
     try:
         boxes = subprocess.run(
             ["pdftotext", "-bbox", str(path), "-"],
@@ -934,7 +956,9 @@ def _record_pdf_source_locations(path: Path, text: str, budget: OcrBudget, colle
             timeout=budget.timeout(budget.pdftext_timeout_seconds, "PDF source locations"),
         )
         if boxes.returncode == 0:
-            collector.record_pdf_text(0, text, boxes.stdout)
+            collector.record_pdf_text(
+                0, text, boxes.stdout, pages_to_add=pages_to_add, page_rotations=page_rotations,
+            )
     except Exception as exc:
         logger.warning("Optional PDF source locations unavailable error_type=%s", type(exc).__name__)
 
@@ -954,7 +978,8 @@ def recognize(
     budget = budget or OcrBudget()
 
     if path.suffix.lower() == ".pdf":
-        page_count, page_sizes = _pdf_page_metadata(path, budget, max_pdf_pages)
+        page_rotations: dict[int, int] = {}
+        page_count, page_sizes = _pdf_page_metadata(path, budget, max_pdf_pages, page_rotations=page_rotations)
         if page_count > max_pdf_pages:
             raise PdfPageLimitExceeded(page_count, max_pdf_pages)
         embedded = pdf_text_layer(path, budget)
@@ -971,18 +996,28 @@ def recognize(
         if len(embedded.strip()) > 400 and all(len(page.strip()) >= 120 for page in text_pages):
             budget.text_layer_pages.update(range(1, len(text_pages) + 1))
             if source_location_collector is not None:
-                _record_pdf_source_locations(path, embedded, budget, source_location_collector)
+                _record_pdf_source_locations(
+                    path, embedded, budget, source_location_collector, page_rotations=page_rotations,
+                )
             return [embedded]
         scan_pages = [index for index, page in enumerate(text_pages) if len(page.strip()) < 120]
         if scan_pages:
             _check_pdf_page_pixel_limits(page_sizes, scan_pages, dpi, max_image_pixels)
-        variants = _recognize_pdf_pages(path, text_pages, dpi, budget, recovery_decider=recovery_decider)
+        variants = _recognize_pdf_pages(
+            path, text_pages, dpi, budget, recovery_decider=recovery_decider,
+            source_location_collector=source_location_collector,
+        )
         if page_count == 1:
             # A single page has no separator between pages. Preserve its known
             # boundary so literal first-page evidence can still be verified.
             variants = [variant if "\f" in variant else variant + "\f" for variant in variants]
-        if source_location_collector is not None and not scan_pages and len(text_pages) == page_count:
-            _record_pdf_source_locations(path, variants[0], budget, source_location_collector)
+        if source_location_collector is not None and len(text_pages) == page_count:
+            native_pages = set(range(1, page_count + 1)) - {index + 1 for index in scan_pages}
+            if native_pages:
+                _record_pdf_source_locations(
+                    path, variants[0], budget, source_location_collector,
+                    page_rotations=page_rotations, pages_to_add=native_pages if scan_pages else None,
+                )
         return variants
 
     if path.suffix.lower() in {".tif", ".tiff"}:
@@ -1031,7 +1066,7 @@ def recognize(
 
 
 def _pdf_page_metadata(
-    path: Path, budget: OcrBudget, max_pages: int,
+    path: Path, budget: OcrBudget, max_pages: int, *, page_rotations: dict[int, int] | None = None,
 ) -> tuple[int, list[tuple[float, float] | None]]:
     try:
         info = pdfinfo_from_path(
@@ -1050,6 +1085,14 @@ def _pdf_page_metadata(
     normalized_info = {re.sub(r"\s+", " ", key.strip()): value for key, value in info.items()}
     sizes: list[tuple[float, float] | None] = []
     for page in range(1, min(count, max_pages) + 1):
+        if page_rotations is not None:
+            raw_rotation = normalized_info.get(f"Page {page} rot", normalized_info.get("Page rot", 0) if page == 1 else 0)
+            try:
+                rotation = int(raw_rotation) % 360
+                if rotation in (90, 180, 270):
+                    page_rotations[page] = rotation
+            except (TypeError, ValueError):
+                pass
         raw_size = normalized_info.get(f"Page {page} size")
         if raw_size is None and page == 1:
             raw_size = normalized_info.get("Page size")

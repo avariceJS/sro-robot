@@ -56,18 +56,6 @@ def words_from_tsv(
             value = (row.get("text") or "").strip()
             if not value:
                 continue
-            try:
-                left, top = int(row["left"]), int(row["top"])
-                width, height = int(row["width"]), int(row["height"])
-                page_width = int(row.get("page_width") or (page_size or (0, 0))[0])
-                page_height = int(row.get("page_height") or (page_size or (0, 0))[1])
-                confidence = float(row.get("conf", "-1"))
-            except (KeyError, TypeError, ValueError):
-                continue
-            if (confidence < 0 or page_width <= 0 or page_height <= 0 or
-                    left < 0 or top < 0 or width <= 0 or height <= 0 or
-                    left + width > page_width or top + height > page_height):
-                continue
             start = normalized.find(value, cursor)
             if start < 0:
                 # Tesseract's text output may differ in spacing, but not in
@@ -81,11 +69,25 @@ def words_from_tsv(
                 end = start + len(value)
             if start < cursor or end <= start:
                 continue
+            # Consume a matched token even if its own geometry is unusable.
+            # A later occurrence of the same word belongs to a different span.
+            cursor = end
+            try:
+                left, top = int(row["left"]), int(row["top"])
+                width, height = int(row["width"]), int(row["height"])
+                page_width = int(row.get("page_width") or (page_size or (0, 0))[0])
+                page_height = int(row.get("page_height") or (page_size or (0, 0))[1])
+                confidence = float(row.get("conf", "-1"))
+            except (KeyError, TypeError, ValueError):
+                continue
+            if (confidence < 0 or page_width <= 0 or page_height <= 0 or
+                    left < 0 or top < 0 or width <= 0 or height <= 0 or
+                    left + width > page_width or top + height > page_height):
+                continue
             result.append(SourceWord(
                 start, end, page, left / page_width, top / page_height,
                 width / page_width, height / page_height,
             ))
-            cursor = end
     except (csv.Error, TypeError):
         return []
     return result
@@ -113,27 +115,49 @@ class SourceLocationCollector:
         self._variants: dict[int, list[SourceWord]] = {}
         self._texts: dict[int, str] = {}
 
-    def record_pdf_text(self, index: int, text: str, bbox_xml: str) -> None:
+    def record_pdf_text(
+        self, index: int, text: str, bbox_xml: str, *,
+        pages_to_add: Collection[int] | None = None, page_rotations: dict[int, int] | None = None,
+    ) -> None:
         """Align Poppler words to the unchanged layout text, page by page."""
         normalized = _clean(text)
         pages = normalized.split("\f")
         root = ET.fromstring(bbox_xml)
-        words: list[SourceWord] = []
+        words = list(self._variants.get(index, ())) if pages_to_add is not None else []
         offset = 0
         for page_number, page in enumerate(root.findall(".//{*}page"), 1):
             if page_number > len(pages):
                 break
             page_text = pages[page_number - 1]
+            page_offset = offset
+            offset += len(page_text) + 1
+            if pages_to_add is not None and page_number not in pages_to_add:
+                continue
             cursor = 0
             pw, ph = float(page.attrib["width"]), float(page.attrib["height"])
+            # Poppler reports the PDF box dimensions with word positions in
+            # the rotated page frame used by the raster preview.
+            rotation = (page_rotations or {}).get(page_number, 0)
+            if rotation in (90, 270):
+                pw, ph = ph, pw
             if not (math.isfinite(pw) and math.isfinite(ph) and pw > 0 and ph > 0):
                 raise ValueError("Invalid PDF dimensions")
             # Poppler can group words by text flow; -layout interleaves flows
             # by physical line. Restore physical reading order first.
-            positioned = [
-                (float(node.attrib["xMin"]), float(node.attrib["yMin"]), float(node.attrib["yMax"]), node)
-                for node in page.iterfind(".//{*}word")
-            ]
+            positioned = []
+            for node in page.iterfind(".//{*}word"):
+                left, top, right, bottom = (float(node.attrib[k]) for k in ("xMin", "yMin", "xMax", "yMax"))
+                # Sort in the reading frame. Keep the original display-frame
+                # dimensions for the highlights.
+                if rotation == 90:
+                    reading = (top, pw - right, pw - left)
+                elif rotation == 180:
+                    reading = (pw - right, ph - bottom, ph - top)
+                elif rotation == 270:
+                    reading = (ph - bottom, left, right)
+                else:
+                    reading = (left, top, bottom)
+                positioned.append((*reading, node))
             positioned.sort(key=itemgetter(1, 0))
             lines: list[list[tuple[float, float, float, ET.Element]]] = []
             for word in positioned:
@@ -142,28 +166,32 @@ class SourceLocationCollector:
                     lines[-1].append(word)
                 else:
                     lines.append([word])
-            for left, top, bottom, node in (
-                word for line in lines for word in sorted(line, key=itemgetter(0))
+            ordered = [word[3] for line in lines for word in sorted(line, key=itemgetter(0))]
+            if rotation and " ".join(page_text.split()) != " ".join(
+                " ".join("".join(node.itertext()).split()) for node in ordered
             ):
+                # A rotated page can contain text drawn in several orientations.
+                # Without an exact order, matching a repeated word is unsafe.
+                continue
+            for node in ordered:
+                left, top, right, bottom = (float(node.attrib[k]) for k in ("xMin", "yMin", "xMax", "yMax"))
                 token = _clean("".join(node.itertext())).strip()
                 if not token:
                     continue
                 start = page_text.find(token, cursor)
                 if start < 0:
                     continue
-                right = float(node.attrib["xMax"])
+                cursor = start + len(token)
                 if not (0 <= left < right <= pw and 0 <= top < bottom <= ph):
                     continue
-                words.append(SourceWord(offset + start, offset + start + len(token), page_number,
+                words.append(SourceWord(page_offset + start, page_offset + start + len(token), page_number,
                                         left / pw, top / ph, (right - left) / pw, (bottom - top) / ph))
-                cursor = start + len(token)
-            offset += len(page_text) + 1
         self._texts[index] = normalized
-        self._variants[index] = words
+        self._variants[index] = sorted(words, key=lambda word: word.start)
 
     def record_variant(
         self, index: int, pages: list[tuple[str, str, tuple[int, int]]],
-        *, rotations: list[int] | None = None,
+        *, rotations: list[int] | None = None, pdf: bool = False,
     ) -> None:
         """Record (recognized page text, TSV) pairs for one output variant."""
         if index < 0:
@@ -171,10 +199,11 @@ class SourceLocationCollector:
         chunks: list[str] = []
         words: list[SourceWord] = []
         offset = 0
+        separator = "\n\f\n" if pdf else "\n"
         for page_number, (text, tsv, page_size) in enumerate(pages, start=1):
             if page_number > 1:
-                chunks.append("\n")
-                offset += 1
+                chunks.append(separator)
+                offset += len(separator)
             normalized_page = _clean(text)
             chunks.append(normalized_page)
             page_words = words_from_tsv(tsv, text, page=page_number, page_size=page_size)
@@ -187,10 +216,10 @@ class SourceLocationCollector:
             ) for word in page_words)
             offset += len(normalized_page)
         raw = "".join(chunks)
-        whole = raw.strip()
-        # OCR variants are stripped before parse(); compensate for that leading
-        # whitespace removal when mapping word offsets into parser spans.
-        leading = len(raw) - len(raw.lstrip())
+        # Keep PDF separators and blank pages at the offsets used by the parser.
+        # Photo variants are stripped when assembled.
+        whole = raw if pdf else raw.strip()
+        leading = 0 if pdf else len(raw) - len(raw.lstrip())
         words = [SourceWord(w.start - leading, w.end - leading, w.page,
                             w.x, w.y, w.width, w.height)
                  for w in words if w.start >= leading]

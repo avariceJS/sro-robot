@@ -1127,7 +1127,7 @@
       },
       onProgress: (accepted, total) => { showUploadStatus(`Принято сервером ${accepted} из ${total} файлов. Принятые документы уже распознаются.`); },
       refreshBatches: refreshTransportBatches,
-      onComplete: form.dataset.mixedBatch === "true"
+      onComplete: form.dataset.mixedBatch === "true" && form.dataset.commonUpload !== "true"
         ? (acceptedBatch) => dispatchMixedUploadAccepted(root, acceptedBatch)
         : undefined,
     });
@@ -1135,6 +1135,14 @@
     if (result.complete) {
       if (selectedTransportBatch?.id === batch.id) selectedTransportBatch = null;
       rememberCurrentSharedBatchId(identity.fingerprint, batch.id);
+      if (form.dataset.commonUpload === "true") {
+        const link = document.createElement("a");
+        link.href = `/upload-batches/${batch.id}/work`;
+        link.textContent = "Открыть результаты";
+        status.replaceChildren(document.createTextNode("Все части приняты. "), link);
+        if (form.dataset.recognitionOnly === "false") dispatchMixedUploadAccepted(root, batch);
+        return;
+      }
       const operationIds = batch.chunks
         .map((chunk) => chunk.operation_id)
         .filter((operationId) => Number.isSafeInteger(operationId) && operationId > 0);
@@ -1476,6 +1484,7 @@
       busy = true;
       button.disabled = true;
       fileInput.disabled = true;
+      const submitLabel = button.textContent;
       button.textContent = "Загружаю партию…";
       status.textContent = "Проверяю файлы и сохраняю план партии…";
       try {
@@ -1490,7 +1499,7 @@
         busy = false;
         button.disabled = false;
         fileInput.disabled = false;
-        button.textContent = "Загрузить";
+        button.textContent = submitLabel;
       }
       return;
     }

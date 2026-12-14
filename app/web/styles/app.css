@@ -281,7 +281,8 @@ input[type="checkbox"] {
   .source-pointer-lines line.source-pointer-hit, .source-pointer-lines line.source-pointer-hit:focus, .source-pointer-lines line.source-pointer-hit:focus-visible { outline: none !important; box-shadow: none !important; -webkit-tap-highlight-color: transparent; stroke: transparent; }
   .source-pointer-lines line.source-pointer-hit:not(.is-active) { pointer-events: none; }
   .source-image-overlay.has-active [data-source-index]:not(.is-active) { opacity: .16; }
-  .source-image-overlay [data-source-index].is-active { opacity: 1; stroke-width: 2.25; }
+  .source-image-overlay [data-source-index].is-active { opacity: 1; stroke-width: 3; }
+  .review-fields label.is-source-active { background: #e4effd; color: #174e92; border-radius: .2rem; }
   .image-tools .source-visibility-toggle { display: inline-flex; align-items: center; gap: .5rem; }
   .source-toggle-track { display: inline-block; position: relative; width: 2rem; height: 1.125rem; border-radius: 1rem; background: #94a3b8; }
   .source-toggle-track::after { content: ""; position: absolute; left: .125rem; top: .125rem; width: .875rem; height: .875rem; border-radius: 50%; background: white; transition: transform .12s ease; }
@@ -423,6 +424,21 @@ input[type="checkbox"] {
   .intake-worklist .empty-state { @apply m-4 border-0 bg-white p-0; }
   .task-row-links { @apply flex flex-wrap gap-x-3 gap-y-1; }
   .upload-panel { @apply p-4; box-shadow: none; }
+  .common-upload-heading { @apply max-w-4xl items-center; }
+  .common-upload-heading a { @apply text-sm font-medium; }
+  .common-upload { @apply max-w-4xl; }
+  .common-upload-drop {
+    @apply flex flex-col items-center gap-2 rounded-lg border-2 border-dashed border-slate-300 bg-slate-50 p-6 text-center;
+  }
+  .common-upload-drop.dragover, .common-upload-drop:focus-within { @apply border-sro-brand bg-blue-50; }
+  .common-upload-drop > strong { @apply text-lg; }
+  .common-upload-choices, .common-upload-submit { @apply flex flex-wrap items-center gap-3; }
+  .common-upload-choices { @apply mt-2 justify-center; }
+  .common-upload-choices label { @apply cursor-pointer; }
+  .common-upload-submit { @apply mt-4; }
+  .common-upload-mode { @apply mb-2 mt-2 text-sm; }
+  .common-upload #document-upload-status:empty { display: none; }
+  .common-upload #upload-options, .common-upload #upload-batch-options { @apply border-t border-slate-200 pt-2; }
   .upload-panel .drop-zone { @apply min-h-0 items-start rounded-md border border-slate-300 bg-slate-50 px-4 py-3; }
   .upload-panel .drop-zone input { max-width: min(100%, 20rem); }
   .drop-selection { overflow-wrap: anywhere; }

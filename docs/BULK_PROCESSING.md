@@ -32,7 +32,9 @@ formats and applies the same per-file and batch limits as file selection.
 The selection is submitted with the existing upload button. Each file
 occurrence retains its original name and position. Relative paths determine
 the order in the browser and are excluded from the upload. Reselecting the
-unchanged folder can resume the same batch.
+unchanged folder can resume the same batch. **Открыть результаты** opens
+the accepted batch. Use **Сверить поля** to compare recognized values and
+their source marks in the document review.
 
 ## Dashboard upload and resume
 

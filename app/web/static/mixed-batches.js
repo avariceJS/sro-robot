@@ -102,10 +102,8 @@
     return anchor;
   }
 
-  function appendSeparated(parent, node) {
-    if (!node) return;
-    if (parent.childNodes.length) parent.append(parent.ownerDocument.createTextNode(" · "));
-    parent.append(node);
+  function appendAction(parent, node) {
+    if (node) parent.append(node);
   }
 
   function statusText(row) {
@@ -202,16 +200,11 @@
     const groups = documentApi.createElement("div");
     groups.className = "mixed-batch-groups";
     for (const [groupName, rows] of Object.entries(state.groups)) {
+      if (!rows.length) continue;
       const section = documentApi.createElement("section");
       section.className = "mixed-batch-group";
       const heading = documentApi.createElement("h3");
       text(heading, `${GROUP_LABELS[groupName] || groupName} (${(rows || []).length})`);
-      const folderUrlBase = rootNode.dataset.folderUrlBase;
-      if (folderUrlBase && ["persons", "organizations", "assignments"].includes(groupName)
-        && groupName !== rootNode.dataset.selectedRegistry) {
-        heading.append(documentApi.createTextNode(" · "));
-        heading.append(link(documentApi, `${folderUrlBase}${groupName}`, "Открыть папку"));
-      }
       section.append(heading);
       const list = documentApi.createElement("div");
       list.className = "mixed-batch-rows";
@@ -224,7 +217,12 @@
       section.append(list);
       groups.append(section);
     }
-    content.append(groups);
+    if (groups.childNodes.length) content.append(groups);
+    else {
+      const empty = documentApi.createElement("p");
+      text(empty, "В этом разделе пока нет документов.");
+      content.append(empty);
+    }
     if (!recognitionOnly) updateSelection(rootNode, selected);
     if (handlers.results) {
       for (const [index, message] of handlers.results) {
@@ -258,7 +256,7 @@
       title.append(label);
     }
     const strong = documentApi.createElement("strong");
-    text(strong, `${Number(row.file_index) + 1}. ${row.filename || "Без имени"}`);
+    text(strong, row.filename || "Без имени");
     title.append(strong);
     const state = documentApi.createElement("span");
     state.className = "mixed-batch-state";
@@ -288,34 +286,37 @@
 
     const actions = documentApi.createElement("div");
     actions.className = "mixed-batch-actions";
-    appendSeparated(actions, link(documentApi, row.source_url, "Исходный файл"));
-    appendSeparated(actions, link(documentApi, row.preview_url || row.task_url, "Проверить задание"));
-    appendSeparated(actions, link(documentApi, row.assignment_url, "Открыть черновик назначения"));
+    const reviewLink = link(documentApi, row.preview_url || row.task_url,
+      ["new", "recognizing", "failed"].includes(row.status) ? "Открыть задание" : "Сверить поля");
+    if (reviewLink) reviewLink.className = "btn btn-primary";
+    appendAction(actions, reviewLink);
+    appendAction(actions, link(documentApi, row.source_url, "Исходный файл"));
+    appendAction(actions, link(documentApi, row.assignment_url, "Открыть черновик назначения"));
     if (!recognitionOnly && shouldShowPrepare(row)) {
       const prepare = documentApi.createElement("button");
       prepare.type = "button";
       prepare.className = "btn-secondary";
       prepare.textContent = prepareButtonLabel(row);
       prepare.addEventListener("click", () => handlers.prepare([row.file_index]));
-      appendSeparated(actions, prepare);
+      appendAction(actions, prepare);
     } else if (!recognitionOnly && row.can_save && row.preview_token && !handlers.blocked.has(row.file_index)) {
       const save = documentApi.createElement("button");
       save.type = "button";
       save.className = "btn-primary";
       save.textContent = row.save_retry ? "Повторить отправку команды" : "Сохранить в СРО";
       save.addEventListener("click", () => handlers.save([row.file_index]));
-      appendSeparated(actions, save);
+      appendAction(actions, save);
     } else if (row.save_block_reason && row.status === "awaiting_preview") {
       const reason = documentApi.createElement("span");
       reason.className = "field-warning";
       text(reason, row.save_block_reason);
-      appendSeparated(actions, reason);
+      appendAction(actions, reason);
     }
     if (!recognitionOnly && row.technical_card_state === "add_unknown") {
       const held = documentApi.createElement("span");
       held.className = "field-warning";
       text(held, "Нужна ручная сверка результата Add в СРО; повтор подготовки недоступен.");
-      appendSeparated(actions, held);
+      appendAction(actions, held);
     }
     if (!recognitionOnly && row.can_reconcile_local) {
       const reconcile = documentApi.createElement("button");
@@ -323,7 +324,7 @@
       reconcile.className = "btn-secondary";
       reconcile.textContent = "Повторить только внутреннее оформление";
       reconcile.addEventListener("click", () => handlers.reconcile(row.file_index));
-      appendSeparated(actions, reconcile);
+      appendAction(actions, reconcile);
       const externalSaved = documentApi.createElement("p");
       externalSaved.className = "muted";
       externalSaved.textContent = "Сохранение в СРОАрбитре уже подтверждено; повторяется только внутреннее оформление.";
@@ -331,14 +332,10 @@
     }
     article.append(actions);
 
-    if (row.reason && !(isApplicant && row.assignment_url)) {
+    if (!recognitionOnly && row.reason && !(isApplicant && row.assignment_url) && !row.role_review_required) {
       const reason = documentApi.createElement("p");
       reason.className = "muted";
-      const recognitionReason = row.task_id == null ? "Распознавание начнётся после загрузки файла."
-        : recognitionOnly && ["explicit_person_debtor", "explicit_entity_debtor"].includes(row.reason)
-        ? "Тип карточки определён для распределения. Сверьте предложенные поля с оригиналом."
-        : REASON_LABELS[row.reason] || "Требуется проверить документ и предложенные данные.";
-      text(reason, recognitionReason);
+      text(reason, REASON_LABELS[row.reason] || "Требуется проверить документ и предложенные данные.");
       article.append(reason);
     }
     if (row.role_review_required) {
@@ -357,37 +354,8 @@
 
     const details = documentApi.createElement("details");
     const summary = documentApi.createElement("summary");
-    summary.textContent = "Источник, предложенные данные и снимки формы";
+    summary.textContent = "Снимки формы СРО";
     details.append(summary);
-    const sourcePreviewUrl = row.source_preview_url;
-    const suffix = String(row.source_kind || row.filename || "").toLowerCase().split(".").pop();
-    if (sourcePreviewUrl && suffix === "pdf") {
-      const frame = documentApi.createElement("iframe");
-      frame.className = "mixed-batch-source-preview";
-      frame.src = sourcePreviewUrl;
-      frame.title = `Исходный документ ${row.filename || ""}`;
-      frame.loading = "lazy";
-      details.append(frame);
-    } else if (sourcePreviewUrl && ["jpg", "jpeg", "png", "webp", "bmp", "heic"].includes(suffix)) {
-      const image = documentApi.createElement("img");
-      image.src = sourcePreviewUrl;
-      image.alt = `Предпросмотр источника: ${row.filename || ""}`;
-      image.loading = "lazy";
-      image.style.maxWidth = "100%";
-      details.append(image);
-    } else if (sourcePreviewUrl) {
-      appendSeparated(details, link(documentApi, sourcePreviewUrl, "Открыть предпросмотр источника"));
-    }
-    if (row.data_summary) {
-      const dataNote = documentApi.createElement("strong");
-      dataNote.className = "field-warning";
-      text(dataNote, "Проверьте каждое предложенное поле по оригиналу.");
-      details.append(dataNote);
-      const data = documentApi.createElement("p");
-      data.className = "mixed-batch-data";
-      text(data, row.data_summary);
-      details.append(data);
-    }
     if (!recognitionOnly && Array.isArray(row.screenshots) && row.screenshots.length) {
       const shots = documentApi.createElement("div");
       shots.className = "mixed-batch-shots";
@@ -408,7 +376,7 @@
       waiting.textContent = "Снимки формы ещё не сохранены.";
       details.append(waiting);
     }
-    article.append(details);
+    if (details.childNodes.length > 1) article.append(details);
     const resultLine = documentApi.createElement("p");
     resultLine.className = "mixed-batch-result";
     resultLine.dataset.mixedResult = String(row.file_index);
@@ -480,11 +448,12 @@
         return;
       }
       if (form.dataset.recognitionOnly !== "false") {
-        const workLink = link(documentApi, `/upload-batches/${batchId}/work`, "Открыть распознанные документы");
-        if (status) status.replaceChildren(documentApi.createTextNode("Файлы приняты. Локальное распознавание и распределение продолжаются; подготовка карточек СРО отключена. "), workLink);
+        if (form.dataset.commonUpload === "true") return;
+        const workLink = link(documentApi, `/upload-batches/${batchId}/work`, "Открыть результаты");
+        if (status) status.replaceChildren(documentApi.createTextNode("Файлы приняты. "), workLink);
         return;
       }
-      if (status) status.textContent = "Файлы приняты. Для поддерживаемых типов карточек подготовка создаёт технические карточки СРО и заполняет их фотографиями; распознавание продолжается параллельно…";
+      if (status) status.textContent = "Файлы приняты. Запускаем подготовку…";
       const apiUrl = `/upload-batches/${batchId}/mixed`;
       const prepareUrl = `/upload-batches/${batchId}/mixed/prepare`;
       try {
@@ -496,7 +465,7 @@
         }, fetchImpl);
         const linkNode = link(documentApi, `/upload-batches/${batchId}/work`, "Открыть распределение и проверку");
         if (status) {
-          status.replaceChildren(documentApi.createTextNode(`Состояние подготовки: ${preparationSummary(result.results)}. Команда «Сохранить в СРО» ещё не отправлялась. `), linkNode);
+          status.replaceChildren(documentApi.createTextNode(`Подготовка: ${preparationSummary(result.results)}. `), linkNode);
         }
       } catch (error) {
         if (status) status.textContent = `Файлы приняты, но запуск подготовки не подтверждён: ${error.message}. Откройте партию и проверьте её состояние.`;

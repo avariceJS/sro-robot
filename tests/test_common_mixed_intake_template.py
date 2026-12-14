@@ -43,8 +43,9 @@ def test_mixed_registry_entry_renders_upload_only_page():
     assert "data-mixed-batch=\"true\"" in rendered
     assert "Общая загрузка" in rendered
     assert "Загрузить и подготовить" in rendered
-    assert "создаст пустую техническую карточку СРО" in rendered
-    assert "нажмёт отдельно после проверки" in rendered
+    assert "Сохранение выполняется отдельно." in rendered
+    assert 'id="mixed-batch"' not in rendered
+    assert "История загрузок" in rendered
     assert "Найти судебное дело" not in rendered
     assert "Обработка документов" not in rendered
 
@@ -78,6 +79,7 @@ def test_batch_work_exposes_exact_same_batch_registry_folders():
     )
     context = dict(
         url_for=_url_for,
+        review_asset_versions={"mixed-batches.js": "1"},
         batch=SimpleNamespace(id=batch_id, chunk_count=1),
         parent_batch=None, child_batches=[], operations=[operation], missing_chunks=[],
         mixed={"batch_id": batch_id},
@@ -98,13 +100,14 @@ def test_batch_work_exposes_exact_same_batch_registry_folders():
     assert "Квитанции загрузки" in rendered
     assert "05.11.2026 10:13" in rendered
     assert "2026-11-05T" not in rendered
-    assert "При подготовке в СРО создаётся пустая карточка с фотографиями." in rendered
-    assert "Данные в неё вносятся при сохранении." in rendered
-    assert "повтор заблокирован до сверки в СРО" in rendered
+    assert "Результаты загрузки" in rendered
+    assert "Все документы" in rendered
+    assert 'data-recognition-only="false"' in rendered
+    assert "registry=mixed#document-upload" in rendered
 
     filtered = template.render(**{**context, "selected_registry": "persons"})
-    assert "Папка «Физические лица»" in filtered
-    assert "К полной партии и квитанциям загрузки" in filtered
+    assert 'aria-current="page">Физические лица · 2' in filtered
+    assert "Все документы" in filtered
     assert "sample.pdf" not in filtered
 
 
