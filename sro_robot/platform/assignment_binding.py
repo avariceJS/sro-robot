@@ -92,7 +92,9 @@ class AssignmentBindingClient(AssignmentRegistryClient):
     """A read-only lookup until the single Add transition on a clean registry result."""
 
     _add_pending = False
-    _get = _lookup_body = _action = _owned = _result = _resolved = None
+    _prepared_existing = False
+    _get = _lookup_body = _action = _owned = _result = _resolved = _prepared = None
+    _prepared_bindings = ()
 
     def _guard_prepare_only_request(self, route):
         req = route.request
@@ -289,16 +291,19 @@ class AssignmentBindingClient(AssignmentRegistryClient):
         finally:
             self._lookup_body = None
 
-    def _verify_fields(self, expected):
-        fields = self.page.locator("form").first.evaluate("""form => {
+    def _form_values(self):
+        return self.page.locator("form").first.evaluate("""form => {
           const values = {};
           for (const [k,v] of new FormData(form)) if (typeof v === "string") (values[k] ||= []).push(v);
           return values;
         }""")
-        if not _selected(fields, expected):
+
+    def _verify_fields(self, expected):
+        if not _selected(self._form_values(), expected):
             raise SroError("СРОАрбитр не подтвердил все поля и связи назначения.")
 
-    def create(self, authorize):
+    def prepare_new(self, authorize, on_owned=None):
+        """Open and fill the one allocated blank before the separate Save decision."""
         if not self._resolved or self._result != "not_found" or self._owned or self.candidate or self._get:
             raise SroError("Нельзя повторно создать назначение.")
         bindings, fields = self._resolved
@@ -314,7 +319,35 @@ class AssignmentBindingClient(AssignmentRegistryClient):
             self._get = None
         if not self._owned or not response or response.status != 200:
             raise SroError("СРОАрбитр не подтвердил новую карточку.")
+        if on_owned is not None:
+            on_owned(self._owned)
+        return self._prepare(bindings, fields)
+
+    def prepare_owned(self, owned):
+        """Resume the exact blank claimed by Office without sending another Add."""
+        if (not self._resolved or self._result not in {"not_found", "candidate"}
+                or not _card_url(owned) or owned.endswith(_EMPTY) or self._owned or self._get
+                or (self.candidate and self.candidate != owned)):
+            raise SroError("Бланк назначения не совпадает с проверенным.")
+        bindings, fields = self._resolved
+        self._resolved = None
+        self._owned = owned
+        return self._prepare(bindings, fields, allow_filled=True)
+
+    def _prepare(self, bindings, fields, *, allow_filled=False):
         self._open(self._owned)
+        expected = _expected(bindings, fields)
+        if self.candidate == self._owned:
+            self._verify_fields(expected)
+            self._prepared_existing = True
+        elif not (allow_filled and _selected(self._form_values(), expected)):
+            self._fill_blank(bindings, fields)
+        self._verify_fields(expected)
+        self._prepared = expected
+        self._prepared_bindings = bindings
+        return self._owned
+
+    def _fill_blank(self, bindings, fields):
         blank = {k: "" for k, v in fields.items() if isinstance(v, str)}
         blank.update({_PANEL + k + "$h_in_doc": _EMPTY for k in _CONTEXTS})
         self._verify_fields(blank)
@@ -330,8 +363,57 @@ class AssignmentBindingClient(AssignmentRegistryClient):
             elif value:
                 field.fill(value)
                 field.blur()
-        expected = _expected(bindings, fields)
-        self._verify_fields(expected)
+
+    def _verify_prepared(self):
+        if not self._prepared or self.page.url != self._owned or not self.is_logged_in():
+            raise SroError("Бланк назначения изменился. Подготовьте снимок заново.")
+        self._verify_fields(self._prepared)
+
+    def preview_screenshot(self) -> bytes:
+        """Capture the smallest native panel that contains all visible reviewed fields."""
+        self._verify_prepared()
+        anchors = []
+        for binding in self._prepared_bindings:
+            control = _PREFIX + binding.control + "_txt_in_doc"
+            display = self.page.locator("#" + control)
+            actual = display.input_value().strip() if display.is_visible() else ""
+            if not actual:
+                raise SroError("СРОАрбитр не показывает выбранную запись в форме назначения.")
+            if binding.control in {"ctrl_select_court", "ctrl_as_owner"}:
+                # The verified court and manager options are full names. Accept
+                # the same words with native punctuation or additional labels.
+                name = " ".join(re.findall(r"\w+", _key(binding.label)))
+                displayed = " ".join(re.findall(r"\w+", _key(actual)))
+                if f" {name} " not in f" {displayed} ":
+                    raise SroError("В форме СРОАрбитра показаны другие суд или управляющий.")
+            anchors.append(f".//*[@id='{control}']")
+        hidden = {_PANEL + control + "$h_in_doc" for control in _CONTEXTS}
+        for key, value in self._prepared.items():
+            if key in hidden:
+                continue
+            field = self.page.locator(f'[name="{key}"]')
+            if field.is_visible():
+                anchors.append(f".//*[@name='{key}']")
+            elif value:
+                raise SroError("СРОАрбитр скрывает заполненное поле назначения.")
+        case = self.page.locator(f'[name="{_PANEL}txt_as_file_num"]')
+        contains_fields = " and ".join(anchors)
+        crop = case.locator(
+            "xpath=ancestor::*[(self::div or self::section or self::table)"
+            f" and {contains_fields}"
+            " and not(.//nav or .//header)][1]"
+        )
+        crop.wait_for(state="visible")
+        screenshot = crop.screenshot(animations="disabled")
+        self._verify_prepared()
+        return screenshot
+
+    def save_prepared(self, authorize):
+        """Send the one Save after the caller validates the explicit decision."""
+        if self._prepared_existing:
+            raise SroError("Назначение уже есть в реестре СРОАрбитра.")
+        self._verify_prepared()
+        expected, self._prepared = self._prepared, None
         save = self.page.locator("#ctl00_pContent_BtnItemAssignmentOk")
         if save.get_attribute("href") != f"javascript:__doPostBack('{_SAVE}','')":
             raise SroError("Не подтверждена кнопка сохранения назначения.")
@@ -339,6 +421,10 @@ class AssignmentBindingClient(AssignmentRegistryClient):
             raise SroError("Сохранение назначения не подтверждено.")
         self._post_once(_SAVE, save, expected)
         return self._owned
+
+    def create(self, authorize):
+        self.prepare_new(authorize)
+        return self.save_prepared(authorize)
 
     def verify_saved(self, *, owned):
         if not self._resolved or self._result != "candidate" or not owned or self.candidate != owned:

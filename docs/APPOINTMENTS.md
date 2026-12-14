@@ -496,8 +496,8 @@ the practitioner number from the matching catalogue reference. Refusals omit
 practitioner and hearing information. Unsaved edits hide the prepared controls.
 ### Binding and submitting an assignment
 
-The separate **Проверить связи** control on a saved, completed assignment
-resolves the native selector IDs. A label alone is insufficient. Verify the
+**Заполнить в СРОАрбитре** on a saved, completed assignment resolves the
+native selector IDs. A label alone is insufficient. Verify the
 debtor against the card name and INN, the court against the unique firm
 lookup and the manager against their person card and registry number.
 Check the document direction and number in the linked document card.
@@ -507,12 +507,15 @@ the annotation plus a matching INN or docket. Reject conflicting INNs and docket
 document requires the corresponding check. Partial lists, ambiguous matches
 and unsupported additional fields need manual processing.
 
-Manual mode displays the saved values in Office after the read-only check.
-A ten-minute confirmation binds the employee, session, saved scope and
-resolved choices. Automatic mode requires an explicit submission click.
-Both paths repeat the lookup, use the native selector postbacks on a fresh
-Add redirect only, compare the posted values including hidden GUIDs and
-verify the saved URL, fields and identities in a second browser context.
+Office opens one technical blank, fills the native controls and displays a
+cropped screenshot of the filled SROArbitr form. Preparing it may allocate a
+blank. **Сохранить назначение в СРОАрбитре** is available after the screenshot
+loads. The ten-minute confirmation binds the employee, session, saved scope,
+resolved choices, exact blank and screenshot. On Save, Office reopens that
+blank, rechecks and fills it if still empty, then sends one Save. A second
+browser context verifies the saved URL, fields and identities. Refreshing a
+screenshot reuses the same blank when the case and document bindings still
+match. Edited Office data requires a new screenshot before Save.
 A matching existing assignment is reported separately and never edited.
 SROArbitr may leave a blank record even if Save failed. A committed
 `assignment_sro_effect` claim prevents repeating Add by assignment, docket

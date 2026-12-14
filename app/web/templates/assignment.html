@@ -62,11 +62,13 @@
       <h2>Назначение в СРОАрбитре</h2>
       <p>Проверим дело, суд, должника{% if mode != 'refusal' %}, управляющего{% endif %} и документы. В аннотации документа укажите две строки.</p>
       <p>Должник: {{ draft.debtor_card.display_name }}<br>Дело {{ registry.docket }}</p>
-      <label><input id="assignment-auto-save" type="checkbox" role="switch" autocomplete="off"> Сохранить автоматически после проверки связей</label>
-      <p class="muted">При ручном подтверждении сначала откроются реквизиты для сверки здесь. Создание в СРОАрбитре начнётся только после нажатия «Создать и сохранить».</p>
       <button class="btn-primary" type="button" id="assignment-bind"
-              data-url="{{ url_for('assignment_bindings', assignment_id=draft.id) }}">Проверить связи</button>
+              data-url="{{ url_for('assignment_bindings', assignment_id=draft.id) }}">Заполнить в СРОАрбитре</button>
       <p role="status" id="assignment-bind-status"></p>
+      <div id="assignment-sro-preview" class="shots" hidden>
+        <img id="assignment-sro-shot" alt="Заполненная форма назначения в СРОАрбитре">
+        <button type="button" class="btn-primary" id="assignment-confirm" hidden>Сохранить назначение в СРОАрбитре</button>
+      </div>
     </div>
     {% endif %}
     <details class="office-disclosure">
@@ -80,7 +82,6 @@
       </tbody></table>
       {% endfor %}
       <p role="status" data-transfer-status></p>
-      <button type="button" class="btn-primary" id="assignment-confirm" hidden>Создать и сохранить в СРОАрбитре</button>
     </details>
   </section>
   <p id="assignment-transfer-unsaved" role="status" hidden>Сохраните изменения перед переносом в СРОАрбитр.</p>

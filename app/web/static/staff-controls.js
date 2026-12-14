@@ -356,6 +356,9 @@
     const controls = document.getElementById("assignment-sro-bindings");
     const confirmSave = document.getElementById("assignment-confirm");
     const feedback = document.getElementById("assignment-bind-status");
+    const preview = document.getElementById("assignment-sro-preview");
+    const shot = document.getElementById("assignment-sro-shot");
+    let shotUrl = "";
     let proof = "";
     let revision = 0;
     let stale = false;
@@ -364,6 +367,10 @@
       if (result) result.textContent = "";
       proof = "";
       if (confirmSave) confirmSave.hidden = true;
+      if (preview) preview.hidden = true;
+      if (shot) shot.removeAttribute("src");
+      if (shotUrl) URL.revokeObjectURL(shotUrl);
+      shotUrl = "";
       if (feedback) feedback.textContent = "";
     };
     const refresh = () => {
@@ -423,24 +430,19 @@
         }
       });
     }
-    if (controls && confirmSave && feedback) {
-      const auto = document.getElementById("assignment-auto-save");
+    if (controls && confirmSave && feedback && preview && shot) {
       const prepare = document.getElementById("assignment-bind");
-      const details = transfer.querySelector("details");
       controls.hidden = false;
-      auto.checked = false;
-      auto.addEventListener("change", () => {
-        clearCheck();
-        prepare.textContent = auto.checked ? "Проверить и сохранить в СРОАрбитре" : "Проверить связи";
-      });
       const submit = async (event, action) => {
         if (event.defaultPrevented || prepare.disabled || check.disabled || !refresh()) return;
         if (action === "save" && !proof) return;
         const token = action === "save" ? proof : "";
         clearCheck();
         const current = revision;
-        prepare.disabled = auto.disabled = check.disabled = true;
-        feedback.textContent = action === "check" ? "Сверяем участников и документы…" : "Сверяем данные и сохраняем назначение. Дождитесь ответа…";
+        prepare.disabled = check.disabled = true;
+        feedback.textContent = action === "prepare"
+          ? "Заполняем форму в СРОАрбитре и готовим снимок…"
+          : "Сохраняем назначение в СРОАрбитре и проверяем результат…";
         try {
           const response = await fetch(prepare.dataset.url, {
             method: "POST", credentials: "same-origin", redirect: "error",
@@ -452,11 +454,26 @@
           if (current !== revision || !refresh()) return;
           if (!response.ok) {
             feedback.textContent = typeof payload.detail === "string" ? payload.detail : "Проверьте результат в реестре.";
-          } else if (action === "check" && payload.result === "ready" && payload.token) {
-            proof = payload.token;
-            details.open = true;
-            confirmSave.hidden = false;
-            feedback.textContent = "Связи подтверждены. Сверьте реквизиты ниже и подтвердите сохранение в течение 10 минут.";
+          } else if (action === "prepare" && payload.result === "preview") {
+            try {
+              if (typeof payload.token !== "string" || !payload.token ||
+                  typeof payload.screenshot !== "string" || !payload.screenshot.startsWith("iVBORw0KGgo")) {
+                throw new Error("Missing assignment preview");
+              }
+              const png = Uint8Array.from(atob(payload.screenshot), byte => byte.charCodeAt(0));
+              shotUrl = URL.createObjectURL(new Blob([png], { type: "image/png" }));
+              shot.src = shotUrl;
+              await shot.decode();
+              if (current !== revision || !refresh()) return;
+              proof = payload.token;
+              preview.hidden = false;
+              confirmSave.hidden = false;
+              feedback.textContent = "Сверьте заполненную форму на снимке. Подтвердите сохранение в течение 10 минут.";
+            } catch {
+              if (current !== revision) return;
+              clearCheck();
+              feedback.textContent = "Не удалось показать снимок. Заполните форму в СРОАрбитре ещё раз из Office.";
+            }
           } else if (payload.result === "saved" || payload.result === "existing") {
             feedback.textContent = payload.result === "saved" ? "Назначение сохранено и проверено в СРОАрбитре." : "Назначение уже есть в СРОАрбитре. Реквизиты и связи совпадают.";
           } else {
@@ -465,10 +482,10 @@
         } catch {
           if (current === revision) feedback.textContent = "Не удалось получить ответ. Сверьте реестр перед дальнейшими действиями.";
         } finally {
-          prepare.disabled = auto.disabled = check.disabled = false;
+          prepare.disabled = check.disabled = false;
         }
       };
-      prepare.addEventListener("click", event => submit(event, auto.checked ? "auto" : "check"));
+      prepare.addEventListener("click", event => submit(event, "prepare"));
       confirmSave.addEventListener("click", event => submit(event, "save"));
     }
     if (navigator.clipboard?.writeText) {

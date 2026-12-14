@@ -1,6 +1,7 @@
 """Authenticated court document preparation for one internal assignment."""
 
 from contextlib import contextmanager
+from base64 import b64encode
 from typing import Literal
 from datetime import datetime, timezone
 from io import BytesIO
@@ -210,8 +211,8 @@ def check_assignment_registry(
 
 
 class BindingRequest(RegistryCheck):
-    action: Literal["check", "save", "auto"]
-    token: str = Field(default="", max_length=75)
+    action: Literal["check", "prepare", "save", "auto"]
+    token: str = Field(default="", max_length=140)
 
 
 class NumberedRequest(RegistryCheck):
@@ -258,9 +259,10 @@ def assignment_bindings(
     db: Session = Depends(get_session),
 ):
     if selection.action == "save" and not selection.token:
-        raise HTTPException(409, "Сначала проверьте связи назначения.")
+        raise HTTPException(409, "Сначала заполните назначение в СРОАрбитре и проверьте снимок.")
     with _exclusive_sro(db, user) as (actor, session, state, current):
         started = False
+        prepared_url = None
 
         def snapshot():
             draft = _require_assignment(db, assignment_id, lock=True)
@@ -275,31 +277,83 @@ def assignment_bindings(
             db.rollback()
             with AssignmentBindingClient(state) as client:
                 bindings = client.resolve(**data)
-                if client.candidate:
+                keys = submission.create_keys(assignment_id, data, bindings)
+                if selection.action in {"prepare", "save"}:
+                    if snapshot() != data:
+                        raise documents.DocumentError("Изменились реквизиты назначения.")
+                    prepared_url = submission.prepared_effect(db, keys, assignment_id, actor, selection.scope,
+                                                              refresh=selection.action == "prepare")
+                    db.rollback()
+                if client.candidate and not prepared_url:
                     client.verify_saved(owned=client.candidate)
                     if snapshot() != data:
                         raise documents.DocumentError("Изменились реквизиты назначения.")
                     return {"result": "existing"}
-                token = submission.preview(selection.scope, actor, session, bindings, selection.token)
                 if selection.action == "check":
                     if snapshot() != data:
                         raise documents.DocumentError("Изменились реквизиты назначения.")
-                    submission.check_available(db, submission.create_keys(assignment_id, data, bindings))
+                    submission.check_available(db, keys)
+                    token = submission.preview(selection.scope, actor, session, bindings, selection.token)
                     return {"result": "ready", "token": token}
-                keys = submission.create_keys(assignment_id, data, bindings)
+
+                def check_snapshot():
+                    if snapshot() != data:
+                        raise documents.DocumentError("Изменились реквизиты назначения.")
 
                 def authorize(step):
                     nonlocal started
-                    if snapshot() != data:
-                        raise documents.DocumentError("Изменились реквизиты назначения.")
-                    submission.preview(selection.scope, actor, session, bindings, token)
-                    if step == "add" and not started:
+                    check_snapshot()
+                    if step == "add" and not started and selection.action != "save":
                         submission.claim(db, keys, "assignment", assignment_id, actor, selection.scope)
                         started = True
                         return True
-                    return step == "save" and started
+                    if step == "save" and selection.action == "save" and not started and prepared_url:
+                        submission.photo_token(selection.scope, actor, session, bindings, prepared_url,
+                                               token=selection.token)
+                        submission.start_prepared_save(db, keys, assignment_id, actor, selection.scope, prepared_url)
+                        started = True
+                        return True
+                    return step == "save" and selection.action == "auto" and started
 
-                owned = client.create(authorize)
+                if selection.action == "prepare":
+                    reopening = bool(prepared_url)
+
+                    def record_owned(url):
+                        nonlocal prepared_url
+                        check_snapshot()
+                        submission.record_prepared(db, keys[0], assignment_id, actor, selection.scope, url)
+                        prepared_url = url
+
+                    if prepared_url:
+                        client.prepare_owned(prepared_url)
+                        if client.candidate == prepared_url:
+                            check_snapshot()
+                            return {"result": "existing"}
+                    else:
+                        client.prepare_new(authorize, on_owned=record_owned)
+                    screenshot = client.preview_screenshot()
+                    check_snapshot()
+                    token = submission.photo_token(selection.scope, actor, session, bindings, prepared_url,
+                                                   screenshot=screenshot)
+                    if reopening:
+                        submission.refresh_prepared_scope(db, keys, assignment_id, actor, selection.scope,
+                                                          prepared_url)
+                    return JSONResponse({"result": "preview", "token": token,
+                                         "screenshot": b64encode(screenshot).decode("ascii")},
+                                        headers={"Cache-Control": "no-store"})
+
+                if selection.action == "save":
+                    if not prepared_url:
+                        raise documents.DocumentError("Сначала заполните назначение в СРОАрбитре и проверьте снимок.")
+                    submission.photo_token(selection.scope, actor, session, bindings, prepared_url,
+                                           token=selection.token)
+                    client.prepare_owned(prepared_url)
+                    if client.candidate == prepared_url:
+                        check_snapshot()
+                        return {"result": "existing"}
+                    owned = client.save_prepared(authorize)
+                else:
+                    owned = client.create(authorize)
                 db.rollback()
             with AssignmentBindingClient(state) as reader:
                 if bindings != reader.resolve(**data):
@@ -312,6 +366,8 @@ def assignment_bindings(
             return {"result": "saved"}
         except (SroError, BrowserError, OSError, documents.DocumentError, SQLAlchemyError, HTTPException) as exc:
             db.rollback()
+            if selection.action == "prepare" and prepared_url:
+                raise HTTPException(409, "Снимок не получен. Повторите заполнение того же бланка.") from None
             if started:
                 raise HTTPException(409, "Результат не подтверждён. Не создавайте назначение повторно. "
                                     "Сверьте реестр и проверьте связи ещё раз.") from None

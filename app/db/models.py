@@ -633,6 +633,9 @@ class AssignmentSroEffect(Base):
     operation: Mapped[str] = mapped_column(String(24))
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    prepared_url: Mapped[str | None] = mapped_column(String(512))
+    save_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    __table_args__ = (UniqueConstraint("prepared_url", name="uq_assignment_sro_effect_prepared_url"),)
 
 
 class AssignmentDocument(Base):

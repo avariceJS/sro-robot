@@ -74,6 +74,71 @@ def create_keys(assignment_id, data, bindings):
             digest("outgoing", outgoing.lower())]
 
 
+def photo_token(scope, user_id, session_id, bindings, owned, *, screenshot=None, token=""):
+    """Authorize only the exact assignment shown in the operator's native photo."""
+    if token:
+        if not re.fullmatch(r"[0-9]{10}\.[a-f0-9]{64}\.[a-f0-9]{64}", token):
+            raise DocumentError("Сначала заполните назначение в СРОАрбитре и проверьте снимок.")
+        expires, photo_digest, _ = token.split(".")
+        if int(expires) <= time.time():
+            raise DocumentError("Срок снимка истёк. Обновите снимок назначения.")
+    else:
+        if (not isinstance(screenshot, bytes) or not screenshot.startswith(b"\x89PNG\r\n\x1a\n")
+                or len(screenshot) > 4 * 1024 * 1024):
+            raise DocumentError("Не удалось получить снимок формы назначения.")
+        expires = str(int(time.time()) + 600)
+        photo_digest = sha256(screenshot).hexdigest()
+    identity = digest("assignment photo", scope, user_id, session_id, owned, expires, photo_digest,
+                      [astuple(binding) for binding in bindings])
+    signature = hmac.new(settings.secret_key.encode(), identity.encode(), sha256).hexdigest()
+    result = f"{expires}.{photo_digest}.{signature}"
+    if token and not hmac.compare_digest(token, result):
+        raise DocumentError("Назначение или связанные записи изменились. Обновите снимок.")
+    return result
+
+
+def prepared_effect(db, keys, assignment_id, user_id, scope, *, refresh=False):
+    effects = db.scalars(select(AssignmentSroEffect).where(AssignmentSroEffect.key.in_(keys))
+                         .order_by(AssignmentSroEffect.key).with_for_update()).all()
+    if not effects:
+        return None
+    primary = next((effect for effect in effects if effect.key == keys[0]), None)
+    if (len(effects) != len(keys) or primary is None or len({effect.scope for effect in effects}) != 1 or any(
+        effect.operation != "assignment" or effect.assignment_id != assignment_id
+        or effect.user_id != user_id or (not refresh and effect.scope != scope) or effect.confirmed_at is not None
+        for effect in effects
+    ) or not primary.prepared_url or primary.save_started_at is not None):
+        raise DocumentError("Создание уже запрашивали. Сверьте назначение в СРОАрбитре.")
+    return primary.prepared_url
+
+
+def refresh_prepared_scope(db, keys, assignment_id, user_id, scope, owned):
+    if prepared_effect(db, keys, assignment_id, user_id, scope, refresh=True) != owned:
+        raise DocumentError("Бланк назначения изменился. Обновите снимок.")
+    effect = db.get(AssignmentSroEffect, keys[0])
+    if effect.scope != scope:
+        db.execute(update(AssignmentSroEffect).where(AssignmentSroEffect.key.in_(keys)).values(scope=scope))
+        db.commit()
+
+
+def record_prepared(db, key, assignment_id, user_id, scope, owned):
+    effect = db.get(AssignmentSroEffect, key, with_for_update=True)
+    if (effect is None or effect.operation != "assignment" or effect.assignment_id != assignment_id
+            or effect.user_id != user_id or effect.scope != scope or effect.prepared_url is not None
+            or effect.save_started_at is not None or effect.confirmed_at is not None):
+        raise DocumentError("Не удалось связать новый бланк с назначением.")
+    effect.prepared_url = owned
+    db.commit()
+
+
+def start_prepared_save(db, keys, assignment_id, user_id, scope, owned):
+    if prepared_effect(db, keys, assignment_id, user_id, scope) != owned:
+        raise DocumentError("Бланк назначения изменился. Обновите снимок.")
+    effect = db.get(AssignmentSroEffect, keys[0])
+    effect.save_started_at = datetime.now(timezone.utc)
+    db.commit()
+
+
 def print_keys(assignment_id, first, copies):
     return [digest("eligibility", assignment_id)] + [
         digest("eligibility-number", n) for n in range(first, first + copies)
