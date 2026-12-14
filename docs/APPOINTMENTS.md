@@ -191,8 +191,10 @@ and INN leads to that existing card without editing it. Ambiguity stops Add.
 Manual mode shows up to two cropped screenshots in Office for ten minutes. The
 album opens on the actual filled general panel. When the card has an address,
 the second image uses a read-only copy of the vendor address panel in an offline
-browser context. It displays the selected address type and the same mapped values
-the Save adapter will enter. The live nested editor is not opened for the image.
+browser context when the vendor supplies its editor markup. When the live card
+withholds that markup, Office renders the address fields in its own preview.
+Both display the selected address type and the same mapped values the Save
+adapter will enter. Opening the live nested editor follows the Save decision.
 The employee can close or approve. Automatic mode requests Save after readback.
 Both verify the source, employee session, debtor version, form URL and screenshots.
 A person submission with a reviewed address requires both images for Save.

@@ -97,10 +97,33 @@ class SroScreenshotStorageTests(unittest.TestCase):
             self.assertFalse(client.el("person_address_panel").is_visible())
             self.assertFalse(client._person_address_add_used)
             self.assertEqual(len(browser.contexts), 1)
-            page.locator(PERSON_SELECTORS["addr_street"]).evaluate("input => input.remove()")
+            street = page.locator(PERSON_SELECTORS["addr_street"])
+            street.evaluate("input => input.maxLength = 2")
             with self.assertRaises(SroError) as caught:
                 person_address_review_shot(client, address, "registration")
             self.assertEqual(caught.exception.code, "person_address_review_unavailable")
+            street.evaluate("input => input.remove()")
+
+            def inspect_fallback(name, *, element):
+                copy = element.page
+                self.assertEqual(copy.url, "about:blank")
+                self.assertEqual(copy.locator("form, button, input, script, img").count(), 0)
+                self.assertTrue(element.get_by_role("heading", name="Адрес для переноса в СРОАрбитр").is_visible())
+                self.assertEqual(element.get_by_role("row").count(), len(keys) + 1)
+                self.assertEqual(element.get_by_text("Адрес регистрации", exact=True).count(), 1)
+                self.assertEqual(element.get_by_text(address + " <img>", exact=True).count(), 1)
+                return original_shot(name, element=element)
+
+            with patch.object(client, "shot", side_effect=inspect_fallback):
+                partial_shot = person_address_review_shot(client, address + " <img>", "registration")
+                page.locator(PERSON_SELECTORS["person_address_panel"]).evaluate("panel => panel.remove()")
+                absent_shot = person_address_review_shot(client, address + " <img>", "registration")
+            for path in (partial_shot, absent_shot):
+                with Image.open(path) as image:
+                    self.assertEqual(image.width, 760)
+                    self.assertLess(image.height, 700)
+            self.assertFalse(client._person_address_add_used)
+            self.assertEqual(len(browser.contexts), 1)
             self.assertEqual(requests, [])
             browser.close()
 

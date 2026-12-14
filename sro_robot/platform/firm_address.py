@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import re
 from dataclasses import dataclass
+from html import escape
 from urllib.parse import parse_qs, urlsplit
 
 from ..core.address import split_address
@@ -35,6 +36,18 @@ PERSON_ADDRESS_FIELD_KEYS = {
     "street": "addr_street",
     "build": "addr_build",
     "room": "addr_room",
+}
+
+_PERSON_ADDRESS_REVIEW_LABELS = {
+    "addr_index": "Индекс",
+    "addr_country": "Страна",
+    "addr_area": "Регион",
+    "addr_district": "Район",
+    "addr_city": "Город / населённый пункт",
+    "addr_street": "Улица",
+    "addr_build": "Дом",
+    "addr_box": "Корпус",
+    "addr_room": "Квартира / помещение",
 }
 
 
@@ -308,19 +321,19 @@ def preview_person_address(client, raw: str, address_kind: str) -> tuple[dict[st
 
 
 def person_address_review_shot(client, raw: str, address_kind: str) -> str:
-    """Photograph the vendor editor copy without opening or submitting the live editor."""
+    """Render the prepared address fields offline before opening the vendor editor."""
     _require_owned_preview(client, _PERSON)
     label = _address_label(raw, address_kind, _PERSON)
     values = address_field_values(raw, profile=_PERSON)
     fields = (*_PERSON.fields.values(), _PERSON.country, _PERSON.box)
     panel = client.el("person_address_panel")
-    if not panel.count():
-        raise SroError("SRO address review editor is unavailable", code="person_address_review_unavailable")
     html = panel.evaluate(
         """(panel, {type, label, fields}) => {
             const copy = panel.cloneNode(true);
             const select = copy.querySelector(type);
+            if (!select) return null;
             if (!(select instanceof HTMLSelectElement)) return '';
+            if (!select.options.length) return null;
             const choices = [...select.options].filter(option =>
                 option.textContent.trim().toLowerCase() === label.toLowerCase());
             const selected = choices.length === 1 ? choices[0]
@@ -328,8 +341,13 @@ def person_address_review_shot(client, raw: str, address_kind: str) -> str:
             if (!selected) return '';
             for (const option of select.options) option.toggleAttribute('selected', option === selected);
             const controls = new Set([select]);
+            let missing = false;
             for (const [selector, value] of fields) {
                 const field = copy.querySelector(selector);
+                if (!field) {
+                    missing = true;
+                    continue;
+                }
                 if (!(field instanceof HTMLInputElement) || field.type !== 'text'
                     || (field.maxLength >= 0 && value.length > field.maxLength)) return '';
                 field.setAttribute('value', value);
@@ -344,6 +362,7 @@ def person_address_review_shot(client, raw: str, address_kind: str) -> str:
                     controls.add(multiline);
                 }
             }
+            if (missing) return null;
             const layout = new Set(['DIV', 'TABLE', 'TBODY', 'THEAD', 'TFOOT', 'TR', 'TD', 'TH',
                 'COL', 'COLGROUP', 'SPAN', 'LABEL', 'FIELDSET', 'LEGEND', 'P', 'BR', 'B', 'STRONG',
                 'INPUT', 'SELECT', 'OPTION', 'OPTGROUP', 'TEXTAREA']);
@@ -363,7 +382,7 @@ def person_address_review_shot(client, raw: str, address_kind: str) -> str:
                     else node.readOnly = true;
                 }
             }
-            if ([...copy.querySelectorAll('input,select,textarea')].length !== fields.length + 1) return '';
+            if ([...copy.querySelectorAll('input,select,textarea')].length !== fields.length + 1) return null;
             return copy.innerHTML;
         }""",
         {
@@ -371,9 +390,16 @@ def person_address_review_shot(client, raw: str, address_kind: str) -> str:
             "fields": [[client.sel(key), values.get(key, "")] for key in fields],
         },
         timeout=client.cfg.timeout_ms,
-    )
-    if not html:
+    ) if panel.count() else None
+    if html == "":
         raise SroError("SRO address review editor is unavailable", code="person_address_review_unavailable")
+    if html is None:
+        rows = [("Тип адреса", label)]
+        rows.extend((title, values.get(key, "")) for key, title in _PERSON_ADDRESS_REVIEW_LABELS.items())
+        html = '<h1>Адрес для переноса в СРОАрбитр</h1><table class="transfer">' + "".join(
+            f'<tr><th scope="row">{escape(title)}</th><td>{escape(value or "—")}</td></tr>'
+            for title, value in rows
+        ) + "</table>"
     page = client.page.context.browser.new_page(
         offline=True, java_script_enabled=False, service_workers="block",
         viewport={"width": 840, "height": 700},
@@ -386,6 +412,11 @@ def person_address_review_shot(client, raw: str, address_kind: str) -> str:
                 main { box-sizing: border-box; width: min(100%, 760px); padding: 14px; background: white; }
                 table { width: 100%; }
                 td { padding: 3px; }
+                h1 { margin: 0 0 10px; font-size: 19px; }
+                .transfer { border-collapse: collapse; table-layout: fixed; }
+                .transfer th, .transfer td { border-bottom: 1px solid #e0e0e0; padding: 5px 8px; text-align: left; }
+                .transfer th { width: 34%; font-weight: 500; vertical-align: top; }
+                .transfer td { overflow-wrap: anywhere; }
                 input, select, textarea { box-sizing: border-box; width: 100%; min-width: 0;
                     color: inherit; background: white; font: inherit; opacity: 1; }
                 textarea { field-sizing: content; overflow-wrap: anywhere; min-height: 2em; }
