@@ -297,3 +297,28 @@ test("a second field shows its own source while the first is pinned", async () =
   second.input.listeners.focus();
   assert.deepEqual(active(), ["1"]);
 });
+
+test("photo spreads use the decoded split for labels, both pages and gutter exclusion", async () => {
+  for (const [x, width, page, expectedX] of [[.08, .1, 1, .2], [.46, .06, 2, .1], [.38, .08, 0, 0]]) {
+    const h = harness({ field: "address", pageJump: true, boxes: [{ page: 1, x, y: .2, width, height: .04 }] });
+    vm.runInNewContext(await h.source, { document: h.document, CustomEvent, window: { addEventListener() {} } });
+    Object.assign(h.image.dataset, { photoSpread: "1", loadedPage: "1" });
+    h.imgListeners["source-pagechange"]();
+    assert.equal(h.stage.children.at(-1).children.length, 0, "missing cut cannot use full-frame coordinates");
+    h.image.dataset.photoSplit = "0.4";
+    h.imgListeners["source-pagechange"]();
+    if (page === 2) {
+      assert.equal(h.stage.children.at(-1).children.length, 0);
+      h.label.listeners.click({ preventDefault() {} });
+      assert.equal(h.pageViewer.requestedPage, 2);
+      h.image.dataset.loadedPage = "2";
+      h.imgListeners["source-pagechange"]();
+    }
+    const marks = h.stage.children.at(-1).children;
+    assert.equal(marks.length, page ? 1 : 0);
+    if (page) {
+      const firstX = Number(marks[0].attributes.points.split(",")[0]);
+      assert.ok(Math.abs((expectedX * 1000 - firstX) * .54 - 1) < 1e-8);
+    }
+  }
+});

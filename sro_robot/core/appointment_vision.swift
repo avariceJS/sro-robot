@@ -1,7 +1,23 @@
 import Foundation
 import Vision
 
-let mode = CommandLine.arguments[1]
+let requestMode = CommandLine.arguments[1]
+let withWords = requestMode.hasSuffix("-words")
+let mode = withWords ? String(requestMode.dropLast(6)) : requestMode
+
+// Preserve the two existing reading orders. Index the tokens once per
+// observation, including placeholders for words without reliable geometry.
+func wordBoxes(_ candidate: VNRecognizedText) -> [[Any]] {
+    let text = candidate.string
+    return text.split(whereSeparator: { $0.isWhitespace }).map { token -> [Any] in
+        let range = token.startIndex..<token.endIndex
+        guard let box = try? candidate.boundingBox(for: range) else { return [String(token)] }
+        let rect = box.boundingBox
+        guard rect.minX >= 0, rect.maxX <= 1, rect.minY >= 0, rect.maxY <= 1,
+              rect.width > 0, rect.height > 0 else { return [String(token)] }
+        return [String(token), Double(rect.minX), Double(1 - rect.maxY), Double(rect.width), Double(rect.height)]
+    }
+}
 for path in CommandLine.arguments.dropFirst(2) {
     let request = VNRecognizeTextRequest()
     request.recognitionLanguages = ["ru-RU", "en-US"]
@@ -82,7 +98,16 @@ for path in CommandLine.arguments.dropFirst(2) {
         }
         return reading
     }.joined(separator: "\n")
-    print(text, terminator: "\u{000c}")
+    let words = withWords ? Dictionary(uniqueKeysWithValues: rows.map { ($0.0, wordBoxes($0.2)) }) : [:]
+    func emit(_ reading: String, _ indices: [Int]) {
+        print(reading, terminator: "\u{000c}")
+        if withWords {
+            let tokens = indices.flatMap { words[$0] ?? [] }
+            let data = try? JSONSerialization.data(withJSONObject: tokens)
+            print(data.map { String(decoding: $0, as: UTF8.self) } ?? "[]", terminator: "\u{000c}")
+        }
+    }
+    emit(text, midpoint.map { $0.0 })
     if mode == "page" {
         // Different line lengths change the enclosing midpoint on a skewed page.
         // Compare each oriented baseline at the same left margin. This keeps
@@ -102,6 +127,6 @@ for path in CommandLine.arguments.dropFirst(2) {
             margin.append((index, y, candidate.string))
         }
         margin.sort { a, b in a.1 == b.1 ? a.0 < b.0 : a.1 > b.1 }
-        print(margin.map { $0.2 }.joined(separator: "\n"), terminator: "\u{000c}")
+        emit(margin.map { $0.2 }.joined(separator: "\n"), margin.map { $0.0 })
     }
 }

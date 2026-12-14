@@ -18,6 +18,53 @@ TSV = """level\tpage_num\tleft\ttop\twidth\theight\tconf\ttext
 
 
 class SourceLocationTests(unittest.TestCase):
+    def test_tesseract_caption_binds_selected_inset_without_another_pass(self):
+        budget = ocr.OcrBudget()
+        budget.photo_locations = locations = SourceLocationCollector()
+        with Image.new("L", (125, 50)) as image, patch.object(
+            ocr, "_tesseract_with_source", side_effect=[("Дело 123\n", TSV), ("Дело 123\n", "")],
+        ) as read:
+            first, second = ocr._caption_layouts(image, budget, left=25, layouts=(4, 6))
+        self.assertEqual(read.call_count, 2)
+        self.assertEqual(first, second)
+        scope = locations.photo_scope([first, second], offset=2)
+        box, = scope.boxes_for_span(2, 5, 8)
+        self.assertAlmostEqual(box["x"], (25 + 55) / 125)
+        self.assertAlmostEqual(box["y"], 10 / 50)
+        self.assertAlmostEqual(box["width"], 25 / 125)
+        self.assertAlmostEqual(box["height"], 10 / 50)
+        self.assertEqual(scope.boxes_for_span(3, 5, 8), [])
+
+    def test_recovered_identifier_preserves_oriented_photo_and_late_pdf_page(self):
+        budget = ocr.OcrBudget()
+        budget.photo_turn = 90
+        locations = SourceLocationCollector()
+        tsv = TSV.replace("Дело", "ИНН")
+        with patch.object(ocr, "load_pages", return_value=[Image.new("L", (100, 30))]), \
+                patch.object(ocr, "_tesseract_with_source", return_value=("ИНН 123", tsv)) as read:
+            self.assertEqual(ocr.recover_role_bound_inn(
+                "test.png", ["ИНН"], budget=budget, source_location_collector=locations,
+            ), ["ИНН 123"])
+        read.assert_called_once()
+        box, = locations.boxes_for_span(1, 4, 7)
+        self.assertAlmostEqual(box["x"], 1 - 20 / 30)
+        self.assertAlmostEqual(box["y"], .55)
+        with (
+            patch.object(ocr, "_pdf_page_metadata", return_value=(2, [(72, 72)] * 2)),
+            patch.object(ocr, "pdf_text_layer", return_value="\f\f"),
+            patch.object(ocr, "_load_pdf_pages", return_value=[Image.new("L", (100, 30))]),
+            patch.object(ocr, "_tesseract_with_source", return_value=("ИНН 123", tsv)) as read,
+        ):
+            text, = ocr.recover_role_bound_inn(
+                "scan.pdf", ["титул\fИНН"], dpi=200, source_location_collector=locations, output_index=2,
+            )
+        read.assert_called_once()
+        start = text.index("123")
+        result, = locations.boxes_for_span(2, start, start + 3)
+        self.assertEqual(result["page"], 2)
+        self.assertAlmostEqual(result["x"], .55)
+        self.assertEqual(locations.boxes_for_span(1, 4, 7), [box])
+
     def test_pdf_layout_keeps_leading_space_page_offsets_and_physical_line_order(self):
         collector = SourceLocationCollector()
         text = "  Header\nLeft Right\n\f\nSecond"

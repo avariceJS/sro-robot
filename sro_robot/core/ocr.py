@@ -27,6 +27,8 @@ from pdf2image.exceptions import (
     PDFPopplerTimeoutError,
 )
 
+from .source_locations import SourceLocationCollector, words_from_tsv
+
 # Tesseract's OpenMP pool is slower than a single thread for these small local
 # OCR jobs and multiplies contention across concurrent worker processes. Set
 # the process-wide default inherited by Tesseract children, preserving overrides.
@@ -227,6 +229,7 @@ class OcrBudget:
     recovery_reasons: list[str] = field(default_factory=list, init=False)
     photo_turn: int = field(default=0, init=False)
     photo_records: list[dict] | None = field(default=None, repr=False)
+    photo_locations: SourceLocationCollector | None = field(default=None, init=False, repr=False)
     _native_tesseract_ready: bool = field(default=False, init=False)
 
     def __post_init__(self) -> None:
@@ -808,6 +811,19 @@ def _read_photo_caption(path: Path, budget: OcrBudget, max_image_pixels: int, *,
         return _caption_layouts(image, budget, left=0, layouts=(6, 11))
 
 
+def read_photo_crop(image, psm, budget, frame, *, strip=True):
+    """Keep the text and TSV from one call in the same oriented photo frame."""
+    config = f"--psm {psm}"
+    if budget.photo_locations is None or frame is None:
+        text = _tesseract(image, config, budget)
+        return text.strip() if strip else text
+    raw, tsv = _tesseract_with_source(image, config, budget)
+    reading = raw.strip() if strip else raw
+    words = words_from_tsv(tsv, reading, page_size=image.size)
+    budget.photo_locations.record_photo_read(reading, words, frame)
+    return reading
+
+
 def _caption_layouts(image: Image.Image, budget: OcrBudget, *, left: int, layouts: tuple[int, int]) -> list[str]:
     readings = []
     with closing(image.crop((left, 0, image.width, max(1, image.height * 3 // 5)))) as top:
@@ -815,7 +831,8 @@ def _caption_layouts(image: Image.Image, budget: OcrBudget, *, left: int, layout
             for psm in layouts:
                 try:
                     budget.timeout(1, "photo caption rescan")
-                    reading = _tesseract(caption, f"--psm {psm}", budget).strip()
+                    reading = read_photo_crop(caption, psm, budget,
+                                              (left / image.width, 0, 1, top.height / image.height))
                 except (OcrProcessingTimeout, pytesseract.TesseractError):
                     break
                 if budget.photo_records is not None and layouts == (6, 11):
@@ -1204,6 +1221,8 @@ def recover_role_bound_inn(
     budget: OcrBudget | None = None,
     max_image_pixels: int = DEFAULT_MAX_IMAGE_PIXELS,
     max_tiff_frames: int = DEFAULT_MAX_TIFF_FRAMES,
+    source_location_collector: SourceLocationCollector | None = None,
+    output_index: int | None = None,
 ) -> list[str]:
     """Offer one cautious grayscale OCR suggestion when a labeled INN was damaged.
 
@@ -1214,6 +1233,7 @@ def recover_role_bound_inn(
     path = Path(path)
     budget = budget or OcrBudget()
     recovered: list[str] = []
+    variant_index = len(variants) if output_index is None else output_index
     if path.suffix.lower() == ".pdf":
         page_count, page_sizes = _pdf_page_metadata(path, budget, DEFAULT_MAX_PDF_PAGES)
         if page_count > DEFAULT_MAX_PDF_PAGES:
@@ -1234,6 +1254,7 @@ def recover_role_bound_inn(
                 candidate_pages.append(index)
         _check_pdf_page_pixel_limits(page_sizes, candidate_pages, dpi, max_image_pixels)
         recovered_pages = [""] * len(text_pages)
+        geometry = [("", (0, 0))] * len(text_pages)
         for index in candidate_pages:
             images = _load_pdf_pages(path, index + 1, index + 1, dpi, budget)
             if not images:
@@ -1242,7 +1263,12 @@ def recover_role_bound_inn(
             gray = None
             try:
                 gray = ImageOps.autocontrast(ImageOps.grayscale(image))
-                recovered_pages[index] = _tesseract(gray, "--psm 6", budget).strip()
+                if source_location_collector is None:
+                    recovered_pages[index] = _tesseract(gray, "--psm 6", budget).strip()
+                else:
+                    raw, tsv = _tesseract_with_source(gray, "--psm 6", budget)
+                    recovered_pages[index] = raw.strip()
+                    geometry[index] = tsv, gray.size
             except pytesseract.TesseractError:
                 recovered_pages[index] = ""
             finally:
@@ -1250,6 +1276,10 @@ def recover_role_bound_inn(
                     gray.close()
                 image.close()
         if any(recovered_pages):
+            if source_location_collector is not None:
+                source_location_collector.record_variant(variant_index, [
+                    (text, *geometry[i]) for i, text in enumerate(recovered_pages)
+                ], pdf=True)
             recovered.append("\n\f\n".join(recovered_pages))
         return recovered
 
@@ -1299,7 +1329,15 @@ def recover_role_bound_inn(
             gray = None
             try:
                 gray = ImageOps.autocontrast(ImageOps.grayscale(image))
-                text = _tesseract(gray, "--psm 6", budget).strip()
+                if source_location_collector is not None and len(pages) == 1:
+                    raw, tsv = _tesseract_with_source(gray, "--psm 6", budget)
+                    text = raw.strip()
+                    if text:
+                        source_location_collector.record_variant(
+                            variant_index, [(raw, tsv, gray.size)], rotations=[(-budget.photo_turn) % 360],
+                        )
+                else:
+                    text = _tesseract(gray, "--psm 6", budget).strip()
                 if text:
                     recovered.append(text)
             except pytesseract.TesseractError:

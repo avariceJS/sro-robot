@@ -724,8 +724,10 @@ def task_document_preview(
         if not TIFF_PREVIEW_SLOTS.acquire(blocking=False):
             raise HTTPException(status_code=503, detail="Предпросмотр занят", headers={"Retry-After": "2"})
         try:
-            preview, mime, count = render_photo_page(content, suffix.casefold(), page, settings.ocr_max_image_pixels,
-                                                    (task.recognized or {}).get("_photo_turn_v1", 0))
+            preview, mime, count, split = render_photo_page(
+                content, suffix.casefold(), page, settings.ocr_max_image_pixels,
+                (task.recognized or {}).get("_photo_turn_v1", 0),
+            )
         except IndexError:
             raise HTTPException(status_code=416, detail="Страница фотографии не найдена") from None
         except (OSError, ValueError, ImagePixelLimitExceeded, UnsupportedMultiFrameImage,
@@ -738,6 +740,7 @@ def task_document_preview(
             "Content-Security-Policy": "default-src 'none'; sandbox",
             "X-Document-Page": str(page), "X-Document-Page-Count": str(count),
             "X-Photo-Spread": "1" if count == 2 else "0",
+            **({"X-Photo-Split": str(split)} if split is not None else {}),
         })
     if suffix.casefold() == ".pdf" and raster is True:
         from ..services.pdf_preview import render_pdf_preview

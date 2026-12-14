@@ -159,6 +159,7 @@
         label.textContent = `Страница ${currentPage} из ${pageCount}`;
         image.alt = `Страница документа ${currentPage} из ${pageCount}`;
         image.dataset.photoSpread = response.headers.get("X-Photo-Spread") || "0";
+        image.dataset.photoSplit = response.headers.get("X-Photo-Split") || "";
         announcePageChange(page);
         if (document.activeElement === retryButton) label.focus({ preventScroll: true });
         retryButton.hidden = true;

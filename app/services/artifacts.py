@@ -215,7 +215,9 @@ def read_screenshot(path: str, screenshot_dir: Path | None = None) -> bytes:
             os.close(descriptor)
 
 
-def render_photo_page(content: bytes, suffix: str, page: int, max_pixels: int, turn: int = 0) -> tuple[bytes, str, int]:
+def render_photo_page(
+    content: bytes, suffix: str, page: int, max_pixels: int, turn: int = 0,
+) -> tuple[bytes, str, int, float | None]:
     """Use the verified photo bytes and the same oriented geometry as the OCR worker."""
     from PIL import ImageOps
     from sro_robot.core.photo_layout import spread_cut
@@ -238,9 +240,9 @@ def render_photo_page(content: bytes, suffix: str, page: int, max_pixels: int, t
         if not 1 <= page <= count:
             raise IndexError("Photo page outside document")
         if not cut and not turn and suffix in {".jpg", ".jpeg", ".png"}:
-            return content, DOCUMENT_SUFFIX_MIME_TYPES[suffix], count
+            return content, DOCUMENT_SUFFIX_MIME_TYPES[suffix], count, None
         bounds = (0, 0, cut or image.width, image.height) if page == 1 else (cut, 0, image.width, image.height)
         with image.crop(bounds) as crop, crop.convert("RGB") as rgb, BytesIO() as output:
             rgb.info.clear()
             rgb.save(output, format="JPEG", quality=90)
-            return output.getvalue(), "image/jpeg", count
+            return output.getvalue(), "image/jpeg", count, cut / image.width if cut else None

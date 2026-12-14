@@ -19,14 +19,27 @@
   const palette = ["#2457a7", "#a13e83", "#16805d", "#b45c12", "#6741a5", "#087e8b"];
 
   function boxesFor(marker, page = loadedPage) {
-    if (image.dataset.photoSpread === "1") return [];
     try {
       const boxes = JSON.parse(marker.dataset.sourceBoxes || "[]");
-      return Array.isArray(boxes) ? boxes.filter((box) => Number.isInteger(Number(box.page)) && Number(box.page) > 0
-        && (page === null || Number(box.page) === page)
+      const valid = Array.isArray(boxes) ? boxes.filter((box) => Number.isInteger(Number(box.page)) && Number(box.page) > 0
         && [box.x, box.y, box.width, box.height].every((v) => Number.isFinite(Number(v)) && Number(v) >= 0 && Number(v) <= 1)
         && Number(box.width) > 0 && Number(box.height) > 0
         && Number(box.x) + Number(box.width) <= 1.001 && Number(box.y) + Number(box.height) <= 1.001) : [];
+      if (image.dataset.photoSpread !== "1") {
+        return valid.filter((box) => page === null || Number(box.page) === page);
+      }
+      // OCR stores the oriented full photo. Only the preview knows the
+      // precise cut, which can differ from an OCR crop's boundaries.
+      const split = Number(image.dataset.photoSplit);
+      if (!(split > 0 && split < 1)) return [];
+      return valid.flatMap((box) => {
+        if (Number(box.page) !== 1) return [];
+        const x = Number(box.x), width = Number(box.width);
+        const side = x + width <= split ? 1 : x >= split ? 2 : null;
+        if (!side || (page !== null && side !== page)) return [];
+        const extent = side === 1 ? split : 1 - split;
+        return [{ ...box, page: side, x: (x - (side === 1 ? 0 : split)) / extent, width: width / extent }];
+      });
     } catch { return []; }
   }
   function displayBoxesFor(marker) {
@@ -195,9 +208,13 @@
     const group = marker.parentElement;
     const label = group?.querySelector("label");
     const notice = group?.querySelector("[data-field-source-notice]");
-    const sourcePages = pageViewer && new Set(boxesFor(marker, null).map((box) => Number(box.page)));
-    const sourcePage = sourcePages?.size === 1 ? sourcePages.values().next().value : null;
-    const item = { marker, input, label, notice, sourcePage, stale: false }; fields.push(item);
+    const item = { marker, input, label, notice, stale: false,
+      get sourcePage() {
+        const pages = new Set(boxesFor(marker, null).map((box) => Number(box.page)));
+        return pages.size === 1 ? pages.values().next().value : null;
+      },
+    };
+    fields.push(item);
     marker.dataset.sourceIndex = String(fields.length - 1);
     input.addEventListener("focus", () => setHover(item)); input.addEventListener("blur", () => { hovered = null; setActive(); });
     input.addEventListener("mouseenter", () => setHover(item)); input.addEventListener("mouseleave", () => { hovered = null; setActive(); });
@@ -205,6 +222,7 @@
     label?.addEventListener("click", event => {
       if (!enabled || item.stale || unavailable) return;
       interruptPage();
+      const sourcePage = item.sourcePage;
       if (item.available) {
         togglePin(item);
         event.preventDefault();

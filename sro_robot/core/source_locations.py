@@ -93,6 +93,23 @@ def words_from_tsv(
     return result
 
 
+def vision_words(text: str, tokens: list) -> list[SourceWord]:
+    """Bind the same Vision reading in order. Never search ahead for repeats."""
+    spans = list(re.finditer(r"\S+", _clean(text)))
+    if not isinstance(tokens, list) or len(spans) != len(tokens):
+        return []
+    words = []
+    for span, token in zip(spans, tokens):
+        if not isinstance(token, list) or not token or token[0] != span.group():
+            return []
+        if len(token) != 5 or not all(type(v) in (float, int) and 0 <= v <= 1 for v in token[1:]):
+            continue
+        _, x, y, w, h = token
+        if w and h and x + w <= 1.000001 and y + h <= 1.000001:
+            words.append(SourceWord(span.start(), span.end(), 1, x, y, w, h))
+    return words
+
+
 def _unrotate_word(word: SourceWord, clockwise: int) -> SourceWord:
     """Map an OCR box back into the decoded photo's normalized preview frame."""
     x, y, width, height = word.x, word.y, word.width, word.height
@@ -114,6 +131,38 @@ class SourceLocationCollector:
     def __init__(self) -> None:
         self._variants: dict[int, list[SourceWord]] = {}
         self._texts: dict[int, str] = {}
+        self._photo_reads: list[tuple[str, list[SourceWord]]] = []
+
+    def record_photo_read(
+        self, text: str, words: list[SourceWord], crop: tuple[float, float, float, float],
+    ) -> None:
+        """Map a possibly resized crop to its oriented full-frame preview."""
+        left, top, right, bottom = crop
+        if not words or not (0 <= left < right <= 1 and 0 <= top < bottom <= 1):
+            return
+        w, h = right - left, bottom - top
+        self._photo_reads.append((text, [
+            SourceWord(word.start, word.end, 1, left + w * word.x, top + h * word.y,
+                       w * word.width, h * word.height) for word in words
+        ]))
+
+    def photo_scope(self, readings: list[str], offset: int = 0) -> SourceLocationCollector:
+        """Isolate local variant indices, including identical text in distinct crops."""
+        scope = SourceLocationCollector()
+        for index, reading in enumerate(readings, start=offset):
+            for text, words in self._photo_reads:
+                if reading is text:
+                    scope._texts[index] = _clean(text)
+                    scope._variants[index] = words
+                    break
+        return scope
+
+    def retain_photo_variants(self, variants: list[str]) -> None:
+        # Without a separate caption, office review may reuse the original
+        # readings at a new offset. Keep only the exact, unchanged reads.
+        for index, text in enumerate(variants):
+            if self._texts.get(index) == _clean(text) and self._variants.get(index):
+                self._photo_reads.append((text, self._variants[index]))
 
     def record_pdf_text(
         self, index: int, text: str, bbox_xml: str, *,
@@ -261,7 +310,10 @@ class SourceLocationCollector:
                     attr, getattr(value, "source_variant", None), start, end,
                 )
         for suggestion in getattr(card, "review_suggestions", ()):
-            for attr, field in suggestion.get("fields", {}).items():
-                field["source_boxes"] = self.boxes_for_field(
-                    attr, field.get("source_variant"), field.get("source_start"), field.get("source_end"),
-                )
+            self.bind_suggestion(suggestion)
+
+    def bind_suggestion(self, suggestion: dict) -> None:
+        for attr, field in suggestion.get("fields", {}).items():
+            field["source_boxes"] = self.boxes_for_field(
+                attr, field.get("source_variant"), field.get("source_start"), field.get("source_end"),
+            )

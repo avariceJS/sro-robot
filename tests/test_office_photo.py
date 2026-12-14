@@ -1,13 +1,17 @@
+import json
 import unittest
 from io import BytesIO
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from PIL import Image, ImageDraw
 
 from app.services.artifacts import render_photo_page
 from app.services.fields import review_fields
+from sro_robot.core import ocr, photo_rescan
 from sro_robot.core.models import DebtorCard, Field, card_to_fields
 from sro_robot.core.office_photo import _review_person
+from sro_robot.core.source_locations import SourceLocationCollector, vision_words
 from sro_robot.core.validators import valid_inn
 
 
@@ -36,6 +40,61 @@ class PhotoPersonReviewTests(unittest.TestCase):
         self.assertEqual(form["address_kind"], "registration")
         self.assertEqual(form["inn"], self.identities[0])
         self.assertNotIn("snils", form)
+
+    def test_review_uses_only_the_selected_photo_read_for_inn_and_wrapped_address(self):
+        reading = self.reading(self.identities[0], address=self.address.replace(" ул.", "\nул."))
+        budget = ocr.OcrBudget()
+        budget.photo_locations = locations = SourceLocationCollector()
+        # The same biography appears in both reading orders and in two crops.
+        # The earlier text-only variant must never supply offsets for them.
+        parts = []
+        for y in (.2, .3, .4, .5):
+            tokens = [[word, .2, y + .1 * line, .06, .02]
+                      for line, text in enumerate(reading.splitlines()) for word in text.split()]
+            parts.extend([reading, json.dumps(tokens)])
+        with patch.object(photo_rescan, "_read_vision", return_value="\f".join(parts) + "\f") as read:
+            readings = photo_rescan._vision_readings(
+                ("helper",), "page", ("left", "right"), budget, "test",
+                [(0, 0, .4, 1), (.4, 0, 1, .6)],
+            )
+        self.assertEqual(read.call_count, 1)
+        self.assertEqual(read.call_args.args[1], "page-words")
+        for index in (0, 1, 2, 3):
+            card = DebtorCard(case_number=Field(self.case, .9))
+            _review_person(card, [f"Дело № {self.case}"], [readings[index], readings[(index + 1) % 4]], locations)
+            data = card_to_fields(card)
+            data["_review_suggestions_v1"] = card.review_suggestions
+            task = SimpleNamespace(recognized=json.loads(json.dumps(data)), values={}, scenario="person_card")
+            fields = {f.attr: f for f in review_fields(task)}
+            self.assertEqual(fields["inn"].value, self.identities[0])
+            self.assertEqual(fields["address"].value, self.address)
+            self.assertEqual(fields["address"].evidence_status, "uncertain")
+            inn, = fields["inn"].source_boxes
+            self.assertAlmostEqual(inn["x"], .08 if index < 2 else .52)
+            self.assertAlmostEqual(inn["y"], (.3 + index * .1) * (1 if index < 2 else .6))
+            address = fields["address"].source_boxes
+            self.assertEqual(len(address), len(self.address.split()))
+            self.assertEqual(len({word["y"] for word in address}), 2)
+            self.assertTrue(all(word["x"] == inn["x"] for word in address))
+
+    def test_incomplete_vision_geometry_preserves_text_without_borrowing_a_repeat(self):
+        self.assertEqual(vision_words("дом дом", [["дом", .1, .2, .3, .1]]), [])
+        self.assertEqual(vision_words("дом", [["дом", .9, .2, .3, .1]]), [])
+        word, = vision_words("дом дом", [["дом"], ["дом", .1, .2, .3, .1]])
+        self.assertEqual((word.start, word.end), (4, 7))
+        text = self.reading(self.identities[0])
+        budget = ocr.OcrBudget()
+        budget.photo_locations = locations = SourceLocationCollector()
+        with patch.object(photo_rescan, "_read_vision", return_value=text + "\f{\f"):
+            readings = photo_rescan._vision_readings(("helper",), "text", ("photo",), budget,
+                                                     "test", [(0, 0, 1, 1)])
+        self.assertEqual(readings, [text])
+        card = DebtorCard(case_number=Field(self.case, .9))
+        _review_person(card, [], [*readings, text + "."], locations)
+        fields = card.review_suggestions[0]["fields"]
+        self.assertEqual(fields["inn"]["value"], self.identities[0])
+        self.assertEqual(fields["inn"]["source_boxes"], [])
+        self.assertEqual(fields["address"]["source_boxes"], [])
 
     def test_explicit_debtor_filing_can_close_an_inline_biography(self):
         identifier = self.identities[0]
@@ -156,12 +215,13 @@ class PhotoPreviewTests(unittest.TestCase):
         pages = [render_photo_page(content, ".png", n, 2_000_000, turn=90) for n in (1, 2)]
         self.assertNotEqual(pages[0][0], pages[1][0])
         widths = []
-        for data, mime, count in pages:
+        for data, mime, count, split in pages:
             self.assertEqual((mime, count), ("image/jpeg", 2))
             with Image.open(BytesIO(data)) as page:
                 self.assertEqual(page.height, 640)
                 widths.append(page.width)
         self.assertEqual(sum(widths), 1000)
+        self.assertEqual([page[3] for page in pages], [widths[0] / 1000] * 2)
         with self.assertRaises(IndexError):
             render_photo_page(content, ".png", 3, 2_000_000, turn=90)
 
@@ -169,7 +229,7 @@ class PhotoPreviewTests(unittest.TestCase):
         with Image.new("RGB", (300, 450), "white") as image, BytesIO() as raw:
             image.save(raw, format="PNG")
             content = raw.getvalue()
-        self.assertEqual(render_photo_page(content, ".png", 1, 200_000), (content, "image/png", 1))
+        self.assertEqual(render_photo_page(content, ".png", 1, 200_000), (content, "image/png", 1, None))
         with self.assertRaises(IndexError):
             render_photo_page(content, ".png", 2, 200_000)
 
@@ -311,7 +371,8 @@ class OfficePhotoOrientationTests(unittest.TestCase):
                 page.save(path, format=fmt)
                 with load_pages(path)[0] as decoded:
                     self.assertEqual(decoded.size, page.size)
-                preview, mime, count = render_photo_page(path.read_bytes(), path.suffix, 1, 500000, 90)
+                preview, mime, count, split = render_photo_page(path.read_bytes(), path.suffix, 1, 500000, 90)
+                self.assertIsNone(split)
                 with Image.open(BytesIO(preview)) as decoded:
                     self.assertEqual((mime, count, decoded.size), ("image/jpeg", 1, (540, 880)))
                 page.save(path, format="PNG")

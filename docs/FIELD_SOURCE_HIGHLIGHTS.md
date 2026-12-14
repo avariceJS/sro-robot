@@ -8,11 +8,19 @@ coordinates use one-based pages and fractional positions in the oriented source
 page. The pointer locates text; it does not establish identity, debtor role,
 correctness, or confidence. Review-only suggestions keep their own source spans.
 
-The review page supports source marks for PDF, JPEG, PNG, and HEIC previews.
+The review page supports source marks for PDF, JPEG, PNG, HEIC, BMP and WebP previews.
 PDF locations come from the text layer and from word positions recorded in
-the same OCR invocation for scanned pages. Photo locations come from the
-OCR pass for the displayed source image. Files previously processed without
-coordinates need a new OCR run to show those locations. Unmatched text and
+the same OCR invocation for scanned pages, including identifier recovery.
+Office photo review retains Tesseract TSV or Vision word ranges from the
+selected reading. Each crop is mapped into the oriented full photo. Repeated
+readings can have identical text and different locations. Never join them by
+text equality or by a variant number shared by two supplemental routines.
+
+The preview reports its own normalized spread boundary in `X-Photo-Split`.
+The viewer projects words wholly on one side onto that page and skips
+gutter crossings. A missing split on a two-page preview suppresses the marks.
+Files previously processed without coordinates need a new OCR run to show
+those locations. Unmatched text and
 unsupported formats such as TIFF have no inferred source mark.
 The original document remains the authority for review.
 

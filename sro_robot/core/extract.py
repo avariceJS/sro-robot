@@ -4843,6 +4843,7 @@ def parse_file(
         budget.photo_records = []
     from .source_locations import SourceLocationCollector
     locations = SourceLocationCollector() if path.suffix.lower() in {*OFFICE_PHOTO_FORMATS, ".pdf"} else None
+    budget.photo_locations = locations if path.suffix.lower() in OFFICE_PHOTO_FORMATS else None
     location_options = {"source_location_collector": locations} if locations is not None else {}
     variants = recognize(
         path,
@@ -4875,13 +4876,20 @@ def parse_file(
     appointment = appointment_task_proposal(variants, caption_reader)
 
     def finish(card):
-        original_card = card
         layout_fields = set()
+        if budget.photo_locations is not None:
+            # Bind before supplemental reads reuse variant numbers locally.
+            locations.bind_card(card)
+            if isinstance(card, DebtorCard):
+                _recover_photo_petition_fields(
+                    card, variants, lambda: read_person_biography_caption(path, budget, max_image_pixels), locations,
+                )
         card.appointment_evidence = appointment
         if office_photo:
             from .office_photo import recover_office_photo
             import pytesseract
             from .ocr import OcrProcessingTimeout
+            locations.retain_photo_variants(variants)
             try:
                 card = recover_office_photo(path, card, variants, budget, max_image_pixels, caption_readings)
             except (OSError, ValueError, OcrProcessingTimeout, pytesseract.TesseractError) as exc:
@@ -4904,7 +4912,7 @@ def parse_file(
                     and (order := _native_judicial_order_caption(variants[0], card.case_number.value))):
                 entity = review_judicial_order_company(card, variants[0], len(order[2]))
                 if entity is not None:
-                    card = original_card = entity
+                    card = entity
             date_field = card.doc_date
             verified_native_date = (len(variants) == 1 and not card.case_number.warning and 1 in budget.text_layer_pages
                                     and not budget.ocr_pages and date_field.source == ACT_CAPTION_DATE_SOURCE
@@ -4923,7 +4931,7 @@ def parse_file(
                         "fio_raw", "last_name", "first_name", "middle_name", "inn", "snils", "address", "address_kind",
                     ))
                     and (completion := review_native_company_completion(card, variants[0]))):
-                card = original_card = completion
+                card = completion
             if (verified_native_date and card.doc_type.value == "решение"
                     and not (appointment and ("hearing_date" in appointment["fields"] or "schedule_issue" in appointment))):
                 projected = appointment_task_proposal(
@@ -4932,7 +4940,6 @@ def parse_file(
                 if (projected and "hearing_date" in projected["fields"] and
                         (not appointment or appointment_preserves_fields(appointment["fields"], projected["fields"]))):
                     card.appointment_evidence = projected
-        if locations is not None and card is original_card:
             locations.bind_card(card, layout_fields=layout_fields, layout_text=variants[0] if layout_fields else "")
         _retain_ocr_review_gate(card, budget)
         return card
@@ -4952,7 +4959,7 @@ def parse_file(
     ):
         try:
             recovery = recover_role_bound_inn(
-                path, variants, dpi=dpi, budget=budget,
+                path, variants, dpi=dpi, budget=budget, source_location_collector=locations,
                 max_image_pixels=max_image_pixels,
                 max_tiff_frames=max_tiff_frames,
             )
@@ -4972,8 +4979,8 @@ def parse_file(
             # evidence and therefore cannot bypass the employee review gate.
             try:
                 lower_dpi_recovery = recover_role_bound_inn(
-                    path, variants, dpi=200, budget=budget,
-                    max_image_pixels=max_image_pixels,
+                    path, variants, dpi=200, budget=budget, source_location_collector=locations,
+                    output_index=len(variants) + len(recovery), max_image_pixels=max_image_pixels,
                 )
             except Exception as exc:
                 logger.warning(
@@ -4988,14 +4995,10 @@ def parse_file(
     _cross_check_low_resolution_date(
         path, card, budget, max_pdf_pages, max_image_pixels,
     )
-    if path.suffix.lower() in OFFICE_PHOTO_FORMATS:
-        _recover_photo_petition_fields(
-            card, variants, lambda: read_person_biography_caption(path, budget, max_image_pixels),
-        )
     return finish(card)
 
 
-def _recover_photo_petition_fields(card: DebtorCard, variants: list[str], read_caption) -> None:
+def _recover_photo_petition_fields(card: DebtorCard, variants: list[str], read_caption, locations=None) -> None:
     """Keep the original OCR and add a single corroborated review occurrence."""
     case = card.case_number.value
     if (not case or card.case_number.warning or card.address.value or card.fio_raw.value
@@ -5011,7 +5014,8 @@ def _recover_photo_petition_fields(card: DebtorCard, variants: list[str], read_c
     if len(identities) != 1:
         return
     principal, inn, snils = next(iter(identities))
-    readings = [_clean(text) for text in read_caption()]
+    original = read_caption()
+    readings = [_clean(text) for text in original]
     if len(readings) != 2 or any(_case_candidates(text) != {case} for text in readings):
         return
     occurrences = [list(_petition_biographies(text)) for text in readings]
@@ -5030,6 +5034,8 @@ def _recover_photo_petition_fields(card: DebtorCard, variants: list[str], read_c
     )
     for field in suggestion["fields"].values():
         field["source_page"] = 1
+    if locations is not None:
+        locations.photo_scope([original[0]], len(primary)).bind_suggestion(suggestion)
     card.review_suggestions.append(suggestion)
 
 

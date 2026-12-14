@@ -71,6 +71,29 @@ def _read_vision(command, mode, inputs, budget, stage):
                               check=True, text=True, timeout=budget.timeout(12, stage)).stdout
 
 
+def _vision_readings(command, mode, inputs, budget, stage, frames=None):
+    """Pair each reading order with its own tokens and input crop."""
+    locations = getattr(budget, "photo_locations", None) if frames else None
+    request = mode + "-words" if locations is not None else mode
+    output = _read_vision(command, request, inputs, budget, stage)
+    parts = [part.strip() for part in output.split('\f')[:-1]]
+    orders = 2 if mode == "page" else 1
+    expected = orders * len(inputs)
+    if locations is None or len(parts) == expected:
+        return parts
+    if len(parts) != 2 * expected or len(frames) != len(inputs):
+        return []
+    from .source_locations import vision_words
+    readings = parts[::2]
+    for i, (text, payload) in enumerate(zip(readings, parts[1::2])):
+        try:
+            tokens = json.loads(payload)
+        except ValueError:
+            continue
+        locations.record_photo_read(text, vision_words(text, tokens), frames[i // orders])
+    return readings
+
+
 def spread_gutter(layout: str) -> float | None:
     """Find one persistent vertical gap between two substantial text regions."""
     boxes = []
@@ -157,7 +180,10 @@ def capture_spread_docket(image, cut, texts, run, directory, budget):
                         with closing(enlarged.convert('L')) as gray, closing(ImageOps.autocontrast(gray)) as prepared:
                             prepared.save(target)
                 paths.append(target)
-        left_readings = run('text', *paths)
+        if budget.photo_locations is not None:
+            left_readings = run('text', *paths, frames=[(0, 0, cut / image.width, 1)] * 2)
+        else:
+            left_readings = run('text', *paths)
         if len(left_readings) != 2 or not all(left_readings):
             return {}
         with closing(image.crop((cut, 0, image.width, image.height))) as page:
@@ -230,9 +256,9 @@ def capture_appointment_party(path: Path, variants: list[str], budget, *, max_pi
         return {}
     fields = extract_appointment_fields(variants)
 
-    def run(mode, *inputs):
-        output = _read_vision(command, mode, inputs, budget, 'appointment party rescan')
-        return [text.strip() for text in output.split('\f')[:-1]]
+    def run(mode, *inputs, frames=None):
+        return _vision_readings(command, mode, inputs, budget, 'appointment party rescan',
+                                frames if office else None)
 
     try:
         budget.timeout(1, 'appointment party rescan')
@@ -261,7 +287,8 @@ def capture_appointment_party(path: Path, variants: list[str], budget, *, max_pi
                                 with closing(crop.convert('L')) as gray:
                                     gray.save(gray_file)
                                 inputs.extend((png, gray_file))
-                        texts = run('text', *inputs)
+                        split = cut / image.width
+                        texts = run('text', *inputs, frames=[(0, 0, split, 1)] * 2 + [(split, 0, 1, 1)] * 2)
                     except (OSError, ValueError, subprocess.SubprocessError, ocr.OcrProcessingTimeout):
                         return proof if gutter is not None else {}
                     if len(texts) == 4 and all(texts):
@@ -290,7 +317,8 @@ def capture_appointment_party(path: Path, variants: list[str], budget, *, max_pi
                                             with closing(scaled.convert('L')) as flat:
                                                 flat.save(gray)
                                     inputs.extend((color, gray))
-                                extra = run('text', *inputs)
+                                extra = run('text', *inputs, frames=[(inset / image.width, 0, split, 1)] * 2
+                                            + [(split, 0, 1, 1)] * 2)
                             except (OSError, ValueError, subprocess.SubprocessError, ocr.OcrProcessingTimeout):
                                 return proof
                             if len(extra) == 4 and all(extra):
@@ -308,7 +336,7 @@ def capture_appointment_party(path: Path, variants: list[str], budget, *, max_pi
                                                 enhanced.save(color)
                                             with closing(scaled.convert('L')) as flat, closing(ImageOps.autocontrast(flat)) as enhanced:
                                                 enhanced.save(gray)
-                                    filing = run('text', color, gray)
+                                    filing = run('text', color, gray, frames=[(scope / image.width, 0, split, 1)] * 2)
                                 except (OSError, ValueError, subprocess.SubprocessError, ocr.OcrProcessingTimeout):
                                     return proof
                                 if len(filing) == 2 and all(filing):
@@ -332,7 +360,9 @@ def capture_appointment_party(path: Path, variants: list[str], budget, *, max_pi
                 gray_file = directory / 'gray.png'
                 with closing(image.convert('L')) as gray:
                     gray.save(gray_file)
-                texts = run('page', plain, enhanced, gray_file)
+                edge = inset / image.width
+                texts = run('page', plain, enhanced, gray_file,
+                            frames=[(0, 0, 1, 1), (edge, 0, 1 - edge, 1), (0, 0, 1, 1)])
                 if len(texts) != 6 or not all(texts[:4:2]):
                     return {}
                 proof = {"protocol": PAGE_RESCAN_PROTOCOL, "engine": "macOS Vision", "platform": platform.mac_ver()[0],
@@ -358,7 +388,7 @@ def capture_appointment_party(path: Path, variants: list[str], budget, *, max_pi
                             with closing(top.convert('L')) as gray, closing(ImageOps.autocontrast(gray)) as contrast:
                                 with closing(contrast.resize(size, Image.Resampling.BICUBIC)) as enlarged:
                                     enlarged.save(gray_path)
-                        captions = run('text', color_path, gray_path)
+                        captions = run('text', color_path, gray_path, frames=[(0, 0, 1, bottom / image.height)] * 2)
                     except (OSError, ValueError, subprocess.SubprocessError, ocr.OcrProcessingTimeout):
                         return proof
                     if len(captions) == 2 and all(appointment_caption_subject(text) for text in captions):
@@ -386,7 +416,7 @@ def capture_appointment_party(path: Path, variants: list[str], budget, *, max_pi
                                                      Image.Resampling.BICUBIC)) as raster:
                             paths.append(directory / f'page-{i}.png')
                             raster.save(paths[-1])
-            texts = run('text', *paths)
+            texts = run('text', *paths, frames=[(x1 / image.width, 0, x2 / image.width, 1) for x1, x2 in regions])
             if len(texts) != 2 or not all(texts):
                 return {}
             return {"protocol": PARTY_RESCAN_PROTOCOL, "engine": "macOS Vision", "platform": platform.mac_ver()[0],
@@ -396,7 +426,7 @@ def capture_appointment_party(path: Path, variants: list[str], budget, *, max_pi
         return {}
 
 
-def _filing_header(page, budget, directory, *, include_tesseract=False):
+def _filing_header(page, budget, directory, *, include_tesseract=False, bounds=None):
     """Read the upper text block of one already isolated physical page."""
     from PIL import Image, ImageOps
     from . import ocr
@@ -411,14 +441,15 @@ def _filing_header(page, budget, directory, *, include_tesseract=False):
                     path = Path(directory) / "filing-header.png"
                     view.save(path)
                     reads = []
+                    frame = (bounds[0], 0, bounds[1], top.height / bounded.height) if bounds else None
                     command = _vision_command()
                     if sys.platform == "darwin" and (len(command) == 1 or Path(command[0]).is_file()):
-                        raw = _read_vision(command, "text", (path,), budget, "filing header").partition("\f")[0].strip()
-                        if raw:
-                            reads.append(raw)
+                        reads.extend(_vision_readings(command, "text", (path,), budget, "filing header",
+                                                       [frame] if frame else None))
+                        reads = [text for text in reads if text]
                     if include_tesseract:
                         for mode in ((6,) if reads else (4, 6)):
-                            reads.append(ocr._tesseract(view, f"--psm {mode}", budget).strip())
+                            reads.append(ocr.read_photo_crop(view, mode, budget, frame))
                     return [t for t in reads if t]
 
 
@@ -428,7 +459,8 @@ def read_spread_biography(path, budget, max_pixels, cut, inset):
         if not 0 <= inset < cut < image.width:
             return []
         with image.crop((inset, 0, cut, image.height)) as page, tempfile.TemporaryDirectory() as tmp:
-            return _filing_header(page, budget, tmp, include_tesseract=True)
+            return _filing_header(page, budget, tmp, include_tesseract=True,
+                                  bounds=(inset / image.width, cut / image.width))
 
 
 def read_event_detail(path, budget, max_pixels, cut, inset, *, hearing_needed, party_needed):

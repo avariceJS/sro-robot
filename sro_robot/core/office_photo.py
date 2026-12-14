@@ -213,7 +213,7 @@ def _conflicting_debtor_label(readings, name):
     return False
 
 
-def _review_person(card, variants, readings):
+def _review_person(card, variants, readings, locations=None):
     if (not isinstance(card, DebtorCard) or not card.case_number.value
             or not card.review_suggestions_complete or len(card.review_suggestions) >= 8):
         return
@@ -223,6 +223,7 @@ def _review_person(card, variants, readings):
            or extract_appointment_fields([text]).get("case_number", {}).get("value", case) != case
            for text in variants):
         return
+    original = readings
     readings = [extract._clean(text) for text in readings]
     petition_identity = _self_petition_identity(variants, case) if any("просит" in t.casefold() for t in readings) else None
     occurrences = []
@@ -307,6 +308,8 @@ def _review_person(card, variants, readings):
         return
     for field in suggestion["fields"].values():
         field["source_page"] = 1
+    if locations is not None:
+        locations.photo_scope([original[index]], len(variants) + index).bind_suggestion(suggestion)
     card.review_suggestions.append(suggestion)
 
 
@@ -409,7 +412,8 @@ def _left_page_readings(path, budget, max_pixels):
         with image.crop((0, 0, cut, image.height)) as left:
             left.thumbnail((3000, 3000))
             with closing(ocr.preprocess(left, scale=1 if max(left.size) > 1800 else 2)) as prepared:
-                return [ocr._tesseract(prepared, f"--psm {psm}", budget) for psm in (3, 6)]
+                frame = (0, 0, cut / image.width, 1)
+                return [ocr.read_photo_crop(prepared, psm, budget, frame, strip=False) for psm in (3, 6)]
 
 
 def _recover_caption_metadata(card, primary, pair):
@@ -669,6 +673,8 @@ def recover_office_photo(path, card, variants, budget, max_pixels, captions):
                 if first_card.case_number.value != pending["fields"]["case_number"]["value"]:
                     return card
                 card, variants = first_card, first_page
+                if budget.photo_locations is not None:
+                    budget.photo_locations.photo_scope(variants).bind_card(card)
             card.appointment_evidence = pending
     fields = projection["fields"]
     if card.appointment_evidence and _event_conflicts(card.appointment_evidence["fields"], variants):
@@ -685,6 +691,8 @@ def recover_office_photo(path, card, variants, budget, max_pixels, captions):
                 scoped = proof["docket_rescan"]["left_readings"]
                 card = extract.parse_variants_for_review(scoped)
                 variants = scoped
+                if budget.photo_locations is not None:
+                    budget.photo_locations.photo_scope(variants).bind_card(card)
             if case["value"] != card.case_number.value:
                 card.case_number = Field(case["value"], .65, case["source"],
                                          "Сверьте номер дела по фотографии")
@@ -750,7 +758,7 @@ def recover_office_photo(path, card, variants, budget, max_pixels, captions):
             readings.extend(portable)
         elif not pair and not spread:
             readings.extend(variants)
-    _review_person(card, variants, readings)
+    _review_person(card, variants, readings, budget.photo_locations)
     if (layout and not card.fio and not card.review_suggestions and card.review_suggestions_complete
             and all(re.search(r"\bИНН\b", t, re.I) and re.search(r"\bСНИЛС\b", t, re.I)
                     and re.search(r"\bзаявлен", t, re.I) for t in pair)):
@@ -762,7 +770,7 @@ def recover_office_photo(path, card, variants, budget, max_pixels, captions):
         except (OSError, ValueError, subprocess.SubprocessError, ocr.OcrProcessingTimeout, ocr.pytesseract.TesseractError):
             headers = []
         if len(headers) == 2 and all(next(biographies(extract._clean(t)), None) for t in headers):
-            _review_person(card, variants, [*readings, *headers])
+            _review_person(card, variants, [*readings, *headers], budget.photo_locations)
     name_readings = readings if spread or readings == variants else [*variants, *readings]
     _review_event_name(card, variants, [*name_readings, *event_readings])
     return card
