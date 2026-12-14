@@ -112,17 +112,17 @@ tr.uncertain td { background: var(--warn-bg); }
 .badge-prepared,.badge-awaiting_information,.status:is([data-state=needs_review],[data-task-state=needs_review]) { --tone: #8e520c; --tint: var(--warn-bg); }
 .status:is([data-state=failed],[data-task-state=failed]) { --tone: var(--error); --tint: var(--danger-bg); }
 .status:is([data-state=recognizing],[data-task-state=recognizing]) { --tone: var(--accent); --tint: var(--accent-soft); }
-button,.btn,a.btn-secondary,.kad-helper-primary {
+button,.btn,a.btn-secondary {
   display: inline-flex; justify-content: center; align-items: center; gap: 8px;
   background: white; border: 1px solid var(--control); border-radius: 8px; padding: 9px 15px;
   color: #353d51; font: 560 14px/20px Inter,system-ui,sans-serif; letter-spacing: -.01em;
   cursor: pointer; box-shadow: 0 1px 2px #151c3309; max-width: 100%;
 }
 :is(button,.btn,a.btn-secondary):hover { background: #f5f6fa; text-decoration: none; }
-button[type=submit]:not(.btn-secondary,.app-logout,.btn-danger),.btn-primary:is(.btn,button),.kad-helper-primary {
+button[type=submit]:not(.btn-secondary,.app-logout,.btn-danger),.btn-primary:is(.btn,button) {
   background: var(--accent); color: white; border-color: transparent;
 }
-button[type=submit]:not(.btn-secondary,.app-logout,.btn-danger):enabled:hover,.btn-primary:is(.btn,button):hover,.kad-helper-primary:hover { background: #3437a8; text-decoration: none; }
+button[type=submit]:not(.btn-secondary,.app-logout,.btn-danger):enabled:hover,.btn-primary:is(.btn,button):hover { background: #3437a8; text-decoration: none; }
 button.btn-danger { background: var(--error); color: white; border-color: transparent; }
 button.btn-danger:hover { background: #941c2e; }
 button:disabled { opacity: .58; cursor: not-allowed; }

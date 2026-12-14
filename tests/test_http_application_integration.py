@@ -957,6 +957,7 @@ class HTTPApplicationIntegrationTests(unittest.TestCase):
 
     def test_task_page_launches_kad_in_the_employee_browser(self) -> None:
         app.dependency_overrides[current_user] = lambda: self.user
+        store_url = "https://chromewebstore.google.com/detail/gidpbdligakmphhjmnkndmhnemlppdhg"
         with (
             patch("app.api.routes_tasks.bulk.bulk_task_context", return_value={
                 "task_rows": [],
@@ -969,7 +970,12 @@ class HTTPApplicationIntegrationTests(unittest.TestCase):
             }),
         ):
             try:
-                response = self.client.get("/debtors/intake", follow_redirects=False)
+                with patch.multiple(main.settings, kad_chrome_store_url=store_url, kad_edge_store_url=None, kad_firefox_store_url=None):
+                    response = self.client.get("/debtors/intake", follow_redirects=False)
+                    mixed = self.client.get("/debtors/intake?registry=mixed")
+                with patch.multiple(main.settings, debug=True, kad_chrome_store_url=None, kad_edge_store_url=None, kad_firefox_store_url=None):
+                    local = self.client.get("http://127.0.0.1:8000/debtors/intake")
+                    unconfigured = self.client.get("/debtors/intake")
             finally:
                 app.dependency_overrides.pop(current_user, None)
 
@@ -988,6 +994,19 @@ class HTTPApplicationIntegrationTests(unittest.TestCase):
         self.assertRegex(response.text, r'kad-helper-launch\.js\?v=[a-f0-9]{16}" defer')
         self.assertRegex(response.text, r'kad-helper-status\.js\?v=[a-f0-9]{16}" defer')
         self.assertNotIn('action="http://testserver/case-search"', response.text)
+        self.assertRegex(response.text, r'id="kad-helper-install"[^>]+\bhidden\b')
+        self.assertIn(f'data-kad-store-link href="{store_url}" target="_blank" rel="noopener noreferrer"', response.text)
+        self.assertIn('Установить помощник КАД', response.text)
+        self.assertNotIn('Настроить помощник', response.text)
+        self.assertNotIn('Доступ и обработка документов', response.text)
+        self.assertEqual(mixed.status_code, 200)
+        self.assertNotIn('id="kad-helper-install"', mixed.text)
+        self.assertEqual(local.status_code, 200)
+        self.assertIn('href="http://127.0.0.1:8000/kad-helper/download"', local.text)
+        self.assertNotIn('data-kad-store-link', local.text)
+        self.assertEqual(unconfigured.status_code, 200)
+        self.assertNotIn('id="kad-helper-install"', unconfigured.text)
+        self.assertIn('Установка расширения пока недоступна.', unconfigured.text)
 
     def test_upload_form_matches_server_supported_ocr_extensions(self) -> None:
         app.dependency_overrides[current_user] = lambda: self.user

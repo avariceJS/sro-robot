@@ -21,62 +21,23 @@ class KadHelperDistributionTests(unittest.TestCase):
         self.app = FastAPI()
         self.app.include_router(routes_kad_helper.router)
         self.app.mount('/static', StaticFiles(directory='app/web/static'), name='static')
-        self.app.add_api_route('/', lambda: {}, name='tasks_page')
+        self.app.add_api_route('/debtors/intake', lambda: {}, name='tasks_page')
         self.app.add_api_route('/logout', lambda: {}, name='logout')
         self.client = TestClient(self.app)
 
     def tearDown(self):
         self.client.close()
 
-    def test_staff_page_uses_configured_unlisted_chrome_store_as_primary_install_cta(self):
+    def test_staff_setup_bookmark_redirects_to_search(self):
         self.app.dependency_overrides[current_user] = lambda: SimpleNamespace(display_name='Synthetic employee')
-        store_url = 'https://chromewebstore.google.com/detail/gidpbdligakmphhjmnkndmhnemlppdhg'
-        with patch.object(routes_kad_helper.settings, 'kad_chrome_store_url', store_url), \
-             patch.object(routes_kad_helper.settings, 'kad_edge_store_url', None), \
-             patch.object(routes_kad_helper.settings, 'kad_firefox_store_url', None):
-            page = self.client.get('/kad-helper')
-        self.assertEqual(page.status_code, 200)
-        self.assertIn(f'href="{store_url}"', page.text)
-        self.assertIn('Установить помощник', page.text)
-        self.assertIn('Откроется Chrome Web Store; подтвердите установку в Chrome.', page.text)
-        self.assertNotIn('Публикация готовится', page.text)
-        self.assertNotIn('Установка сотрудникам пока недоступна', page.text)
-        self.assertNotIn('Другие магазины', page.text)
-        self.assertNotIn('Как проходит поиск', page.text)
-        self.assertIn('kad-helper-connection-status', page.text)
-        self.assertRegex(page.text, r'kad-helper-status\.js\?v=[0-9a-f]{16}')
-        self.assertRegex(page.text, r'kad-page-location\.js\?v=[0-9a-f]{16}')
-        self.assertLess(page.text.index('kad-page-location.js'), page.text.index('</head>'))
-        self.assertIn('/kad-helper/privacy', page.text)
-        self.assertIn('data-state="checking"', page.text)
-        self.assertNotIn('development ZIP', page.text)
-        self.assertNotIn('Загрузить распакованное расширение', page.text)
-
-    def test_store_page_shows_only_configured_alternate_links_and_truthful_unconfigured_state(self):
-        self.app.dependency_overrides[current_user] = lambda: SimpleNamespace(display_name='Synthetic employee')
-        with patch.object(routes_kad_helper.settings, 'kad_chrome_store_url', None), \
-             patch.object(routes_kad_helper.settings, 'kad_edge_store_url', 'https://edge.example/store/extension'), \
-             patch.object(routes_kad_helper.settings, 'kad_firefox_store_url', None):
-            alternate = self.client.get('/kad-helper')
-        self.assertEqual(alternate.status_code, 200)
-        self.assertIn('Установить помощник', alternate.text)
-        self.assertIn('https://edge.example/store/extension', alternate.text)
-        self.assertIn('Откроется Microsoft Edge Add-ons; подтвердите установку в Edge.', alternate.text)
-        self.assertNotIn('Chrome Web Store', alternate.text)
-        self.assertNotIn('Firefox Add-ons', alternate.text)
-
-        with patch.object(routes_kad_helper.settings, 'kad_chrome_store_url', None), \
-             patch.object(routes_kad_helper.settings, 'kad_edge_store_url', None), \
-             patch.object(routes_kad_helper.settings, 'kad_firefox_store_url', None):
-            unconfigured = self.client.get('/kad-helper')
-        self.assertEqual(unconfigured.status_code, 200)
-        self.assertNotIn('data-kad-store-link', unconfigured.text)
-        self.assertIn('Ссылка на официальный магазин пока не настроена', unconfigured.text)
-        self.assertIn('data-stores-ready="false"', unconfigured.text)
+        response = self.client.get('/kad-helper', follow_redirects=False)
+        self.assertEqual(response.status_code, 303)
+        self.assertEqual(response.headers['location'], '/debtors/intake')
 
     def test_privacy_disclosure_is_public_and_describes_unselected_candidates(self):
         response = self.client.get('/kad-helper/privacy')
         self.assertEqual(response.status_code, 200)
+        self.assertIn('/debtors/intake', response.text)
         self.assertIn('полный список видимых строк хронологии', response.text)
         self.assertIn('на сервере организации', response.text)
         self.assertIn('все введённые номера', response.text)
@@ -94,22 +55,6 @@ class KadHelperDistributionTests(unittest.TestCase):
         self.app.dependency_overrides[current_user] = lambda: SimpleNamespace(display_name='Synthetic employee')
         with patch.object(routes_kad_helper.settings, 'debug', False):
             self.assertEqual(self.client.get('/kad-helper/download').status_code, 404)
-
-    def test_local_setup_link_matches_the_development_package_origins(self):
-        self.app.dependency_overrides[current_user] = lambda: SimpleNamespace(display_name='Synthetic employee')
-        cases = (
-            (True, 'http://127.0.0.1:8000', True),
-            (True, 'http://localhost:8000', True),
-            (True, 'http://127.0.0.1:8001', False),
-            (True, 'https://127.0.0.1:8000', False),
-            (True, STORE_ORIGIN, False),
-            (False, 'http://127.0.0.1:8000', False),
-        )
-        for debug, url, expected in cases:
-            with self.subTest(debug=debug, url=url), patch.object(routes_kad_helper.settings, 'debug', debug):
-                page = self.client.get(f'{url}/kad-helper')
-                self.assertEqual(page.status_code, 200)
-                self.assertEqual('Скачать локальную сборку помощника' in page.text, expected)
 
     def test_development_archive_is_deterministic_and_explicitly_local(self):
         raw = development_archive()

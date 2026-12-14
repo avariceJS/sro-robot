@@ -33,11 +33,24 @@
       <label for="kad-act-date">Дата акта <span class="muted">по желанию</span>
         <input id="kad-act-date" type="date" name="act_date" value="{{ kad_retry_date }}" aria-describedby="kad-act-date-help" class="kad-search-input">
       </label>
-      <button type="submit" class="btn-primary">{{ icon('kad') }}Найти дело в КАД</button>
+      <button type="submit" class="btn-primary" disabled>{{ icon('kad') }}Найти дело в КАД</button>
     </div>
     <div id="kad-case-work" aria-live="polite" hidden></div>
     <p id="kad-act-date-help" class="sr-only">Дата на первой странице акта. Можно вставить в формате ДД.ММ.ГГГГ. Без даты будут показаны видимые документы дела.</p>
-    <p id="kad-browser-status" data-state="checking" role="status" aria-live="polite" class="kad-search-status">Подключаем помощник КАД…</p>
+    <p id="kad-browser-status" data-state="checking"
+       data-unavailable-message="{{ 'Для поиска в КАД нужна локальная сборка помощника.' if kad_local_download else 'Для поиска в КАД нужно расширение.' if kad_store_listings else 'Помощник не подключён. Установка расширения пока недоступна.' }}"
+       role="status" aria-live="polite" class="kad-search-status">Подключаем помощник КАД…</p>
+    {% if kad_local_download or kad_store_listings %}
+    <div id="kad-helper-install" class="mt-2" hidden>
+      {% if kad_local_download %}
+      <a class="btn btn-primary" href="{{ url_for('kad_helper_download') }}">Скачать локальную сборку помощника</a>
+      {% else %}
+      {% for browser, url in kad_store_listings %}
+      <a class="btn{% if loop.first %} btn-primary{% endif %}" data-kad-store-link href="{{ url }}" target="_blank" rel="noopener noreferrer">Установить помощник КАД{% if not loop.first %} для {{ browser }}{% endif %}</a>
+      {% endfor %}
+      {% endif %}
+    </div>
+    {% endif %}
     <p id="kad-manual-search" hidden><a href="https://kad.arbitr.ru/" target="_blank" rel="noopener noreferrer">Открыть КАД вручную</a></p>
     <div id="kad-receipt-recovery" class="mt-2" hidden><button type="button" class="btn-secondary">Проверить приём PDF</button></div>
     <p id="kad-new-search-tab" hidden><a href="{{ url_for('tasks_page').include_query_params(**({'registry': registry} if registry in ('persons', 'organizations', 'assignments') else {})) }}" target="_blank" rel="noopener">Открыть поиск в новой вкладке</a></p>
@@ -47,7 +60,6 @@
         <label><input type="checkbox" name="kad_manual_pick"> Выбрать PDF вручную</label>
         <label><input type="checkbox" name="kad_reprocess"> Повторно обработать тот же PDF</label>
       </details>
-      <a id="kad-helper-setup" href="{{ url_for('kad_helper_page') }}">Настроить помощник</a>
     </div>
   </form>
   <details id="kad-queue" hidden>

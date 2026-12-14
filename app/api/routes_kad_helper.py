@@ -1,7 +1,7 @@
 """Read-only distribution of the employee's ordinary-browser KAD helper."""
 
 from fastapi import APIRouter, Depends, Request
-from fastapi.responses import Response
+from fastapi.responses import RedirectResponse, Response
 
 from .deps import current_user
 from ..db.models import User
@@ -15,22 +15,7 @@ router = APIRouter(tags=["kad-helper"])
 
 @router.get("/kad-helper", name="kad_helper_page")
 def kad_helper_page(request: Request, user: User = Depends(current_user)):
-    return templates.TemplateResponse(
-        request, "kad_helper.html", {
-            "user": user,
-            "local_development": (
-                settings.debug
-                and request.url.scheme == "http"
-                and request.url.hostname in {"127.0.0.1", "localhost"}
-                and request.url.port == 8000
-            ),
-            "public_app_origin": settings.public_app_origin,
-            "chrome_store_url": settings.kad_chrome_store_url,
-            "edge_store_url": settings.kad_edge_store_url,
-            "firefox_store_url": settings.kad_firefox_store_url,
-            "store_distribution_ready": bool(settings.kad_chrome_store_url or settings.kad_edge_store_url or settings.kad_firefox_store_url),
-        },
-    )
+    return RedirectResponse(request.url_for("tasks_page").path, status_code=303)
 
 
 @router.get("/kad-helper/privacy", name="kad_helper_privacy")

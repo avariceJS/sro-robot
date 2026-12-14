@@ -2,13 +2,9 @@
 @layer properties;
 @layer theme {
   :root, :host {
-    --color-amber-50: oklch(98.7% 0.022 95.277);
-    --color-amber-200: oklch(92.4% 0.12 95.746);
-    --color-amber-950: oklch(27.9% 0.077 45.635);
     --color-blue-50: oklch(97% 0.014 254.604);
     --color-blue-100: oklch(93.2% 0.032 255.585);
     --color-blue-500: oklch(62.3% 0.214 259.815);
-    --color-blue-700: oklch(48.8% 0.243 264.376);
     --color-blue-800: oklch(42.4% 0.199 265.638);
     --color-slate-50: oklch(98.4% 0.003 247.858);
     --color-slate-100: oklch(96.8% 0.007 247.896);
@@ -17,7 +13,6 @@
     --color-slate-500: oklch(55.4% 0.046 257.417);
     --color-slate-600: oklch(44.6% 0.043 257.281);
     --color-slate-700: oklch(37.2% 0.044 257.287);
-    --color-slate-800: oklch(27.9% 0.041 260.031);
     --color-slate-900: oklch(20.8% 0.042 265.755);
     --color-white: #fff;
     --spacing: 0.25rem;
@@ -76,17 +71,8 @@
   .mt-3 {
     margin-top: calc(var(--spacing) * 3);
   }
-  .mt-5 {
-    margin-top: calc(var(--spacing) * 5);
-  }
-  .mt-6 {
-    margin-top: calc(var(--spacing) * 6);
-  }
   .block {
     display: block;
-  }
-  .flex {
-    display: flex;
   }
   .hidden {
     display: none;
@@ -94,76 +80,19 @@
   .inline {
     display: inline;
   }
-  .inline-block {
-    display: inline-block;
-  }
   .table {
     display: table;
   }
   .cursor-pointer {
     cursor: pointer;
   }
-  .list-inside {
-    list-style-position: inside;
-  }
-  .list-disc {
-    list-style-type: disc;
-  }
-  .items-start {
-    align-items: flex-start;
-  }
-  .gap-3 {
-    gap: calc(var(--spacing) * 3);
-  }
-  .space-y-1 {
-    :where(& > :not(:last-child)) {
-      --tw-space-y-reverse: 0;
-      margin-block-start: calc(calc(var(--spacing) * 1) * var(--tw-space-y-reverse));
-      margin-block-end: calc(calc(var(--spacing) * 1) * calc(1 - var(--tw-space-y-reverse)));
-    }
-  }
-  .rounded-lg {
-    border-radius: var(--radius-lg);
-  }
-  .rounded-xl {
-    border-radius: var(--radius-xl);
-  }
-  .border {
-    border-style: var(--tw-border-style);
-    border-width: 1px;
-  }
-  .border-t {
-    border-top-style: var(--tw-border-style);
-    border-top-width: 1px;
-  }
-  .border-amber-200 {
-    border-color: var(--color-amber-200);
-  }
-  .border-slate-200 {
-    border-color: var(--color-slate-200);
-  }
-  .bg-amber-50 {
-    background-color: var(--color-amber-50);
-  }
-  .bg-slate-50 {
-    background-color: var(--color-slate-50);
-  }
   .selected {
     .datatable-wrapper .datatable-table tbody tr& {
       background-color: var(--color-neutral-secondary);
     }
   }
-  .p-3 {
-    padding: calc(var(--spacing) * 3);
-  }
-  .p-4 {
-    padding: calc(var(--spacing) * 4);
-  }
   .py-2 {
     padding-block: calc(var(--spacing) * 2);
-  }
-  .pt-4 {
-    padding-top: calc(var(--spacing) * 4);
   }
   .text-2xl {
     font-size: var(--text-2xl);
@@ -181,10 +110,6 @@
     --tw-font-weight: var(--font-weight-bold);
     font-weight: var(--font-weight-bold);
   }
-  .font-semibold {
-    --tw-font-weight: var(--font-weight-semibold);
-    font-weight: var(--font-weight-semibold);
-  }
   .tracking-tight {
     --tw-tracking: var(--tracking-tight);
     letter-spacing: var(--tracking-tight);
@@ -192,26 +117,14 @@
   .whitespace-nowrap {
     white-space: nowrap;
   }
-  .text-amber-950 {
-    color: var(--color-amber-950);
-  }
-  .text-blue-700 {
-    color: var(--color-blue-700);
-  }
   .text-slate-600 {
     color: var(--color-slate-600);
   }
   .text-slate-700 {
     color: var(--color-slate-700);
   }
-  .text-slate-800 {
-    color: var(--color-slate-800);
-  }
   .text-slate-900 {
     color: var(--color-slate-900);
-  }
-  .underline {
-    text-decoration-line: underline;
   }
   .filter {
     filter: var(--tw-blur,) var(--tw-brightness,) var(--tw-contrast,) var(--tw-grayscale,) var(--tw-hue-rotate,) var(--tw-invert,) var(--tw-saturate,) var(--tw-sepia,) var(--tw-drop-shadow,);
@@ -529,7 +442,7 @@ tr.uncertain td {
   --tone: var(--accent);
   --tint: var(--accent-soft);
 }
-button,.btn,a.btn-secondary,.kad-helper-primary {
+button,.btn,a.btn-secondary {
   display: inline-flex;
   justify-content: center;
   align-items: center;
@@ -549,12 +462,12 @@ button,.btn,a.btn-secondary,.kad-helper-primary {
   background: #f5f6fa;
   text-decoration: none;
 }
-button[type=submit]:not(.btn-secondary,.app-logout,.btn-danger),.btn-primary:is(.btn,button),.kad-helper-primary {
+button[type=submit]:not(.btn-secondary,.app-logout,.btn-danger),.btn-primary:is(.btn,button) {
   background: var(--accent);
   color: white;
   border-color: transparent;
 }
-button[type=submit]:not(.btn-secondary,.app-logout,.btn-danger):enabled:hover,.btn-primary:is(.btn,button):hover,.kad-helper-primary:hover {
+button[type=submit]:not(.btn-secondary,.app-logout,.btn-danger):enabled:hover,.btn-primary:is(.btn,button):hover {
   background: #3437a8;
   text-decoration: none;
 }
@@ -2823,24 +2736,6 @@ input[type="checkbox"] {
   font-size: var(--text-sm);
   line-height: var(--tw-leading, var(--text-sm--line-height));
 }
-.kad-helper-connection-indicator {
-  display: block;
-  width: 0.75rem;
-  height: 0.75rem;
-  flex: none;
-  border-radius: 9999px;
-  background: #94a3b8;
-}
-.kad-helper-connection-indicator[data-state="ready"] {
-  background: #22c55e;
-}
-.kad-helper-connection-indicator[data-state="checking"] {
-  background: #94a3b8;
-}
-.kad-helper-connection-indicator[data-state="permission"],
-.kad-helper-connection-indicator[data-state="unavailable"] {
-  background: #f59e0b;
-}
 @media (max-width: 720px) {
   :is(.intake-worklist, .assignment-worklist, .debtor-worklist) table,
   :is(.intake-worklist, .assignment-worklist, .debtor-worklist) tbody {
@@ -3510,16 +3405,6 @@ input[type="checkbox"] {
     border-color: var(--color-brand);
   }
 }
-@property --tw-space-y-reverse {
-  syntax: "*";
-  inherits: false;
-  initial-value: 0;
-}
-@property --tw-border-style {
-  syntax: "*";
-  inherits: false;
-  initial-value: solid;
-}
 @property --tw-leading {
   syntax: "*";
   inherits: false;
@@ -3584,6 +3469,11 @@ input[type="checkbox"] {
 @property --tw-drop-shadow-size {
   syntax: "*";
   inherits: false;
+}
+@property --tw-border-style {
+  syntax: "*";
+  inherits: false;
+  initial-value: solid;
 }
 @property --tw-shadow {
   syntax: "*";
@@ -3650,6 +3540,11 @@ input[type="checkbox"] {
   inherits: false;
   initial-value: 0 0 #0000;
 }
+@property --tw-space-y-reverse {
+  syntax: "*";
+  inherits: false;
+  initial-value: 0;
+}
 @property --tw-translate-x {
   syntax: "*";
   inherits: false;
@@ -3673,8 +3568,6 @@ input[type="checkbox"] {
 @layer properties {
   @supports ((-webkit-hyphens: none) and (not (margin-trim: inline))) or ((-moz-orient: inline) and (not (color:rgb(from red r g b)))) {
     *, ::before, ::after, ::backdrop {
-      --tw-space-y-reverse: 0;
-      --tw-border-style: solid;
       --tw-leading: initial;
       --tw-font-weight: initial;
       --tw-tracking: initial;
@@ -3691,6 +3584,7 @@ input[type="checkbox"] {
       --tw-drop-shadow-color: initial;
       --tw-drop-shadow-alpha: 100%;
       --tw-drop-shadow-size: initial;
+      --tw-border-style: solid;
       --tw-shadow: 0 0 #0000;
       --tw-shadow-color: initial;
       --tw-shadow-alpha: 100%;
@@ -3705,6 +3599,7 @@ input[type="checkbox"] {
       --tw-ring-offset-width: 0px;
       --tw-ring-offset-color: #fff;
       --tw-ring-offset-shadow: 0 0 #0000;
+      --tw-space-y-reverse: 0;
       --tw-translate-x: 0;
       --tw-translate-y: 0;
       --tw-translate-z: 0;

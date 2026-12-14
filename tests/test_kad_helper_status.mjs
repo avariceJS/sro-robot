@@ -5,102 +5,100 @@ import vm from 'node:vm';
 
 const source = await readFile(new URL('../app/web/static/kad-helper-status.js', import.meta.url), 'utf8');
 
-class FakeElement {
-  constructor(selector = '') { this.selector = selector; }
-  closest(selector) { return selector === '[data-kad-store-link]' && this.selector === 'store-link' ? this : null; }
+class StoreLink {
+  closest(selector) { return selector === '[data-kad-store-link]' ? this : null; }
 }
 
-function harness({storesReady = true} = {}) {
+function harness({store = true, recovery = false} = {}) {
   const events = new Map();
-  const nodes = {
-    '#kad-helper-connection-status': {dataset: {state: 'checking', storesReady: String(storesReady)}, textContent: ''},
-    '#kad-helper-connection-indicator': {dataset: {state: 'checking'}},
-    '#kad-helper-install': storesReady ? {hidden: false} : null,
-    '#kad-helper-install-unconfigured': storesReady ? null : {hidden: true},
+  const status = {dataset: {state: 'checking'}, textContent: ''};
+  const link = new StoreLink();
+  const install = {
+    hidden: true,
+    querySelector() { return store ? link : null; },
+    addEventListener(name, handler) { events.set(name, handler); },
   };
-  const session = new Map();
-  let timer;
   let observer;
   let reloads = 0;
   const document = {
     visibilityState: 'visible',
     addEventListener(name, handler) { events.set(name, handler); },
-    querySelector(selector) { return nodes[selector] ?? null; },
+    querySelector(selector) {
+      if (selector === '#kad-browser-status') return status;
+      if (selector === '#kad-helper-install') return install;
+      if (selector === '#kad-receipt-recovery:not([hidden])' && recovery) return {};
+      return null;
+    },
   };
   class MutationObserver {
     constructor(callback) { observer = callback; }
     observe() {}
   }
-  const context = {
-    document,
-    Element: FakeElement,
-    MutationObserver,
-    sessionStorage: {
-      getItem(key) { return session.get(key) ?? null; },
-      setItem(key, value) { session.set(key, String(value)); },
-      removeItem(key) { session.delete(key); },
-    },
+  vm.runInNewContext(source, {
+    document, Element: StoreLink, MutationObserver,
     location: {reload() { reloads += 1; }},
-    window: {setTimeout(callback) { timer = callback; }},
-  };
-  vm.runInNewContext(source, context, {filename: 'kad-helper-status.js'});
+  }, {filename: 'kad-helper-status.js'});
   return {
-    document, nodes, events, session,
-    finishMissingCheck() { timer(); },
-    extensionState(state, text) {
-      nodes['#kad-helper-connection-status'].dataset.state = state;
-      nodes['#kad-helper-connection-status'].textContent = text;
+    status, install, events,
+    setState(state, text = '') {
+      status.dataset.state = state;
+      status.textContent = text;
       observer();
     },
-    clickStoreLink() { events.get('click')({target: new FakeElement('store-link')}); },
-    setVisibility(state) {
-      document.visibilityState = state;
+    visitStore() {
+      events.get('click')({target: link});
+      document.visibilityState = 'hidden';
+      events.get('visibilitychange')();
+      document.visibilityState = 'visible';
       events.get('visibilitychange')();
     },
     get reloads() { return reloads; },
   };
 }
 
-test('missing helper reveals the configured install CTA after the checking state', () => {
-  const h = harness({storesReady: true});
-  assert.equal(h.nodes['#kad-helper-install']?.hidden ?? true, true);
-
-  h.finishMissingCheck();
-
-  assert.equal(h.nodes['#kad-helper-connection-status'].dataset.state, 'unavailable');
-  assert.match(h.nodes['#kad-helper-connection-status'].textContent, /Установите его из магазина/);
-  assert.equal(h.nodes['#kad-helper-install'].hidden, false);
-  assert.equal(h.nodes['#kad-helper-connection-indicator'].dataset.state, 'unavailable');
+test('the direct install link is offered only when search cannot connect', () => {
+  const h = harness();
+  assert.equal(h.install.hidden, true);
+  h.setState('unavailable');
+  assert.equal(h.install.hidden, false);
+  for (const state of ['permission', 'ready']) {
+    h.setState(state, 'Bridge status');
+    assert.equal(h.install.hidden, true);
+    assert.equal(h.status.textContent, 'Bridge status');
+  }
 });
 
-test('ready and permission states keep the bridge message without an install CTA', () => {
+test('return from the store rechecks a clean search page once', () => {
   const h = harness();
-  h.extensionState('ready', 'Помощник подключён и готов к поиску.');
-  assert.equal(h.nodes['#kad-helper-install'].hidden, true);
-  assert.equal(h.nodes['#kad-helper-connection-indicator'].dataset.state, 'ready');
-
-  h.extensionState('permission', 'Включите передачу PDF в настройках браузера.');
-  assert.equal(h.nodes['#kad-helper-install'].hidden, true);
-  assert.equal(h.nodes['#kad-helper-connection-status'].textContent, 'Включите передачу PDF в настройках браузера.');
-  assert.equal(h.nodes['#kad-helper-connection-indicator'].dataset.state, 'permission');
-});
-
-test('return from the store consumes the reload intent once', () => {
-  const h = harness();
-  h.clickStoreLink();
-  assert.equal(h.session.get('sro-kad-helper-install-return-v1'), '1');
-  h.setVisibility('hidden');
-  h.setVisibility('visible');
+  h.setState('unavailable');
+  h.visitStore();
   assert.equal(h.reloads, 1);
-  assert.equal(h.session.has('sro-kad-helper-install-return-v1'), false);
-  h.setVisibility('visible');
+  h.events.get('visibilitychange')();
   assert.equal(h.reloads, 1);
 });
 
-test('unconfigured store fallback appears only after the helper check is unavailable', () => {
-  const h = harness({storesReady: false});
-  h.finishMissingCheck();
-  assert.equal(h.nodes['#kad-helper-install-unconfigured'].hidden, false);
-  assert.match(h.nodes['#kad-helper-connection-status'].textContent, /ссылка установки пока не настроена/i);
-  assert.equal(h.nodes['#kad-helper-install']?.hidden ?? true, true);
+test('return from the store leaves entered search and upload inputs in place', () => {
+  for (const event of ['input', 'change', 'paste', 'drop', 'submit']) {
+    const h = harness();
+    h.setState('unavailable');
+    h.events.get(event)();
+    h.visitStore();
+    assert.equal(h.reloads, 0);
+    assert.match(h.status.textContent, /После установки обновите страницу/);
+  }
+});
+
+test('return from the store leaves receipt recovery in place', () => {
+  const h = harness({recovery: true});
+  h.setState('unavailable', 'Проверьте приём ранее отправленного PDF');
+  h.visitStore();
+  assert.equal(h.reloads, 0);
+  assert.match(h.status.textContent, /Проверьте приём/);
+});
+
+test('local build download needs no store navigation tracking', () => {
+  const h = harness({store: false});
+  h.setState('unavailable');
+  assert.equal(h.install.hidden, false);
+  assert.equal(h.events.has('visibilitychange'), false);
 });

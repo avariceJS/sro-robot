@@ -291,19 +291,6 @@ input[type="checkbox"] {
   .kad-candidate-title { @apply m-0 text-base font-semibold text-slate-900; overflow-wrap: anywhere; }
   .kad-candidate-action { @apply inline-flex rounded-md border-slate-300 bg-white px-3 py-1.5 text-sm font-semibold text-sro-brand hover:bg-blue-50 disabled:cursor-not-allowed; }
   #kad-candidate-choices > .btn-secondary { @apply mt-2 text-sm; }
-.kad-helper-connection-indicator {
-  display: block;
-  width: 0.75rem;
-  height: 0.75rem;
-  flex: none;
-  border-radius: 9999px;
-  background: #94a3b8;
-}
-.kad-helper-connection-indicator[data-state="ready"] { background: #22c55e; }
-.kad-helper-connection-indicator[data-state="checking"] { background: #94a3b8; }
-.kad-helper-connection-indicator[data-state="permission"],
-.kad-helper-connection-indicator[data-state="unavailable"] { background: #f59e0b; }
-
 @media (max-width: 720px) {
   :is(.intake-worklist, .assignment-worklist, .debtor-worklist) table,
   :is(.intake-worklist, .assignment-worklist, .debtor-worklist) tbody { @apply block min-w-0; }

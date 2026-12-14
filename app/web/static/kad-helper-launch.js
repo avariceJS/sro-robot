@@ -2,11 +2,8 @@
 (() => {
   const form = document.querySelector('#kad-browser-search');
   if (!form) return;
-  const local = ['http://127.0.0.1:8000', 'http://localhost:8000'].includes(window.location?.origin);
-  const localHelp = 'Помощник не подключён к локальному адресу. Для этого стенда нужна локальная сборка помощника.';
   const button = form.querySelector('button[type="submit"]');
   const status = document.querySelector('#kad-browser-status');
-  const setup = document.querySelector('#kad-helper-setup');
   const docket = form.elements.case_number;
   const previous = document.querySelector('#kad-case-work');
   function normalizedDocket() {
@@ -64,11 +61,6 @@
       if (normalizedDocket()) docket.value = normalizedDocket();
     });
     window.addEventListener('pageshow', scheduleLookup);
-  }
-  if (status && setup) {
-    const showSetup = () => { setup.hidden = status.dataset.state === 'ready'; };
-    showSetup();
-    new MutationObserver(showSetup).observe(status, {attributes: true, attributeFilter: ['data-state']});
   }
   const recovery = document.querySelector('#kad-receipt-recovery');
   if (status && recovery) {
@@ -145,23 +137,24 @@
     date.dispatchEvent(new Event('input', {bubbles: true}));
   });
   if (button && !(form.dataset.kadProtocol === '1' && form.dataset.kadBridge === 'ready')) button.disabled = true;
+  function showUnavailable() {
+    if (form.dataset.kadBridge === 'employee-changed' || ['permission', 'unavailable'].includes(status.dataset.state)) return;
+    status.textContent = status.dataset.unavailableMessage;
+    status.dataset.state = 'unavailable';
+  }
   // Run before legacy form listeners; no search starts without the current handshake.
   document.addEventListener('submit', event => {
     if (event.target === form && docket && normalizedDocket()) docket.value = normalizedDocket();
     if (event.target !== form || form.dataset.kadProtocol === '1' && form.dataset.kadBridge === 'ready') return;
     event.preventDefault();
     event.stopImmediatePropagation();
-    if (form.dataset.kadBridge === 'employee-changed') return;
-    status.textContent = local ? localHelp : 'Помощник не подключён или его версия несовместима. Установите версию помощника из официального магазина и обновите страницу.';
+    showUnavailable();
   }, true);
   form.addEventListener('submit', event => {
     event.preventDefault();
-    status.textContent = local ? localHelp : 'Помощник не подключён. Откройте страницу настройки и установите его из официального магазина.';
+    showUnavailable();
   });
   window.setTimeout(() => {
-    if (form.dataset.kadBridge !== 'ready' && (!status.dataset.state || status.dataset.state === 'checking')) {
-      status.textContent = local ? localHelp : 'Помощник не подключён. Настройте его для этого браузера, затем вернитесь к поиску.';
-      status.dataset.state = 'unavailable';
-    }
+    if (status.dataset.state === 'checking') showUnavailable();
   }, 1500);
 })();

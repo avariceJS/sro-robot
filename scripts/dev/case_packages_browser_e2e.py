@@ -911,7 +911,7 @@ def main() -> int:
             evidence_paths.append(tiff_path)
             write_synthetic_multipage_tiff(tiff_path)
             page.goto(base + "/debtors/intake", wait_until="networkidle")
-            expect(page.locator("#kad-helper-setup")).to_be_visible()
+            expect(page.locator("#kad-browser-status")).to_have_attribute("data-state", "unavailable")
             expect(page.locator("#document-files")).to_be_hidden()
             page.locator("#kad-manual-upload").click()
             page.locator("#document-files").set_input_files(str(tiff_path))

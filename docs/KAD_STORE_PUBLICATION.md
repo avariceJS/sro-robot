@@ -5,8 +5,8 @@
 Production links to the unlisted [Chrome Web Store listing](https://chromewebstore.google.com/detail/gidpbdligakmphhjmnkndmhnemlppdhg),
 which serves version `0.3.0`. The URL is configured in the web-only systemd
 drop-in `sro-robot-web.service.d/90-kad-helper-store.conf`. Carry that setting to
-replacement hosts and verify **Установить помощник** on the authenticated helper
-page after activation. Store publication, production configuration and a Windows
+replacement hosts and verify **Установить помощник КАД** on the authenticated
+KAD search page after activation. Store publication, production configuration and a Windows
 pilot are separate outcomes.
 
 The Chrome and Edge packages are built from `store_archive("chrome")` and
@@ -95,7 +95,7 @@ KAD_HELPER_FIREFOX_STORE_URL=<leave unset until separate Firefox AMO qualificati
 ```
 
 Only approved official HTTPS listing URLs pass configuration validation. This
-configuration controls links on the authenticated helper page; it does not
+configuration controls links on the authenticated KAD search page; it does not
 publish a package. Production changes still follow the release workflow. Do not
 configure a Firefox listing before separate qualification.
 

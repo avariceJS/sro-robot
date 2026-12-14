@@ -433,6 +433,19 @@ def tasks_page(
             **dashboard,
             "kad_retry_case": retry_source.get("caseNumber", ""),
             "kad_retry_date": retry_source.get("actDate", ""),
+            "kad_store_listings": [
+                (browser, url) for browser, url in (
+                    ("Chrome", settings.kad_chrome_store_url),
+                    ("Edge", settings.kad_edge_store_url),
+                    ("Firefox", settings.kad_firefox_store_url),
+                ) if url
+            ],
+            "kad_local_download": (
+                settings.debug
+                and request.url.scheme == "http"
+                and request.url.hostname in {"127.0.0.1", "localhost"}
+                and request.url.port == 8000
+            ),
             "upload_idempotency_key": secrets.token_hex(24),
             "upload_max_files": settings.upload_max_files,
             "upload_max_batch_files": settings.upload_max_batch_files,

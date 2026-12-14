@@ -375,7 +375,7 @@ test('search submit gate preserves ready state regardless of deferred-script ord
       querySelector() { return button; },
       addEventListener() {},
     };
-    const status = {textContent: ''};
+    const status = {dataset: {state: 'checking', unavailableMessage: 'Для поиска в КАД нужно расширение.'}, textContent: ''};
     const context = vm.createContext({
       document: {
         querySelector(selector) {
@@ -399,7 +399,8 @@ test('search submit gate preserves ready state regardless of deferred-script ord
   legacy.captureSubmit({target: legacy.form, preventDefault() { prevented = true; }, stopImmediatePropagation() { stopped = true; }});
   assert.equal(prevented, true);
   assert.equal(stopped, true);
-  assert.match(legacy.status.textContent, /версию помощника из официального магазина/i);
+  assert.equal(legacy.status.textContent, 'Для поиска в КАД нужно расширение.');
+  assert.equal(legacy.status.dataset.state, 'unavailable');
 });
 
 test('prepared bridge binds the requested date through launch, begin, and unique candidate selection', async () => {

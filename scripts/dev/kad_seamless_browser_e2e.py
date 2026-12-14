@@ -466,7 +466,8 @@ def main() -> int:
             page.locator("#kad-case-number").fill(CASE)
             page.locator("#kad-browser-search").evaluate("form => form.requestSubmit()")
             wait_for_status(page, "не подключён")
-            expect(page.locator("#kad-helper-setup")).to_be_visible()
+            expect(page.locator("#kad-helper-install")).to_be_hidden()
+            expect(page.get_by_text("Настроить помощник", exact=True)).to_have_count(0)
             if page.get_by_role("button", name="Проверить приём PDF", exact=True).is_visible():
                 raise AssertionError("Receipt recovery should stay hidden until a PDF was sent")
             page.set_viewport_size({"width": 1440, "height": 1000})
@@ -493,7 +494,7 @@ def main() -> int:
             prod_page.on("console", record_console)
             prod_page.goto(OFFICE_ORIGIN + "/debtors/intake", wait_until="domcontentloaded")
             status = wait_for_status(prod_page, "Помощник подключён и совместим", timeout_ms=20000)
-            expect(prod_page.locator("#kad-helper-setup")).to_be_hidden()
+            expect(prod_page.locator("#kad-helper-install")).to_be_hidden()
             prod_page.set_viewport_size({"width": 1440, "height": 1000})
             assert_no_overflow(prod_page, 1440)
             desktop_screenshot = evidence / "intake-connected-desktop.png"
@@ -1230,19 +1231,6 @@ def main() -> int:
             results["screenshots"].append(str(legacy_screenshot))
             results["update_required_state"] = legacy_text
 
-            # Connection setup page has no extension-specific browser dependency.
-            connection_page = prod_context.new_page()
-            connection_page.goto(OFFICE_ORIGIN + "/kad-helper", wait_until="domcontentloaded")
-            connection_status_element = connection_page.locator("#kad-helper-connection-status")
-            connection_status_element.wait_for(state="visible", timeout=15000)
-            connection_page.locator('#kad-helper-connection-status[data-state="ready"]').wait_for(timeout=20000)
-            connection_page.set_viewport_size({"width": 1280, "height": 800})
-            assert_no_overflow(connection_page, 1280)
-            connection_status = connection_page.locator("#kad-helper-connection-status").inner_text()
-            connection_page.screenshot(path=str(evidence / "helper-connection-desktop-1280x800.png"))
-            results["screenshots"].append(str(evidence / "helper-connection-desktop-1280x800.png"))
-            results["connection_page"] = connection_status
-
             if unexpected_requests:
                 raise AssertionError(f"Unexpected external or fixture requests: {unexpected_requests[:12]}")
             expected_counts = (
@@ -1267,10 +1255,10 @@ def main() -> int:
             if args.keep_browser:
                 # Keep the production-enabled representative window visible for
                 # the owner. The test data and local app remain synthetic.
-                connection_page.bring_to_front()
+                prod_page.bring_to_front()
                 print("Headed Chromium remains open; press Ctrl-C to close this check.")
                 while True:
-                    connection_page.wait_for_timeout(1000)
+                    prod_page.wait_for_timeout(1000)
         finally:
             if legacy_context is not None:
                 legacy_context.close()
