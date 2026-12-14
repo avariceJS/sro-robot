@@ -52,7 +52,7 @@
   let queueBusy = false;
   let completedRow = null;
   let candidateSignature = '';
-  let candidateSelected = false;
+  let selectedAt = null;
   let candidateError = null;
   let dateCheckRetry = null;
   const employee = form.dataset.kadEmployee;
@@ -94,7 +94,7 @@
     return taskURL(await response.json());
   }
   async function complete(url) {
-    await send('bridge-finish', pending.requestId).catch(() => {});
+    await send('bridge-finish', pending.requestId, {taskUrl: url}).catch(() => {});
     pending = null; save();
     if (queueBusy) {
       completedRow = url;
@@ -174,7 +174,7 @@
     if (form.elements.kad_reprocess) form.elements.kad_reprocess.disabled = false;
   }
   function showCandidateChoices(result) {
-    if (candidateSelected) return;
+    if (selectedAt) return;
     const candidates = Array.isArray(result.candidates) ? result.candidates : [];
     const verifyPrintedDate = result.verifyPrintedDate === true && !!result.requestedDate &&
       !candidates.some(item => item.actDate === result.requestedDate);
@@ -243,8 +243,8 @@
       button.disabled = !matchesDate(candidate);
       if (!button.disabled) rows.push([row, (candidate.label + ' ' + shownDate).toLowerCase()]);
       button.addEventListener('click', async () => {
-        if (button.disabled || candidateSelected || candidateError || pending?.cancelRequested) return;
-        candidateSelected = true;
+        if (button.disabled || selectedAt || candidateError || pending?.cancelRequested) return;
+        selectedAt = Date.now();
         for (const other of choices.querySelectorAll('button')) other.disabled = true;
         status.textContent = `Вы выбрали «${candidate.label}». Проверяю ссылку в открытой карточке дела и получаю PDF…`;
         try {
@@ -266,7 +266,7 @@
       cancel.type = 'button';
       cancel.textContent = 'Изменить номер дела или дату';
       cancel.addEventListener('click', () => {
-        if (cancel.disabled || candidateSelected || candidateError || !pending || pending.importStarted) return;
+        if (cancel.disabled || selectedAt || candidateError || !pending || pending.importStarted) return;
         pending.cancelRequested = true;
         save();
         choices.replaceChildren();
@@ -366,10 +366,12 @@
     const verifyPrintedDate = !!actDate && dateCheckRetry?.caseNumber === caseNumber &&
       dateCheckRetry.actDate === actDate;
     let offerPrintedDate = false;
+    let posted = false;
+    let releaseFirstTransfer;
     const button = form.querySelector('button[type=submit]');
     if (button) button.disabled = true;
     candidateSignature = '';
-    candidateSelected = false;
+    selectedAt = null;
     candidateError = null;
     choices.replaceChildren();
     try {
@@ -403,9 +405,9 @@
             ? {inspectSingle: true} : {}),
         });
       }
-      const deadline = Date.now() + 5 * 60 * 1000;
+      const searchStarted = Date.now();
       let result;
-      while (Date.now() < deadline) {
+      while (Date.now() - (selectedAt ?? searchStarted) < 5 * 60 * 1000) {
         if (pending.cancelRequested) break;
         if (candidateError) throw candidateError;
         result = await send('bridge-status', pending.requestId);
@@ -434,7 +436,7 @@
           await pause(750);
           continue;
         }
-        if (result.phase === 'acquiring') status.textContent = 'Выбор принят. Получаю PDF и проверяю его перед локальной обработкой…';
+        if (result.phase === 'acquiring') selectedAt ??= Date.now();
         status.textContent = result.notice || ({prepared: 'Открываю КАД…', searching: 'Ищу дело в КАД…', card: 'Открываю хронологию дела…', acquiring: 'Выбор принят. Получаю PDF…'})[result.phase] || 'Ожидаю документ…';
         await pause(1000);
       }
@@ -464,12 +466,14 @@
         const digest = await crypto.subtle.digest('SHA-256', bytes);
         const identity = JSON.stringify([result.source.cardUrl, result.source.selectedUrl, ...new Uint8Array(digest)]);
         const fingerprint = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(identity));
-        beforeTransfer(Array.from(new Uint8Array(fingerprint), n => n.toString(16).padStart(2, '0')).join(''));
+        releaseFirstTransfer = beforeTransfer(Array.from(new Uint8Array(fingerprint), n => n.toString(16).padStart(2, '0')).join(''));
       }
+      const resumingImport = pending.importStarted;
       await send('bridge-importing', pending.requestId);
       pending.importStarted = true;
       delete pending.query;
       save();
+      posted = true;
       const response = await fetch('/kad-helper/import', {method: 'POST', body, credentials: 'same-origin', redirect: 'error', signal: AbortSignal.timeout(90000)});
       if (!response.ok) {
         const payload = await response.json().catch(() => null);
@@ -478,11 +482,15 @@
           showEmployeeChange();
           return;
         }
-        if (response.status === 409 && detail?.code === 'kad_source_conflict') {
+        if ((!resumingImport && (response.status === 413 || response.status === 422)) ||
+            (response.status === 409 && detail?.code === 'kad_source_conflict')) {
+          releaseFirstTransfer?.();
           await send('bridge-finish', pending.requestId).catch(() => {});
           pending = null;
           save();
           if (form.elements.kad_reprocess) form.elements.kad_reprocess.disabled = false;
+          if (response.status === 413) throw new Error('PDF превышает допустимый размер для загрузки в Office. Проверьте документ во вкладке КАД.');
+          if (response.status === 422) throw new Error('Office отклонил PDF или сведения о деле. Проверьте документ во вкладке КАД.');
           throw new Error(detail.message || 'Выбранный источник уже обрабатывается. Проверьте список заданий.');
         }
         throw new Error('Приём документа не подтверждён. Повторное нажатие проверит результат и использует тот же ключ.');
@@ -496,12 +504,35 @@
       choices.replaceChildren();
       if (offerPrintedDate) offerDateCheck(caseNumber, actDate);
       if (pending?.importStarted) {
-        // Keep the same run and bytes; a later explicit click resolves/replays only local intake.
-        try { const known = await receipt(keyFor(pending.requestId)); if (known) await complete(known); } catch { /* uncertain receipt stays pending */ }
+        // A lost response can race the Office commit. Only retry receipt
+        // reads after a POST, never Find, PDF navigation or the POST itself.
+        if (posted) {
+          status.textContent = 'Проверяю, получил ли Office документ…';
+          try {
+            const key = keyFor(pending.requestId);
+            let known = await receipt(key);
+            if (!known) {
+              await pause(1500);
+              known = await receipt(key);
+            }
+            if (known) { await complete(known); return; }
+          } catch { /* Keep the same key for explicit recovery. */ }
+          status.textContent = 'Office не подтвердил приём PDF. Нажмите «Продолжить приём PDF» для сверки перед повтором.';
+        } else if (!queueBusy) {
+          // A receipt can appear while a resumed job is reporting a lost buffer.
+          try {
+            const known = await receipt(keyFor(pending.requestId));
+            if (known) { await complete(known); return; }
+          } catch { /* Leave the pending receipt accessible. */ }
+          status.textContent = 'Приём PDF пока не подтверждён. Проверьте «Мои поступления из КАД» перед повтором. Для другого дела откройте поиск в новой вкладке.';
+          if (newSearchTab) newSearchTab.hidden = false;
+        }
       } else if (pending && !pending.cancelRequested) {
+        if (!posted) releaseFirstTransfer?.();
         await send('bridge-finish', pending.requestId).catch(() => {});
         pending = null; save();
         if (manualSearch) manualSearch.hidden = error.pdfFailed === true;
+        if (error.pdfFailed) status.textContent += ' Office не получил PDF. Если он открылся в КАД, сохраните его и выберите «Загрузить PDF с компьютера».';
         if (form.elements.kad_reprocess) form.elements.kad_reprocess.disabled = false;
       }
     } finally {
@@ -570,7 +601,7 @@
         const expired = active.importStarted && !row.task_url &&
           (await send('bridge-status', id)).phase === 'stopped';
         if (row.task_url || !active.requestId || expired) {
-          if (active.requestId) await send('bridge-finish', id);
+          if (active.requestId) await send('bridge-finish', id, {taskUrl: row.task_url});
           pending = null; save();
           if (form.elements.kad_reprocess) form.elements.kad_reprocess.disabled = false;
           status.textContent = '';

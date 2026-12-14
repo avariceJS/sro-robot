@@ -5,6 +5,7 @@ from __future__ import annotations
 from io import BytesIO
 import json
 from pathlib import Path
+import re
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 
@@ -15,7 +16,7 @@ FILES = (
     "popup.html", "popup.js", "opening.html", "opening.js", "README.md",
     "icons/icon-16.png", "icons/icon-32.png", "icons/icon-48.png", "icons/icon-128.png",
 )
-STORE_FILES = tuple(filename for filename in FILES if filename != "README.md")
+STORE_FILES = tuple(filename for filename in FILES if filename not in {"README.md", "person-office.js", "person-preview.js"})
 STORE_ORIGIN = "https://sro-office.ru"
 SERVICE_ORIGINS_MARKER = "/* SRO_SERVICE_ORIGINS */['http://localhost:8000', 'http://127.0.0.1:8000']"
 SERVICE_ORIGIN_MARKER = "/* SRO_SERVICE_ORIGIN */'http://localhost:8000'"
@@ -79,6 +80,8 @@ def store_archive(browser: str) -> bytes:
             if len(service_scripts) != 1:
                 raise ValueError("KAD helper service script layout changed; store packaging refused")
             service_scripts[0]["matches"] = [STORE_ORIGIN + "/*"]
+            service_scripts[0]["js"].remove("person-office.js")
+            manifest["background"]["scripts"].remove("person-preview.js")
             if browser in {"chrome", "edge"}:
                 manifest.pop("browser_specific_settings", None)
                 manifest.pop("optional_permissions", None)
@@ -88,6 +91,13 @@ def store_archive(browser: str) -> bytes:
                 manifest["permissions"] = [permission for permission in manifest["permissions"] if permission != "debugger"]
                 manifest["background"].pop("service_worker", None)
             return (json.dumps(manifest, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+        if filename == "background.js":
+            worker, count = re.subn(
+                rb"  /\* LOCAL_PERSON_BEGIN \*/\n.*?  /\* LOCAL_PERSON_END \*/\n", b"", raw, flags=re.DOTALL,
+            )
+            if count != 2 or b"person-preview" in worker or b"SroPersonPreview" in worker:
+                raise ValueError("KAD helper local preview layout changed; store packaging refused")
+            return worker
         if filename in {"bridge.js", "service.js"}:
             text = raw.decode("utf-8")
             if text.count(SERVICE_ORIGINS_MARKER) != 1:

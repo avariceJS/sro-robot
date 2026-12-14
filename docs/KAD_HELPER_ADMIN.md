@@ -119,6 +119,24 @@ directly to its document review. The uploaded file keeps its manual intake
 receipt and staff verify the docket and date against the PDF. If transfer may
 already have started, reconcile the KAD receipt before uploading that file.
 
+### Selected document recovery (0.3.9)
+
+After selection the helper allows a separate five-minute acquisition window.
+An Office task link permits cleanup of the matching PDF tab. An acquisition
+failure, a lost Office tab or a rejected upload leaves the selected document
+available if the browser still has it. If the import response is lost,
+the helper checks the receipt and checks once more after 1.5 seconds on
+a missing receipt. Check **Мои поступления из КАД** before uploading a copy.
+A first definitive size or validation rejection lets staff defer a queue
+row. An earlier uncertain transfer keeps its fingerprint.
+
+Multiple matching sections can be visible at once. The helper waits for
+rows in each visible paginated section and can follow one unambiguous
+pager for a requested date, at most three advances. The visible inventory
+is not exhaustive. Do not truncate the source to fit the 100-document or
+16 KiB metadata limits. Use manual review if the original inventory cannot
+be sent.
+
 ### PDF delivery (0.3.8)
 
 The browser can revisit the selected public PDF link after 2 and 6 seconds
@@ -210,8 +228,9 @@ The selected-document response chain can
 include transient HTML for handoff and challenge checks, but only an accepted PDF
 and its source provenance are sent to the authenticated office HTTPS service.
 Task source links, chronology and selection reason are retained for reconciliation.
-Office OCR and text parsing stay on the office server. No document content is sent
-to cloud AI, and no SROArbitr record is saved by the helper.
+The helper never calls a model directly or saves SROArbitr records. The
+Office worker can use DeepSeek when configured. Match the privacy notice and
+store disclosures to the deployed worker before enabling external processing.
 Support staff should collect only the extension version, browser version, error
 code, request/task reference, and non-sensitive timestamps. Never request a PDF,
 OCR text, cookie, password, or real case identifier in external support channels.

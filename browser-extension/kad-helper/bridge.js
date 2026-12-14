@@ -25,21 +25,34 @@
     return url.origin;
   }
   async function get(key) { return (await api.storage.session.get(key))[key]; }
-  async function cleanup(serviceTab, binding, keepTab = false) {
-    controllers.get(binding.tabId)?.abort();
-    const active = acquisitions.get(binding.tabId);
-    await globalThis.SroKadWithLock(binding.tabId, async () => {
-      buffers.delete(binding.tabId);
-      controllers.delete(binding.tabId);
-      acquisitions.delete(binding.tabId);
-      await api.storage.session.remove([serviceKey(serviceTab), kadKey(binding.tabId)]);
+  async function cleanup(serviceTab, binding, {keepTab = false, taskUrl} = {}) {
+    const id = binding.tabId;
+    controllers.get(id)?.abort();
+    const active = acquisitions.get(id);
+    const job = await globalThis.SroKadWithLock(id, async () => {
+      // Selection may have committed while the Office tab was closing.
+      const current = await get(kadKey(id));
+      buffers.delete(id);
+      controllers.delete(id);
+      acquisitions.delete(id);
+      await api.storage.session.remove([serviceKey(serviceTab), kadKey(id)]);
+      return current;
     });
-    if (active?.keepTab) return;
-    if (!keepTab && active?.retry) {
-      const tab = await api.tabs.get(binding.tabId).catch(() => null);
-      if (tab?.status !== 'complete' || tab.pendingUrl || !globalThis.SroKadNativePdf.ownsDocument(tab.url, active.selectedUrl)) return;
+    if (keepTab || active?.keepTab || job?.keepTab || job?.requestId !== binding.requestId) return;
+    const selected = job.selectedUrl || active?.selectedUrl;
+    if (selected || binding.importStarted) {
+      // A PDF in Chrome is not a receipt. A failure, lost reply or closed
+      // Office tab must leave this document available for manual recovery.
+      if (!binding.importStarted || job.phase !== 'ready' || !selected ||
+          typeof taskUrl !== 'string' || !/^\/tasks\/[1-9]\d*$/.test(taskUrl)) return;
     }
-    if (!keepTab) await api.tabs.remove(binding.tabId).catch(() => {});
+    const tab = await api.tabs.get(id).catch(() => null);
+    if (!tab || tab.pendingUrl || !tab.url) return;
+    if (selected) {
+      if (tab.status !== 'complete' || !globalThis.SroKadNativePdf.ownsDocument(tab.url, selected)) return;
+    } else if (tab.url !== api.runtime.getURL('opening.html') && tab.url !== job.cardUrl &&
+               tab.url !== 'https://kad.arbitr.ru/' && tab.url !== P.launchURL(job.caseNumber, job.requestId, job.actDate)) return;
+    await api.tabs.remove(id).catch(() => {});
   }
   async function showOpeningPage(tabId) {
     // Let the local document commit before starting a potentially slow navigation.
@@ -101,7 +114,7 @@
         confirmed = true;
         await api.tabs.update(tab.id, {url: P.launchURL(caseNumber, requestId, actDate)});
       } catch (error) {
-        await cleanup(sender.tab.id, binding, !confirmed);
+        await cleanup(sender.tab.id, binding, {keepTab: !confirmed});
         throw error;
       }
       return {phase: 'searching'};
@@ -126,7 +139,7 @@
     }
     if (message.type === 'bridge-finish') {
       // The service has an acknowledged task, or explicitly stopped after error.
-      await cleanup(sender.tab.id, binding, job?.phase === 'stopped' && job.keepTab === true);
+      await cleanup(sender.tab.id, binding, {taskUrl: message.taskUrl});
       return {ok: true};
     }
     if (message.type === 'bridge-select') {
@@ -141,7 +154,7 @@
     }
     if (message.type !== 'bridge-status') throw new Error('invalid_bridge_message');
     if (binding.terminalReason) return {phase: 'stopped', reason: binding.terminalReason};
-    if (!job || Date.now() - job.startedAt > 5 * 60 * 1000) return {phase: 'stopped', reason: 'Запуск прерван или истёк. Повтор автоматически не выполнялся.'};
+    if (!job || Date.now() - (job.readyAt ?? job.selectedAt ?? job.startedAt) > 5 * 60 * 1000) return {phase: 'stopped', reason: 'Запуск прерван или истёк. Повтор автоматически не выполнялся.'};
     if (job.phase === 'ready') {
       if (controllers.get(binding.tabId)?.signal.aborted) return {phase: 'stopped', reason: 'Передача PDF отменена сотрудником.'};
       const body = buffers.get(binding.tabId);
@@ -234,7 +247,7 @@
     if (controller.signal.aborted || !binding || binding.tabId !== tabId || binding.requestId !== job.requestId) throw new Error('acquisition_cancelled');
     buffers.set(tabId, btoa(binary));
     // Keep cancellation identity through ready/receipt, including the async state write.
-    return {...job, phase: 'ready'};
+    return {...job, phase: 'ready', readyAt: Date.now()};
   }
   api.tabs.onRemoved.addListener(async id => {
     controllers.get(id)?.abort();

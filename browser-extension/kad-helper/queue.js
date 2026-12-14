@@ -165,7 +165,12 @@ globalThis.SroKadQueue = function (panel, employee, bridge) {
             if (saved.transferring && fingerprint !== saved.fingerprint) {
               throw new Error('Для повтора нужен тот же PDF. Сверьте документ в журнале КАД.');
             }
+            // Only a new marker can be released on a definitive rejection.
+            // A replay must keep the original fingerprint until its receipt.
+            if (saved.transferring) return;
+            const previous = saved;
             write({...saved, transferring: row.requestId, fingerprint});
+            return () => write(previous);
           });
           await refresh();
           const receipt = items.find(item => item.requestId === row.requestId)?.task_url;

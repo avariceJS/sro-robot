@@ -268,7 +268,7 @@ test('unknown POST retains the run; explicit retry checks receipt and reuses its
   const starts = h.messages.filter(message => message.type === 'bridge-start');
   assert.equal(starts.length, 1, 'explicit retry resumes the existing run instead of starting another KAD search');
   const receiptRequests = h.requests.filter(request => request.url.startsWith('/kad-helper/receipt/'));
-  assert.equal(receiptRequests.length, 2, 'one receipt lookup follows the unknown POST and another precedes explicit retry');
+  assert.equal(receiptRequests.length, 3, 'two bounded receipt reads after lost POST and one before explicit retry');
   const imports = h.requests.filter(request => request.url === '/kad-helper/import');
   assert.equal(imports.length, 2);
   assert.deepEqual(imports.map(({options}) => options.body.get('idempotency_key')), [IDEMPOTENCY_KEY, IDEMPOTENCY_KEY]);
@@ -460,6 +460,9 @@ test('ambiguous KAD inventory is shown in the local service and explicit selecti
     ],
     importQueue: [{ok: true, status: 201, async json() { return {task_url: '/tasks/81'}; }}],
   });
+  // The click occurs in the final polling interval of the original search.
+  let now = Date.now();
+  h.context.Date = class extends Date { static now() { return now; } };
   const submitted = h.submit();
   await new Promise(resolve => setTimeout(resolve, 50));
   assert.match(h.status.textContent, /Выберите судебный акт/);
@@ -467,7 +470,9 @@ test('ambiguous KAD inventory is shown in the local service and explicit selecti
   assert.equal(buttons.length, 3);
   assert.match(h.choices.children[1].children[0].children[0].textContent, /Synthetic decision/);
   assert.match(h.choices.children[2].children[0].children[1].textContent, /01\.03\.2024/);
+  now += 299900;
   await buttons[1].listeners.click();
+  now += 750;
   assert.equal(buttons[2].disabled, true, 'another search cannot replace a selected PDF');
   await submitted;
   const choiceMessage = h.messages.find(message => message.type === 'bridge-select');
@@ -797,4 +802,38 @@ test('unreadable list after key rotation can be discarded only explicitly, witho
   assert.equal(queue.control('entry').hidden, false);
   assert.equal(h.messages.filter(m => m.type === 'bridge-start').length, 0);
   assert.ok(h.requests.every(r => r.url === '/kad-helper/queue'));
+});
+
+test('late answer opens a confirmed task without repeating the import', async () => {
+  const h = await harness({
+    importQueue: [new Error('lost response')],
+    receiptQueue: [{status: 404, ok: false}, {status: 200, ok: true, async json() { return {task_url: '/tasks/42'}; }}],
+  });
+  await h.submit();
+  assert.equal(h.requests.filter(entry => entry.url === '/kad-helper/import').length, 1);
+  assert.deepEqual(h.location.assigned, ['/tasks/42']);
+  assert.equal(h.messages.find(m => m.type === 'bridge-finish').taskUrl, '/tasks/42');
+});
+
+test('definite Office rejection releases the run without claiming a receipt', async () => {
+  const h = await harness({importQueue: [{status: 413, ok: false, async json() { return {}; }}]});
+  await h.submit();
+  assert.equal(h.session.has(STORAGE_KEY), false);
+  assert.match(h.status.textContent, /размер/);
+  assert.equal(h.messages.find(m => m.type === 'bridge-finish').taskUrl, undefined);
+  assert.equal(h.location.assigned.length, 0);
+});
+
+test('a definite first rejection releases the queue fingerprint and allows deferral', async () => {
+  const queue = queueFixture();
+  queue.items.push({caseNumber: 'А99-2/2099', requestId: 'bbbbbbbb-bbbb-cccc-dddd-eeeeeeeeeeee'});
+  const h = await harness({queue, employee: '7', importQueue: [{status: 422, ok: false, async json() { return {}; }}]});
+  queue.control('list').value = CASE;
+  await queue.click('start');
+  await queue.click('start');
+  const saved = JSON.parse(queue.data.get('sro-kad-queue-v1:7'));
+  assert.equal(saved.transferring, undefined);
+  assert.equal(saved.fingerprint, undefined);
+  assert.equal(queue.control('results').children[0].children[1].children[0].textContent, 'Отложить');
+  assert.equal(h.requests.filter(entry => entry.url === '/kad-helper/import').length, 1);
 });

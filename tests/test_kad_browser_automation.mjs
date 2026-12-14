@@ -647,6 +647,31 @@ test('a result header does not replace the first page while its event rows load'
   assert.equal(result.candidates.find(item => item.actDate === '2024-02-29')?.href, links[0].href);
 });
 
+test('a later matching section with the only pager must load before offering all matching acts', async () => {
+  const {doc, options, links, clicks} = pagedChronology(['29.02.2024', '28.02.2024'], {initialDelay: 5});
+  const other = link(doc, 'Other matching act', pdfUrl(CARD_ID, DOC_ID, 'other.pdf'));
+  const event = new Element('', {'data-date': '29.02.2024'});
+  event.querySelector = () => null;
+  other.closest = () => event;
+  const earlier = chronology(doc, CASE, [other], true);
+  const original = doc.querySelectorAll;
+  doc.querySelectorAll = selector => selector === '.b-chrono-item-header'
+    ? [earlier.header, ...original(selector)] : original(selector);
+  const result = await kad.runCard(doc, CASE, {...options, requestedDate: '2024-02-29'});
+  assert.deepEqual(result.candidates.filter(c => c.actDate === '2024-02-29').map(c => c.href),
+    [other.href, links[0].href]);
+  assert.equal(result.selectionRequired, true);
+  assert.equal(result.chronologyPage, 1);
+  assert.equal(kad.currentChronologyPage(doc, CASE), 1);
+  assert.deepEqual(clicks, []);
+  event.attrs['data-date'] = '27.02.2024';
+  const older = await kad.runCard(doc, CASE, {...options, requestedDate: '2024-02-28'});
+  assert.deepEqual(clicks, [2]);
+  assert.equal(older.chronologyPage, 2);
+  assert.equal(kad.currentChronologyPage(doc, CASE), 2);
+  assert.deepEqual(older.candidates.filter(c => c.actDate === '2024-02-28').map(c => c.href), [links[1].href]);
+});
+
 test('chronology pagination is capped and requires a day earlier than the current page', async () => {
   const dates = ['29.02.2024', '28.02.2024', '27.02.2024', '26.02.2024', '25.02.2024'];
   const missingOld = pagedChronology(dates);

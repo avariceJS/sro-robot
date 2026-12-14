@@ -62,22 +62,31 @@ class KadHelperDistributionTests(unittest.TestCase):
         with ZipFile(BytesIO(raw)) as archive:
             self.assertEqual(set(archive.namelist()), set(FILES))
             manifest = json.loads(archive.read('manifest.json'))
-            self.assertEqual(manifest['version'], '0.3.8')
+            self.assertEqual(manifest['version'], '0.3.9')
             self.assertEqual(manifest['permissions'], ['storage', 'debugger'])
             self.assertIn('http://localhost/*', manifest['host_permissions'])
+            self.assertIn('person-office.js', next(item['js'] for item in manifest['content_scripts']
+                                                   if 'service.js' in item['js']))
+            self.assertIn('person-preview.js', manifest['background']['scripts'])
+            self.assertIn(b'person-preview.js', archive.read('background.js'))
+            self.assertIn(b'person-preview-capabilities', archive.read('background.js'))
 
     def test_static_store_packages_are_origin_pinned_and_browser_specific(self):
         self.assertEqual(store_archive('chrome'), store_archive('chrome'))
         for browser in ('chrome', 'edge', 'firefox'):
             with self.subTest(browser=browser), ZipFile(BytesIO(store_archive(browser))) as archive:
                 manifest = json.loads(archive.read('manifest.json'))
-                self.assertEqual(set(archive.namelist()), set(FILES) - {'README.md'})
+                self.assertEqual(manifest['version'], '0.3.9')
+                self.assertEqual(set(archive.namelist()), set(FILES) - {'README.md', 'person-office.js', 'person-preview.js'})
                 self.assertEqual(manifest['host_permissions'], ['https://kad.arbitr.ru/*', STORE_ORIGIN + '/*'])
                 service = next(item for item in manifest['content_scripts'] if 'service.js' in item['js'])
                 self.assertEqual(service['matches'], [STORE_ORIGIN + '/*'])
                 self.assertNotIn('externally_connectable', manifest)
-                self.assertNotIn('localhost', archive.read('bridge.js').decode())
-                self.assertNotIn('127.0.0.1', archive.read('service.js').decode())
+                for filename in archive.namelist():
+                    if filename.endswith(('.js', '.json')):
+                        self.assertNotRegex(archive.read(filename), rb'localhost|127\.0\.0\.1|person-(office|preview)|SroPersonPreview')
+                self.assertIn(b"importScripts('protocol.js', 'native-pdf.js', 'bridge.js')", archive.read('background.js'))
+                self.assertIn(b'SroKadBridge.receive', archive.read('background.js'))
                 self.assertIn(STORE_ORIGIN, archive.read('popup.js').decode())
                 if browser in {'chrome', 'edge'}:
                     self.assertEqual(manifest['permissions'], ['storage', 'debugger'])

@@ -1,4 +1,9 @@
-if (typeof importScripts === 'function') { importScripts('protocol.js', 'native-pdf.js', 'bridge.js', 'person-preview.js'); }
+if (typeof importScripts === 'function') {
+  importScripts('protocol.js', 'native-pdf.js', 'bridge.js');
+  /* LOCAL_PERSON_BEGIN */
+  importScripts('person-preview.js');
+  /* LOCAL_PERSON_END */
+}
 const P = globalThis.SroKadProtocol;
 const extensionApi = globalThis.browser || globalThis.chrome;
 const TTL = 30 * 60 * 1000;
@@ -147,7 +152,8 @@ async function handle(message, sender) {
       // on the search page. A manual takeover there owns the tab.
       const manual = message.reason === 'manual-search' && ['searching', 'card'].includes(job.phase) &&
         url.pathname === '/' && !url.search;
-      const keepTab = manual || (job.phase === 'searching' && message.reason === 'timeout' && !!job.searchClaimedAt);
+      const keepTab = manual || (job.phase === 'card' && ['documents-timeout', 'card-chronology'].includes(message.reason))
+        || (job.phase === 'searching' && message.reason === 'timeout' && !!job.searchClaimedAt);
       job = {...job, phase: 'stopped', gatewayResume: false, keepTab, reason: stopReasons[message.reason] || 'КАД не подтвердил документ или запуск остановлен. Откройте обычный режим расширения для проверки.'};
     } else if (message.type === 'candidates') {
       if (job.phase !== 'card' || P.cardURL(url.href) !== job.cardUrl) throw new Error('invalid_transition');
@@ -176,7 +182,7 @@ async function handle(message, sender) {
       const selection = P.documentSelection(job.candidates, job.actDate, message.url, inspect,
         !!job.bridge && job.verifyPrintedDate === true);
       if (selection.error) throw new Error(selection.error);
-      job = {...job, selectedUrl: message.url, selectionReason: inspect ? 'office_pdf_inspection' : selection.reason};
+      job = {...job, selectedUrl: message.url, selectedAt: Date.now(), selectionReason: inspect ? 'office_pdf_inspection' : selection.reason};
     } else if (message.type === 'acquire') {
       if (P.cardURL(url.href) !== job.cardUrl) throw new Error('invalid_acquisition_page');
       try { job = await SroKadBridge.acquire(job, sender.tab.id); }
@@ -197,11 +203,13 @@ async function handle(message, sender) {
 
 extensionApi.runtime.onMessage.addListener((message, sender, reply) => {
   const id = sender.tab?.id;
+  /* LOCAL_PERSON_BEGIN */
   if (message.type === 'person-preview-open' || message.type === 'person-preview-capabilities') {
     withLock(id, () => globalThis.SroPersonPreview(message, sender)).then(reply, () =>
       reply({error: 'Не удалось запустить просмотр СРОАрбитра. Обнови помощник Chrome.'}));
     return true;
   }
+  /* LOCAL_PERSON_END */
   // Cancellation must reach an in-flight capture before waiting for its tab lock.
   if (message.type === 'stop' && sender.id === extensionApi.runtime.id &&
       Number.isInteger(id) && sender.frameId === 0)

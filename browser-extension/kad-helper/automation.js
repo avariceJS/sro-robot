@@ -453,15 +453,24 @@
 
   function collectOpenChronologyCandidates(doc, caseNumber, cardUrl, sections = chronologySections(doc, caseNumber)) {
     if (!sections.length || sections.some(section => !section.expanded || !visibleOutsideHelper(section.items, doc))) return null;
+    // A visible pager can precede its rows. Another instance's PDF (or a
+    // persistent result link) must not make a partial inventory look ready.
+    if (sections.some(section => visiblePagers(doc, section).length && !chronologyRows(doc, section).length)) return null;
     return collectPdfCandidates(doc, caseNumber, cardUrl,
       sections.map(section => section.items), sections.map(section => section.header));
   }
 
-  function chronologyPage(doc, section) {
-    const pagers = Array.from(section.items.querySelectorAll('.js-chrono-pagination'))
+  function visiblePagers(doc, section) {
+    return Array.from(section.items.querySelectorAll('.js-chrono-pagination'))
       .filter(node => visibleOutsideHelper(node, doc));
+  }
+
+  function chronologyPage(doc, sections) {
+    // The selection receipt binds only one page number. Never choose between pagers.
+    const pagers = sections.flatMap(section => visiblePagers(doc, section).map(pager => ({section, pager})));
     if (pagers.length !== 1) return null;
-    const controls = Array.from(pagers[0].querySelectorAll('.js-chrono-pagination-pager-item[data-page_num]'))
+    const {section, pager} = pagers[0];
+    const controls = Array.from(pager.querySelectorAll('.js-chrono-pagination-pager-item[data-page_num]'))
       .filter(node => visibleOutsideHelper(node, doc)
         && (node.innerText ?? node.textContent)?.trim() === node.getAttribute('data-page_num'));
     const active = controls.filter(node => node.classList.contains('js-chrono-pagination-pager-item--active'));
@@ -469,7 +478,7 @@
     if (!/^[1-9]\d{0,3}$/.test(page || '')) return null;
     const next = controls.filter(node => node.getAttribute('data-page_num') === String(Number(page) + 1)
       && !node.disabled && node.getAttribute('aria-disabled') !== 'true' && typeof node.click === 'function');
-    return {number: Number(page), next: next.length === 1 ? next[0] : null};
+    return {section, number: Number(page), next: next.length === 1 ? next[0] : null};
   }
 
   function chronologyRows(doc, section) {
@@ -479,8 +488,8 @@
 
   function currentChronologyPage(doc, caseNumber) {
     const sections = chronologySections(doc, caseNumber);
-    if (sections.length !== 1 || !sections[0].expanded || !visibleOutsideHelper(sections[0].items, doc)) return null;
-    return chronologyPage(doc, sections[0])?.number ?? null;
+    if (sections.some(section => !section.expanded || !visibleOutsideHelper(section.items, doc))) return null;
+    return chronologyPage(doc, sections)?.number ?? null;
   }
 
   async function runCard(doc, caseNumber, options = {}) {
@@ -517,15 +526,14 @@
             }
             const candidates = collectOpenChronologyCandidates(doc, q, parsedCard.href, sections);
             if (candidates) {
-              const page = requestedDate && sections.length === 1 ? chronologyPage(doc, sections[0]) : null;
-              const events = page ? chronologyRows(doc, sections[0]) : [];
+              const page = requestedDate ? chronologyPage(doc, sections) : null;
+              const events = page ? chronologyRows(doc, page.section) : [];
               const rows = events.map(node => JSON.stringify([
                 node.getAttribute('data-id'), node.getAttribute('data-date'), node.innerText ?? node.textContent,
               ]));
-              // The result link in the header can appear before the first
-              // event page and remains visible between subsequent pages.
-              if ((page && !rows.length) || (pageTransition && (page?.number !== pageTransition.expected
-                  || rows.some(row => pageTransition.previousRows.has(row))))) {
+              if (pageTransition && (page?.number !== pageTransition.expected
+                  || page.section.header !== pageTransition.header
+                  || rows.some(row => pageTransition.previousRows.has(row)))) {
                 inventorySignature = null;
                 await sleep(pollIntervalMs);
                 continue;
@@ -540,7 +548,7 @@
                     return date && date > requestedDate;
                   });
                 if (canAdvance) {
-                  pageTransition = {expected: page.number + 1, previousRows: new Set(rows)};
+                  pageTransition = {header: page.section.header, expected: page.number + 1, previousRows: new Set(rows)};
                   pagesAdvanced += 1;
                   didClick = true;
                   page.next.click();

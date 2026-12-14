@@ -178,7 +178,7 @@ test('only the selected PDF retries and the office receives at most one ready re
     assert.deepEqual(delays, mode === 'persistent' ? [2000, 6000] : [2000]);
     assert.deepEqual(calls, Array(mode === 'recover' ? 2 : mode === 'persistent' ? 3 : 1).fill(PDF_URL));
     await h.bridge.receive({type: 'bridge-finish', requestId: RUN}, serviceSender());
-    assert.equal(h.tabs.has(id), ['takeover', 'late-navigation', 'blocked', 'same-url'].includes(mode));
+    assert.ok(h.tabs.has(id), 'no acknowledged task, including on a successful capture');
   }
 });
 
@@ -451,7 +451,9 @@ test('finish clears only its service binding, buffered body, and own KAD tab', a
   h.stored.set(`kad:${binding.tabId}`, ready);
   assert.equal((await h.bridge.receive({type: 'bridge-status', requestId: RUN}, serviceSender())).phase, 'ready');
 
-  assert.equal((await h.bridge.receive({type: 'bridge-finish', requestId: RUN}, serviceSender())).ok, true);
+  h.tabs.get(binding.tabId).url = PDF_URL;
+  await h.bridge.receive({type: 'bridge-importing', requestId: RUN}, serviceSender());
+  assert.equal((await h.bridge.receive({type: 'bridge-finish', requestId: RUN, taskUrl: '/tasks/91'}, serviceSender())).ok, true);
   assert.equal(h.stored.has('service:1'), false);
   assert.equal(h.stored.has(`kad:${binding.tabId}`), false);
   assert.equal(h.tabs.has(binding.tabId), false);
@@ -566,7 +568,7 @@ for (const finishMode of ['bridge-finish', 'service-tab removal']) {
     await cleanup;
     assert.equal(h.stored.has('service:1'), false);
     assert.equal(h.stored.has(`kad:${binding.tabId}`), false);
-    assert.equal(h.tabs.has(binding.tabId), false);
+    assert.equal(h.tabs.has(binding.tabId), true);
     if (finishMode === 'bridge-finish') {
       await assert.rejects(h.bridge.receive({type: 'bridge-status', requestId: RUN}, serviceSender()), /invalid_binding/);
     } else {
@@ -605,4 +607,38 @@ test('acquisition rejects when its service binding changes while native capture 
   assert.equal(signal.aborted, false);
   assert.equal(h.stored.get(`kad:${binding.tabId}`).phase, 'documents');
   await assert.rejects(h.bridge.receive({type: 'bridge-status', requestId: RUN}, serviceSender()), /invalid_binding/);
+});
+
+test('only an acknowledged Office task may close the selected PDF, never another page', async () => {
+  for (const mode of ['capture-error', 'lost-confirmation', 'wrong-url', 'other-tab', 'owner-closed', 'pending-navigation', 'no-post']) {
+    const h = await harness();
+    const binding = await started(h);
+    const id = binding.tabId;
+    const job = eligibleJob({...binding, serviceTab: 1});
+    h.tabs.get(id).url = PDF_URL;
+    h.stored.set('kad:' + id, mode === 'capture-error' ? {...job, phase: 'stopped', pdfFailed: true}
+      : await h.bridge.acquire(job, id));
+    if (!['capture-error', 'no-post'].includes(mode))
+      await h.bridge.receive({type: 'bridge-importing', requestId: RUN}, serviceSender());
+    if (mode === 'other-tab') h.tabs.get(id).url = 'https://example.test/';
+    if (mode === 'pending-navigation') h.tabs.get(id).pendingUrl = 'https://example.test/';
+    if (mode === 'owner-closed') await h.extensionApi.tabs.remove(1);
+    else await h.bridge.receive({type: 'bridge-finish', requestId: RUN,
+      taskUrl: mode === 'wrong-url' ? '/login' : mode === 'lost-confirmation' ? undefined : '/tasks/91'}, serviceSender());
+    assert.equal(h.tabs.has(id), true, mode);
+    assert.equal(h.stored.size, 0);
+  }
+});
+
+test('late selection grants a fresh bounded PDF window', async () => {
+  const h = await harness();
+  const binding = await started(h);
+  const job = eligibleJob({...binding, serviceTab: 1});
+  job.startedAt -= 310000;
+  job.selectedAt = Date.now() - 15000;
+  h.stored.set('kad:' + binding.tabId, job);
+  const status = () => h.bridge.receive({type: 'bridge-status', requestId: RUN}, serviceSender());
+  assert.equal((await status()).phase, 'acquiring');
+  job.selectedAt -= 310000;
+  assert.equal((await status()).phase, 'stopped');
 });

@@ -19,6 +19,11 @@ Version 0.3.8 can recover the selected PDF after a confirmed temporary
 server error. It revisits the same public link at most twice. It does
 not replay browser form data or retry an office import.
 
+Version 0.3.9 waits for matching paginated sections to load and gives the
+selected PDF its own time window. After an uncertain import it checks the
+Office receipt without resending the PDF. A selected document stays open
+on failure. A returned task link permits closing only the matching PDF tab.
+
 ## Store builds
 
 The release builder is `app/kad_helper_package.py`; it has no dependency on app
