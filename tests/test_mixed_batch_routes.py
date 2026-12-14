@@ -53,14 +53,15 @@ class MixedBatchRouteTests(unittest.TestCase):
         original = SimpleNamespace(id=100, status=TaskStatus.failed)
         retry = SimpleNamespace(id=104, status=TaskStatus.needs_review, recognized={"name": "private"})
         rows = [(0, "test.png", None), (1, "test.png", original)]
+        self.db.scalars.return_value = [104]
         with (patch.object(routes_mixed_batches, "_require_batch", return_value=SimpleNamespace(id=BATCH_ID)),
               patch.object(mixed_intake, "_batch_tasks", return_value=(rows, {100: retry})) as tasks):
             response = self.client.get(f"/upload-batches/{BATCH_ID}/recognition")
         tasks.assert_called_once_with(self.db, BATCH_ID, status_only=True)
         self.assertIn("no-store", response.headers["cache-control"])
         self.assertEqual(response.json(), [
-            {"filename": "test.png", "task_id": None, "status": None},
-            {"filename": "test.png", "task_id": 104, "status": "needs_review"},
+            {"filename": "test.png", "task_id": None, "status": None, "card_reviewed": False},
+            {"filename": "test.png", "task_id": 104, "status": "needs_review", "card_reviewed": True},
         ])
         self.db.commit.assert_not_called()
 

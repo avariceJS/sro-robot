@@ -7,6 +7,7 @@ import unittest
 
 from app.db.base import session_scope
 from app.db.models import (
+    DebtorCardDraft,
     Document,
     IntakeItem,
     IntakeOperation,
@@ -101,6 +102,12 @@ class MixedIntakePostgresTests(unittest.TestCase):
                 operation_manifest_sha256=accepted.manifest_sha256,
                 source_metadata_sha256=accepted.source_metadata_sha256,
             ))
+            for task, state in ((accepted_tasks[0], "reviewed"), (accepted_tasks[1], "prepared"),
+                                (unrelated_tasks[0], "reviewed")):
+                db.add(DebtorCardDraft(
+                    source_task_id=task.id, preparation_state=state, display_name="Synthetic",
+                    created_by_id=user.id, updated_by_id=user.id,
+                ))
             self.accepted_ids = [task.id for task in accepted_tasks]
             self.unrelated_id = unrelated_tasks[0].id
 
@@ -108,6 +115,7 @@ class MixedIntakePostgresTests(unittest.TestCase):
             status = batch_recognition_status(db, batch_id)
             self.assertEqual([row["task_id"] for row in status], [*self.accepted_ids, None])
             self.assertEqual([row["status"] for row in status], ["needs_review", "needs_review", None])
+            self.assertEqual([row["card_reviewed"] for row in status], [True, False, False])
             grouped = batch_registry_groups(db, batch_id)
             self.assertEqual(grouped["total"], 3)
             self.assertEqual(grouped["counts"]["persons"], 1)

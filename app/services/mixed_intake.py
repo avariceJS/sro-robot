@@ -10,6 +10,7 @@ from sro_robot.core.models import DebtorCard, card_from_fields
 from sro_robot.core.entity_extract import EntityDebtorCard
 
 from ..db.models import (
+    DebtorCardDraft,
     Document,
     IntakeItem,
     OcrRetryRun,
@@ -178,12 +179,17 @@ def batch_registry_groups(db: Session, batch_id: str) -> dict:
 
 def batch_recognition_status(db: Session, batch_id: str) -> list[dict]:
     rows, retries = _batch_tasks(db, batch_id, status_only=True)
-    result = []
-    for _index, filename, original in rows:
-        task = retries.get(original.id, original) if original is not None else None
-        result.append({
-            "filename": filename,
-            "task_id": task.id if task else None,
-            "status": task.status.value if task else None,
-        })
-    return result
+    # Vendor preview and local review are independent. Only the exact displayed
+    # task (including a validated OCR retry) can finish this upload row.
+    shown = [(filename, retries.get(task.id, task) if task else None) for _, filename, task in rows]
+    task_ids = [task.id for _, task in shown if task]
+    reviewed = set(db.scalars(select(DebtorCardDraft.source_task_id).where(
+        DebtorCardDraft.source_task_id.in_(task_ids),
+        DebtorCardDraft.preparation_state == "reviewed",
+    ))) if task_ids else set()
+    return [{
+        "filename": filename,
+        "task_id": task.id if task else None,
+        "status": task.status.value if task else None,
+        "card_reviewed": task is not None and task.id in reviewed,
+    } for filename, task in shown]

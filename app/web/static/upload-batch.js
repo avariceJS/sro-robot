@@ -1070,12 +1070,16 @@
     const shortcut = dropZone.querySelector("kbd");
     if (/Mac|iPhone|iPad/.test(root.navigator.platform)) shortcut.textContent = "⌘ V";
     // Only opaque receipt IDs survive a trip to review in this tab.
+    let stored = true;
+    const visibleIds = () => Array.from(container.children, (node) => node.dataset.batch).join(",");
     function rememberResults() {
-      const ids = Array.from(container.children, (node) => node.dataset.batch).slice(0, 8);
-      try { root.sessionStorage.setItem(storageSlot, ids.join(",")); } catch (_) {}
+      try {
+        root.sessionStorage.setItem(storageSlot, visibleIds());
+        stored = true;
+      } catch (_) { stored = false; }
     }
 
-    function showResults(id) {
+    function showResults(id, justUploaded = false) {
       if (!/^[a-f0-9]{32}$/.test(id)) return;
       container.querySelector(`[data-batch="${id}"]`)?.remove();
       const panel = document.createElement("div");
@@ -1092,15 +1096,29 @@
       if (container.children.length > 8) container.lastElementChild.remove();
 
       let last = "";
+      let timer;
+      let generation = 0;
       async function refresh() {
-        if (!panel.isConnected) return;
-        if (document.hidden) return root.setTimeout(refresh, 3000);
+        if (!panel.isConnected || document.hidden) return;
+        root.clearTimeout(timer);
+        const current = ++generation;
         try {
           const response = await root.fetch(`/upload-batches/${id}/recognition`, {
             headers: { Accept: "application/json" }, redirect: "error", cache: "no-store",
           });
           if (!response.ok) throw new Error();
-          const rows = await response.json();
+          const received = await response.json();
+          if (current !== generation || !panel.isConnected) return;
+          const rows = received.filter((row) => row.card_reviewed !== true);
+          if (!rows.length && received.length) {
+            panel.remove();
+            rememberResults();
+            if (justUploaded && !busy && !status.textContent) {
+              status.textContent = received.length === 1 ? "Карточка уже сохранена." : "Карточки уже сохранены.";
+            }
+            return;
+          }
+          justUploaded = false;
           const snapshot = JSON.stringify(rows);
           if (snapshot !== last) {
             list.replaceChildren(...rows.map((row) => {
@@ -1138,8 +1156,9 @@
             }
             last = snapshot;
           }
-          if (rows.some((row) => ["new", "recognizing"].includes(row.status))) root.setTimeout(refresh, 2500);
+          if (rows.some((row) => ["new", "recognizing"].includes(row.status))) timer = root.setTimeout(refresh, 2500);
         } catch (_) {
+          if (current !== generation || !panel.isConnected) return;
           const retry = document.createElement("button");
           retry.type = "button";
           retry.textContent = "Обновить";
@@ -1150,11 +1169,25 @@
           last = "";
         }
       }
+      panel.addEventListener("refresh-results", refresh);
       refresh();
     }
-    let recent = "";
-    try { recent = root.sessionStorage.getItem(storageSlot) || ""; } catch (_) {}
-    recent.split(",").slice(0, 8).reverse().forEach(showResults);
+    function restoreResults() {
+      if (document.hidden) return;
+      // A newer page in this tab may have added or dismissed batches while
+      // this page was frozen in the browser's back/forward cache.
+      let recent;
+      try { recent = root.sessionStorage.getItem(storageSlot) || ""; } catch (_) {}
+      if (stored && recent !== undefined && recent !== visibleIds()) {
+        container.replaceChildren();
+        recent.split(",").slice(0, 8).reverse().forEach((id) => showResults(id));
+        return;
+      }
+      for (const panel of container.children) panel.dispatchEvent(new Event("refresh-results"));
+    }
+    document.addEventListener("visibilitychange", restoreResults);
+    root.addEventListener("pageshow", (event) => { if (event.persisted) restoreResults(); });
+    restoreResults();
 
     const queue = [];
     async function addFiles(files, resume = null) {
@@ -1178,7 +1211,7 @@
             formDataFactory: () => new FormData(), fetchImpl: root.fetch.bind(root),
             onProgress: (done, total) => { status.textContent = `Загружено ${done} из ${total}`; },
           });
-          showResults(batch.id);
+          showResults(batch.id, result.complete);
           rememberResults();
           if (!result.complete) throw new Error("Загрузка не подтверждена. Добавьте те же файлы для продолжения.");
           status.textContent = "";

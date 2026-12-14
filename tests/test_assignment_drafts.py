@@ -1076,7 +1076,9 @@ class AssignmentDraftRouteTests(unittest.TestCase):
             elif path == f"/upload-batches/{batch}/chunks/0":
                 route.fulfill(json={"batch_id": batch, "chunk_index": 0, "operation_id": 1, "task_ids": [7]})
             elif path == f"/upload-batches/{batch}/recognition":
-                route.fulfill(json=[{"filename": "test.png", "task_id": 7, "status": "needs_review"}])
+                route.fulfill(json=progress)
+            elif path == f"/upload-batches/{'b' * 32}/recognition":
+                route.fulfill(json=[{"filename": "other.png", "task_id": 9, "status": "needs_review"}])
             elif request.url == url or path.startswith("/static/"):
                 response = self.client.get(request.url)
                 route.fulfill(body=response.content, content_type=response.headers["content-type"])
@@ -1088,6 +1090,7 @@ class AssignmentDraftRouteTests(unittest.TestCase):
             for method in ("paste", "drop", "picker"):
                 with self.subTest(method=method):
                     sent.clear()
+                    progress = [{"filename": "test.png", "task_id": 7, "status": "needs_review"}]
                     page = browser.new_page()
                     page.route("**/*", local_only)
                     page.goto(url)
@@ -1110,6 +1113,22 @@ class AssignmentDraftRouteTests(unittest.TestCase):
                     link = page.get_by_role("link", name="Проверить данные")
                     expect(link).to_have_attribute("href", "/tasks/7?registry=organizations")
                     self.assertEqual(page.url, url)
+                    # Saving the internal card can leave its task waiting for an external preview.
+                    progress[0].update(status="awaiting_preview", card_reviewed=True)
+                    progress.append({"filename": "test.png", "task_id": 8, "status": "needs_review"})
+                    page.reload()
+                    expect(link).to_have_attribute("href", "/tasks/8?registry=organizations")
+                    expect(page.locator(".registry-results li")).to_have_count(1, timeout=1500)
+                    progress[1].update(status="approved", card_reviewed=True)
+                    page.evaluate("window.dispatchEvent(new PageTransitionEvent('pageshow', {persisted:true}))")
+                    expect(page.locator(".registry-results")).to_have_count(0, timeout=1500)
+                    slot = "sro-registry-uploads:7:organizations"
+                    self.assertFalse(page.evaluate("key => sessionStorage.getItem(key)", slot))
+                    page.evaluate("key => sessionStorage.setItem(key, 'b'.repeat(32)+','+'a'.repeat(32))", slot)
+                    page.evaluate("window.dispatchEvent(new PageTransitionEvent('pageshow', {persisted:true}))")
+                    expect(link).to_have_attribute("href", "/tasks/9?registry=organizations")
+                    page.wait_for_function("key => sessionStorage.getItem(key) === 'b'.repeat(32)", arg=slot, timeout=1500)
+                    expect(page.locator("#document-upload-status")).to_be_empty()
                     self.assertEqual(sent, ["/upload-batches", f"/upload-batches/{batch}/chunks/0"])
                     page.close()
             browser.close()

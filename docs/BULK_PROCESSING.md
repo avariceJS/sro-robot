@@ -12,7 +12,10 @@ does not determine the debtor type. The original and extracted data are
 available through **Проверить данные**.
 
 The tab remembers up to eight recent batch IDs per employee and registry
-when session storage is available. Dismissing a result hides the panel only.
+when session storage is available. On return, a file drops out of the list
+when its exact task has a reviewed internal card, even while an external
+preview is pending. Other files in that batch stay visible. Dismissing a
+result hides the panel only.
 For an interrupted batch, **Выбрать те же файлы и продолжить** checks the
 original order, names, sizes and hashes before sending missing chunks.
 The shared manual upload history remains available for earlier receipts.
