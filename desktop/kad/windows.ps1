@@ -74,13 +74,19 @@ try {
     if ($Release) {
         & $signTool verify /pa $package
         if ($LASTEXITCODE) { throw 'MSIX verification failed' }
-        @"
+    }
+    $descriptor = @"
 <AppInstaller xmlns="http://schemas.microsoft.com/appx/appinstaller/2018" Version="$version" Uri="$base/SroKad.appinstaller">
  <MainPackage Name="SROOffice.Kad" Publisher="$publisher" Version="$version" ProcessorArchitecture="x64" Uri="$base/$file"/>
  <UpdateSettings><OnLaunch HoursBetweenUpdateChecks="0"/><AutomaticBackgroundTask/></UpdateSettings>
 </AppInstaller>
-"@ | Set-Content 'out/feed/SroKad.appinstaller' -Encoding utf8
-    }
+"@
+    $candidate = 'out/SroKad.appinstaller'
+    $descriptor | Set-Content $candidate -Encoding utf8
+    python check_msix.py $root $package $candidate
+    if ($LASTEXITCODE) { throw 'MSIX read-back failed' }
+    if ($Release) { Move-Item $candidate 'out/feed/SroKad.appinstaller' -Force }
+    else { Remove-Item $candidate }
     Get-FileHash $package -Algorithm SHA256
 } finally {
     Remove-Item -LiteralPath "Cert:\CurrentUser\My\$($certificate.Thumbprint)" -DeleteKey

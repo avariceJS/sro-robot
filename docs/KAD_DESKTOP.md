@@ -38,7 +38,10 @@ shared three-page KAD fixture. No live credentials are required.
 ## Windows x64 delivery
 
 Push checks run on Windows and macOS. The Windows job packages an MSIX with a
-disposable CI identity. Never distribute that file to staff. For official
+disposable CI identity. CI and release builds reopen the signed package, compare
+the executable and application archive with the build and check the launcher
+and identity against the App Installer descriptor. CI discards the descriptor.
+Never distribute the CI package to staff. For official
 distribution configure the protected GitHub environment `kad-desktop` on
 reviewed main only. Set variable `KAD_PUBLISHER` to the exact certificate
 subject. Configure secrets `KAD_PFX_BASE64`, `KAD_PFX_PASSWORD` for the
