@@ -24,7 +24,7 @@ class ReviewCandidateTemplateTests(unittest.TestCase):
                 route.fulfill(content_type="text/html", body="""
                     <p id="poll-warning" hidden>Stale status</p>
                     <button hx-get="/manual" hx-swap="none">Check now</button>
-                    <section id="status" hx-get="/status" hx-trigger="every 100ms">Working</section>
+                    <section id="status" hx-get="/status" hx-trigger="load, every 100ms">Working</section>
                 """)
             elif path in ("manual", "status"):
                 requests.append(path)

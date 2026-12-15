@@ -34,15 +34,16 @@
   }
 
   const pollWarning = document.getElementById("poll-warning");
-  document.addEventListener("htmx:beforeSwap", event => {
-    const target = event.detail.target;
-    if (target?.matches("[data-poll-preserve-focus]") && target.contains(document.activeElement)) {
-      event.preventDefault();
-    }
-  });
   if (pollWarning) {
     document.addEventListener("htmx:beforeRequest", (event) => {
-      if (document.hidden && event.detail.elt.getAttribute("hx-trigger")?.startsWith("every ")) {
+      const triggers = event.detail.elt.getAttribute("hx-trigger") || "";
+      if (document.hidden && /(?:^|,)\s*every\s/.test(triggers) && !event.detail.requestConfig?.triggeringEvent) {
+        event.preventDefault();
+      }
+    });
+    document.addEventListener("htmx:beforeSwap", event => {
+      const target = event.detail.target;
+      if (target?.matches("[data-poll-preserve-focus]") && target.contains(document.activeElement)) {
         event.preventDefault();
       }
     });
