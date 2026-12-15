@@ -14,7 +14,7 @@ import urllib.error
 import urllib.request
 from uuid import uuid4
 
-from . import ocr, validators
+from . import ocr, person_checks, validators
 from .appointment_extract import appointment_task_proposal, same_appointment_name
 from .entity_extract import EntityDebtorCard
 from .extract import (
@@ -169,7 +169,7 @@ class DeepSeek:
             raise DeepSeekUnavailable("incomplete_ocr") from None
 
     def parse(self, path: Path, *, max_pdf_pages: int, max_image_pixels: int, max_tiff_frames: int,
-              expected_kad_case: str | None = None) -> DebtorCard | EntityDebtorCard:
+              expected_kad_case: str | None = None, kad_dates: tuple[str, ...] = ()) -> DebtorCard | EntityDebtorCard:
         budget = self._budget
         path = Path(path)
         rotations: dict[int, int] = {}
@@ -196,9 +196,10 @@ class DeepSeek:
                 pages = embedded
             if sum(map(len, pages)) > MAX_TEXT_CHARS:
                 raise DeepSeekUnavailable("text_limit")
-            extracted = self._extract([{"type": "text", "text": "\n\n".join(
+            content = [{"type": "text", "text": "\n\n".join(
                 f"=== Страница {i} ===\n{page}" for i, page in enumerate(pages, 1)
-            )}])
+            )}]
+            extracted = self._extract(content)
         elif path.suffix.lower() in {".tif", ".tiff"}:
             images = ocr._iter_tiff_pages(path, max_frames=max_tiff_frames,
                                          max_image_pixels=max_image_pixels, budget=budget)
@@ -243,9 +244,44 @@ class DeepSeek:
             )
             locations.bind_card(card, layout_fields=set(ACT_FIELDS + PERSON_FIELDS + ENTITY_FIELDS),
                                 layout_text=reading)
+        if expected_kad_case and isinstance(card, DebtorCard) and path.suffix.lower() == ".pdf":
+            self._check_person(card, content, pages, expected_kad_case, kad_dates)
         if reading:
             _bind_appointment(card, reading, extracted)
         return card
+
+    def _check_person(self, card, content, pages, expected_case, kad_dates=()):
+        reasons = person_checks.issues(card, expected_case)
+        if "date" not in reasons and any(card.doc_date.value != ".".join(d.split("-")[::-1]) for d in kad_dates):
+            reasons.append("date")
+        report = {"issues": reasons, "second": "not_needed", "differences": []}
+        card.review_check = report
+        if not reasons:
+            return
+        report["second"] = "unavailable"
+        try:
+            if self._budget.timeout(60, "verification") < 55:
+                return
+            # A fresh request sees the same source but no first-pass proposals.
+            second = self._extract([*content, {"type": "text", "text": (
+                "Независимо перечитай акт и верни тот же JSON по инструкции. Проверь роль должника, "
+                "действующую фамилию, полный адрес с продолжениями, ИНН, номер дела и дату акта."
+            )}])
+            other = _to_card(second, pages)
+        except (DeepSeekUnavailable, ocr.OcrProcessingTimeout):
+            return
+        differences = [
+            name for name in person_checks.CHECKED
+            if not isinstance(other, DebtorCard) or person_checks.normalized(getattr(card, name).value)
+            != person_checks.normalized(getattr(other, name).value)
+        ]
+        if differences:
+            reasons.append("conflict")
+            for name in differences:
+                field = getattr(card, name)
+                field.warning = field.warning or "Значения двух разборов расходятся"
+        # Agreement is not independent proof of a role or an omitted field.
+        report.update(second="different" if differences else "same", differences=differences)
 
 
 def _image_bytes(image) -> bytes:

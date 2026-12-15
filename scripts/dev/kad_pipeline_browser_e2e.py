@@ -13,6 +13,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 os.environ.update(APP_DEBUG='1', DATABASE_URL='postgresql+psycopg://test:test@127.0.0.1:1/db',
                   REDIS_URL='redis://127.0.0.1:1/0')
+from app.services import kad_excel  # noqa: E402
 from app.services.kad_queue import queue_state  # noqa: E402
 
 
@@ -28,9 +29,11 @@ def main():
         path = urlsplit(route.request.url).path
         if path == '/debtors/intake':
             route.fulfill(content_type='text/html', body=markup)
+        elif path == '/kad-review/import.xlsx':
+            route.fulfill(json={'dockets': kad_excel.read(route.request.post_data_buffer)})
         elif path == '/kad-helper/queue':
             args = parse_qs(route.request.post_data)
-            assert args['employee'] == ['7']
+            assert args['employee'] == ['7'] and args['dated_queue'] == ['1']
             db = Mock()
             db.execute.return_value = []
             try:
@@ -78,9 +81,15 @@ def main():
 
         open_search()
         numbers = page.locator('#kad-numbers')
-        numbers.fill('A1-1/2099')
+        page.locator('#kad-xlsx').set_input_files({
+            'name': 'synthetic.xlsx', 'mimeType': kad_excel.MIME,
+            'buffer': kad_excel.workbook([dict(case_number='А1-1/2099', act_date='10.02.2099', status='')])
+        })
+        expect(numbers).to_have_value('А1-1/2099 | 10.02.2099')
+        assert page.evaluate('seen') == []
         numbers.press('Enter')
         page.wait_for_function('window.seen.length === 1')
+        expect(page.locator('#kad-queue-results')).to_contain_text('10.02.2099')
         expect(numbers).to_be_editable()
         numbers.fill('А1-2/2099')
         page.click('#kad-add')

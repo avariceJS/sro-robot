@@ -211,6 +211,13 @@ input[type="checkbox"] {
     .registry-results strong { @apply basis-full; }
   }
   .mobile-label { display: none; }
+  .kad-counts { display: flex; flex-wrap: wrap; gap: .75rem; margin-bottom: 1rem; }
+  .kad-counts > div { background: #f5f7fb; border-radius: .6rem; padding: .8rem 1rem; flex: 1 1 130px; font-size: 14px; }
+  .kad-counts strong { display: block; font-size: 24px; }
+  #kad-receipts [data-group=ready], #kad-receipts [data-group=done] { color: #136644; }
+  #kad-receipts [data-group=attention], #kad-receipts [data-group=duplicate] { color: #854200; }
+  #kad-receipts [data-group=failed] { color: #a32323; }
+  #kad-receipts small { display: block; max-width: 32ch; margin-top: .3rem; }
   #kad-numbers { display: block; width: 100%; margin: .5rem 0 1rem; resize: vertical; font: inherit; }
   #kad-pipeline .muted, #kad-waiting { font-size: 14px; margin: .7rem 0; overflow-wrap: anywhere; }
   #kad-single { margin-top: 1rem; }

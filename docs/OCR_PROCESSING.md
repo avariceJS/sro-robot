@@ -8,6 +8,16 @@ requests without the Files API. PDFs with usable text send that text. Image
 pages in PDFs use DeepSeek OCR, and photographs and TIFF use Flash vision.
 Poppler and the existing file size, page and pixel limits remain in use.
 
+For KAD person PDFs the worker checks the docket, first-page date and
+available KAD dates, name components, debtor attribution, personal INN
+checksum and address evidence including continuations. A discrepancy allows
+one fresh extraction from the same PDF text within the remaining budget.
+It receives no first-pass proposals. Preserve the first values on disagreement
+or failure. The task stores issue codes, the second result status and differing
+field names under `_review_check_v1`. Agreement cannot clear source warnings.
+Only a staff decision approves a task. Older and fallback results without
+this evidence require review. See `tests/test_kad_conveyor.py`.
+
 The current review screens show the proposed fields and supporting excerpts.
 Only matched source text receives offsets. Native PDF spans retain Poppler
 geometry. Model-reported photo quotes have no verified boxes. For a dated KAD

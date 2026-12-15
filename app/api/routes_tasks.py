@@ -55,7 +55,7 @@ from ..services.tiff_preview import (
 )
 from ..services.fields import scenario_of
 from ..services.page_text import PAGE_TEXT_SLOTS, selectable_page_lines
-from ..services import assignments, person_submission, sro_person_preview
+from ..services import assignments, kad_review, person_submission, sro_person_preview
 from ..services.assignments import ENTITY_CARD_FIELDS, PREPARATION_KEY, reviewed_debtor_match
 from ..observability import request_id_from_scope
 from ..web.templates import templates
@@ -506,7 +506,9 @@ def intake_history_page_route(
     if page is None or page > MAX_PAGE_NUMBER:
         raise HTTPException(status_code=422, detail="Некорректная страница журнала загрузок")
     if request.method == "GET" and request.query_params.get("source") == "kad":
-        history = bulk.personal_kad_history_page(db, user.id, page, ready=request.query_params.get("ready") == "1")
+        history = bulk.personal_kad_history_page(
+            db, user.id, page, ready=request.query_params.get("ready") == "1", held=kad_review.held(request, user.id),
+        )
         return templates.TemplateResponse(
             request, "kad_intake_history.html", {"user": user, **history}, headers={"Cache-Control": "private, no-store"},
         )
@@ -1194,6 +1196,11 @@ def task_page(
                 and (fields.card_of(task).address.value or "").strip()
             ),
             "submission_card": submission_card,
+            "pipeline": request.query_params.get("pipeline") == "1" and task.status == TaskStatus.needs_review
+                        and bool((task.recognized or {}).get(kad_import.SOURCE_KEY)),
+            "kad_check": kad_review.report(task) if (task.recognized or {}).get(kad_import.SOURCE_KEY) else None,
+            "kad_hint": kad_review.hints(db, user.id, [task]).get(task.id)
+                        if (task.recognized or {}).get(kad_import.SOURCE_KEY) else None,
             "direct_save_available": (
                 person_submission.enabled() and task.scenario == "person_card"
                 and getattr(task, "preview_mode", None) == "live_session"

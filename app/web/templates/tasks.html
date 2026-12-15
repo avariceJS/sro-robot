@@ -31,9 +31,14 @@
     <div class="actions">
       <button class="btn-primary" type="submit" id="kad-add">Распознать</button>
       <a href="/intake-history?source=kad" target="_blank" rel="noopener">Очередь сверки ↗</a>
+      <button type="button" class="btn-secondary" id="kad-import">Загрузить Excel</button>
+      <input type="file" id="kad-xlsx" accept=".xlsx" hidden>
+      <a href="/kad-review/template.xlsx">Шаблон Excel</a>
+      <button type="button" class="btn-secondary" id="kad-export" hidden>Результаты списка в Excel</button>
       <span role="status" id="kad-pipeline-status"></span>
     </div>
     <p class="muted">Enter добавляет дела, Shift + Enter начинает новую строку. Оставьте вкладку открытой до приёма PDF. Сверку можно открыть в соседней вкладке.</p>
+    <p id="kad-version" class="muted" hidden>Для дат в списке нужен помощник КАД 0.3.10. Поиск без даты доступен сейчас.</p>
     <p id="kad-waiting"></p>
     <button type="button" id="kad-resume" hidden>Продолжить очередь</button>
   </form>

@@ -143,6 +143,7 @@
 <p class="panel" role="status">Открыта ранее созданная попытка OCR.</p>
 {% endif %}
 {% set kad_source = (task.recognized or {}).get('_kad_source_v1') %}
+{% if pipeline %}{% include "_kad_notice.html" %}{% endif %}
 {% if kad_source and task.status == TaskStatus.needs_review and newer_kad_review %}
 <p class="panel field-warning" role="status">Вы открыли предыдущий результат распознавания.
   <a class="primary-link" href="{{ url_for('task_page', task_id=newer_kad_review) }}">Открыть последнее задание по акту №{{ newer_kad_review }}</a>
@@ -639,7 +640,17 @@
     {% if review_editable %}
     {% set debtor_review = task.scenario in ('person_card', 'entity_review') %}
     {% set review_action = (url_for('approve_internal_debtor_card', task_id=task.id) if debtor_review else url_for('task_approve', task_id=task.id)).include_query_params(**review_query) %}
-    {% if kad_source %}<p><a href="/intake-history?source=kad">← Очередь сверки КАД</a></p>{% endif %}
+    {% if kad_source %}
+    <p><a href="/intake-history?source=kad">← Очередь сверки КАД</a></p>
+    {% if kad_check %}
+    {% if kad_check.reasons %}<p class="field-warning">{{ kad_check.reasons|join(' · ') }}</p>{% endif %}
+    {% if kad_check.second %}<p>{{ kad_check.second }}{% for f in fields if f.attr in kad_check.differences %} · {{ f.title }}{% endfor %}</p>{% endif %}
+    {% endif %}
+    {% if kad_hint == 'ambiguous' %}<p class="field-warning">Возможен дубль. Проверьте личность должника в СРО.</p>
+    {% elif kad_hint == 'unavailable' %}<p>СРО не ответил. Перед записью повторим поиск дублей.</p>
+    {% elif kad_hint and kad_hint != 'none' %}<p>ФИО и ИНН уже есть в реестре. <a href="{{ kad_hint }}" target="_blank" rel="noopener noreferrer">Открыть найденную карточку ↗</a></p>{% endif %}
+    {% endif %}
+    {% set advance_action = review_action.include_query_params(return_to='next') if pipeline else review_action %}
     {% set can_prepare_assignment = debtor_review and not matching_debtor and not previous_kad_assignment and not related_kad_task and (not internal_assignment or (internal_assignment.values|default({})).get('_kad_prepared')) %}
     {% set act_evidence = (internal_assignment.values|default({})).get('_appointment_source_values') if internal_assignment else appointment_source_available|default(false) %}
     {% set assignment_needs_act_check = can_prepare_assignment and kad_source and not act_evidence %}
@@ -648,8 +659,8 @@
     {%- endmacro %}
     <div class="actions">
       {% if direct_save_available and not open_sro_form_available and not matching_debtor and not previous_kad_assignment and not related_kad_task %}
-      <button type="submit" formaction="{{ review_action.include_query_params(return_to='queue') if kad_source else review_action }}" formmethod="post" class="btn-secondary" name="save_and_exit" value="1">Сохранить в нашей системе</button>
-      <button type="submit" formaction="{{ review_action }}" formmethod="post" class="btn-primary" name="save_to_sro" value="1">Сохранить в СРОАрбитре</button>
+      <button type="submit" formaction="{{ advance_action if pipeline else review_action.include_query_params(return_to='queue') if kad_source else review_action }}" formmethod="post" class="btn-secondary" name="save_and_exit" value="1">{{ 'Сохранить у нас и следующее' if pipeline else 'Сохранить в нашей системе' }}</button>
+      <button type="submit" formaction="{{ advance_action }}" formmethod="post" class="btn-primary" name="save_to_sro" value="1">{{ 'Сохранить в СРО и следующее' if pipeline else 'Сохранить в СРОАрбитре' }}</button>
       <p class="muted">При сохранении в СРОАрбитре робот проверит дубли и запишет данные без дополнительного подтверждения. Копия останется в нашей системе.</p>
       {% if can_prepare_assignment %}
       <details class="office-disclosure"><summary>Назначение по этому акту</summary>
@@ -659,7 +670,7 @@
       {% endif %}
       {% elif open_sro_form_available %}
       {% if not matching_debtor %}
-      <button type="submit" formaction="{{ review_action }}" formmethod="post" class="btn-secondary" name="save_and_exit" value="1">Сохранить на нашем сайте</button>
+      <button type="submit" formaction="{{ advance_action }}" formmethod="post" class="btn-secondary" name="save_and_exit" value="1">{{ 'Сохранить у нас и следующее' if pipeline else 'Сохранить на нашем сайте' }}</button>
       {% endif %}
       {% if kad_source and can_prepare_assignment and not unresolved_kad_card %}
       {% if assignment_needs_act_check %}
@@ -673,6 +684,9 @@
       <button type="submit" formaction="{{ review_action }}" formmethod="post" name="open_sro_form" value="1" class="btn-secondary" data-sro-person-requires-helper disabled>Открыть бланк СРОАрбитра</button>
       <span class="muted" data-sro-person-helper-status>Обновите помощник Chrome.</span>
       {% else %}
+      {% if pipeline and debtor_review and not matching_debtor and not previous_kad_assignment and not related_kad_task %}
+      <button type="submit" formaction="{{ advance_action }}" formmethod="post" class="btn-secondary" name="save_and_exit" value="1">Сохранить у нас и следующее</button>
+      {% endif %}
       {% if not can_prepare_assignment or assignment_needs_act_check %}{{ confirm_review('btn-secondary' if matching_debtor else 'btn-primary') }}{% endif %}
       {% if can_prepare_assignment %}
       {% if assignment_needs_act_check %}
@@ -685,6 +699,9 @@
               formmethod="post">{{ "Подтвердить и открыть назначение" if internal_assignment else "Подтвердить и подготовить назначение" }}</button>
       {% if assignment_needs_act_check %}</details>{% else %}{{ confirm_review('btn-secondary') }}{% endif %}
       {% endif %}
+      {% endif %}
+      {% if pipeline and debtor_review %}
+      <button type="submit" formaction="{{ advance_action }}" formmethod="post" formnovalidate name="defer_kad" value="1" class="btn-secondary">Отложить</button>
       {% endif %}
     </div>
     {% elif preview_refresh_editable %}

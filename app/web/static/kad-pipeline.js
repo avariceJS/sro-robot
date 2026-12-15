@@ -8,6 +8,9 @@
   const key = 'sro-kad-waiting-v1:' + employee;
   const input = get('numbers'), submit = get('add'), resume = get('resume');
   const waiting = get('waiting'), status = get('pipeline-status');
+  const file = get('xlsx'), upload = get('import'), download = get('export');
+  const currentKey = 'sro-kad-queue-v1:' + employee;
+  const dated = () => panel.dataset.datedQueue === '1';
   const entry = get('queue-entry'), list = get('queue-results');
   const start = get('queue-start'), clear = get('queue-clear');
   const ready = () => !panel.hidden && search.dataset.kadBridge === 'ready' && search.dataset.kadProtocol === '1';
@@ -20,13 +23,14 @@
   async function validate(fields) {
     const response = await fetch('/kad-helper/queue', {
       method: 'POST', credentials: 'same-origin', cache: 'no-store', redirect: 'error',
-      body: new URLSearchParams({employee, ...fields}), signal: AbortSignal.timeout(15000),
+      body: new URLSearchParams({employee, dated_queue: dated() ? "1" : "0", ...fields}), signal: AbortSignal.timeout(15000),
     });
     const data = await response.json();
     if (!response.ok || !data.token || !data.items?.length) {
       throw new Error(typeof data.detail === 'string' ? data.detail : 'Проверьте список дел.');
     }
-    return {token: data.token, rows: data.items.map(item => item.caseNumber)};
+    return {token: data.token, rows: data.items.map(item =>
+      item.caseNumber + (item.actDate ? ' | ' + item.actDate.split('-').reverse().join('.') : ''))};
   }
   function show() {
     form.hidden = !ready();
@@ -39,6 +43,9 @@
       }
     }
     submit.disabled = running;
+    upload.disabled = running;
+    download.hidden = !list.children.length;
+    get('version').hidden = dated();
     resume.hidden = !pending.length || auto || running || start.disabled || !(empty() || complete());
     waiting.textContent = pending.length ? 'Ожидают поиска (' + pending.length + ') · ' + pending.join(', ') : '';
     panel.classList.toggle('pipeline-empty', empty() && !start.disabled);
@@ -72,6 +79,7 @@
   }
   async function advance() {
     if (!pending.length || !auto || start.disabled || !ready()) return;
+    if (!dated() && pending.some(row => row.includes('|'))) throw new Error(get('version').textContent);
     if (JSON.stringify(numbers()) === JSON.stringify(pending)) {
       // A reload between validation and handoff must not submit the same batch again.
       persist(null);
@@ -107,6 +115,7 @@
         if (action === 'add') {
           const raw = input.value;
           const next = await validate({dockets: [...pending, raw].join('\n')});
+          if (!dated() && next.rows.some(row => row.includes('|'))) throw new Error(get('version').textContent);
           if (next.rows.some(number => numbers().includes(number))) {
             throw new Error('Дело уже есть в текущем списке. Проверьте очередь сверки.');
           }
@@ -128,6 +137,49 @@
       show();
     }
   }
+  upload.addEventListener('click', () => file.click());
+  file.addEventListener('change', async () => {
+    const sheet = file.files[0];
+    file.value = '';
+    if (!sheet || running) return;
+    if (!/\.xlsx$/i.test(sheet.name) || sheet.size > 1048576) {
+      status.textContent = 'Выберите файл XLSX до 1 МБ.';
+      return;
+    }
+    upload.disabled = true;
+    try {
+      const response = await fetch('/kad-review/import.xlsx?employee=' + encodeURIComponent(employee), {
+        method: 'POST', credentials: 'same-origin', redirect: 'error', body: sheet,
+        signal: AbortSignal.timeout(15000),
+      });
+      const data = await response.json();
+      if (!response.ok || !data.dockets) throw new Error(data.detail || 'Проверьте таблицу.');
+      const text = [input.value.trim(), data.dockets].filter(Boolean).join('\n');
+      if (text.length > input.maxLength) throw new Error('В списке слишком много данных.');
+      input.value = text;
+      status.textContent = 'Строк из Excel · ' + data.dockets.split('\n').length + '. Нажмите «Распознать».';
+      input.focus();
+    } catch (error) {
+      status.textContent = error.name === 'Error' ? error.message : 'Не удалось прочитать Excel.';
+    } finally { upload.disabled = running; }
+  });
+  download.addEventListener('click', async () => {
+    download.disabled = true;
+    try {
+      const current = JSON.parse(localStorage.getItem(currentKey));
+      const response = await fetch('/kad-review/results.xlsx', {
+        method: 'POST', credentials: 'same-origin', redirect: 'error', cache: 'no-store',
+        body: new URLSearchParams({employee, token: current.token}), signal: AbortSignal.timeout(20000),
+      });
+      if (!response.ok) throw new Error();
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(await response.blob());
+      link.download = 'kad-results.xlsx';
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+    } catch { status.textContent = 'Не удалось получить результаты списка. Проверьте очередь сверки.'; }
+    finally { download.disabled = false; }
+  });
   form.addEventListener('submit', event => {
     event.preventDefault();
     if (input.value.trim() && ready()) update('add');

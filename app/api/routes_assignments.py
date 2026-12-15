@@ -31,7 +31,7 @@ from ..db.models import (
 )
 from ..services import assignment_documents, assignments
 from ..services import case_packages
-from ..services import tasks, fields, kad_import, kad_operations, person_submission
+from ..services import bulk, tasks, fields, kad_import, kad_operations, kad_review, person_submission
 from ..observability import request_id_from_scope
 from ..web.templates import templates
 from ..workers.queues import QueueUnavailable, enqueue_sro_form_preview
@@ -334,6 +334,8 @@ def _assignment_from_kad(db: Session, draft: AssignmentDraft) -> bool:
 
 
 def _return_to_kad(request: Request, *, duplicate: bool = False) -> RedirectResponse:
+    if not duplicate and request.query_params.get("return_to") == "next":
+        return RedirectResponse("/kad-review/next?result=local", status_code=303)
     if not duplicate and request.query_params.get("return_to") == "queue":
         return RedirectResponse("/intake-history?source=kad&ready=1&local=saved", status_code=303)
     # One-shot feedback for the next search. Never put case or debtor data in the cookie.
@@ -358,7 +360,8 @@ async def approve_internal_debtor_card(
     open_sro_form = form.get("open_sro_form") == "1"
     save_and_exit = form.get("save_and_exit") == "1"
     direct = form.get("save_to_sro") == "1"
-    if sum((direct, save_and_exit, prepare_assignment, open_sro_form)) > 1:
+    defer = form.get("defer_kad") == "1"
+    if sum((defer, direct, save_and_exit, prepare_assignment, open_sro_form)) > 1:
         raise HTTPException(409, "Выберите одно действие.")
     if form.get("save_reviewed") == "1":
         raise HTTPException(409, "Обновите страницу для открытия формы СРОАрбитра")
@@ -367,7 +370,7 @@ async def approve_internal_debtor_card(
     try:
         tasks.assert_review_token(db, task, str(form.get("review_token", "")))
     except ValueError as exc:
-        if not direct and not open_sro_form and tasks.approved_review_replay_matches(db, task, values, user.id):
+        if not defer and not direct and not open_sro_form and tasks.approved_review_replay_matches(db, task, values, user.id):
             existing_card = db.scalar(
                 select(DebtorCardDraft)
                 .where(DebtorCardDraft.source_task_id == task_id)
@@ -401,7 +404,17 @@ async def approve_internal_debtor_card(
         db.commit()
         return review_conflict_response(request, task, user, db, values)
     try:
+        advance = request.query_params.get("return_to") == "next"
+        if defer or advance:
+            scope, _ = bulk._personal_kad_scope(user.id)
+            if task.status != TaskStatus.needs_review or not db.scalar(scope.with_only_columns(Task.id).where(Task.id == task_id)):
+                raise HTTPException(409, "Задание недоступно в вашей очереди сверки.")
         tasks.save_values(db, task, values, user.id, request_id=request_id_from_scope(request.scope))
+        if defer:
+            db.commit()
+            previous = kad_review.held(request, user.id)
+            request.session["kad_hold"] = {"employee": user.id, "tasks": [task_id, *[i for i in previous if i != task_id]][:100]}
+            return RedirectResponse("/kad-review/next?result=held", status_code=303)
         tasks.approve(db, task, user.id, request_id=request_id_from_scope(request.scope))
         if direct:
             from .routes_tasks import _deliver_submission
@@ -412,7 +425,10 @@ async def approve_internal_debtor_card(
             except ValueError as exc:
                 raise assignments.DraftNotReady(str(exc)) from exc
             db.commit()
-            return _deliver_submission(task_id, user.id, nonce)
+            delivery = _deliver_submission(task_id, user.id, nonce)
+            if advance and delivery.headers["location"].endswith("#sro-preview"):
+                return RedirectResponse("/kad-review/next?result=queued", status_code=303)
+            return delivery
         matching = assignments.reviewed_debtor_match(db, task) if open_sro_form else None
         if matching is not None and matching.source_task_id != task.id:
             # A fresh SRO blank uses the approved act. Never overwrite another

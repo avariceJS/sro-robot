@@ -119,6 +119,17 @@ directly to its document review. The uploaded file keeps its manual intake
 receipt and staff verify the docket and date against the PDF. If transfer may
 already have started, reconcile the KAD receipt before uploading that file.
 
+### Dated lists and document choices (0.3.10)
+
+This version advertises dated queue support. A client without that capability
+cannot start or restore a dated list. Both transfer and receipt checks must
+match the requested date. A multi-row first pass can defer a visible choice
+before PDF acquisition, including a dated choice. It closes the active search
+and preserves the unreceipted row. Use **Вернуться к отложенным** to select
+acts individually. Access challenges and uncertain deliveries still stop the
+list. An undated list can run on earlier queue-capable clients with manual
+choice handling. See `tests/test_kad_service_content.mjs`.
+
 ### Selected document recovery (0.3.9)
 
 After selection the helper allows a separate five-minute acquisition window.

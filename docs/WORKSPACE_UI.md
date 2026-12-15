@@ -2,7 +2,8 @@
 
 ## Main work areas
 
-At `/debtors/intake`, use a queue-capable KAD helper (tested with 0.3.9).
+At `/debtors/intake`, use a queue-capable KAD helper. Version 0.3.10 supports
+dated lists and deferring document choices during the first pass.
 Paste up to 50 dockets, separated by whitespace, commas or semicolons.
 **Распознать** or Enter adds them to the queue. Shift+Enter inserts a line.
 Keep that tab open for browser acquisition. Additional numbers wait in an
@@ -11,8 +12,30 @@ list and handles ambiguous acts, receipt reconciliation and manual resumption.
 After interruption check the current list and continue explicitly. The separate
 single search keeps date selection, manual PDF choice and reprocessing.
 
+**Шаблон Excel** downloads a two-column workbook. **Загрузить Excel** reads
+the first sheet of an XLSX up to 1 MiB. Supply one docket per row under
+**Номер дела** and an optional **Дата акта** (Excel date or DD.MM.YYYY).
+Use literal values. Check the text before starting. The list export keeps
+the current list order and identifies unconfirmed imports. A separate export
+covers the current review page, up to 50 acts. Only verified SRO destinations
+become links. Download the list before replacing it with another one.
+
 **Сверка** opens the employee's accepted KAD receipts. On the intake page it
 opens in a separate tab. **К сверке** filters to pending field reviews.
+Counts apply to the displayed page. **Начать сверку** opens the oldest
+pending current review for the employee. **Отложить** keeps edits without
+approval and skips the task for this session (up to 100 recent holds).
+Open the row directly to finish it. A new person with direct submission
+available offers internal save or SRO submission followed by the next task.
+External submission proceeds in the background. Check the queue for the
+confirmed result. An uncertain enqueue keeps the operator on that task.
+
+The worker can search SRO for a possible duplicate using the active
+employee session. It checks INN and name and verifies the returned identity.
+Encrypted hints expire after one hour and are scoped to the employee,
+external session, principal and task snapshot. Hints never authorize Add or
+Save. The submission repeats identity checks even after a clean search.
+
 Recognition proceeds on the server after each PDF is accepted. New common
 uploads also stop at field review. Older batch previews retain their recovery
 actions. **Загрузить PDF с компьютера** opens the local upload control.

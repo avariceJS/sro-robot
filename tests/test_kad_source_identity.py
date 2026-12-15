@@ -187,6 +187,62 @@ class KadSourceIdentityPostgreSQLTests(unittest.TestCase):
         self.create_run(colleague, "0" * 48, self.source(request_id=plan["items"][1]["requestId"]))
         self.assertEqual(post(token=token).status_code, 422, "another docket cannot complete this row")
 
+    def test_conveyor_defers_changes_and_advances_only_within_personal_receipts(self):
+        from app.services import kad_excel
+        owner, colleague = self.users
+        actor = SimpleNamespace(id=owner, full_name="Synthetic", is_active=True, sro_login="synthetic")
+        original = app.dependency_overrides.copy()
+        self.addCleanup(setattr, app, "dependency_overrides", original)
+        app.dependency_overrides[current_user] = lambda: actor
+        client = TestClient(app, follow_redirects=False)
+        headers = {"Origin": "http://testserver"}
+        number = "А41-12345/2026"
+        data = kad_excel.workbook([dict(case_number=number, act_date="10.02.2026", status="Synthetic")])
+        upload = client.post(f"/kad-review/import.xlsx?employee={owner}", content=data,
+                             headers={**headers, "Content-Type": kad_excel.MIME})
+        self.assertEqual(upload.status_code, 200, upload.text)
+        form = {**upload.json(), "employee": owner}
+        self.assertEqual(client.post("/kad-helper/queue", data=form, headers=headers).status_code, 422)
+        plan = client.post("/kad-helper/queue", data={**form, "dated_queue": "1"}, headers=headers).json()
+        self.assertEqual(plan["items"][0]["actDate"], "2026-02-10")
+        self.assertEqual(client.post("/kad-helper/queue", data={"employee": owner, "token": plan["token"]},
+                                     headers=headers).status_code, 422)
+        ids = [self.create_run(user, str(i) * 48, self.source(str(uuid.uuid4())))
+               for i, user in enumerate((colleague, owner, owner, owner), 1)]
+        with session_scope() as db:
+            for task_id in ids:
+                task = db.get(Task, task_id)
+                self.assertTrue(tasks.claim_unleased_task(db, task))
+                tasks.transition_task_status(task, TaskStatus.needs_review)
+                task.scenario = "person_card"
+        def submit(task_id, action):
+            with session_scope() as db:
+                token = tasks.review_token(db.get(Task, task_id))
+            return client.post(f"/tasks/{task_id}/approve-internal-card?return_to=next",
+                               data={"review_token": token, "last_name": "Синтетический", action: "1",
+                                     "first_name": "Иван", "middle_name": "Иванович",
+                                     "case_number": number, "inn": "990000000041", "doc_date": "10.02.2026",
+                                     "address_kind": "registration", "address": "г. Примерск, ул. Садовая, д. 4"},
+                               headers=headers)
+        self.assertEqual(submit(ids[0], "defer_kad").status_code, 409)
+        self.assertEqual(client.get("/kad-review/next").headers["location"], f"/tasks/{ids[1]}?pipeline=1")
+        self.assertEqual(submit(ids[1], "defer_kad").headers["location"], "/kad-review/next?result=held")
+        with session_scope() as db:
+            task = db.get(Task, ids[1])
+            self.assertEqual(task.values["last_name"], "Синтетический")
+            self.assertEqual(task.status, TaskStatus.needs_review)
+            self.assertIsNone(task.approved_by_id)
+        self.assertEqual(client.get("/kad-review/next").headers["location"], f"/tasks/{ids[2]}?pipeline=1")
+        with patch("app.services.assignments.create_debtor_card_from_task") as save:
+            self.assertEqual(submit(ids[2], "save_and_exit").headers["location"], "/kad-review/next?result=local")
+            save.assert_called_once()
+        with (patch("app.services.person_submission.admit", return_value="nonce"),
+              patch("app.api.routes_tasks.enqueue_person_submission") as send):
+            self.assertEqual(submit(ids[3], "save_to_sro").headers["location"], "/kad-review/next?result=queued")
+            send.assert_called_once_with(ids[3], owner, "nonce")
+        self.assertEqual(client.get("/kad-review/next").headers["location"], "/intake-history?source=kad")
+        self.assertEqual(client.get("/kad-review/results.xlsx").status_code, 200)
+
     def test_personal_review_queue_filters_before_pagination(self):
         owner, colleague = self.users
         first = self.create_run(owner, "1" * 48, self.source())

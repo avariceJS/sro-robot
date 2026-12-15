@@ -1,6 +1,7 @@
 """Employee-bound docket list. Only exact KAD receipts establish progress."""
 
 from base64 import urlsafe_b64encode
+from datetime import datetime
 import json
 import re
 from uuid import uuid4
@@ -38,6 +39,31 @@ def parse_dockets(raw: str) -> list[str]:
     return dockets
 
 
+def parse_rows(raw: str) -> list[dict]:
+    rows = []
+    for line, text in enumerate(raw.splitlines(), 1):
+        if not text.strip():
+            continue
+        value, sep, date = text.partition("|")
+        numbers = parse_dockets(value)
+        try:
+            if sep and len(numbers) != 1:
+                raise ValueError
+            stamp = datetime.strptime(date.strip(), "%d.%m.%Y").date().isoformat() if sep else ""
+        except ValueError:
+            raise ValueError(f"Строка {line} — проверьте дело и дату акта.") from None
+        for number in numbers:
+            row = {"caseNumber": number, **({"actDate": stamp} if stamp else {})}
+            if row in rows:
+                raise ValueError(f"Строка {line} — дело уже есть в списке.")
+            rows.append(row)
+            if len(rows) > MAX_DOCKETS:
+                raise ValueError("За один раз можно добавить до 50 дел.")
+    if not rows:
+        raise ValueError("Введите номера дел.")
+    return rows
+
+
 def _cipher(secret: str, user_id: int) -> Fernet:
     if len(secret) < 32:
         raise ValueError("Для списка дел нужно настроить ключ приложения.")
@@ -51,7 +77,7 @@ def queue_state(db: Session, user_id: int, secret: str, *, raw: str, token: str)
         raise ValueError("Укажите один список дел.")
     cipher = _cipher(secret, user_id)
     if raw:
-        items = [{"caseNumber": number, "requestId": str(uuid4())} for number in parse_dockets(raw)]
+        items = [{**row, "requestId": str(uuid4())} for row in parse_rows(raw)]
         token = cipher.encrypt(json.dumps(items, ensure_ascii=False).encode()).decode()
     else:
         try:
@@ -66,13 +92,13 @@ def queue_state(db: Session, user_id: int, secret: str, *, raw: str, token: str)
     receipt = KadImportRequestReceipt
     rows = db.execute(select(
         receipt.request_hash, receipt.source_metadata["caseNumber"].astext,
-        receipt.source_metadata["requestId"].astext, Task.id,
+        receipt.source_metadata["requestId"].astext, receipt.source_metadata["actDate"].astext, Task.id,
     ).outerjoin(Task, Task.intake_operation_id == receipt.operation_id)
         .where(receipt.user_id == user_id, receipt.request_hash.in_(by_hash)))
-    for key, number, run, task_id in rows:
+    for key, number, run, stamp, task_id in rows:
         item = by_hash[key]
         if (not task_id or item["caseNumber"] != number or item["requestId"] != run
-                or "task_url" in item):
+                or item.get("actDate") != stamp or "task_url" in item):
             raise ValueError("Не удалось сверить квитанцию. Проверьте поступления из КАД.")
         item["task_url"] = f"/tasks/{task_id}"
     return {"token": token, "items": items}

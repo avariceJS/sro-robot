@@ -66,9 +66,11 @@ def active_ocr_task_ids(task_ids: set[int]) -> set[int]:
         raise QueueUnavailable(type(exc).__name__) from None
 
 
-def _enqueue(queue: Queue, function, *args, job_id: str | None = None) -> str:
+def _enqueue(queue: Queue, function, *args, job_id: str | None = None, at_front: bool = False) -> str:
     try:
         options = {"job_id": job_id} if job_id is not None else {}
+        if at_front:
+            options['at_front'] = True
         return queue.enqueue(function, *args, **options).id
     except (RedisError, OSError, TimeoutError) as exc:
         raise QueueUnavailable(type(exc).__name__) from None
@@ -102,7 +104,7 @@ def enqueue_sro_form_preview(task_id: int, user_id: int, *, job_id: str | None =
 def enqueue_person_submission(task_id: int, user_id: int, nonce: str) -> str:
     from .jobs import submit_person
 
-    return _enqueue(sro_preview_queue, submit_person, task_id, user_id, nonce)
+    return _enqueue(sro_preview_queue, submit_person, task_id, user_id, nonce, at_front=True)
 
 
 def enqueue_sro_durable_save(task_id: int, user_id: int, expected_token: str,

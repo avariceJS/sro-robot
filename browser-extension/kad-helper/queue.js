@@ -48,15 +48,18 @@ globalThis.SroKadQueue = function (panel, employee, bridge) {
       : accepted || saved.deferred?.length ? 'Продолжить поиск' : 'Начать поиск';
     pause.hidden = !active;
     pause.disabled = stopping;
-    if (items.length) message('Принято PDF · ' + accepted + ' из ' + items.length);
+    if (items.length) {
+      const held = items.filter(item => !item.task_url && saved.deferred?.includes(item.requestId)).length;
+      message('Принято PDF · ' + accepted + ' из ' + items.length + (held ? ' · Отложено ' + held : ''));
+    }
     list.replaceChildren();
     for (const item of items) {
       const row = document.createElement('li');
       const number = document.createElement('span');
-      number.textContent = item.caseNumber;
+      number.textContent = item.caseNumber + (item.actDate ? ' | ' + item.actDate.split('-').reverse().join('.') : '');
       const result = document.createElement(item.task_url ? 'a' : 'span');
       if (item.task_url) {
-        result.href = item.task_url;
+        result.href = item.task_url + '?pipeline=1';
         result.textContent = 'Открыть задание';
         result.target = '_blank';
         result.rel = 'noopener';
@@ -82,7 +85,7 @@ globalThis.SroKadQueue = function (panel, employee, bridge) {
   }
   async function refresh(raw = '') {
     if (saved?.damaged) throw new Error('Список повреждён. Уберите его и проверьте журнал КАД.');
-    const body = new URLSearchParams({employee, ...(saved ? {token: saved.token} : {dockets: raw})});
+    const body = new URLSearchParams({employee, dated_queue: '1', ...(saved ? {token: saved.token} : {dockets: raw})});
     const response = await fetch('/kad-helper/queue', {
       method: 'POST', credentials: 'same-origin', redirect: 'error', cache: 'no-store',
       signal: AbortSignal.timeout(15000), body,
@@ -153,7 +156,7 @@ globalThis.SroKadQueue = function (panel, employee, bridge) {
             if (!window.confirm('Квитанции пока нет. Продолжить приём с тем же ключом? При утрате PDF помощник заново найдёт дело в КАД.')) return;
           } else return;
         }
-        if (!nextRow() && saved.deferred?.length) write({...saved, deferred: []});
+        if (!nextRow() && saved.deferred?.length) write({...saved, deferred: [], manual: true});
         while (!stopping) {
           const row = nextRow();
           if (!row) break;
@@ -171,10 +174,12 @@ globalThis.SroKadQueue = function (panel, employee, bridge) {
             const previous = saved;
             write({...saved, transferring: row.requestId, fingerprint});
             return () => write(previous);
-          });
+          }, !saved.manual && !saved.transferring && items.length > 1);
           await refresh();
           const receipt = items.find(item => item.requestId === row.requestId)?.task_url;
-          if (!receipt || !url || url !== receipt) {
+          if (url?.deferred === true && !receipt && !saved.transferring && nextRow()?.requestId === row.requestId) {
+            write({...saved, deferred: [...(saved.deferred || []), row.requestId]});
+          } else if (!receipt || !url || url !== receipt) {
             notice = saved.transferring ? 'Приём не подтверждён. Проверьте квитанцию перед продолжением.'
               : 'Поиск приостановлен. Проверьте результат текущего дела.';
             break;
@@ -195,6 +200,7 @@ globalThis.SroKadQueue = function (panel, employee, bridge) {
     }
   }
   if (!navigator.locks) return;
+  panel.dataset.datedQueue = '1';
   panel.hidden = false;
   start.addEventListener('click', () => execute('start'));
   clear.addEventListener('click', () => execute('clear'));

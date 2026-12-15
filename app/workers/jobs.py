@@ -68,7 +68,12 @@ def _recognize_document(profile, path, budget, *, kad_source: dict | None):
         logger.warning("DeepSeek credential unavailable; using local recognition")
     if key:
         try:
-            card = DeepSeek(key, budget).parse(path, **limits, expected_kad_case=expected_case)
+            if expected_case:
+                selected = next((item for item in kad_source.get("candidates", [])
+                                 if item.get("url") == kad_source.get("selectedUrl")), {})
+                kad_dates = tuple(filter(None, (kad_source.get("actDate"), selected.get("actDate"))))
+            card = DeepSeek(key, budget).parse(path, **limits, expected_kad_case=expected_case,
+                                               kad_dates=kad_dates if expected_case else ())
             check_case(kad_source, card)
         except DeepSeekUnavailable as exc:
             logger.warning("DeepSeek recognition unavailable reason=%s; using local recognition", exc)
@@ -108,6 +113,7 @@ def recognize(task_id: int) -> None:
                 if not task_service.claim_unleased_task(db, task):
                     return
             kad_source = (task.recognized or {}).get(SOURCE_KEY)
+            intake_actor = getattr(task, "assignee_id", None)
             path = task.document.stored_path
             content_hash = task.document.content_hash
             profile = get_profile(task.profile)
@@ -212,6 +218,13 @@ def recognize(task_id: int) -> None:
         return
 
     if recognized_saved:
+        if kad_source and type(intake_actor) is int and person_submission.enabled():
+            from ..services import kad_review
+            from .queues import _enqueue, sro_preview_queue, QueueUnavailable
+            try:
+                _enqueue(sro_preview_queue, kad_review.lookup, task_id, intake_actor)
+            except QueueUnavailable:
+                logger.warning("Read-only duplicate check could not be queued")
         try:
             _resolve_and_enqueue_mixed_preview(task_id)
         except Exception as exc:

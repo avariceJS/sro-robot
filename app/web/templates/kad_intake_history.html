@@ -7,7 +7,9 @@
 </header>
 <p id="poll-warning" class="notice danger" role="status" hidden>Не удалось обновить очередь. Проверьте подключение.</p>
 {% if request.query_params.get('local') == 'saved' %}<p role="status">Карточка сохранена в нашей системе.</p>{% endif %}
+{% include "_kad_notice.html" %}
 <nav class="actions" aria-label="Отбор документов">
+  <a href="/kad-review/next" class="btn-primary">Начать сверку →</a>
   <a href="?source=kad" class="{{ 'btn-secondary' if ready else 'btn-primary' }}">Все поступления</a>
   <a href="?source=kad&amp;ready=1" class="{{ 'btn-primary' if ready else 'btn-secondary' }}">К сверке</a>
   <a href="{{ url_for('intake_history_page') }}">Ручные загрузки</a>
@@ -15,7 +17,14 @@
 <section id="kad-receipts" hx-get="{{ request.url.path }}?source=kad&amp;page={{ page }}&amp;ready={{ 1 if ready else 0 }}"
          hx-trigger="every 6s" hx-select="#kad-receipts" hx-swap="outerHTML"
          class="panel app-worklist intake-worklist kad-receipts" aria-label="Принятые акты КАД">
-  <p class="muted">Всего · {{ total }}. Статусы обновляются автоматически.</p>
+  <div class="kad-counts">
+    {% for key, title in groups.items() %}{% if counts[key] or key in ('ready','attention','pending','duplicate','failed') %}
+    <div data-group="{{ key }}"><strong>{{ counts[key] }}</strong> {{ title }}</div>
+    {% endif %}{% endfor %}
+  </div>
+  <div class="actions"><span class="muted">На странице {{ acts|length }} из {{ total }} · обновление каждые 6 секунд</span>
+    {% if acts %}<a href="/kad-review/results.xlsx?page={{ page }}&amp;ready={{ 1 if ready else 0 }}">Скачать страницу в Excel</a>{% endif %}
+  </div>
   {% if acts %}
   <div class="table-wrap app-table-wrap"><table role="table">
     <thead role="rowgroup"><tr role="row">
@@ -27,17 +36,24 @@
     </tr></thead>
     <tbody role="rowgroup">
       {% for act in acts %}
+      {% set review_url = url_for('task_page', task_id=act.task_id).include_query_params(pipeline=1) %}
       <tr role="row">
-        <td role="cell"><a class="primary-link" href="{{ url_for('task_page', task_id=act.task_id) }}">{{ act.case_number or 'Открыть задание' }}</a></td>
+        <td role="cell"><a class="primary-link" href="{{ review_url }}">{{ act.case_number or 'Открыть задание' }}</a></td>
         <td role="cell">
           {{ act.act_label or 'PDF из КАД' }}
           {% if act.requested_date %}<small>Дата акта в запросе {{ act.requested_date.strftime('%d.%m.%Y') }}</small>{% endif %}
         </td>
         <td role="cell">{{ received_time(act.received_at) }}</td>
-        <td role="cell">{{ act.status }}</td>
+        <td role="cell"><strong data-group="{{ act.group }}">{{ groups[act.group] if act.review else act.status }}</strong>
+          {% if act.review and act.reasons %}<small>{{ act.reasons|join(' · ') }}</small>{% endif %}
+          {% if act.review and act.second %}<small>{{ act.second }}</small>{% endif %}
+          {% if act.lookup == 'unavailable' %}<small>Реестр не ответил. Проверим перед записью.</small>{% endif %}
+        </td>
         <td role="cell">
           {% if act.saved_url %}<a href="{{ act.saved_url }}" target="_blank" rel="noopener noreferrer">Открыть в СРОАрбитре ↗</a>
-          {% else %}<a class="{{ 'btn-primary' if act.review else 'primary-link' }}" href="{{ url_for('task_page', task_id=act.task_id) }}">{{ 'Сверить' if act.review else 'Открыть' }}</a>{% endif %}
+          {% else %}
+          {% if act.existing_url %}<a href="{{ act.existing_url }}" target="_blank" rel="noopener noreferrer">Найдена в СРО ↗</a>{% endif %}
+          <a class="{{ 'btn-primary' if act.review else 'primary-link' }}" href="{{ review_url }}">{{ 'Сверить' if act.review else 'Открыть' }}</a>{% endif %}
         </td>
       </tr>
       {% endfor %}

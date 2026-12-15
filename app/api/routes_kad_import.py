@@ -6,7 +6,7 @@ from urllib.parse import urlencode
 from uuid import NAMESPACE_URL, uuid5
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
-from fastapi.responses import JSONResponse, RedirectResponse
+from fastapi.responses import JSONResponse, RedirectResponse, Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 from starlette.datastructures import UploadFile
@@ -19,16 +19,76 @@ from ..observability import request_id_from_scope
 from ..services import outbox, tasks
 from ..services.artifacts import read_document
 from ..services.kad_import import ACT_DATE_CAPTION_UNVERIFIED, OFFICE_INSPECTION, SOURCE_KEY, STORED_PDF_DATE_CHECK, validate_source
-from ..services import kad_operations, kad_queue
+from ..services import bulk, kad_excel, kad_operations, kad_queue, kad_review
 from ..settings import settings
 from ..workers.queues import QueueUnavailable
 
 router = APIRouter(tags=["tasks"])
 
 
+def _excel_response(rows=None):
+    name = "kad-template" if rows is None else "kad-results"
+    return Response(kad_excel.workbook(rows), media_type=kad_excel.MIME, headers={
+        "Content-Disposition": f'attachment; filename="{name}.xlsx"', "Cache-Control": "private, no-store",
+    })
+
+
+@router.get("/kad-review/template.xlsx")
+def template_excel(user: User = Depends(current_user)):
+    return _excel_response()
+
+
+@router.post("/kad-review/import.xlsx")
+async def read_excel(request: Request, employee: int, user: User = Depends(current_user)):
+    from starlette.concurrency import run_in_threadpool
+    if employee != user.id:
+        raise HTTPException(409, "Учётная запись изменилась.")
+    try:
+        raw = await run_in_threadpool(kad_excel.read, await request.body())
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
+    return JSONResponse({"dockets": raw}, headers={"Cache-Control": "no-store"})
+
+
+@router.get("/kad-review/results.xlsx")
+def results_excel(request: Request, page: int = 1, ready: bool = False,
+                  user: User = Depends(current_user), db: Session = Depends(get_session)):
+    history = bulk.personal_kad_history_page(db, user.id, min(max(page, 1), 100000),
+                                              ready=ready, held=kad_review.held(request, user.id))
+    return _excel_response(history["acts"])
+
+
+@router.post("/kad-review/results.xlsx")
+def queue_excel(request: Request, employee: int = Form(...), token: str = Form(..., max_length=16384),
+                user: User = Depends(current_user), db: Session = Depends(get_session)):
+    if employee != user.id:
+        raise HTTPException(409, "Учётная запись изменилась.")
+    try:
+        rows = kad_queue.queue_state(db, user.id, settings.secret_key, raw="", token=token)["items"]
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
+    ids = [int(row["task_url"].split("/")[-1]) for row in rows if row.get("task_url")]
+    history = bulk.personal_kad_history_page(db, user.id, 1, task_ids=ids, held=kad_review.held(request, user.id))
+    by_url = {f'/tasks/{act["task_id"]}': act for act in history["acts"]}
+    return _excel_response([by_url.get(row.get("task_url"), {
+        "case_number": row["caseNumber"], "act_date": row.get("actDate"), "status": "Приём PDF не подтверждён",
+    }) for row in rows])
+
+
+@router.get("/kad-review/next")
+def next_review(request: Request, user: User = Depends(current_user), db: Session = Depends(get_session)):
+    task_id = bulk.next_kad_review(db, user.id, kad_review.held(request, user.id))
+    target = f"/tasks/{task_id}?pipeline=1" if task_id else "/intake-history?source=kad"
+    result = request.query_params.get("result")
+    if result in ("local", "queued", "held"):
+        target += "&result=" + result
+    return RedirectResponse(target, status_code=303)
+
+
 @router.post("/kad-helper/queue")
 def docket_queue(
     employee: int = Form(...),
+    dated_queue: bool = Form(False),
     dockets: str = Form("", max_length=4096),
     token: str = Form("", max_length=16384),
     user: User = Depends(current_user),
@@ -40,6 +100,8 @@ def docket_queue(
         state = kad_queue.queue_state(db, user.id, settings.secret_key, raw=dockets, token=token)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from None
+    if not dated_queue and any(row.get("actDate") for row in state["items"]):
+        raise HTTPException(422, "Для списка с датами обновите помощник КАД до версии 0.3.10.")
     return JSONResponse(state, headers={"Cache-Control": "no-store"})
 
 

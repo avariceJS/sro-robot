@@ -611,6 +611,8 @@ class ActionRequestAdmissionMiddleware:
             if scope.get("path") == "/upload-batches"
             else self.max_request_bytes
         )
+        if scope.get("path") == "/kad-review/import.xlsx":
+            request_limit = 1024 * 1024
         if content_lengths and _decimal_exceeds(content_lengths[0], request_limit):
             await PlainTextResponse("Слишком большой запрос", status_code=413)(scope, receive, send)
             return

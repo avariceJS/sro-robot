@@ -354,7 +354,7 @@ def kad_case_work(db: Session, number: str) -> dict:
     return {"matches": matches, "more": len(rows) > limit}
 
 
-def personal_kad_history_page(db: Session, user_id: int, page: int, *, ready: bool = False) -> dict:
+def _personal_kad_scope(user_id: int):
     """List the employee's exact accepted KAD acts, including acknowledged replays."""
     # Older owned imports may predate the separate KAD request receipt table.
     activity = union_all(
@@ -385,6 +385,24 @@ def personal_kad_history_page(db: Session, user_id: int, page: int, *, ready: bo
             ).exists(),
         )
     )
+    return scope, latest.c.received_at
+
+
+def next_kad_review(db, user_id, held):
+    scope, received = _personal_kad_scope(user_id)
+    return db.scalar(scope.outerjoin(KadSourceRun, KadSourceRun.task_id == Task.id).with_only_columns(Task.id).where(
+        Task.status == TaskStatus.needs_review, Task.id.not_in(held),
+        Task.scenario.in_(("person_card", "entity_review")),
+        kad_operations.latest_completed_run_clause(),
+    ).order_by(received, Task.id).limit(1))
+
+
+def personal_kad_history_page(db: Session, user_id: int, page: int, *, ready: bool = False,
+                              held=(), task_ids=None) -> dict:
+    from . import kad_review
+    scope, received = _personal_kad_scope(user_id)
+    if task_ids is not None:
+        scope = scope.where(Task.id.in_(task_ids))
     if ready:
         scope = scope.where(Task.status == TaskStatus.needs_review)
     total = int(db.scalar(select(func.count()).select_from(scope.with_only_columns(Task.id).subquery())) or 0)
@@ -393,14 +411,22 @@ def personal_kad_history_page(db: Session, user_id: int, page: int, *, ready: bo
     rows = db.execute(
         scope.options(load_only(Task.id, Task.case_number, Task.recognized, Task.status, Task.dry_run,
                                 Task.browser_decision, Task.record_url, Task.preview_mode, Task.scenario,
-                                Task.preview_destination))
-        .order_by(latest.c.received_at.desc(), Task.id.desc())
+                                Task.preview_destination, Task.values, Task.approved_by_id, Task.updated_at))
+        .order_by(received.desc(), Task.id.desc())
         .offset((page - 1) * INTAKE_HISTORY_PAGE_SIZE)
         .limit(INTAKE_HISTORY_PAGE_SIZE)
     ).all()
     labels = tasks.status_labels(db, [task for task, _time in rows])
+    hints = kad_review.hints(db, user_id, [task for task, _time in rows])
+    approved = [t.id for t, _ in rows if t.status == TaskStatus.approved]
+    reviewed = set(db.scalars(select(DebtorCardDraft.source_task_id).where(
+        DebtorCardDraft.source_task_id.in_(approved), DebtorCardDraft.preparation_state == "reviewed",
+    ))) if approved else set()
+    counts = dict.fromkeys(kad_review.GROUPS, 0)
     acts = []
     for task, received_at in rows:
+        details = kad_review.describe(task, hints.get(task.id), task.id in held, local=task.id in reviewed)
+        counts[details["group"]] += 1
         source = task.recognized[kad_import.SOURCE_KEY]
         selected = next((candidate for candidate in source.get("candidates") or ()
                          if isinstance(candidate, dict) and candidate.get("url") == source.get("selectedUrl")), {})
@@ -414,11 +440,15 @@ def personal_kad_history_page(db: Session, user_id: int, page: int, *, ready: bo
             "act_label": selected.get("label"),
             "requested_date": requested_date,
             "received_at": received_at,
-            "status": labels[task.id],
+            "status": "Сохранено у нас" if task.id in reviewed else labels[task.id],
+            **details,
+            "group_title": kad_review.GROUPS[details["group"]],
             "review": task.status == TaskStatus.needs_review,
+            "act_date": _act_date(task) or (requested_date.strftime("%d.%m.%Y") if requested_date else ""),
             "saved_url": tasks.saved_sro_record_url(task),
         })
-    return {"acts": acts, "page": page, "pages": pages, "ready": ready, "total": total}
+    return {"acts": acts, "page": page, "pages": pages, "ready": ready, "total": total,
+            "counts": counts, "groups": kad_review.GROUPS}
 
 
 def intake_ocr_attempts(db: Session, operation_id: int) -> dict:

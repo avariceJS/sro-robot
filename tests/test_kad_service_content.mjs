@@ -837,3 +837,33 @@ test('a definite first rejection releases the queue fingerprint and allows defer
   assert.equal(queue.control('results').children[0].children[1].children[0].textContent, 'Отложить');
   assert.equal(h.requests.filter(entry => entry.url === '/kad-helper/import').length, 1);
 });
+
+test('multi-act choice is deferred before import and the following challenge still stops the batch', async () => {
+  const queue = queueFixture();
+  queue.items.push({caseNumber: 'А99-2/2099', requestId: '00000000-0000-0000-0000-000000000001'});
+  const h = await harness({queue, employee: '7', bridgeStatus: [
+    {phase: 'documents', caseNumber: CASE, requestedDate: null, candidates: [{}, {}]},
+    {phase: 'stopped', reason: 'challenge'},
+  ]});
+  queue.control('list').value = CASE;
+  await queue.click('start');
+  await queue.click('start');
+  assert.deepEqual(JSON.parse(queue.data.get('sro-kad-queue-v1:7')).deferred, [RUN]);
+  assert.equal(h.messages.filter(m => m.type === 'bridge-start').length, 2);
+  assert.deepEqual(h.messages.filter(m => m.type === 'bridge-finish').map(m => m.requestId), [RUN, queue.items[1].requestId]);
+  assert.equal(h.messages.some(m => m.type === 'bridge-select'), false);
+  assert.equal(h.requests.some(r => r.url === '/kad-helper/import'), false);
+  assert.equal(h.status.textContent, 'challenge');
+});
+
+test('dated list requires the exact requested date before PDF transfer', async () => {
+  const queue = queueFixture();
+  queue.items[0].actDate = '2099-01-19';
+  const h = await harness({queue, employee: '7'});
+  queue.control('list').value = CASE;
+  await queue.click('start');
+  await queue.click('start');
+  assert.equal(h.messages.find(m => m.type === 'bridge-start').actDate, '2099-01-19');
+  assert.equal(h.requests.some(r => r.url === '/kad-helper/import'), false);
+  assert.equal(JSON.parse(queue.data.get('sro-kad-queue-v1:7')).transferring, undefined);
+});

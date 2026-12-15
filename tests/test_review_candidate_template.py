@@ -132,6 +132,14 @@ class ReviewCandidateTemplateTests(unittest.TestCase):
             open_sro_form_available=True, review_token="current",
         )
         template = templates.env.get_template("review.html")
+        page = template.render(**{**context, "open_sro_form_available": False},
+                               direct_save_available=True, pipeline=True,
+                               kad_check={"reasons": ["Сверьте адрес"], "second": "Есть расхождения",
+                                          "differences": ["address"]})
+        form = page.split('id="review-form"')[1].split('</form>')[0]
+        self.assertEqual(form.count("return_to=next"), 3)
+        for action in ("Сохранить у нас и следующее", "Сохранить в СРО и следующее", "Отложить", "Сверьте адрес"):
+            self.assertIn(action, form)
         self.assertIn("Открыть последнее задание по акту №17", template.render(**context, newer_kad_review=17))
         self.assertNotIn("предыдущий результат", template.render(**context))
         for staged in (None, SimpleNamespace(id=9, values={"_kad_prepared": True})):

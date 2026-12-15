@@ -356,13 +356,13 @@
   window.addEventListener('pointerdown', () => {
     if (!busy && status.dataset.state === 'permission') initialized = checkConnection();
   });
-  async function search(row = null, beforeTransfer = null) {
+  async function search(row = null, beforeTransfer = null, deferChoices = false) {
     if (busy) return;
     busy = true;
     if (manualSearch) manualSearch.hidden = true;
     delete status.dataset.quiet;
     const caseNumber = row?.caseNumber || form.elements.case_number.value;
-    const actDate = row ? null : form.elements.act_date?.value || null;
+    const actDate = row ? row.actDate || null : form.elements.act_date?.value || null;
     const verifyPrintedDate = !!actDate && dateCheckRetry?.caseNumber === caseNumber &&
       dateCheckRetry.actDate === actDate;
     let offerPrintedDate = false;
@@ -420,6 +420,18 @@
           throw error;
         }
         if (result.phase === 'documents') {
+          // Only defer a known choice before acquisition, never a challenge,
+          // a transfer, an uncertain receipt or an incomplete empty inventory.
+          if (deferChoices && row && !selectedAt && !pending.importStarted &&
+              !form.elements.kad_manual_pick?.checked && result.caseNumber === row.caseNumber &&
+              (result.requestedDate || null) === actDate && result.candidates?.length &&
+              (result.candidates.length > 1 || actDate)) {
+            pending.cancelRequested = true;
+            save();
+            await finishCancelledSearch();
+            completedRow = {deferred: true};
+            return;
+          }
           status.textContent = 'Выберите судебный акт ниже.';
           showCandidateChoices(result);
           if (!(result.candidates || []).length) {
@@ -446,8 +458,9 @@
         return;
       }
       if (result?.phase !== 'ready') throw new Error('Истекло время ожидания. Поиск не повторялся.');
-      status.textContent = 'Передаю PDF на локальное распознавание…';
-      if (row && (row.caseNumber !== result.source?.caseNumber || row.requestId !== result.source?.requestId)) {
+      status.textContent = 'Передаю PDF на распознавание…';
+      if (row && (row.caseNumber !== result.source?.caseNumber || row.requestId !== result.source?.requestId ||
+          (result.source?.actDate || null) !== actDate)) {
         throw new Error('Документ относится к другому запуску. Проверьте дело.');
       }
       const binary = atob(result.body);
@@ -611,10 +624,10 @@
           save();
         }
       },
-      async run(row, beforeTransfer) {
+      async run(row, beforeTransfer, deferChoices) {
         if (pending && pending.requestId !== row.requestId) throw new Error('Сначала завершите прежний поиск.');
         completedRow = null;
-        await search(row, beforeTransfer);
+        await search(row, beforeTransfer, deferChoices);
         if (completedRow) {
           status.textContent = '';
           status.dataset.quiet = '';

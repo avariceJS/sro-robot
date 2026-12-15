@@ -873,6 +873,9 @@ def save_recognized(db: Session, task: Task, card) -> bool:
     engine = getattr(card, "recognition_engine", None)
     if engine in ("deepseek-flash", "local", "local_fallback"):
         task.recognized["_recognition_engine"] = engine
+    report = getattr(card, "review_check", None)
+    if source and isinstance(report, dict):
+        task.recognized["_review_check_v1"] = report
     suggestions = getattr(card, "review_suggestions", None)
     if suggestions:
         task.recognized[REVIEW_SUGGESTIONS_KEY] = suggestions
