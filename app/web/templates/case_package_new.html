@@ -6,6 +6,7 @@
   <p>Документы и назначения добавляются вручную.</p>
   {% if error %}<p class="field-warning" role="alert">{{ error }}</p>{% endif %}
   <form method="post" action="{{ url_for('create_case_package') }}" class="form-grid">
+    <input type="hidden" name="employee" value="{{ user.id }}">
     <input type="hidden" name="request_key" value="{{ request_key }}">
     <label>Название папки<input class="input" name="title" maxlength="255" required value="{{ title }}" autocomplete="off"></label>
     <label>Номер дела (необязательно)<input class="input" name="case_number" maxlength="64" value="{{ case_number }}" autocomplete="off"></label>

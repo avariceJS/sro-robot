@@ -105,7 +105,11 @@
         {% endif %}
         <span class="staff-avatar" aria-hidden="true">{{ employee[:1]|upper }}</span>
         <span class="employee" title="{{ employee }}">{{ employee }}</span>
-        <form class="inline" method="post" action="{{ url_for('logout') }}"><button class="btn app-logout" data-variant="ghost" data-size="icon" type="submit" title="Выйти">{{ icon("logout") }}<span class="sr-only">Выйти</span></button></form>
+        <form class="inline" method="post" action="{{ url_for('logout') }}">
+          {% set login_employee = request.scope.get('session', {}).get('user_id') if request.scope is defined else none %}
+          {% if login_employee %}<input type="hidden" name="employee" value="{{ login_employee }}">{% endif %}
+          <button class="btn app-logout" data-variant="ghost" data-size="icon" type="submit" title="Выйти">{{ icon("logout") }}<span class="sr-only">Выйти</span></button>
+        </form>
       </div>
     </header>
     {% if mode_switch and test_mode %}

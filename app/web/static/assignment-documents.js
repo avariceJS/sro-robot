@@ -39,7 +39,7 @@ if (sroPrint) {
         method: "POST",
         credentials: "same-origin",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ forms }),
+        body: JSON.stringify({ forms, employee: Number(sroPrint.dataset.employee) }),
         signal: AbortSignal.timeout(120_000),
       });
       const result = await response.json();
@@ -155,6 +155,7 @@ if (packageUpload) {
     const data = new FormData();
     data.set("scope", slot.scope);
     data.set("version", slot.version);
+    if (packageUpload.dataset.employee) data.set("employee", packageUpload.dataset.employee);
     data.set("file", entry.file);
     try {
       const response = await fetch(slot.uploadUrl, {

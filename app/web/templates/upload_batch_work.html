@@ -52,6 +52,7 @@
   <a href="{{ url_for('upload_batch_work_page', batch_id=batch.id).include_query_params(registry='assignments') }}"{% if selected_registry == 'assignments' %} aria-current="page"{% endif %}>Назначения · {{ mixed_all_counts.assignments }}</a>
 </nav>
 <section class="mixed-batch" id="mixed-batch"
+         data-employee="{{ user.id }}"
          data-batch-id="{{ mixed.batch_id }}"
          data-api-url="{{ mixed_api_url }}"
          data-prepare-url="{{ mixed_prepare_url }}"

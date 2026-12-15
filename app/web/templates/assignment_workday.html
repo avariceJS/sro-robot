@@ -29,7 +29,7 @@
   <p>Готовых комплектов для отправки: {{ ready_to_send }} из {{ entries|length }}.</p>
   <p class="muted">Откройте дело, чтобы скачать отдельные документы или полный комплект. В архив за день входят проверенные оригиналы и проекты протоколов без согласий.</p>
   {% if can_receive %}
-  <button type="button" id="receive-workday-forms" disabled>Получить выписки и письма из СРОАрбитр</button>
+  <button type="button" id="receive-workday-forms" data-employee="{{ user.id }}" disabled>Получить выписки и письма из СРОАрбитр</button>
   <p id="workday-receive-status" role="status" aria-live="polite" hidden></p>
   {% endif %}
   <div class="table-container">

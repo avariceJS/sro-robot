@@ -68,7 +68,7 @@
 <section class="panel" aria-labelledby="court-package-sro-heading">
   <h2 id="court-package-sro-heading">Получить формы из СРОАрбитр</h2>
   <form id="court-package-sro" method="post" action="{{ url_for('receive_assignment_forms', assignment_id=draft.id) }}"
-        data-slots="{{ sro_slots|tojson|forceescape }}">
+        data-employee="{{ user.id }}" data-slots="{{ sro_slots|tojson|forceescape }}">
     {% for slot in sro_slots %}
     <p><label><input type="checkbox" name="form" value="{{ slot.kind }}"> {{ slot.label }}</label></p>
     {% endfor %}
@@ -98,7 +98,7 @@
 {% endif %}
 {% if upload_slots %}
 <section class="panel court-package-upload" id="court-package-upload" hidden
-  aria-labelledby="court-package-upload-heading" data-slots="{{ upload_slots|tojson|forceescape }}">
+  aria-labelledby="court-package-upload-heading" data-employee="{{ user.id }}" data-slots="{{ upload_slots|tojson|forceescape }}">
   <h2 id="court-package-upload-heading">Загрузить файлы комплекта</h2>
   <form>
     <p>

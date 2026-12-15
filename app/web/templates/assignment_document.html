@@ -61,6 +61,7 @@
       {% endif %}
       {% if not missing and state == 'pending' %}
       <form method="post" action="{{ url_for('review_assignment_document', assignment_id=draft.id, kind=kind) }}">
+        <input type="hidden" name="employee" value="{{ user.id }}">
         <input type="hidden" name="version" value="{{ version }}">
         <input type="hidden" name="scope" value="{{ scope }}">
         {% if kind == 'consent' %}
@@ -74,6 +75,7 @@
       </form>
       {% elif not missing and state == 'reviewed' %}
       <form method="post" action="{{ url_for('review_assignment_document', assignment_id=draft.id, kind=kind) }}">
+        <input type="hidden" name="employee" value="{{ user.id }}">
         <input type="hidden" name="version" value="{{ version }}">
         <input type="hidden" name="scope" value="{{ scope }}">
         <button class="btn" data-variant="outline" type="submit" name="action" value="clear">{{ 'Снять подтверждение согласия' if kind == 'consent' else 'Отменить сверку' }}</button>
@@ -95,6 +97,7 @@
       <p class="muted" id="court-file-upload-format">{{ 'Подписанный оригинал в PDF' if kind == 'consent' else 'Форма из СРОАрбитр в PDF или DOCX. При загрузке Word будет преобразован в PDF' }}. До 10 МБ.</p>
       <form method="post" enctype="multipart/form-data" data-court-file-upload
         action="{{ url_for('upload_assignment_document', assignment_id=draft.id, kind=kind) }}">
+        <input type="hidden" name="employee" value="{{ user.id }}">
         <input type="hidden" name="version" value="{{ version }}">
         <input type="hidden" name="scope" value="{{ scope }}">
         <p><input type="file" name="file" aria-label="Файл документа" aria-describedby="court-file-upload-format" accept="{{ '.pdf' if kind == 'consent' else '.pdf,.docx' }}" required></p>

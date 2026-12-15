@@ -19,7 +19,8 @@
           const forms = JSON.parse(input.dataset.forms);
           const response = await fetch(input.dataset.workdaySroUrl, {
             method: 'POST', redirect: 'error', signal: AbortSignal.timeout(120_000),
-            headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ forms }),
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ forms, employee: Number(receive.dataset.employee) }),
           });
           const result = await response.json();
           const count = result.loaded?.length || 0;

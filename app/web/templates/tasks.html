@@ -167,6 +167,7 @@
 {% endif %}
   {% if not mixed_upload %}<p class="muted">До {{ upload_max_batch_files }} PDF и фотографий за загрузку.</p>{% endif %}
   <form id="document-upload-form" method="post" action="{{ url_for('upload_documents') }}" enctype="multipart/form-data"
+        data-employee="{{ user.id }}"
         data-mixed-batch="true"
         {% if mixed_upload %}data-common-upload="true"{% endif %}
         data-recognition-only="true"

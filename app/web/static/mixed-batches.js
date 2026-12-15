@@ -469,6 +469,7 @@
           file_indices: Array.from({ length: state.total }, (_item, index) => index),
           snapshot_token: state.snapshot_token,
           request_key: randomRequestKey(cryptoApi),
+          employee: form.dataset.employee,
         }, fetchImpl);
         const linkNode = link(documentApi, `/upload-batches/${batchId}/work`, "Открыть распределение и проверку");
         if (status) {
@@ -560,6 +561,7 @@
             file_index: fileIndex,
             snapshot_token: latestState.snapshot_token,
             request_key: randomRequestKey(cryptoApi),
+            employee: rootNode.dataset.employee,
           }, fetchImpl);
           const statusKey = result.status === "succeeded" ? "local_finalization_succeeded"
             : result.status === "failed" ? "local_finalization_failed"
@@ -625,7 +627,7 @@
     const url = action === "save" ? rootNode.dataset.saveUrl : rootNode.dataset.prepareUrl;
     const localResult = [];
     try {
-      const response = await postAction(url, payload, fetchImpl);
+      const response = await postAction(url, { ...payload, employee: rootNode.dataset.employee }, fetchImpl);
       return Array.isArray(response.results) ? response.results : localResult;
     } catch (error) {
       return payload.items
