@@ -35,12 +35,19 @@ class _Locator:
             ),
             continue_=MagicMock(),
             abort=MagicMock(),
+            fetch=MagicMock(return_value=SimpleNamespace(
+                status=self.context.response_status, headers=self.context.response_headers,
+            )),
+            fulfill=MagicMock(),
         )
         self.context.route_handler(route)
         self.context.login_route = route
+        self.context.response.value = SimpleNamespace(
+            request=route.request, status=self.context.response_status,
+        )
 
     def inner_text(self, timeout: int) -> str:
-        return "Вы вошли как Synthetic Operator"
+        return self.context.body
 
 
 class _Page:
@@ -50,15 +57,22 @@ class _Page:
     def locator(self, selector: str) -> _Locator:
         return _Locator(selector, self.context)
 
-    def goto(self, url: str, **_kwargs) -> None:
+    def goto(self, url: str, **_kwargs):
         self.context.visited_url = url
+        return SimpleNamespace(url=url, status=200)
 
     def wait_for_load_state(self, _state=None, **_kwargs) -> None:
         return None
 
-    def wait_for_timeout(self, _milliseconds: int) -> None:
-        return None
+    def expect_response(self, predicate, **_kwargs):
+        manager = MagicMock()
+        manager.__enter__.return_value = self.context.response
 
+        def verify(*_):
+            assert predicate(self.context.response.value)
+
+        manager.__exit__.side_effect = verify
+        return manager
 
 class _Context:
     def __init__(self) -> None:
@@ -67,6 +81,10 @@ class _Context:
         self.login_route = None
         self.visited_url = ""
         self.closed = False
+        self.response = SimpleNamespace()
+        self.response_status = 200
+        self.response_headers = {}
+        self.body = "Вы вошли как Synthetic Operator"
 
     def set_default_timeout(self, _timeout: int) -> None:
         return None
@@ -88,6 +106,38 @@ class _Context:
 
 
 class SroAuthenticationTests(unittest.TestCase):
+    def test_external_http_outage_is_not_a_credential_rejection(self) -> None:
+        context = _Context()
+        context.response_status = 503
+        context.body = "Service temporarily unavailable"
+        manager = MagicMock()
+        manager.__enter__.return_value.chromium.launch.return_value.new_context.return_value = context
+        cfg = SimpleNamespace(base_url="https://sroarbitr.sro-service.ru/default.aspx", selectors={})
+
+        with patch("sro_robot.platform.authentication.sync_playwright", return_value=manager):
+            with self.assertRaises(SroLoginError) as error:
+                authenticate_sro_credentials("synthetic-login", "synthetic-password", cfg)
+
+        self.assertEqual(error.exception.reason, "unavailable")
+
+    def test_login_redirects_cannot_replay_or_forward_credentials(self) -> None:
+        cfg = SimpleNamespace(base_url="https://sroarbitr.sro-service.ru/default.aspx", selectors={})
+        for status, destination in ((307, "/default.aspx"), (308, "/default.aspx"), (302, "https://other.invalid/")):
+            with self.subTest(status=status, destination=destination):
+                context = _Context()
+                context.response_status = status
+                context.response_headers = {"location": destination}
+                manager = MagicMock()
+                manager.__enter__.return_value.chromium.launch.return_value.new_context.return_value = context
+
+                with patch("sro_robot.platform.authentication.sync_playwright", return_value=manager):
+                    with self.assertRaises(SroLoginError) as error:
+                        authenticate_sro_credentials("synthetic-login", "synthetic-password", cfg)
+
+                self.assertEqual(error.exception.reason, "changed")
+                context.login_route.fulfill.assert_called_once_with(status=502, body="")
+                context.login_route.continue_.assert_not_called()
+
     def test_one_ordinary_login_post_returns_only_browser_state(self) -> None:
         context = _Context()
         browser = MagicMock()
@@ -110,7 +160,9 @@ class SroAuthenticationTests(unittest.TestCase):
         self.assertNotIn(b"synthetic-password", result.storage_state)
         self.assertEqual(context.filled["#Login1_UserName"], "synthetic-login")
         self.assertEqual(context.filled["#Login1_Password"], "synthetic-password")
-        self.assertTrue(context.login_route.continue_.called)
+        context.login_route.fetch.assert_called_once_with(max_redirects=0, max_retries=0, timeout=12_000)
+        context.login_route.continue_.assert_not_called()
+        context.login_route.fulfill.assert_called_once()
         self.assertTrue(context.closed)
         browser.close.assert_called_once()
 

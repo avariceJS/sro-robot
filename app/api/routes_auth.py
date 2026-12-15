@@ -101,11 +101,11 @@ def login_submit(
         except LoginAttemptLimiterUnavailable as exc:
             return _login_limiter_unavailable(request, exc, login=normalized_login)
         response_status = 401 if exc.reason == "rejected" else 503
-        response_text = (
-            "Проверьте логин и пароль СРОАрбитр"
-            if exc.reason == "rejected"
-            else "Не удалось безопасно проверить вход в СРОАрбитр. Повторите позже"
-        )
+        response_text = {
+            "rejected": "Проверьте логин и пароль СРОАрбитр",
+            "challenge": "СРОАрбитр запросил подтверждение входа. Проверьте учётную запись в СРОАрбитре.",
+            "timeout": "Проверка входа в СРОАрбитр заняла слишком много времени. Повторите позже.",
+        }.get(exc.reason, "Не удалось безопасно проверить вход в СРОАрбитр. Повторите позже")
         request_id = request_id_from_scope(request.scope)
         tasks.log(
             db,
@@ -121,7 +121,12 @@ def login_submit(
             {"error": response_text, "login": normalized_login},
             status_code=response_status,
         )
-    except Exception:
+    except Exception as exc:
+        logger.error(
+            "Login verification unavailable request_id=%s error_type=%s",
+            request_id_from_scope(request.scope) or "unavailable",
+            type(exc).__name__,
+        )
         try:
             login_attempt_limiter.finish(
                 peer, normalized_login, attempt_token, outcome="aborted"
