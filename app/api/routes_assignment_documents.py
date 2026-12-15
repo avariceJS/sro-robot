@@ -289,6 +289,9 @@ def assignment_bindings(
                     client.verify_saved(owned=client.candidate)
                     if snapshot() != data:
                         raise documents.DocumentError("Изменились реквизиты назначения.")
+                    if selection.action == "check" and submission.confirm_readback(
+                            db, keys, assignment_id, actor, selection.scope, client.candidate):
+                        db.commit()
                     return {"result": "existing"}
                 if selection.action == "check":
                     if snapshot() != data:

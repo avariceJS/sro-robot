@@ -291,6 +291,14 @@ class AssignmentEffectTests(unittest.TestCase):
                     submission.start_prepared_save(db, keys, 1, 2, changed, URL)
                 with self.assertRaises(DocumentError):
                     submission.prepared_effect(db, keys, 1, 2, changed, refresh=True)
+                self.assertFalse(submission.confirm_readback(db, keys, 1, 3, changed, URL))
+                self.assertFalse(submission.confirm_readback(db, keys, 1, 2, original, URL))
+                self.assertFalse(submission.confirm_readback(db, keys, 1, 2, changed, PERSON))
+                self.assertTrue(submission.confirm_readback(db, keys, 1, 2, changed, URL))
+                self.assertTrue(all(db.get(AssignmentSroEffect, key).confirmed_at for key in keys))
+                self.assertFalse(submission.confirm_readback(db, keys, 1, 2, changed, URL))
+                with self.assertRaises(DocumentError):
+                    submission.start_prepared_save(db, keys, 1, 2, changed, URL)
         finally:
             engine.dispose()
 
@@ -425,6 +433,22 @@ class SubmissionTests(unittest.TestCase):
         record.assert_called_once()
         self.assertEqual(record.call_args.args[-1], URL)
         self.writer.preview_screenshot.assert_not_called()
+        self.writer.save_prepared.assert_not_called()
+
+    def test_check_after_save_lost_reply_confirms_only_a_verified_registry_match(self):
+        self.writer.candidate = URL
+        self.db.get.side_effect = [
+            self.user,
+            self.user,
+            self.user,
+            SimpleNamespace(operation="assignment", assignment_id=1, user_id=self.user.id,
+                            scope=self.scope, prepared_url=URL, save_started_at=True, confirmed_at=None),
+        ]
+        self.assertEqual(self.submit("check"), {"result": "existing"})
+        self.writer.verify_saved.assert_called_once_with(owned=URL)
+        self.db.execute.assert_called_once()
+        self.db.commit.assert_called_once()
+        self.writer.prepare_new.assert_not_called()
         self.writer.save_prepared.assert_not_called()
 
     def test_numbered_receipt_and_file_share_commit_and_refuse_stale_catalogue(self):

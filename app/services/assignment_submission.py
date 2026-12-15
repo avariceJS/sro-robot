@@ -165,6 +165,17 @@ def check_available(db, keys):
         raise DocumentError("Создание уже запрашивали. Сверьте назначение в СРОАрбитре.")
 
 
+def confirm_readback(db, keys, assignment_id, user_id, scope, owned):
+    """Close the original Save claim after registry readback of its exact card."""
+    effect = db.get(AssignmentSroEffect, keys[0])
+    if (effect is None or effect.operation != "assignment" or effect.assignment_id != assignment_id
+            or effect.user_id != user_id or effect.scope != scope or effect.prepared_url != owned
+            or effect.save_started_at is None or effect.confirmed_at is not None):
+        return False
+    confirm(db, keys, "assignment", assignment_id, user_id, scope)
+    return True
+
+
 def confirm(db, keys, operation, assignment_id, user_id, scope):
     result = db.execute(update(AssignmentSroEffect).where(
         AssignmentSroEffect.key.in_(keys), AssignmentSroEffect.confirmed_at.is_(None),
