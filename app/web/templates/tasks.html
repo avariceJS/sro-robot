@@ -24,8 +24,23 @@
   {% if local_review_result == 'duplicate' %}
   <p role="status" class="field-warning">Карточка уже есть. Правки сохранены в задании.</p>
   {% endif %}
+  <form id="kad-pipeline" hidden>
+    <label for="kad-numbers">Номера дел · до 50 за раз, через пробел или с новой строки</label>
+    <textarea id="kad-numbers" rows="3" maxlength="4096" required spellcheck="false" autocomplete="off"
+              placeholder="А40-12345/2026&#10;А41-67890/2026"></textarea>
+    <div class="actions">
+      <button class="btn-primary" type="submit" id="kad-add">Распознать</button>
+      <a href="/intake-history?source=kad" target="_blank" rel="noopener">Очередь сверки ↗</a>
+      <span role="status" id="kad-pipeline-status"></span>
+    </div>
+    <p class="muted">Enter добавляет дела, Shift + Enter начинает новую строку. Оставьте вкладку открытой до приёма PDF. Сверку можно открыть в соседней вкладке.</p>
+    <p id="kad-waiting"></p>
+    <button type="button" id="kad-resume" hidden>Продолжить очередь</button>
+  </form>
   <form id="kad-browser-search" data-kad-inspect-single="1" data-kad-verify-pdf-date="1" data-kad-employee="{{ user.id }}" data-kad-import-employee="1" action="{{ url_for('tasks_page') }}" method="get">
     {% if kad_retry_case %}<p class="muted">Сверьте номер дела и дату с PDF.</p>{% endif %}
+    <details id="kad-single" open>
+    <summary>Отдельный поиск по дате или с выбором документа</summary>
     <div class="kad-search-fields">
       <label for="kad-case-number">Номер дела
         <input id="kad-case-number" type="text" name="case_number" value="{{ kad_retry_case }}" placeholder="А40-12345/2026" maxlength="64" required autocomplete="off" spellcheck="false" class="kad-search-input"{% if local_review_result or not request.query_params %} autofocus{% endif %}>
@@ -35,6 +50,7 @@
       </label>
       <button type="submit" class="btn-primary" disabled>{{ icon('kad') }}Найти дело в КАД</button>
     </div>
+    </details>
     <div id="kad-case-work" aria-live="polite" hidden></div>
     <p id="kad-act-date-help" class="sr-only">Дата на первой странице акта. Можно вставить в формате ДД.ММ.ГГГГ. Без даты будут показаны видимые документы дела.</p>
     <p id="kad-browser-status" data-state="checking"
@@ -63,7 +79,7 @@
     </div>
   </form>
   <details id="kad-queue" hidden>
-    <summary>Поиск по списку дел</summary>
+    <summary>Поиск в КАД и приём PDF</summary>
     <div class="kad-queue-panel">
       <label id="kad-queue-entry" for="kad-queue-list">До 50 дел, по одному в строке
         <textarea id="kad-queue-list" rows="4" maxlength="4096" autocomplete="off" spellcheck="false"
@@ -81,6 +97,7 @@
   </details>
   <div id="kad-candidate-choices" aria-live="polite"></div>
   <script src="{{ url_for('static', path='kad-helper-launch.js') }}?v={{ review_asset_versions['kad-helper-launch.js'] }}" defer></script>
+  <script src="{{ url_for('static', path='kad-pipeline.js') }}?v={{ review_asset_versions['kad-pipeline.js'] }}" defer></script>
   <script src="{{ url_for('static', path='kad-helper-status.js') }}?v={{ review_asset_versions['kad-helper-status.js'] }}" defer></script>
 </section>
 {% endif %}
@@ -95,7 +112,7 @@
   <form id="document-upload-form" method="post" action="{{ url_for('upload_documents') }}" enctype="multipart/form-data"
         data-mixed-batch="true"
         {% if mixed_upload %}data-common-upload="true"{% endif %}
-        data-recognition-only="{{ 'true' if recognition_only or not mixed_upload else 'false' }}"
+        data-recognition-only="true"
         data-files-per-request="{{ upload_max_files }}"
         data-max-files="{{ upload_max_batch_files }}"
         data-max-file-bytes="{{ upload_max_file_bytes }}"
@@ -114,10 +131,10 @@
       </div>
     </div>
     <div class="common-upload-submit">
-      <button type="submit" class="btn-primary">{{ 'Загрузить документы' if recognition_only else 'Загрузить и подготовить' }}</button>
+      <button type="submit" class="btn-primary">Загрузить документы</button>
       <span id="drop-selection" role="status"></span>
     </div>
-    {% if not recognition_only %}<p class="common-upload-mode muted">В СРО будут подготовлены технические карточки с фотографиями. Сохранение выполняется отдельно.</p>{% endif %}
+    <p class="common-upload-mode muted">После распознавания откройте результаты для сверки полей.</p>
     <p id="document-upload-status" role="status"></p>
     {% else %}
     <label class="drop-zone" id="document-drop-zone" for="document-files"><strong>Перетащите документы сюда</strong><span>или нажмите, чтобы выбрать файлы</span><span id="drop-selection" class="drop-selection"></span><input id="document-files" type="file" name="files" multiple required accept=".pdf,.jpg,.jpeg,.png,.heic,.tif,.tiff,.bmp,.webp"></label>
@@ -161,7 +178,7 @@
     <div class="intake-links">
       <a href="{{ url_for('kad_metrics_page') }}">{{ icon('metrics') }}Статистика КАД</a>
       <a href="{{ url_for('case_packages_page') }}">{{ icon('folder') }}Папки дел</a>
-      <a href="{{ url_for('intake_history_page').include_query_params(source='kad') }}">{{ icon('history') }}Мои поступления из КАД</a>
+      <a href="{{ url_for('intake_history_page').include_query_params(source='kad') }}" target="_blank" rel="noopener">{{ icon('history') }}Мои поступления из КАД</a>
     </div>
   </div>
   {% if rejected_task_id %}

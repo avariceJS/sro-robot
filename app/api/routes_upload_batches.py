@@ -243,7 +243,12 @@ def upload_batch_work_page(
             "mixed_prepare_url": str(request.url_for("prepare_mixed_upload_batch", batch_id=batch.id)),
             "mixed_save_url": str(request.url_for("save_mixed_upload_batch", batch_id=batch.id)),
             "mixed_reconcile_url": str(request.url_for("reconcile_mixed_local_finalization", batch_id=batch.id)),
-            "recognition_only": settings.sro_recognition_only,
+            # New batches go to field review. Keep older bound forms accessible for recovery.
+            "recognition_only": settings.sro_recognition_only or not any(
+                row.get("screenshots") or row.get("prepare_status", "not_requested") != "not_requested"
+                or row.get("can_reconcile_local") or row.get("technical_card_state") == "add_unknown"
+                for rows in mixed_all["groups"].values() for row in rows
+            ),
         },
     )
 

@@ -42,8 +42,8 @@ def test_mixed_registry_entry_renders_upload_only_page():
     assert "Выбрать папку" in rendered
     assert "data-mixed-batch=\"true\"" in rendered
     assert "Общая загрузка" in rendered
-    assert "Загрузить и подготовить" in rendered
-    assert "Сохранение выполняется отдельно." in rendered
+    assert "Загрузить документы" in rendered
+    assert "технические карточки с фотографиями" not in rendered
     assert 'id="mixed-batch"' not in rendered
     assert "История загрузок" in rendered
     assert "Найти судебное дело" not in rendered
@@ -102,7 +102,7 @@ def test_batch_work_exposes_exact_same_batch_registry_folders():
     assert "2026-11-05T" not in rendered
     assert "Результаты загрузки" in rendered
     assert "Все документы" in rendered
-    assert 'data-recognition-only="false"' in rendered
+    assert 'data-recognition-only="true"' in rendered
     assert "registry=mixed#document-upload" in rendered
 
     assert "data-batch-query" not in rendered

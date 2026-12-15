@@ -1,10 +1,21 @@
 {% extends "base.html" %}
 {% from "received_time.html" import received_time %}
-{% block title %}Мои поступления из КАД — СРО-робот{% endblock %}
+{% block title %}Очередь сверки КАД — СРО-робот{% endblock %}
 {% block content %}
-<p><a href="{{ url_for('intake_history_page') }}">Ручные загрузки</a></p>
-<header class="app-page-heading"><h1>Мои поступления из КАД</h1></header>
-<section class="panel app-worklist intake-worklist kad-receipts" aria-label="Принятые акты КАД">
+<header class="app-page-heading"><h1>Очередь сверки КАД</h1>
+  <a href="/debtors/intake">Добавить дела</a>
+</header>
+<p id="poll-warning" class="notice danger" role="status" hidden>Не удалось обновить очередь. Проверьте подключение.</p>
+{% if request.query_params.get('local') == 'saved' %}<p role="status">Карточка сохранена в нашей системе.</p>{% endif %}
+<nav class="actions" aria-label="Отбор документов">
+  <a href="?source=kad" class="{{ 'btn-secondary' if ready else 'btn-primary' }}">Все поступления</a>
+  <a href="?source=kad&amp;ready=1" class="{{ 'btn-primary' if ready else 'btn-secondary' }}">К сверке</a>
+  <a href="{{ url_for('intake_history_page') }}">Ручные загрузки</a>
+</nav>
+<section id="kad-receipts" hx-get="{{ request.url.path }}?source=kad&amp;page={{ page }}&amp;ready={{ 1 if ready else 0 }}"
+         hx-trigger="every 6s" hx-select="#kad-receipts" hx-swap="outerHTML"
+         class="panel app-worklist intake-worklist kad-receipts" aria-label="Принятые акты КАД">
+  <p class="muted">Всего · {{ total }}. Статусы обновляются автоматически.</p>
   {% if acts %}
   <div class="table-wrap app-table-wrap"><table role="table">
     <thead role="rowgroup"><tr role="row">
@@ -12,6 +23,7 @@
       <th scope="col" role="columnheader">Судебный акт</th>
       <th scope="col" role="columnheader">Приём</th>
       <th scope="col" role="columnheader">Статус</th>
+      <th scope="col" role="columnheader">Действие</th>
     </tr></thead>
     <tbody role="rowgroup">
       {% for act in acts %}
@@ -23,18 +35,22 @@
         </td>
         <td role="cell">{{ received_time(act.received_at) }}</td>
         <td role="cell">{{ act.status }}</td>
+        <td role="cell">
+          {% if act.saved_url %}<a href="{{ act.saved_url }}" target="_blank" rel="noopener noreferrer">Открыть в СРОАрбитре ↗</a>
+          {% else %}<a class="{{ 'btn-primary' if act.review else 'primary-link' }}" href="{{ url_for('task_page', task_id=act.task_id) }}">{{ 'Сверить' if act.review else 'Открыть' }}</a>{% endif %}
+        </td>
       </tr>
       {% endfor %}
     </tbody>
   </table></div>
   {% else %}
-  <p class="empty-state">Поступлений из КАД пока нет.</p>
+  <p class="empty-state">{{ 'Нет дел, ожидающих сверки.' if ready else 'Поступлений из КАД пока нет.' }}</p>
   {% endif %}
   {% if pages > 1 %}
   <nav class="pagination" aria-label="Страницы поступлений из КАД">
-    {% if page > 1 %}<a href="{{ url_for('intake_history_page').include_query_params(source='kad', page=page-1) }}">Новее</a>{% endif %}
+    {% if page > 1 %}<a href="{{ url_for('intake_history_page').include_query_params(source='kad', ready=1 if ready else 0, page=page-1) }}">Новее</a>{% endif %}
     <span>Страница {{ page }} из {{ pages }}</span>
-    {% if page < pages %}<a href="{{ url_for('intake_history_page').include_query_params(source='kad', page=page+1) }}">Старее</a>{% endif %}
+    {% if page < pages %}<a href="{{ url_for('intake_history_page').include_query_params(source='kad', ready=1 if ready else 0, page=page+1) }}">Старее</a>{% endif %}
   </nav>
   {% endif %}
 </section>

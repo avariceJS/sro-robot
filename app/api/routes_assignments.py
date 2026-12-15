@@ -334,6 +334,8 @@ def _assignment_from_kad(db: Session, draft: AssignmentDraft) -> bool:
 
 
 def _return_to_kad(request: Request, *, duplicate: bool = False) -> RedirectResponse:
+    if not duplicate and request.query_params.get("return_to") == "queue":
+        return RedirectResponse("/intake-history?source=kad&ready=1&local=saved", status_code=303)
     # One-shot feedback for the next search. Never put case or debtor data in the cookie.
     request.scope.get("session", {})["local_review_result"] = "duplicate" if duplicate else "saved"
     return RedirectResponse("/debtors/intake", status_code=303)
@@ -355,7 +357,8 @@ async def approve_internal_debtor_card(
     prepare_assignment = form.get("prepare_assignment") == "1"
     open_sro_form = form.get("open_sro_form") == "1"
     save_and_exit = form.get("save_and_exit") == "1"
-    if save_and_exit and (prepare_assignment or open_sro_form):
+    direct = form.get("save_to_sro") == "1"
+    if sum((direct, save_and_exit, prepare_assignment, open_sro_form)) > 1:
         raise HTTPException(409, "Выберите одно действие.")
     if form.get("save_reviewed") == "1":
         raise HTTPException(409, "Обновите страницу для открытия формы СРОАрбитра")
@@ -364,7 +367,7 @@ async def approve_internal_debtor_card(
     try:
         tasks.assert_review_token(db, task, str(form.get("review_token", "")))
     except ValueError as exc:
-        if not open_sro_form and tasks.approved_review_replay_matches(db, task, values, user.id):
+        if not direct and not open_sro_form and tasks.approved_review_replay_matches(db, task, values, user.id):
             existing_card = db.scalar(
                 select(DebtorCardDraft)
                 .where(DebtorCardDraft.source_task_id == task_id)
@@ -400,6 +403,16 @@ async def approve_internal_debtor_card(
     try:
         tasks.save_values(db, task, values, user.id, request_id=request_id_from_scope(request.scope))
         tasks.approve(db, task, user.id, request_id=request_id_from_scope(request.scope))
+        if direct:
+            from .routes_tasks import _deliver_submission
+            try:
+                nonce = person_submission.admit(db, task, user, "direct", tasks.review_token(task))
+            except (assignments.DuplicateDraft, assignments.DraftNotReady, assignments.DraftConflict):
+                raise
+            except ValueError as exc:
+                raise assignments.DraftNotReady(str(exc)) from exc
+            db.commit()
+            return _deliver_submission(task_id, user.id, nonce)
         matching = assignments.reviewed_debtor_match(db, task) if open_sro_form else None
         if matching is not None and matching.source_task_id != task.id:
             # A fresh SRO blank uses the approved act. Never overwrite another
@@ -1180,9 +1193,6 @@ def _render_debtor_card_page(
             ),
             "source_task_approved": source_task_approved,
             "direct_sro_review": direct_sro_review,
-            "sro_prepare_address": (
-                direct_sro_review and person_submission.prepare_address_on_create(source_task, source_card)
-            ),
             "sro_address_kind": source_card.address_kind.value if direct_sro_review else None,
             "source_review_token": tasks.review_token(source_task) if source_task is not None else "",
             "card_progress": assignments.debtor_card_progress(card, source_task),
@@ -1230,10 +1240,10 @@ async def save_debtor_card(
     field_names = assignments.ENTITY_CARD_FIELDS.get(card.entity_kind, ()) if card is not None else ()
     values = {name: str(form.get(name, "") or "") for name in field_names}
     action = str(form.get("action", "confirm"))
-    if action not in {"draft", "confirm", "close", "assignment", "preview", "sro_review"}:
+    if action not in {"draft", "confirm", "close", "assignment", "preview", "sro_review", "sro_save"}:
         raise HTTPException(status_code=422, detail="Неизвестное действие")
     try:
-        if action in {"close", "assignment", "preview", "sro_review"}:
+        if action in {"close", "assignment", "preview", "sro_review", "sro_save"}:
             if card is None or card.entity_kind != "person":
                 raise assignments.DraftNotReady("Карточка физического лица недоступна")
             return _perform_person_card_action(request, db, user, card, version, values, action, form)
@@ -1274,6 +1284,9 @@ async def save_debtor_card(
 
 def _perform_person_card_action(request, db, user, card, version, values, action, form):
     """Save once as part of the selected office action; never repeat an external attempt."""
+    direct = action == "sro_save"
+    if direct:
+        action = "sro_review"
     keep_reviewed = card.preparation_state == "reviewed" and bool(
         values.get("last_name", "").strip() and values.get("first_name", "").strip()
     )
@@ -1330,7 +1343,7 @@ def _perform_person_card_action(request, db, user, card, version, values, action
         from .routes_tasks import _deliver_submission
         try:
             nonce = person_submission.admit(
-                db, source_task, user, "manual", tasks.review_token(source_task),
+                db, source_task, user, "direct" if direct else "manual", tasks.review_token(source_task),
                 prepare_address=form.get("prepare_address") == "true",
             )
         except (assignments.DraftConflict, assignments.DraftNotReady):

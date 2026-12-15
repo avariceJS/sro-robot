@@ -14,27 +14,23 @@ from app.web.templates import templates
 
 
 class ReviewCandidateTemplateTests(unittest.TestCase):
-    def test_manual_submission_discloses_address_write_only_when_enabled(self):
+    def test_person_review_has_explicit_direct_save_instead_of_photo_confirmation(self):
         task = SimpleNamespace(
             id=16, status=TaskStatus.approved, scenario="person_card", document=None,
             approved_by_id=1, browser_decision="", preview_mode="live_session", recognized={},
             screenshots=[], preview_destination={},
         )
-        card = SimpleNamespace(fio="Пример", form_inn="", case_number=SimpleNamespace(value=""),
-                               address_kind=SimpleNamespace(value="registration"),
-                               address=SimpleNamespace(value="г. Примерск"))
         for enabled in (False, True):
             html = templates.env.get_template("review.html").render(
                 task=task, TaskStatus=TaskStatus, fields=[], user=SimpleNamespace(id=1),
                 request=SimpleNamespace(query_params={}, url=URL("/tasks/16")),
                 url_for=lambda *_args, **_kwargs: URL("/synthetic"),
                 ocr_retry_context=SimpleNamespace(incoming_run=None, outgoing_run=None),
-                submission_card=card, approval_current=True, submission_prepare_address=enabled,
+                direct_save_available=enabled, approval_current=True,
             )
-            self.assertEqual('name="prepare_address" value="true"' in html, enabled)
-            self.assertEqual("Адрес будет записан при подготовке." in html, enabled)
-            self.assertIn("Карточка сохранится после нажатия «Сохранить» под снимками.", html)
-            self.assertIn("При отмене в СРОАрбитре может остаться пустой бланк.", html)
+            self.assertEqual('name="save_to_sro"' in html, enabled)
+            self.assertEqual('name="save_and_exit"' in html, enabled)
+            self.assertNotIn('под снимками', html)
             self.assertNotIn('name="save_address_only"', html)
 
     def test_person_preview_album_moves_between_two_cropped_images(self):

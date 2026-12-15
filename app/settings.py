@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import ipaddress
 import os
-import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
@@ -93,9 +92,7 @@ class Settings:
         sro_existing_card_test_mode = _binary_setting("SRO_EXISTING_CARD_TEST_MODE", "0")
         sro_recognition_only = _binary_setting("SRO_RECOGNITION_ONLY", "0")
         sro_manual_preview_enabled = _binary_setting("SRO_MANUAL_PREVIEW_ENABLED", "0")
-        sro_local_person_window = debug and _binary_setting(
-            "SRO_LOCAL_PERSON_WINDOW", "1" if sys.platform == "darwin" else "0",
-        )
+        sro_local_person_window = debug and _binary_setting("SRO_LOCAL_PERSON_WINDOW", "0")
         secret_key = os.environ.get("APP_SECRET_KEY", "")
         if not debug and len(secret_key) < 32:
             raise ValueError(

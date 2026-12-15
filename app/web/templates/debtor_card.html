@@ -86,9 +86,8 @@
       <button class="btn-primary" type="submit" name="action" value="assignment">Создать назначение</button>
       {% endif %}
       {% if direct_sro_review %}
-        {% if sro_prepare_address %}<input type="hidden" name="prepare_address" value="true">{% endif %}
-        <button class="btn-primary" type="submit" name="action" value="sro_review">Сохранить в СРОАрбитре</button>
-        <p class="muted">Сначала откроются снимки. {% if sro_prepare_address %}Адрес будет записан при подготовке. {% endif %}Карточка сохранится после нажатия «Сохранить» под снимками. При отмене в СРОАрбитре может остаться пустой бланк.</p>
+        <button class="btn-primary" type="submit" name="action" value="sro_save">Сохранить в СРОАрбитре</button>
+        <p class="muted">После проверки дублей робот запишет данные без дополнительного подтверждения.</p>
       {% elif source_task %}
         {% set preview_label = 'Открыть заполненную форму СРОАрбитра' if source_task_approved and local_person_window else 'Сверить с заданием' if source_task_approved and not recognition_only and not sro_existing_card_test_mode else 'Заполнить форму СРО' if source_task_approved else 'Открыть карточку СРО' if card_progress.record_url else 'Сверить с заданием' %}
         <button class="btn-secondary" type="submit" name="action" value="preview" {% if recognition_only and not manual_sro_preview_enabled %}disabled{% endif %}>{{ preview_label }}</button>

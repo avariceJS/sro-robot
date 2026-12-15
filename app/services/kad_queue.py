@@ -22,7 +22,7 @@ MAX_DOCKETS = 50
 def parse_dockets(raw: str) -> list[str]:
     dockets = []
     for line, text in enumerate(raw.splitlines(), start=1):
-        for part in re.split("[,;\t]", text):
+        for part in re.split(r"[,;\t]|(?<=\d) +(?=(?:№ *)?[AaАа] *\d)", text):
             if not part.strip():
                 continue
             number = normalize_case_number(part.translate(str.maketrans("‐‑‒−", "----")))

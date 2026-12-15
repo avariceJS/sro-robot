@@ -354,7 +354,7 @@ def kad_case_work(db: Session, number: str) -> dict:
     return {"matches": matches, "more": len(rows) > limit}
 
 
-def personal_kad_history_page(db: Session, user_id: int, page: int) -> dict:
+def personal_kad_history_page(db: Session, user_id: int, page: int, *, ready: bool = False) -> dict:
     """List the employee's exact accepted KAD acts, including acknowledged replays."""
     # Older owned imports may predate the separate KAD request receipt table.
     activity = union_all(
@@ -385,11 +385,15 @@ def personal_kad_history_page(db: Session, user_id: int, page: int) -> dict:
             ).exists(),
         )
     )
+    if ready:
+        scope = scope.where(Task.status == TaskStatus.needs_review)
     total = int(db.scalar(select(func.count()).select_from(scope.with_only_columns(Task.id).subquery())) or 0)
     pages = max(1, math.ceil(total / INTAKE_HISTORY_PAGE_SIZE))
     page = max(1, min(page, pages))
     rows = db.execute(
-        scope.options(load_only(Task.id, Task.case_number, Task.recognized, Task.status, Task.dry_run, Task.browser_decision))
+        scope.options(load_only(Task.id, Task.case_number, Task.recognized, Task.status, Task.dry_run,
+                                Task.browser_decision, Task.record_url, Task.preview_mode, Task.scenario,
+                                Task.preview_destination))
         .order_by(latest.c.received_at.desc(), Task.id.desc())
         .offset((page - 1) * INTAKE_HISTORY_PAGE_SIZE)
         .limit(INTAKE_HISTORY_PAGE_SIZE)
@@ -411,8 +415,10 @@ def personal_kad_history_page(db: Session, user_id: int, page: int) -> dict:
             "requested_date": requested_date,
             "received_at": received_at,
             "status": labels[task.id],
+            "review": task.status == TaskStatus.needs_review,
+            "saved_url": tasks.saved_sro_record_url(task),
         })
-    return {"acts": acts, "page": page, "pages": pages}
+    return {"acts": acts, "page": page, "pages": pages, "ready": ready, "total": total}
 
 
 def intake_ocr_attempts(db: Session, operation_id: int) -> dict:

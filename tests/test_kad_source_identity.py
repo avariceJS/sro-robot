@@ -187,6 +187,29 @@ class KadSourceIdentityPostgreSQLTests(unittest.TestCase):
         self.create_run(colleague, "0" * 48, self.source(request_id=plan["items"][1]["requestId"]))
         self.assertEqual(post(token=token).status_code, 422, "another docket cannot complete this row")
 
+    def test_personal_review_queue_filters_before_pagination(self):
+        owner, colleague = self.users
+        first = self.create_run(owner, "1" * 48, self.source())
+        self.create_run(owner, "2" * 48, self.source(str(uuid.uuid4())))
+        with session_scope() as db:
+            task = db.get(Task, first)
+            self.assertTrue(tasks.claim_unleased_task(db, task))
+            tasks.transition_task_status(task, TaskStatus.needs_review)
+        with session_scope() as db, patch.object(bulk, "INTAKE_HISTORY_PAGE_SIZE", 1):
+            queue = bulk.personal_kad_history_page(db, owner, 1, ready=True)
+            self.assertEqual((queue["total"], queue["pages"]), (1, 1))
+            self.assertEqual(queue["acts"][0]["task_id"], first)
+            self.assertIsNone(queue["acts"][0]["saved_url"])
+            self.assertFalse(bulk.personal_kad_history_page(db, colleague, 1, ready=True)["acts"])
+        actor = SimpleNamespace(id=owner, full_name="Synthetic")
+        original = app.dependency_overrides.copy()
+        self.addCleanup(setattr, app, "dependency_overrides", original)
+        app.dependency_overrides[current_user] = lambda: actor
+        response = TestClient(app).get("/intake-history?source=kad&ready=1")
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(f"/tasks/{first}", response.text)
+        self.assertIn("Сверить", response.text)
+
     def test_office_docket_lookup_shows_each_act_without_merging_or_changing_receipts(self) -> None:
         owner, colleague = self.users
         number = "А98-" + str(uuid.uuid4().int % 10**12) + "/2099"

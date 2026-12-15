@@ -130,7 +130,7 @@ class PersonCardScenario(Scenario):
     def run(self, client: SroClient, card: DebtorCard,
             gate: ReviewGate | None = None, *,
             on_add=None, submission: bool = False,
-            on_submission_form=None,
+            on_submission_form=None, direct_save: bool = False,
             prepare_address: bool = False,
             resume_record_url: str | None = None,
             native_address_preview: bool = False,
@@ -145,6 +145,10 @@ class PersonCardScenario(Scenario):
         operator_save = client.prepare_only and getattr(client, "operator_save_enabled", False)
         resume_baseline = None
         submission_baseline = None
+        if direct_save and (not submission or not callable(on_submission_form)
+                            or resume_record_url is not None or prepare_address
+                            or not callable(getattr(gate, "claim_direct_save", None))):
+            raise SroError("Direct save requires a new person submission", code="person_payload_invalid")
         if prepare_address and (not submission or not callable(on_submission_form)
                                 or resume_record_url is not None or not has_address):
             raise SroError("Address preparation needs a new, reviewed form", code="person_payload_invalid")
@@ -330,7 +334,7 @@ class PersonCardScenario(Scenario):
         self._verify_general_fields(client, card, sex, expected_inn=form_inn)
         preview_url = client.page.url
         preview_values = self._general_field_snapshot(client)
-        if submission:
+        if submission and not direct_save:
             result.screenshots.append(str(client.shot(
                 "person_general_review", element=client.el("person_general_panel"),
             )))
@@ -340,7 +344,7 @@ class PersonCardScenario(Scenario):
                 result.screenshots.append(person_address_review_shot(
                     client, card.address.value, card.address_kind.value or "",
                 ))
-        else:
+        elif not submission:
             result.screenshots.append(str(client.shot("general_filled")))
 
         if has_address and owned_flow and not getattr(client, "operator_save_enabled", False):
@@ -355,7 +359,9 @@ class PersonCardScenario(Scenario):
             result.screenshots.append(str(client.shot("address_filled")))
 
         decision = "close" if client.dry_run or client.prepare_only else "save"
-        if gate is not None:
+        if direct_save:
+            decision = gate.claim_direct_save(preview_url)
+        elif gate is not None:
             decision = gate.ask(result.screenshots)
         if address_review_only and decision != "close":
             raise SroError("Held address review cannot save the person form", code="person_decision_invalid")
@@ -402,7 +408,7 @@ class PersonCardScenario(Scenario):
             return result
 
         if operator_save:
-            # The employee approved the screenshot of this exact filled form.
+            # The employee approved the values bound to this exact form.
             # Re-read after waiting: stale navigation, session expiry or field
             # drift must consume no browser Save attempt.
             if client.page.url != preview_url or not client.is_logged_in():

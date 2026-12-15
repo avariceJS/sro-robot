@@ -27,6 +27,10 @@ input[type="checkbox"] {
     .shots { display: flex; flex-direction: column; gap: 0.75rem; margin: 1rem 0; }
     .shots a { display: block; }
     .shots img { max-width: 100%; border: 1px solid var(--border); border-radius: 4px; }
+    .shots [hidden] { display: none; }
+    .shot-album-controls { display: flex; justify-content: space-between; align-items: center; gap: .75rem; max-width: 760px; }
+    .shot-album-controls button { min-width: 2.75rem; }
+    #sro-shot-album a { width: fit-content; max-width: min(100%, 760px); }
     .missing-field-list { margin-top: .2rem; }
     .missing-field-list summary { cursor: pointer; }
     .missing-field-list ul { margin: .35rem 0 0; padding-left: 1.5rem; }
@@ -207,6 +211,11 @@ input[type="checkbox"] {
     .registry-results strong { @apply basis-full; }
   }
   .mobile-label { display: none; }
+  #kad-numbers { display: block; width: 100%; margin: .5rem 0 1rem; resize: vertical; font: inherit; }
+  #kad-pipeline .muted, #kad-waiting { font-size: 14px; margin: .7rem 0; overflow-wrap: anywhere; }
+  #kad-single { margin-top: 1rem; }
+  #kad-single summary { cursor: pointer; font-size: 14px; margin-bottom: .75rem; }
+  #kad-pipeline:not([hidden]) ~ #kad-queue.pipeline-empty { display: none; }
   #kad-queue { margin: 14px 0 0; font-size: 14px; }
   #kad-queue[hidden], #kad-queue [hidden], #kad-queue-state:empty, #kad-queue-results:empty { display: none; }
   #kad-queue summary { cursor: pointer; color: var(--accent); font-weight: 600; }

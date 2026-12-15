@@ -1047,7 +1047,7 @@ class HTTPApplicationIntegrationTests(unittest.TestCase):
         self.assertEqual((ordinary.status_code, mixed.status_code), (200, 200))
         form = r'<form id="document-upload-form"[^>]+data-recognition-only="{}"'
         self.assertRegex(ordinary.text, form.format("true"))
-        self.assertRegex(mixed.text, form.format("false"))
+        self.assertRegex(mixed.text, form.format("true"))
         self.assertIn('id="document-folder" type="file" webkitdirectory hidden', mixed.text)
         self.assertNotIn('id="document-folder"', ordinary.text)
         self.assertRegex(ordinary.text, r'<summary id="kad-manual-upload"[^>]*>Загрузить PDF с компьютера</summary>')

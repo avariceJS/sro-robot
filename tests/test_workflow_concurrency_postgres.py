@@ -2669,7 +2669,9 @@ class WorkflowConcurrencyPostgreSQLTests(unittest.TestCase):
         ):
             for outcome, inn in (("card", "990000061012"), ("manual", "990000061196"),
                                  ("existing", "990000061260"), ("close", "990000061333"),
-                                 ("resume", "990000061407")):
+                                 ("resume", "990000061407"), ("direct", "990000061580"),
+                                 ("unknown", "990000061654"), ("drift", "990000061728")):
+                direct = outcome in ("direct", "unknown", "drift")
                 child.reset_mock()
                 readback.reset_mock()
                 task_id = self.create_task_with_status(TaskStatus.needs_review)
@@ -2684,7 +2686,8 @@ class WorkflowConcurrencyPostgreSQLTests(unittest.TestCase):
                         "inn": inn, "case_number": "А40-12345/2026", "doc_date": "14.10.2026",
                         "address": "г. Тестовый, ул. Примерная, д. 1", "address_kind": "" if outcome == "card" else "registration",
                     }, self.user_id)
-                    tasks.approve(db, task, self.user_id)
+                    if not direct:
+                        tasks.approve(db, task, self.user_id)
                     if outcome == "card":
                         debtor = assignments.create_debtor_card_from_task(db, task_id, self.user_id)
                         card_path = f"/debtors/{debtor.id}"
@@ -2699,11 +2702,18 @@ class WorkflowConcurrencyPostgreSQLTests(unittest.TestCase):
                 self.assertNotIn('id="sro-submission"', http.get(path).text)
                 self.assertEqual(http.post(path + "/submit-person", data=data).status_code, 409)
                 actor.is_active = True
-                self.assertIn('id="sro-submission"', http.get(path).text)
+                self.assertIn('name="save_to_sro"', http.get(path).text)
                 self.assertEqual(http.post(path + "/submit-person", data={**data, "mode": "bad"}).status_code, 409)
                 self.assertEqual(http.post(path + "/submit-person", data={**data, "mode": "auto"}).status_code, 409)
-                if outcome == "card":
-                    self.assertIn('value="sro_review"', http.get(card_path).text)
+                if direct:
+                    with session_scope() as db:
+                        post = {**db.get(Task, task_id).values, "review_token": token, "save_to_sro": "1"}
+                    target = path + "/approve-internal-card"
+                    self.assertEqual(http.post(target, data={**post, "save_and_exit": "1"}).status_code, 409)
+                    response = http.post(target, data=post)
+                    self.assertEqual(http.post(target, data=post).status_code, 409)
+                elif outcome == "card":
+                    self.assertIn('value="sro_save"', http.get(card_path).text)
                     response = http.post(card_path, data={**post, "source_review_token": token})
                 else:
                     response = http.post(path + "/submit-person", data=data)
@@ -2761,8 +2771,20 @@ class WorkflowConcurrencyPostgreSQLTests(unittest.TestCase):
                     self.assertEqual(http.post(path + "/decision", data=payload).status_code, 409)
                     return False
 
+                if direct:
+                    adapter.shot = MagicMock(side_effect=AssertionError("direct save took a screenshot"))
+                if outcome == "unknown":
+                    adapter.click_operator_person_save = MagicMock(side_effect=TimeoutError())
                 adapter.authorize_new_person_save = authorize
-                with (patch.object(jobs, "SroClient") as browser,
+                record = person_submission.SubmissionGate.record_new_form
+
+                def record_then_rotate_session(gate, form):
+                    record(gate, form)
+                    if outcome == "drift":
+                        auth.active_external_state.return_value = (18, b"synthetic-new-session")
+
+                with (patch.object(person_submission.SubmissionGate, "record_new_form", record_then_rotate_session),
+                      patch.object(jobs, "SroClient") as browser,
                       patch.object(person_submission.SubmissionGate, "pending", side_effect=decide)):
                     jobs._prepare_sro_form_locked(task_id, self.user_id, submission="stale")
                     browser.assert_not_called()
@@ -2770,7 +2792,7 @@ class WorkflowConcurrencyPostgreSQLTests(unittest.TestCase):
                     with patch.object(OperatorSaveAdapter, "__enter__", lambda client: client, create=True), patch.object(
                         OperatorSaveAdapter, "__exit__", lambda *args: False, create=True,
                     ):
-                        if outcome == "resume":
+                        if outcome in ("resume", "unknown", "drift"):
                             with self.assertRaises(jobs.SroJobExecutionError):
                                 jobs._prepare_sro_form_locked(task_id, self.user_id, submission=nonce)
                         else:
@@ -2779,6 +2801,24 @@ class WorkflowConcurrencyPostgreSQLTests(unittest.TestCase):
                     browser.assert_called_once()
                 self.assertEqual(http.post(delivery, data={"nonce": nonce}).status_code, 409)
                 self.assertTrue(lookup.call_args.kwargs["before_add"])
+                if direct:
+                    adapter.shot.assert_not_called()
+                    if outcome == "drift":
+                        with session_scope() as db:
+                            task = db.get(Task, task_id)
+                            self.assertEqual(task.browser_decision, "preview_failed")
+                            self.assertFalse(tasks.saved_sro_record_url(task))
+                        child.assert_not_called()
+                        self.assertNotIn("operator_save", adapter.events)
+                        continue
+                    if outcome == "unknown":
+                        with session_scope() as db:
+                            task = db.get(Task, task_id)
+                            self.assertEqual(task.browser_decision, "save_unknown")
+                            self.assertFalse(tasks.saved_sro_record_url(task))
+                        adapter.click_operator_person_save.assert_called_once()
+                        continue
+                    self.assertIn(url, http.get(path).text)
                 if outcome == "resume":
                     with session_scope() as db:
                         task = db.get(Task, task_id)

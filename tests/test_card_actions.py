@@ -138,7 +138,7 @@ class PersonCardActionRouteTests(unittest.TestCase):
         )
 
         def admit(db, source, user, mode, token, **options):
-            self.assertEqual((mode, options), ("manual", {"prepare_address": False}))
+            self.assertEqual((mode, options), ("direct", {"prepare_address": False}))
             source.preview_destination = {"debtor_card_id": card.id}
             return "nonce"
 
@@ -150,11 +150,11 @@ class PersonCardActionRouteTests(unittest.TestCase):
               patch.object(routes_assignments.person_submission, "admit", side_effect=admit),
               patch.object(routes_tasks, "enqueue_person_submission") as enqueue):
             page = self.client.get("/debtors/5").text
-            self.assertIn('value="sro_review">Сохранить в СРОАрбитре', page)
+            self.assertIn('value="sro_save">Сохранить в СРОАрбитре', page)
             self.assertIn('value="registration" selected', page)
             self.assertNotIn("Выбрать способ", page)
             response = self.client.post("/debtors/5", data={
-                "version": "3", "action": "sro_review", "source_review_token": routes_assignments.tasks.review_token(task),
+                "version": "3", "action": "sro_save", "source_review_token": routes_assignments.tasks.review_token(task),
                 "sro_address_kind": "registration", **_person_values(address="Тестовый адрес"),
             }, follow_redirects=False)
         self.assertEqual(response.headers["location"], "/tasks/55#sro-preview")

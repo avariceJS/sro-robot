@@ -506,8 +506,9 @@ def intake_history_page_route(
     if page is None or page > MAX_PAGE_NUMBER:
         raise HTTPException(status_code=422, detail="Некорректная страница журнала загрузок")
     if request.method == "GET" and request.query_params.get("source") == "kad":
+        history = bulk.personal_kad_history_page(db, user.id, page, ready=request.query_params.get("ready") == "1")
         return templates.TemplateResponse(
-            request, "kad_intake_history.html", {"user": user, **bulk.personal_kad_history_page(db, user.id, page)},
+            request, "kad_intake_history.html", {"user": user, **history}, headers={"Cache-Control": "private, no-store"},
         )
     history = bulk.intake_history_page(db, page, filename_query)
     recovery_state = request.query_params.get("recovery", "")
@@ -1188,14 +1189,18 @@ def task_page(
                 person_submission.native_address_preview_allowed(task)
                 and person_submission.can_save_address_only(task, user)
             ),
-            "submission_prepare_address": (
-                submission_card is not None and person_submission.prepare_address_on_create(task, submission_card)
-            ),
             "submission_has_address": bool(
                 (getattr(task, "preview_destination", None) or {}).get("submission")
                 and (fields.card_of(task).address.value or "").strip()
             ),
             "submission_card": submission_card,
+            "direct_save_available": (
+                person_submission.enabled() and task.scenario == "person_card"
+                and getattr(task, "preview_mode", None) == "live_session"
+                and getattr(user, "is_active", False) and bool((getattr(user, "sro_login", "") or "").strip())
+                and (task.status == TaskStatus.needs_review or submission_card is not None)
+                and not (task.browser_decision or task.screenshots or getattr(task, "preview_destination", None) or getattr(task, "record_url", None))
+            ),
             "preview_can_save": (
                 (getattr(task, "preview_destination", None) or {}).get("mode") == "manual"
                 and bool(task.preview_destination.get("submission")) and person_submission.enabled()
@@ -1644,6 +1649,8 @@ def submit_person_card(
     sro_address_kind: Annotated[str, Form()] = "",
 ):
     task = _require_task(db, task_id)
+    if mode != "manual":
+        raise HTTPException(409, "Сохранение доступно только после сверки полей.")
     try:
         nonce = person_submission.admit(
             db, task, user, mode, review_token, prepare_address=prepare_address and mode == "manual",
@@ -1987,8 +1994,8 @@ def task_status(
             else task.error
         )
         parts.append(f'<div class="msg-error">{html.escape(error)}</div>')
-    if task.record_url:
-        url = html.escape(task.record_url, quote=True)
+    if saved_url := tasks.saved_sro_record_url(task):
+        url = html.escape(saved_url, quote=True)
         parts.append(f'<div><a href="{url}" target="_blank" rel="noopener">Запись в СРО</a></div>')
     response = HTMLResponse("".join(parts))
     try:

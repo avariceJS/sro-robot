@@ -1,4 +1,4 @@
-"""One employee request to open or resume a person form in an isolated browser."""
+"""Bind one employee decision to one isolated person form and verified result."""
 
 from __future__ import annotations
 
@@ -61,7 +61,7 @@ def can_resume(task, user) -> bool:
         enabled() and task.status == TaskStatus.awaiting_preview and task.scenario == "person_card"
         and getattr(task, "preview_mode", None) == "live_session"
         and getattr(task, "dry_run", False) and not getattr(task, "record_url", None)
-        and dest.get("address_write") != "unknown"
+        and dest.get("mode") == "manual" and dest.get("address_write") != "unknown"
         and (dest.get("address_write") != "started" or native_address_preview_allowed(task))
         and getattr(task, "error", "") not in (tasks.SRO_PREVIEW_FAILURE_MESSAGES[key] for key in nonblank)
         and (task.browser_decision in ("closed", "preview_failed")
@@ -298,7 +298,8 @@ def claim_resume(db, task, user_id: int, nonce: str) -> bool:
 def admit(db, task, user, mode: str, review_token: str, *, prepare_address: bool = False,
           address_kind: str = "") -> str:
     tasks.assert_review_token(db, task, review_token)
-    if mode != "manual" or not available(task, user) or not tasks.approval_matches(db, task):
+    if (mode not in ("manual", "direct") or (mode == "direct" and prepare_address)
+            or not available(task, user) or not tasks.approval_matches(db, task)):
         raise ValueError("Откройте актуальное задание под учётной записью, подтвердившей поля.")
     scenario = scenario_of(task)
     card = card_of(task)
@@ -337,17 +338,43 @@ def admit(db, task, user, mode: str, review_token: str, *, prepare_address: bool
         **({"prepare_address": True} if prepare_address else {}),
     }
     task.browser_decision = ""
+    if mode == "direct":
+        tasks.log(db, task, "decision_save", user_id=user.id,
+                  payload={"preview_token": _direct_token(task)})
     db.flush()
     return nonce
 
 
+def _direct_token(task) -> str:
+    # Only the GUID returned by Add may be added after the employee's click.
+    return tasks.values_digest({
+        "task": task.id, "actor": task.approved_by_id,
+        "recognized": task.recognized or {}, "values": task.values or {},
+        "destination": {k: v for k, v in task.preview_destination.items() if k != "form"},
+    })
+
+
+def _direct_approved(db, task, actor) -> bool:
+    dest = task.preview_destination
+    if (task.status != TaskStatus.writing or not task.dry_run or task.screenshots or task.record_url
+            or dest.get("resume") or dest.get("prepare_address") or time.time() >= dest.get("expires", 0)):
+        return False
+    decision = db.scalar(select(Event).where(
+        Event.task_id == task.id, Event.kind == "decision_save",
+    ).order_by(Event.created_at.desc(), Event.id.desc()).limit(1))
+    return bool(decision and decision.user_id == actor.id
+                and (decision.payload or {}).get("preview_token") == _direct_token(task))
+
+
 def matches(db, task, actor, nonce, session_id) -> bool:
     dest = task.preview_destination or {}
-    if not (enabled() and nonce and dest.get("submission") == nonce and dest.get("mode") == "manual"
+    if not (enabled() and nonce and dest.get("submission") == nonce and dest.get("mode") in ("manual", "direct")
             and task.preview_mode == "live_session" and task.scenario == "person_card"
             and actor and actor.is_active and actor.sro_login and task.approved_by_id == actor.id
             and dest.get("principal") == tasks._sro_principal_digest(actor.sro_login)
             and dest.get("session_id") == session_id and tasks.approval_matches(db, task)):
+        return False
+    if dest["mode"] == "direct" and not _direct_approved(db, task, actor):
         return False
     debtor = assignments.person_window_bound_card(db, task, lock=True)
     return bool(debtor and debtor.source_task_id == task.id and debtor.version == dest.get("version"))
@@ -423,6 +450,22 @@ class SubmissionGate(DbReviewGate):
                 "address_write_verified_at": int(time.time()),
             }
         logger.info("SRO address-only Save verified task_id=%s", self.task_id)
+
+    def claim_direct_save(self, url: str) -> str:
+        """Consume the reviewed decision before any child or main Save."""
+        with session_scope() as db:
+            task = db.get(Task, self.task_id, with_for_update=True)
+            if (task.browser_decision != "preparing" or task.preview_destination.get("mode") != "direct"
+                    or not self._current(db, task) or not url or url != _record_url(task)
+                    or url != self.client.page.url or url != self.client._new_person_form_url
+                    or not self.client.owned_person_add_observed()):
+                raise tasks.InvalidTaskTransition("Direct person save was not authorized")
+            tasks.transition_task_status(task, TaskStatus.awaiting_preview)
+            task.browser_decision = "save_started"
+            tasks.log(db, task, "preview_save_started", user_id=self.user_id,
+                      payload={"preview_token": _direct_token(task)})
+        self.client.authorize_new_person_save(url)
+        return "save"
 
     def ask(self, screenshots):
         url = self.client.page.url

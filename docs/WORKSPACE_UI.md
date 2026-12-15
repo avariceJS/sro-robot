@@ -2,10 +2,20 @@
 
 ## Main work areas
 
-The authenticated home page opens KAD act search at `/debtors/intake`. Staff
-enter a docket and optionally an act date, resolve any competing PDFs, and compare the extracted
-fields with the original. **Загрузить PDF с компьютера** opens the upload form
-directly below search. Helper setup is available when the helper needs attention.
+At `/debtors/intake`, use a queue-capable KAD helper (tested with 0.3.9).
+Paste up to 50 dockets, separated by whitespace, commas or semicolons.
+**Распознать** or Enter adds them to the queue. Shift+Enter inserts a line.
+Keep that tab open for browser acquisition. Additional numbers wait in an
+employee-bound encrypted list on this browser. The helper owns the active
+list and handles ambiguous acts, receipt reconciliation and manual resumption.
+After interruption check the current list and continue explicitly. The separate
+single search keeps date selection, manual PDF choice and reprocessing.
+
+**Сверка** opens the employee's accepted KAD receipts. On the intake page it
+opens in a separate tab. **К сверке** filters to pending field reviews.
+Recognition proceeds on the server after each PDF is accepted. New common
+uploads also stop at field review. Older batch previews retain their recovery
+actions. **Загрузить PDF с компьютера** opens the local upload control.
 The workspace links to both debtor registries,
 appointments and mixed upload. The header is the single entry point for
 general section navigation. On small screens open **Разделы**. Keep
@@ -121,51 +131,27 @@ every external action. Assignment form preparation, assignment selectors, and
 a safe external assignment Add path are not qualified. An internal card or
 appointment must never be described as an external SRO record.
 
-Where the current guarded path presents a save decision, the authenticated
-employee reviews the current preview and explicitly chooses Save or Close
-without saving. The initiating employee, current preview token and existing
-API/worker/client guards constrain that action. Save is not implied by OCR
-confirmation, internal card approval, appointment creation, preview
-completion, timeout, or a worker request. Do not broaden selectors or bypass
-guards. The server person preview shows a cropped general form first and, if an
-address is present, a second image in the same album. Use the arrows to switch.
-The address image is an offline copy of the vendor panel filled with the
-values prepared for the subsequent Save.
+For a new person card, review the original and the editable fields together.
+**Сохранить в нашей системе** keeps the result internal and returns KAD
+reviews to the pending list. **Сохранить в СРОАрбитре** authorizes a single
+submission of these values, including corrections. This also stores the
+reviewed internal card. No screenshot confirmation follows. Recognition,
+opening a task and internal approval alone cannot authorize an external Save.
 
-In the local desktop office, Chrome's KAD helper opens one tab for the
-person preview in the employee's current window. The confirmed official form
-loads in the background. After the origin and fields are checked, the helper
-shows the filled form with submission disabled. Click a main section or use
-the left and right arrow keys to switch panels locally. Nested editors stay
-closed. The Chrome profile must have its own SROArbitr sign-in. The helper
-does not import server session state.
+The submission requires a valid INN, a complete person review, address type
+when applicable and an active SRO session. Check for an existing person
+before Add. A verified match returns its link unchanged. Ambiguity stops
+processing. Add may leave a technical blank even if later steps fail.
+Bind its GUID to the employee, external session, approved values and internal
+revision. Commit the one-shot claim before the first nested or main Save.
+Verify the saved fields and address on the same record before publishing
+the link. A timeout after the claim requires read-only reconciliation.
+See `test_person_submission` in `tests/test_workflow_concurrency_postgres.py`.
 
-On a local person review, **Сохранить на нашем сайте** returns to the
-empty KAD search with the case number field focused. If a duplicate is
-found, the corrections stay with the reviewed task and the original card
-is unchanged. A conflict requiring correction keeps the review open.
-
-**Открыть бланк СРОАрбитра** sits next to
-the editable fields and commits them first. Only the handoff or a read-only
-view uses the header control. Another employee can still inspect an existing
-record without submitting the editing form. During local testing only, each
-separate creation request opens a fresh blank from that act, including when
-a duplicate exists or a prior blank failed. For normal operation, check for
-an existing debtor before Add, reuse a confirmed match for the assignment
-and stop for staff review if the match is ambiguous.
-An Add may leave an empty vendor row even if Save is never clicked. The
-request does not reuse an old form or update an existing vendor record.
-Concurrent clicks during preparation share the active request. Helper 0.3.4
-binds polling to that request. Queue redelivery cannot authorize a second
-Add. On a blank, Contacts shows the reviewed address in one line in the
-detached Street input. The nested editor stays closed, the website publication
-field stays untouched. SNILS is excluded from staff forms, new debtor cards
-and the SROArbitr handoff. This preview does not exercise
-vendor address parsing or persistence. Use synthetic registries for tests.
-
-The debtor and assignment preview buttons retain their existing lookup and
-reuse rules. The automatic request comes from the explicit review action, while an
-ordinary task link can only resume polling for work already started.
+Earlier manual submissions still require the decision on their own preview.
+The optional debug desktop handoff uses a separate Chrome session and a
+detached, non-submitting preview. SNILS remains excluded from the staff form
+and person handoff. Assignment and company workflows have separate controls.
 
 If an external result is unknown, keep it in reconciliation-required state.
 Use read-only evidence to reconcile the outcome before any retry; do not turn an
@@ -179,7 +165,7 @@ record, use Save/Send during testing, or treat a preview as persisted data.
 path while recognition-only mode is active; that path is restricted to review
 and close without saving. `SRO_EXISTING_CARD_TEST_MODE` disables duplicate
 lookup and blocks Save for the existing-card test path. These flags default off
-in application settings. `SRO_LOCAL_PERSON_WINDOW` defaults on for the macOS debug office. It enables the Chrome helper handoff and is disabled in production settings.
+in application settings. `SRO_LOCAL_PERSON_WINDOW` defaults off. Explicitly enabling it in debug mode selects the Chrome handoff and disables direct submission.
 Web and worker configuration must agree. Change flags only when work is idle. A flag does not grant authority to save a
 real record or qualify an unverified flow.
 

@@ -426,7 +426,7 @@ _AUDIT_EVENT_MESSAGES = {
     "local_validation_completed": "Локальная проверка завершена; запись в СРО не выполнялась",
     "preview_started": "Operator preview is ready",
     "preview_claimed": "Подготовка формы СРО закреплена за воркером",
-    "decision_save": "Оператор запросил сохранение показанной формы СРО",
+    "decision_save": "Оператор запросил сохранение проверенных данных в СРО",
     "preview_save_started": "Начата однократная попытка сохранения формы СРО",
     "preview_saved": "Новая карточка СРО сохранена и проверена",
     "preview_closed": "Форма СРО закрыта без сохранения",

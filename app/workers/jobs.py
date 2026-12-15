@@ -525,6 +525,7 @@ def _prepare_sro_form_locked(task_id: int, user_id: int, *, open_sro_form: bool 
                             result = scenario.run(
                                 client, card, gate=gate, submission=True,
                                 on_submission_form=gate.record_new_form,
+                                **({"direct_save": True} if destination.get("mode") == "direct" else {}),
                                 **({"prepare_address": True} if prepare_address else {}),
                             )
                     else:

@@ -2352,6 +2352,29 @@ input[type="checkbox"] {
 .mobile-label {
   display: none;
 }
+#kad-numbers {
+  display: block;
+  width: 100%;
+  margin: .5rem 0 1rem;
+  resize: vertical;
+  font: inherit;
+}
+#kad-pipeline .muted, #kad-waiting {
+  font-size: 14px;
+  margin: .7rem 0;
+  overflow-wrap: anywhere;
+}
+#kad-single {
+  margin-top: 1rem;
+}
+#kad-single summary {
+  cursor: pointer;
+  font-size: 14px;
+  margin-bottom: .75rem;
+}
+#kad-pipeline:not([hidden]) ~ #kad-queue.pipeline-empty {
+  display: none;
+}
 #kad-queue {
   margin: 14px 0 0;
   font-size: 14px;
