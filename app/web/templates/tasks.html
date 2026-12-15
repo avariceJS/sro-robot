@@ -45,6 +45,7 @@
       <input type="file" id="kad-xlsx" accept=".xlsx" hidden>
       <a href="/kad-review/template.xlsx">Шаблон Excel</a>
     </div>
+    <p class="muted" id="kad-parallel-hint" hidden>До трёх поисков одновременно. Выберите акт по дате и названию, остальные дела продолжат загружаться.</p>
     <p role="status" id="kad-pipeline-status"></p>
     <p id="kad-version" class="muted" hidden>Для дат в списке нужен помощник КАД 0.3.10. Поиск без даты доступен сейчас.</p>
     <p id="kad-waiting"></p>
@@ -100,6 +101,7 @@
     <div id="kad-receipt-recovery" class="mt-2" hidden><button type="button" class="btn-secondary">Проверить приём PDF</button></div>
     <p id="kad-new-search-tab" hidden><a href="{{ url_for('tasks_page').include_query_params(**({'registry': registry} if registry in ('persons', 'organizations', 'assignments') else {})) }}" target="_blank" rel="noopener">Открыть поиск в новой вкладке</a></p>
   </form>
+  <div id="kad-candidate-choices" aria-live="polite"></div>
   <details id="kad-queue" hidden>
     <summary>Список в этом браузере <span id="kad-list-summary"></span></summary>
     <div class="kad-queue-panel">
@@ -112,14 +114,13 @@
       <p id="kad-queue-state" role="status"></p>
       <div class="kad-queue-actions">
         <button type="button" class="btn-primary" id="kad-queue-start">Проверить список</button>
-        <button type="button" id="kad-queue-pause" hidden>Остановить после дела</button>
+        <button type="button" id="kad-queue-pause" hidden>Приостановить поиск</button>
         <button type="button" id="kad-queue-clear" hidden>Убрать список</button>
       </div>
       <ol id="kad-queue-results"></ol>
       <button type="button" class="btn-secondary" id="kad-export" hidden>Результаты списка в Excel</button>
     </div>
   </details>
-  <div id="kad-candidate-choices" aria-live="polite"></div>
   </div>
   <aside class="panel kad-overview" aria-label="Мои дела из КАД">
     <div hx-get="/kad-review/summary" hx-trigger="load, every 8s" hx-swap="innerHTML">

@@ -19,9 +19,11 @@ Version 0.3.8 can recover the selected PDF after a confirmed temporary
 server error. It revisits the same public link at most twice. It does
 not replay browser form data or retry an office import.
 
-Version 0.3.10 binds optional act dates to list rows. In multi-case searches
-it defers visible document choices until the employee returns to the held
-rows. Access challenges and uncertain transfers still stop the queue.
+Version 0.3.11 binds optional act dates to list rows and runs at most three
+parallel searches per list. The Office page presents one document choice
+at a time while other tabs search or deliver PDFs. Additional numbers can
+join the live list. Only exact Office receipts permit PDF tab cleanup.
+Access challenges and uncertain transfers stop new admissions.
 
 Version 0.3.9 waits for matching paginated sections to load and gives the
 selected PDF its own time window. After an uncertain import it checks the

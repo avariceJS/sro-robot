@@ -44,546 +44,586 @@
   const submitButton = form.querySelector('button[type="submit"]');
   const searchLabel = submitButton?.textContent;
   if (submitButton) submitButton.disabled = true;
-  const storageKey = 'sro-kad-pending-v1';
-  let pending = null;
-  try { pending = JSON.parse(sessionStorage.getItem(storageKey) || 'null'); } catch { /* no stored run */ }
-  if (pending && !/^[0-9a-f-]{36}$/i.test(pending.requestId || '')) pending = null;
-  let busy = false;
-  let queueBusy = false;
-  let completedRow = null;
-  let candidateSignature = '';
-  let selectedAt = null;
-  let candidateError = null;
-  let dateCheckRetry = null;
   const employee = form.dataset.kadEmployee;
-  const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
-  const save = () => pending ? sessionStorage.setItem(storageKey, JSON.stringify(pending)) : sessionStorage.removeItem(storageKey);
-  const keyFor = id => id.replace(/-/g, '').toLowerCase() + '0000000000000000';
-  async function send(type, requestId, extra = {}) {
-    let result;
-    try {
-      result = await api.runtime.sendMessage({type, requestId, ...(employee ? {employee} : {}), ...extra});
-    } catch {
-      throw new Error('Связь с помощником потеряна. Обновите страницу и сначала проверьте список заданий перед повтором.');
-    }
-    if (!result || result.error) {
-      const error = new Error(result?.error || 'Расширение потеряло связь с запуском. Проверьте список заданий перед повтором.');
-      error.code = result?.code;
-      throw error;
-    }
-    return result;
-  }
-  async function checkBridgeState(type) {
-    try {
-      return await send(type);
-    } catch (error) {
-      if (error.code !== 'helper_state') throw error;
-      // Only the startup reads can be repeated before a run is admitted.
-      await pause(250);
-      return send(type);
-    }
-  }
-  function taskURL(result) {
-    if (!/^\/tasks\/\d+$/.test(result.task_url)) throw new Error('Некорректный ответ сервиса. Проверьте список заданий.');
-    return result.task_url;
-  }
-  async function receipt(key) {
-    const response = await fetch(`/kad-helper/receipt/${key}`, {credentials: 'same-origin', redirect: 'error', signal: AbortSignal.timeout(10000)});
-    if (response.status === 404) return null;
-    if (!response.ok) throw new Error('Не удалось проверить приём. Войдите в сервис и повторите проверку.');
-    return taskURL(await response.json());
-  }
-  async function complete(url) {
-    await send('bridge-finish', pending.requestId, {taskUrl: url}).catch(() => {});
-    pending = null; save();
-    if (queueBusy) {
-      completedRow = url;
-      return;
-    }
-    const target = new URL(url, location.origin);
-    const registry = new URL(location.href || location.pathname, location.origin).searchParams.get("registry");
-    if (["persons", "organizations", "assignments"].includes(registry)) target.searchParams.set("registry", registry);
-    location.assign(target.pathname + target.search);
-  }
-  const cancelUnconfirmed = 'Остановка прежнего поиска не подтверждена. Проверьте её перед новым поиском.';
-  function showEmployeeChange() {
-    form.dataset.kadBridge = 'employee-changed';
-    status.dataset.state = 'employee-changed';
-    status.textContent = 'Поиск начат под другой учётной записью. Откройте новый поиск или войдите под прежней учётной записью.';
-    choices.replaceChildren();
-    if (newSearchTab) newSearchTab.hidden = false;
-  }
-  function searchQuery(caseNumber, actDate) {
-    if (!employee) return null;
-    try {
-      return {employee, caseNumber: protocol.normalizeCase(caseNumber), actDate: protocol.actDate(actDate)};
-    } catch { return null; }
-  }
-  function restoreSearchQuery(existing) {
-    const saved = pending?.query;
-    if (!saved) return;
-    if (saved.employee !== employee || pending.importStarted || existing.importStarted) {
-      delete pending.query;
-      save();
-      return;
-    }
-    const docket = form.elements.case_number;
-    const date = form.elements.act_date;
-    if (docket.value || date?.value || (existing.requestId && existing.requestId !== pending.requestId)) return;
-    const query = searchQuery(saved.caseNumber, saved.actDate);
-    if (!query) return;
-    docket.value = query.caseNumber;
-    if (date) date.value = query.actDate || '';
-  }
-  function updateSearchAction() {
-    if (!submitButton) return;
-    submitButton.formNoValidate = !!pending;
-    submitButton.textContent = pending?.cancelRequested ? 'Проверить остановку'
-      : pending?.importStarted ? 'Продолжить приём PDF'
-      : pending ? 'Продолжить прежний поиск' : searchLabel;
-  }
-  function nearbyActDates(candidates, requestedDate) {
-    const target = Date.parse(requestedDate);
-    const dates = new Set(candidates.map(candidate => candidate.actDate)
-      .filter(date => /^\d{4}-\d{2}-\d{2}$/.test(date) && Number.isFinite(Date.parse(date)) &&
-        new Date(date).toISOString().slice(0, 10) === date));
-    return [...dates]
-      .sort((left, right) => Math.abs(Date.parse(left) - target) - Math.abs(Date.parse(right) - target) ||
-        left.localeCompare(right))
-      .slice(0, 3)
-      .map(date => date.split('-').reverse().join('.'));
-  }
-  async function finishCancelledSearch(reconcile = false) {
-    try {
-      const active = reconcile ? await checkBridgeState('bridge-resume') : {requestId: pending.requestId};
-      if (active.requestId && active.requestId !== pending.requestId) {
-        throw new Error('different KAD search');
-      }
-      if (active.requestId && active.importStarted) {
-        pending.importStarted = true;
-        delete pending.query;
-        delete pending.cancelRequested;
-        save();
-        return;
-      }
-      if (active.requestId) await send('bridge-finish', active.requestId);
-    } catch {
-      throw new Error(cancelUnconfirmed);
-    }
-    pending = null; save();
-    if (form.elements.kad_reprocess) form.elements.kad_reprocess.disabled = false;
-  }
-  function showCandidateChoices(result) {
-    if (selectedAt) return;
-    const candidates = Array.isArray(result.candidates) ? result.candidates : [];
-    const verifyPrintedDate = result.verifyPrintedDate === true && !!result.requestedDate &&
-      !candidates.some(item => item.actDate === result.requestedDate);
-    const signature = JSON.stringify([result.caseNumber, result.requestedDate, verifyPrintedDate, candidates]);
-    if (signature === candidateSignature) return;
-    candidateSignature = signature;
-    choices.replaceChildren();
-    const matchesDate = candidate =>
-      verifyPrintedDate || !result.requestedDate || candidate.actDate === result.requestedDate;
-    const otherCount = candidates.filter(candidate => !matchesDate(candidate)).length;
-    const intro = document.createElement('p');
-    intro.className = 'kad-choices-intro';
-    // A title is only a way to order the list. Keep the original inventory
-    // and send the employee's exact URL back for a fresh on-page check.
-    const titledOrder = item => /(?:^|[^а-яё])определение(?:$|[^а-яё])/iu.test(item.label);
-    const prioritize = !result.requestedDate && candidates.length > 1 && candidates.some(titledOrder)
-      && !candidates.every(titledOrder);
-    const ordered = prioritize
-      ? [...candidates].sort((a, b) => Number(titledOrder(b)) - Number(titledOrder(a))) : candidates;
-    intro.textContent = verifyPrintedDate
-      ? `Дело ${result.caseNumber}. В хронологии нет PDF с указанной датой. Выберите документ для сверки даты на первой странице. При совпадении задание откроется на проверку.`
-      : `Дело ${result.caseNumber} · Видимых PDF: ${candidates.length}` +
-        (prioritize ? ' · Сначала документы со словом «определение» в названии' : '');
-    choices.append(intro);
-    const rows = [];
-    if (ordered.filter(matchesDate).length > 4) {
-      const filter = document.createElement('input');
-      filter.type = 'search';
-      filter.className = 'kad-choices-filter';
-      filter.placeholder = 'Фильтр по названию или дате';
-      filter.setAttribute('aria-label', filter.placeholder);
-      const count = document.createElement('span');
-      count.className = 'kad-choices-count';
-      filter.addEventListener('input', () => {
-        const query = filter.value.trim().toLowerCase();
-        let visible = 0;
-        for (const [row, text] of rows) {
-          row.hidden = !text.includes(query);
-          if (!row.hidden) visible++;
-        }
-        count.textContent = query ? `Найдено: ${visible}` : '';
-      });
-      choices.append(filter, count);
-    }
-    const otherDocuments = document.createElement('details');
-    const otherSummary = document.createElement('summary');
-    otherSummary.className = 'cursor-pointer py-2 text-sm text-slate-700';
-    otherSummary.textContent = `PDF без совпадения по дате (${otherCount})`;
-    otherDocuments.append(otherSummary);
-    for (const candidate of ordered) {
-      const row = document.createElement('article');
-      row.className = 'kad-candidate-choice';
-      const heading = document.createElement('div');
-      heading.className = 'kad-candidate-heading';
-      const title = document.createElement('h3');
-      title.className = 'kad-candidate-title';
-      title.textContent = candidate.label;
-      const date = document.createElement('span');
-      date.className = 'kad-candidate-date';
-      const shownDate = candidate.actDate ? new Date(`${candidate.actDate}T00:00:00Z`).toLocaleDateString('ru-RU', {timeZone: 'UTC'}) : 'Дата не указана';
-      date.textContent = shownDate;
-      const button = document.createElement('button');
-      button.className = 'kad-candidate-action';
-      button.type = 'button';
-      button.textContent = verifyPrintedDate ? 'Сверить дату по этому PDF' : 'Выбрать этот PDF для распознавания';
-      button.disabled = !matchesDate(candidate);
-      if (!button.disabled) rows.push([row, (candidate.label + ' ' + shownDate).toLowerCase()]);
-      button.addEventListener('click', async () => {
-        if (button.disabled || selectedAt || candidateError || pending?.cancelRequested) return;
-        selectedAt = Date.now();
-        for (const other of choices.querySelectorAll('button')) other.disabled = true;
-        status.textContent = `Вы выбрали «${candidate.label}». Проверяю ссылку в открытой карточке дела и получаю PDF…`;
-        try {
-          await send('bridge-select', pending.requestId, {url: candidate.url});
-        } catch (error) {
-          candidateError = error;
-          status.textContent = error.message || 'Выбор не подтверждён. Запустите новый поиск.';
-          choices.replaceChildren();
-        }
-      });
-      heading.append(title, date);
-      row.append(heading, button);
-      (button.disabled ? otherDocuments : choices).append(row);
-    }
-    if (otherCount) choices.append(otherDocuments);
-    if (candidates.some(matchesDate)) {
-      const cancel = document.createElement('button');
-      cancel.className = 'btn-secondary';
-      cancel.type = 'button';
-      cancel.textContent = 'Изменить номер дела или дату';
-      cancel.addEventListener('click', () => {
-        if (cancel.disabled || selectedAt || candidateError || !pending || pending.importStarted) return;
-        pending.cancelRequested = true;
-        save();
-        choices.replaceChildren();
-        status.textContent = 'Останавливаю поиск…';
-        form.elements.case_number.focus();
-      });
-      choices.append(cancel);
-    }
-  }
-  function offerDateCheck(caseNumber, actDate) {
-    const retry = document.createElement('button');
-    retry.type = 'button';
-    retry.className = 'kad-candidate-action';
-    retry.textContent = 'Повторить поиск для сверки даты по PDF';
-    retry.addEventListener('click', () => {
-      if (busy) return;
-      if (form.elements.case_number.value !== caseNumber || form.elements.act_date.value !== actDate) {
-        status.textContent = 'Номер дела или дата изменились. Запустите обычный поиск с новыми данными.';
-        choices.replaceChildren();
-        return;
-      }
-      dateCheckRetry = {caseNumber, actDate};
-      form.requestSubmit();
-      dateCheckRetry = null;
-    });
-    choices.append(retry);
-  }
+  const panel = document.querySelector('#kad-queue');
+  const choicePanel = choices;
+  const mainStatus = status;
+  const waiting = new Map();
   let initialized = Promise.resolve();
-  let checking = null;
-  async function checkConnection() {
-    if (checking) return checking;
-    checking = (async () => {
-    const capabilities = await checkBridgeState('bridge-capabilities');
-    const requiredCapabilities = ['https-origin', 'explicit-document-choice', 'receipt-reconciliation'];
-    if (capabilities.protocol !== 1 || !supportedVersion(capabilities.version) ||
-        !requiredCapabilities.every(item => capabilities.capabilities?.includes(item))) {
-      throw new Error('Установленная версия помощника несовместима. Поиск отключён до установки актуальной версии.');
-    }
-    if (!capabilities.pdfPermissionReady) {
-      form.dataset.kadBridge = 'unavailable';
-      status.textContent = capabilities.pdfPermissionMode === 'user-enable'
-        ? 'Помощник подключён, но передача PDF отключена. Включите её в меню расширения и обновите страницу, если поиск ещё отключён.'
-        : 'Помощник подключён, но браузер не подтвердил доступ для передачи PDF. Проверьте настройки расширения.';
-      status.dataset.state = 'permission';
-      if (submitButton) submitButton.disabled = true;
-      return;
-    }
-    const existing = await checkBridgeState('bridge-resume');
-    if (!pending && existing.requestId) {
-      pending = {requestId: existing.requestId, importStarted: !!existing.importStarted, reprocess: false,
-        ...(employee ? {employee} : {})};
-      save();
-    }
-    restoreSearchQuery(existing);
-    const reprocessControl = form.elements.kad_reprocess;
-    if (reprocessControl && pending) {
-      reprocessControl.checked = pending.reprocess === true;
-      reprocessControl.disabled = true;
-    }
-    status.textContent = pending?.cancelRequested ? cancelUnconfirmed : pending
-      ? 'Есть незавершённый запуск. Продолжите его, чтобы проверить результат.'
-      : 'Помощник подключён и совместим.';
-    form.dataset.kadBridge = 'ready';
-    form.dataset.kadActDate = 'ready';
-    form.dataset.kadProtocol = '1';
-    status.dataset.state = 'ready';
-    if (!pending) status.dataset.quiet = '';
-    updateSearchAction();
-    if (submitButton) submitButton.disabled = false;
-    })().catch(error => {
-    if (error.code === 'service_employee_changed') showEmployeeChange();
-    else {
-      form.dataset.kadBridge = 'unavailable';
-      status.textContent = error.message || 'Помощник не подключён. Перезагрузите страницу и проверьте установку.';
-      status.dataset.state = 'unavailable';
-    }
-    if (submitButton) submitButton.disabled = true;
-    }).finally(() => { checking = null; });
-    initialized = checking;
-    return checking;
+  let queueBusy = false;
+  let parallel = false;
+  const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+  // Keep the current decision stable when a different tab finishes loading.
+  function present() {
+    const next = waiting.values().next().value;
+    if (next) choicePanel.replaceChildren(next);
+    else choicePanel.replaceChildren();
   }
-  initialized = checkConnection();
-  window.addEventListener('focus', () => {
-    if (!busy && !['ready', 'employee-changed'].includes(form.dataset.kadBridge)) initialized = checkConnection();
-  });
-  // Closing Firefox's toolbar popup may leave the page focused throughout.
-  window.addEventListener('pointerdown', () => {
-    if (!busy && status.dataset.state === 'permission') initialized = checkConnection();
-  });
-  async function search(row = null, beforeTransfer = null, deferChoices = false) {
-    if (busy) return;
-    busy = true;
-    if (manualSearch) manualSearch.hidden = true;
-    delete status.dataset.quiet;
-    const caseNumber = row?.caseNumber || form.elements.case_number.value;
-    const actDate = row ? row.actDate || null : form.elements.act_date?.value || null;
-    const verifyPrintedDate = !!actDate && dateCheckRetry?.caseNumber === caseNumber &&
-      dateCheckRetry.actDate === actDate;
-    let offerPrintedDate = false;
-    let posted = false;
-    let releaseFirstTransfer;
-    const button = form.querySelector('button[type=submit]');
-    if (button) button.disabled = true;
-    candidateSignature = '';
-    selectedAt = null;
-    candidateError = null;
-    choices.replaceChildren();
-    try {
-      await initialized;
-      if (form.dataset.kadBridge !== 'ready') throw new Error(status.textContent || 'Помощник не подключён или несовместим. Настройте его и повторите попытку.');
-      if (pending?.cancelRequested) {
-        await finishCancelledSearch(true);
-        if (!pending) {
-          status.textContent = 'Прежний поиск остановлен. Укажите номер дела и начните новый поиск.';
-          form.elements.case_number.focus();
+
+  function createLane(lane) {
+    let choices = choicePanel;
+    let status = mainStatus;
+    let progress;
+    function dismiss() {
+      if (choices === choicePanel) choices.replaceChildren();
+      else {
+        const first = waiting.keys().next().value === lane;
+        waiting.delete(lane);
+        if (first) present();
+        choices.replaceChildren();
+      }
+    }
+    const storageKey = 'sro-kad-pending-v1' + (lane ? ':' + lane : '');
+    let pending = null;
+    try { pending = JSON.parse(sessionStorage.getItem(storageKey) || 'null'); } catch { /* no stored run */ }
+    if (pending && !/^[0-9a-f-]{36}$/i.test(pending.requestId || '')) pending = null;
+    let busy = false;
+    let completedRow = null;
+    let candidateSignature = '';
+    let selectedAt = null;
+    let candidateError = null;
+    let dateCheckRetry = null;
+    const save = () => pending ? sessionStorage.setItem(storageKey, JSON.stringify(pending)) : sessionStorage.removeItem(storageKey);
+    const keyFor = id => id.replace(/-/g, '').toLowerCase() + '0000000000000000';
+    async function send(type, requestId, extra = {}) {
+      let result;
+      try {
+        result = await api.runtime.sendMessage({type, requestId, ...(lane ? {lane} : {}), ...(employee ? {employee} : {}), ...extra});
+      } catch {
+        throw new Error('Связь с помощником потеряна. Обновите страницу и сначала проверьте список заданий перед повтором.');
+      }
+      if (!result || result.error) {
+        const error = new Error(result?.error || 'Расширение потеряло связь с запуском. Проверьте список заданий перед повтором.');
+        error.code = result?.code;
+        throw error;
+      }
+      return result;
+    }
+    async function checkBridgeState(type) {
+      try {
+        return await send(type);
+      } catch (error) {
+        if (error.code !== 'helper_state') throw error;
+        // Only the startup reads can be repeated before a run is admitted.
+        await pause(250);
+        return send(type);
+      }
+    }
+    function taskURL(result) {
+      if (!/^\/tasks\/\d+$/.test(result.task_url)) throw new Error('Некорректный ответ сервиса. Проверьте список заданий.');
+      return result.task_url;
+    }
+    async function receipt(key) {
+      const response = await fetch(`/kad-helper/receipt/${key}`, {credentials: 'same-origin', redirect: 'error', signal: AbortSignal.timeout(10000)});
+      if (response.status === 404) return null;
+      if (!response.ok) throw new Error('Не удалось проверить приём. Войдите в сервис и повторите проверку.');
+      return taskURL(await response.json());
+    }
+    async function complete(url) {
+      await send('bridge-finish', pending.requestId, {taskUrl: url}).catch(() => {});
+      pending = null; save();
+      if (queueBusy) {
+        completedRow = url;
+        return;
+      }
+      const target = new URL(url, location.origin);
+      const registry = new URL(location.href || location.pathname, location.origin).searchParams.get("registry");
+      if (["persons", "organizations", "assignments"].includes(registry)) target.searchParams.set("registry", registry);
+      location.assign(target.pathname + target.search);
+    }
+    const cancelUnconfirmed = 'Остановка прежнего поиска не подтверждена. Проверьте её перед новым поиском.';
+    function showEmployeeChange() {
+      mainStatus.textContent = 'Учётная запись изменилась. Поиск остановлен.';
+      delete mainStatus.dataset.quiet;
+      form.dataset.kadBridge = 'employee-changed';
+      status.dataset.state = 'employee-changed';
+      status.textContent = 'Поиск начат под другой учётной записью. Откройте новый поиск или войдите под прежней учётной записью.';
+      choices.replaceChildren();
+      if (newSearchTab) newSearchTab.hidden = false;
+    }
+    function searchQuery(caseNumber, actDate) {
+      if (!employee) return null;
+      try {
+        return {employee, caseNumber: protocol.normalizeCase(caseNumber), actDate: protocol.actDate(actDate)};
+      } catch { return null; }
+    }
+    function restoreSearchQuery(existing) {
+      const saved = pending?.query;
+      if (!saved) return;
+      if (saved.employee !== employee || pending.importStarted || existing.importStarted) {
+        delete pending.query;
+        save();
+        return;
+      }
+      const docket = form.elements.case_number;
+      const date = form.elements.act_date;
+      if (docket.value || date?.value || (existing.requestId && existing.requestId !== pending.requestId)) return;
+      const query = searchQuery(saved.caseNumber, saved.actDate);
+      if (!query) return;
+      docket.value = query.caseNumber;
+      if (date) date.value = query.actDate || '';
+    }
+    function updateSearchAction() {
+      if (!submitButton || lane || queueBusy) return;
+      submitButton.formNoValidate = !!pending;
+      submitButton.textContent = pending?.cancelRequested ? 'Проверить остановку'
+        : pending?.importStarted ? 'Продолжить приём PDF'
+        : pending ? 'Продолжить прежний поиск' : searchLabel;
+    }
+    function nearbyActDates(candidates, requestedDate) {
+      const target = Date.parse(requestedDate);
+      const dates = new Set(candidates.map(candidate => candidate.actDate)
+        .filter(date => /^\d{4}-\d{2}-\d{2}$/.test(date) && Number.isFinite(Date.parse(date)) &&
+          new Date(date).toISOString().slice(0, 10) === date));
+      return [...dates]
+        .sort((left, right) => Math.abs(Date.parse(left) - target) - Math.abs(Date.parse(right) - target) ||
+          left.localeCompare(right))
+        .slice(0, 3)
+        .map(date => date.split('-').reverse().join('.'));
+    }
+    async function finishCancelledSearch(reconcile = false) {
+      try {
+        const active = reconcile ? await checkBridgeState('bridge-resume') : {requestId: pending.requestId};
+        if (active.requestId && active.requestId !== pending.requestId) {
+          throw new Error('different KAD search');
+        }
+        if (active.requestId && active.importStarted) {
+          pending.importStarted = true;
+          delete pending.query;
+          delete pending.cancelRequested;
+          save();
           return;
         }
+        if (active.requestId) await send('bridge-finish', active.requestId);
+      } catch {
+        throw new Error(cancelUnconfirmed);
       }
-      if (pending) {
-        const known = await receipt(keyFor(pending.requestId));
-        if (known) { await complete(known); return; }
-      } else {
-        const query = searchQuery(caseNumber, actDate);
-        pending = {
-          requestId: row?.requestId || crypto.randomUUID(),
-          importStarted: false,
-          reprocess: !row && form.elements.kad_reprocess?.checked === true,
-          ...(employee ? {employee} : {}),
-          ...(row ? {queue: true} : query ? {query} : {}),
-        };
-        if (form.elements.kad_reprocess) form.elements.kad_reprocess.disabled = true;
-        save();
-        await send('bridge-start', pending.requestId, {
-          caseNumber, actDate, ...(verifyPrintedDate ? {verifyPrintedDate} : {}),
-          ...(!actDate && employee && !pending.reprocess && !form.elements.kad_manual_pick?.checked && form.dataset.kadInspectSingle === '1'
-            ? {inspectSingle: true} : {}),
+      pending = null; save();
+      if (!queueBusy && form.elements.kad_reprocess) form.elements.kad_reprocess.disabled = false;
+    }
+    function showCandidateChoices(result) {
+      if (selectedAt) return;
+      const candidates = Array.isArray(result.candidates) ? result.candidates : [];
+      const verifyPrintedDate = result.verifyPrintedDate === true && !!result.requestedDate &&
+        !candidates.some(item => item.actDate === result.requestedDate);
+      const signature = JSON.stringify([result.caseNumber, result.requestedDate, verifyPrintedDate, candidates]);
+      if (signature === candidateSignature) return;
+      candidateSignature = signature;
+      choices.replaceChildren();
+      const matchesDate = candidate =>
+        verifyPrintedDate || !result.requestedDate || candidate.actDate === result.requestedDate;
+      const otherCount = candidates.filter(candidate => !matchesDate(candidate)).length;
+      const intro = document.createElement('p');
+      intro.className = 'kad-choices-intro';
+      // A title is only a way to order the list. Keep the original inventory
+      // and send the employee's exact URL back for a fresh on-page check.
+      const titledOrder = item => /(?:^|[^а-яё])определение(?:$|[^а-яё])/iu.test(item.label);
+      const prioritize = !result.requestedDate && candidates.length > 1 && candidates.some(titledOrder)
+        && !candidates.every(titledOrder);
+      const ordered = prioritize
+        ? [...candidates].sort((a, b) => Number(titledOrder(b)) - Number(titledOrder(a))) : candidates;
+      intro.textContent = verifyPrintedDate
+        ? `Дело ${result.caseNumber}. В хронологии нет PDF с указанной датой. Выберите документ для сверки даты на первой странице. При совпадении задание откроется на проверку.`
+        : `Дело ${result.caseNumber} · Видимых PDF: ${candidates.length}` +
+          (prioritize ? ' · Сначала документы со словом «определение» в названии' : '');
+      choices.append(intro);
+      const rows = [];
+      if (ordered.filter(matchesDate).length > 4) {
+        const filter = document.createElement('input');
+        filter.type = 'search';
+        filter.className = 'kad-choices-filter';
+        filter.placeholder = 'Фильтр по названию или дате';
+        filter.setAttribute('aria-label', filter.placeholder);
+        const count = document.createElement('span');
+        count.className = 'kad-choices-count';
+        filter.addEventListener('input', () => {
+          const query = filter.value.trim().toLowerCase();
+          let visible = 0;
+          for (const [row, text] of rows) {
+            row.hidden = !text.includes(query);
+            if (!row.hidden) visible++;
+          }
+          count.textContent = query ? `Найдено: ${visible}` : '';
         });
+        choices.append(filter, count);
       }
-      const searchStarted = Date.now();
-      let result;
-      while (Date.now() - (selectedAt ?? searchStarted) < 5 * 60 * 1000) {
-        if (pending.cancelRequested) break;
-        if (candidateError) throw candidateError;
-        result = await send('bridge-status', pending.requestId);
-        if (pending.cancelRequested) break;
-        if (candidateError) throw candidateError;
-        if (result.phase === 'ready') break;
-        if (result.phase === 'stopped') {
-          const error = new Error(result.reason || 'КАД не подтвердил документ. Поиск остановлен.');
-          error.pdfFailed = result.pdfFailed;
-          throw error;
+      const otherDocuments = document.createElement('details');
+      const otherSummary = document.createElement('summary');
+      otherSummary.className = 'cursor-pointer py-2 text-sm text-slate-700';
+      otherSummary.textContent = `PDF без совпадения по дате (${otherCount})`;
+      otherDocuments.append(otherSummary);
+      for (const candidate of ordered) {
+        const row = document.createElement('article');
+        row.className = 'kad-candidate-choice';
+        const heading = document.createElement('div');
+        heading.className = 'kad-candidate-heading';
+        const title = document.createElement('h3');
+        title.className = 'kad-candidate-title';
+        title.textContent = candidate.label;
+        const date = document.createElement('span');
+        date.className = 'kad-candidate-date';
+        const shownDate = candidate.actDate ? new Date(`${candidate.actDate}T00:00:00Z`).toLocaleDateString('ru-RU', {timeZone: 'UTC'}) : 'Дата не указана';
+        date.textContent = shownDate;
+        if (progress && candidate.actDate && matchesDate(candidate)) date.hidden = true;
+        const button = document.createElement('button');
+        button.className = 'kad-candidate-action';
+        button.type = 'button';
+        button.textContent = verifyPrintedDate ? 'Сверить дату по этому PDF'
+          : progress ? (candidate.actDate ? 'Выбрать · ' + shownDate : 'Выбрать PDF') : 'Выбрать этот PDF для распознавания';
+        button.disabled = !matchesDate(candidate);
+        if (!button.disabled) rows.push([row, (candidate.label + ' ' + shownDate).toLowerCase()]);
+        button.addEventListener('click', async event => {
+          if (progress && event?.detail > 1) return;
+          if (button.disabled || selectedAt || candidateError || !pending || pending.cancelRequested ||
+              candidateSignature !== signature || (progress && (waiting.keys().next().value !== lane || progress.blocked()))) return;
+          selectedAt = Date.now();
+          for (const other of choices.querySelectorAll('button')) other.disabled = true;
+          if (progress) {
+            dismiss();
+            progress.stage('Получаю PDF');
+          }
+          status.textContent = `Вы выбрали «${candidate.label}». Проверяю ссылку в открытой карточке дела и получаю PDF…`;
+          try {
+            await send('bridge-select', pending.requestId, {url: candidate.url});
+          } catch (error) {
+            candidateError = error;
+            status.textContent = error.message || 'Выбор не подтверждён. Запустите новый поиск.';
+            choices.replaceChildren();
+          }
+        });
+        heading.append(title, date);
+        row.append(heading, button);
+        (button.disabled ? otherDocuments : choices).append(row);
+      }
+      if (otherCount) choices.append(otherDocuments);
+      if (candidates.some(matchesDate) || progress) {
+        const cancel = document.createElement('button');
+        cancel.className = 'btn-secondary';
+        cancel.type = 'button';
+        cancel.textContent = progress ? 'Отложить это дело' : 'Изменить номер дела или дату';
+        cancel.addEventListener('click', () => {
+          if (cancel.disabled || selectedAt || candidateError || !pending || pending.importStarted) return;
+          if (candidateSignature !== signature || (progress && waiting.keys().next().value !== lane)) return;
+          pending.cancelRequested = true;
+          save();
+          dismiss();
+          status.textContent = 'Останавливаю поиск…';
+          if (!progress) form.elements.case_number.focus();
+        });
+        if (progress) intro.append(cancel);
+        else choices.append(cancel);
+      }
+      if (progress && !waiting.has(lane)) {
+        waiting.set(lane, choices);
+        if (waiting.size === 1) present();
+      }
+    }
+    function offerDateCheck(caseNumber, actDate) {
+      const retry = document.createElement('button');
+      retry.type = 'button';
+      retry.className = 'kad-candidate-action';
+      retry.textContent = 'Повторить поиск для сверки даты по PDF';
+      retry.addEventListener('click', () => {
+        if (busy) return;
+        if (form.elements.case_number.value !== caseNumber || form.elements.act_date.value !== actDate) {
+          status.textContent = 'Номер дела или дата изменились. Запустите обычный поиск с новыми данными.';
+          choices.replaceChildren();
+          return;
         }
-        if (result.phase === 'documents') {
-          // Only defer a known choice before acquisition, never a challenge,
-          // a transfer, an uncertain receipt or an incomplete empty inventory.
-          if (deferChoices && row && !selectedAt && !pending.importStarted &&
-              !form.elements.kad_manual_pick?.checked && result.caseNumber === row.caseNumber &&
-              (result.requestedDate || null) === actDate && result.candidates?.length &&
-              (result.candidates.length > 1 || actDate)) {
-            pending.cancelRequested = true;
-            save();
-            await finishCancelledSearch();
-            completedRow = {deferred: true};
+        dateCheckRetry = {caseNumber, actDate};
+        form.requestSubmit();
+        dateCheckRetry = null;
+      });
+      choices.append(retry);
+    }
+    let checking = null;
+    async function checkConnection() {
+      if (checking) return checking;
+      checking = (async () => {
+      const capabilities = await checkBridgeState('bridge-capabilities');
+      const requiredCapabilities = ['https-origin', 'explicit-document-choice', 'receipt-reconciliation'];
+      if (capabilities.protocol !== 1 || !supportedVersion(capabilities.version) ||
+          !requiredCapabilities.every(item => capabilities.capabilities?.includes(item))) {
+        throw new Error('Установленная версия помощника несовместима. Поиск отключён до установки актуальной версии.');
+      }
+      if (!capabilities.pdfPermissionReady) {
+        form.dataset.kadBridge = 'unavailable';
+        status.textContent = capabilities.pdfPermissionMode === 'user-enable'
+          ? 'Помощник подключён, но передача PDF отключена. Включите её в меню расширения и обновите страницу, если поиск ещё отключён.'
+          : 'Помощник подключён, но браузер не подтвердил доступ для передачи PDF. Проверьте настройки расширения.';
+        status.dataset.state = 'permission';
+        if (submitButton) submitButton.disabled = true;
+        return;
+      }
+      parallel = capabilities.parallelQueue === 3;
+      if (parallel) form.dataset.kadParallel = '3';
+      const existing = await checkBridgeState('bridge-resume');
+      if (!pending && existing.requestId) {
+        pending = {requestId: existing.requestId, importStarted: !!existing.importStarted, reprocess: false,
+          ...(employee ? {employee} : {})};
+        save();
+      }
+      restoreSearchQuery(existing);
+      const reprocessControl = form.elements.kad_reprocess;
+      if (reprocessControl && pending) {
+        reprocessControl.checked = pending.reprocess === true;
+        reprocessControl.disabled = true;
+      }
+      status.textContent = pending?.cancelRequested ? cancelUnconfirmed : pending
+        ? 'Есть незавершённый запуск. Продолжите его, чтобы проверить результат.'
+        : 'Помощник подключён и совместим.';
+      form.dataset.kadBridge = 'ready';
+      form.dataset.kadActDate = 'ready';
+      form.dataset.kadProtocol = '1';
+      status.dataset.state = 'ready';
+      if (!pending) status.dataset.quiet = '';
+      updateSearchAction();
+      if (submitButton) submitButton.disabled = false;
+      })().catch(error => {
+      if (error.code === 'service_employee_changed') showEmployeeChange();
+      else {
+        form.dataset.kadBridge = 'unavailable';
+        status.textContent = error.message || 'Помощник не подключён. Перезагрузите страницу и проверьте установку.';
+        status.dataset.state = 'unavailable';
+      }
+      if (submitButton) submitButton.disabled = true;
+      }).finally(() => { checking = null; });
+      initialized = checking;
+      return checking;
+    }
+    if (!lane) {
+      initialized = checkConnection();
+      window.addEventListener('focus', () => {
+        if (!busy && !['ready', 'employee-changed'].includes(form.dataset.kadBridge)) initialized = checkConnection();
+      });
+      // Closing Firefox's toolbar popup may leave the page focused throughout.
+      window.addEventListener('pointerdown', () => {
+        if (!busy && status.dataset.state === 'permission') initialized = checkConnection();
+      });
+    }
+    async function search(row = null, beforeTransfer = null, deferChoices = false) {
+      if (busy) return;
+      busy = true;
+      if (manualSearch) manualSearch.hidden = true;
+      delete status.dataset.quiet;
+      const caseNumber = row?.caseNumber || form.elements.case_number.value;
+      const actDate = row ? row.actDate || null : form.elements.act_date?.value || null;
+      const verifyPrintedDate = !!actDate && dateCheckRetry?.caseNumber === caseNumber &&
+        dateCheckRetry.actDate === actDate;
+      let offerPrintedDate = false;
+      let posted = false;
+      let releaseFirstTransfer;
+      const button = form.querySelector('button[type=submit]');
+      if (button) button.disabled = true;
+      candidateSignature = '';
+      selectedAt = null;
+      candidateError = null;
+      choices.replaceChildren();
+      try {
+        await initialized;
+        if (form.dataset.kadBridge !== 'ready') throw new Error(status.textContent || 'Помощник не подключён или несовместим. Настройте его и повторите попытку.');
+        if (pending?.cancelRequested) {
+          await finishCancelledSearch(true);
+          if (!pending) {
+            status.textContent = 'Прежний поиск остановлен. Укажите номер дела и начните новый поиск.';
+            if (!progress) form.elements.case_number.focus();
             return;
           }
-          status.textContent = 'Выберите судебный акт ниже.';
-          showCandidateChoices(result);
-          if (!(result.candidates || []).length) {
-            throw new Error('В раскрытой хронологии не видно PDF. Полнота списка не подтверждена.');
-          }
-          if (result.requestedDate && result.verifyPrintedDate !== true &&
-              !(result.candidates || []).some(item => item.actDate === result.requestedDate)) {
-            offerPrintedDate = form.dataset.kadVerifyPdfDate === '1' && actDate === result.requestedDate &&
-              (caseNumber.trim().toUpperCase().replace(/^A/, 'А') === result.caseNumber);
-            const dates = nearbyActDates(result.candidates, result.requestedDate);
-            const nearby = dates.length ? ` Ближайшие видимые даты актов — ${dates.join(', ')}.` : '';
-            throw new Error(`В видимой хронологии нет PDF с указанной датой. Ничего не импортировано.${nearby}`);
-          }
-          await pause(750);
-          continue;
         }
-        if (result.phase === 'acquiring') selectedAt ??= Date.now();
-        status.textContent = result.notice || ({prepared: 'Открываю КАД…', searching: 'Ищу дело в КАД…', card: 'Открываю хронологию дела…', acquiring: 'Выбор принят. Получаю PDF…'})[result.phase] || 'Ожидаю документ…';
-        await pause(1000);
-      }
-      if (pending.cancelRequested) {
-        await finishCancelledSearch();
-        status.textContent = 'Поиск остановлен. Уточните номер дела или дату и нажмите «Найти дело в КАД».';
-        return;
-      }
-      if (result?.phase !== 'ready') throw new Error('Истекло время ожидания. Поиск не повторялся.');
-      status.textContent = 'Передаю PDF на распознавание…';
-      if (row && (row.caseNumber !== result.source?.caseNumber || row.requestId !== result.source?.requestId ||
-          (result.source?.actDate || null) !== actDate)) {
-        throw new Error('Документ относится к другому запуску. Проверьте дело.');
-      }
-      const binary = atob(result.body);
-      const bytes = Uint8Array.from(binary, char => char.charCodeAt(0));
-      const body = new FormData();
-      body.append('file', new Blob([bytes], {type: 'application/pdf'}), 'kad-document.pdf');
-      body.append('idempotency_key', keyFor(pending.requestId));
-      body.append('reprocess', pending.reprocess === true ? 'true' : 'false');
-      if (form.dataset.kadImportEmployee === '1' && (pending.employee || employee)) {
-        body.append('employee', pending.employee || employee);
-      }
-      const sourceJSON = JSON.stringify(result.source);
-      if (new Blob([sourceJSON]).size > 16384) throw new Error('Список документов слишком велик для автоматической передачи. Нужна ручная проверка.');
-      body.append('source', sourceJSON);
-      if (beforeTransfer) {
-        const digest = await crypto.subtle.digest('SHA-256', bytes);
-        const identity = JSON.stringify([result.source.cardUrl, result.source.selectedUrl, ...new Uint8Array(digest)]);
-        const fingerprint = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(identity));
-        releaseFirstTransfer = beforeTransfer(Array.from(new Uint8Array(fingerprint), n => n.toString(16).padStart(2, '0')).join(''));
-      }
-      const resumingImport = pending.importStarted;
-      await send('bridge-importing', pending.requestId);
-      pending.importStarted = true;
-      delete pending.query;
-      save();
-      posted = true;
-      const response = await fetch('/kad-helper/import', {method: 'POST', body, credentials: 'same-origin', redirect: 'error', signal: AbortSignal.timeout(90000)});
-      if (!response.ok) {
-        const payload = await response.json().catch(() => null);
-        const detail = payload?.detail;
-        if (response.status === 409 && detail?.code === 'kad_employee_changed') {
-          showEmployeeChange();
+        if (pending) {
+          const known = await receipt(keyFor(pending.requestId));
+          if (known) { await complete(known); return; }
+        } else {
+          const query = searchQuery(caseNumber, actDate);
+          pending = {
+            requestId: row?.requestId || crypto.randomUUID(),
+            importStarted: false,
+            reprocess: !row && form.elements.kad_reprocess?.checked === true,
+            ...(employee ? {employee} : {}),
+            ...(row ? {queue: true} : query ? {query} : {}),
+          };
+          if (form.elements.kad_reprocess) form.elements.kad_reprocess.disabled = true;
+          save();
+          await send('bridge-start', pending.requestId, {
+            caseNumber, actDate, ...(verifyPrintedDate ? {verifyPrintedDate} : {}),
+            ...(!actDate && employee && !pending.reprocess && !form.elements.kad_manual_pick?.checked && form.dataset.kadInspectSingle === '1'
+              ? {inspectSingle: true} : {}),
+          });
+        }
+        const searchStarted = Date.now();
+        let result;
+        while (Date.now() - (selectedAt ?? searchStarted) < 5 * 60 * 1000) {
+          if (pending.cancelRequested) break;
+          if (candidateError) throw candidateError;
+          result = await send('bridge-status', pending.requestId);
+          if (pending.cancelRequested) break;
+          if (candidateError) throw candidateError;
+          if (result.phase === 'ready') break;
+          if (result.flowControl === 'slow') progress?.slow();
+          if (result.flowControl === 'stop') progress?.stop(new Error(result.reason));
+          if (result.phase === 'stopped') {
+            const error = new Error(result.reason || 'КАД не подтвердил документ. Поиск остановлен.');
+            error.pdfFailed = result.pdfFailed;
+            error.rowOnly = result.flowControl === 'row' || result.flowControl === 'slow';
+            throw error;
+          }
+          if (result.phase === 'documents') {
+            // Only defer a known choice before acquisition, never a challenge,
+            // a transfer, an uncertain receipt or an incomplete empty inventory.
+            if (deferChoices && row && !selectedAt && !pending.importStarted &&
+                !form.elements.kad_manual_pick?.checked && result.caseNumber === row.caseNumber &&
+                (result.requestedDate || null) === actDate && result.candidates?.length &&
+                (result.candidates.length > 1 || actDate)) {
+              pending.cancelRequested = true;
+              save();
+              await finishCancelledSearch();
+              completedRow = {deferred: true};
+              return;
+            }
+            if (row && (result.caseNumber !== row.caseNumber || (result.requestedDate || null) !== actDate))
+              throw new Error('Вкладка КАД относится к другому делу. Проверьте очередь.');
+            if (progress && !selectedAt) {
+              if (progress.blocked()) {
+                pending.cancelRequested = true;
+                save();
+                break;
+              }
+              progress.stage('Выберите акт');
+            }
+            status.textContent = 'Выберите судебный акт ниже.';
+            showCandidateChoices(result);
+            if (!(result.candidates || []).length) {
+              throw new Error('В раскрытой хронологии не видно PDF. Полнота списка не подтверждена.');
+            }
+            if (result.requestedDate && result.verifyPrintedDate !== true &&
+                !(result.candidates || []).some(item => item.actDate === result.requestedDate)) {
+              offerPrintedDate = form.dataset.kadVerifyPdfDate === '1' && actDate === result.requestedDate &&
+                (caseNumber.trim().toUpperCase().replace(/^A/, 'А') === result.caseNumber);
+              const dates = nearbyActDates(result.candidates, result.requestedDate);
+              const nearby = dates.length ? ` Ближайшие видимые даты актов — ${dates.join(', ')}.` : '';
+              throw Object.assign(new Error(`В видимой хронологии нет PDF с указанной датой. Ничего не импортировано.${nearby}`), {rowOnly: true});
+            }
+            await pause(750);
+            continue;
+          }
+          if (result.phase === 'acquiring') {
+            selectedAt ??= Date.now();
+            progress?.stage('Получаю PDF');
+            if (progress) dismiss();
+          }
+          status.textContent = result.notice || ({prepared: 'Открываю КАД…', searching: 'Ищу дело в КАД…', card: 'Открываю хронологию дела…', acquiring: 'Выбор принят. Получаю PDF…'})[result.phase] || 'Ожидаю документ…';
+          await pause(1000);
+        }
+        if (pending.cancelRequested) {
+          await finishCancelledSearch();
+          if (progress) completedRow = {deferred: true};
+          status.textContent = 'Поиск остановлен. Уточните номер дела или дату и нажмите «Найти дело в КАД».';
           return;
         }
-        if ((!resumingImport && (response.status === 413 || response.status === 422)) ||
-            (response.status === 409 && detail?.code === 'kad_source_conflict')) {
-          releaseFirstTransfer?.();
+        if (result?.phase !== 'ready') throw new Error('Истекло время ожидания. Поиск не повторялся.');
+        progress?.stage('Передаю PDF');
+        status.textContent = 'Передаю PDF на распознавание…';
+        if (row && (row.caseNumber !== result.source?.caseNumber || row.requestId !== result.source?.requestId ||
+            (result.source?.actDate || null) !== actDate)) {
+          throw new Error('Документ относится к другому запуску. Проверьте дело.');
+        }
+        const binary = atob(result.body);
+        const bytes = Uint8Array.from(binary, char => char.charCodeAt(0));
+        const body = new FormData();
+        body.append('file', new Blob([bytes], {type: 'application/pdf'}), 'kad-document.pdf');
+        body.append('idempotency_key', keyFor(pending.requestId));
+        body.append('reprocess', pending.reprocess === true ? 'true' : 'false');
+        if (form.dataset.kadImportEmployee === '1' && (pending.employee || employee)) {
+          body.append('employee', pending.employee || employee);
+        }
+        const sourceJSON = JSON.stringify(result.source);
+        if (new Blob([sourceJSON]).size > 16384) throw new Error('Список документов слишком велик для автоматической передачи. Нужна ручная проверка.');
+        body.append('source', sourceJSON);
+        if (beforeTransfer) {
+          const digest = await crypto.subtle.digest('SHA-256', bytes);
+          const identity = JSON.stringify([result.source.cardUrl, result.source.selectedUrl, ...new Uint8Array(digest)]);
+          const fingerprint = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(identity));
+          releaseFirstTransfer = beforeTransfer(Array.from(new Uint8Array(fingerprint), n => n.toString(16).padStart(2, '0')).join(''));
+        }
+        const resumingImport = pending.importStarted;
+        await send('bridge-importing', pending.requestId);
+        pending.importStarted = true;
+        delete pending.query;
+        save();
+        posted = true;
+        const response = await fetch('/kad-helper/import', {method: 'POST', body, credentials: 'same-origin', redirect: 'error', signal: AbortSignal.timeout(90000)});
+        if (!response.ok) {
+          const payload = await response.json().catch(() => null);
+          const detail = payload?.detail;
+          if (response.status === 409 && detail?.code === 'kad_employee_changed') {
+            showEmployeeChange();
+            return;
+          }
+          if ((!resumingImport && (response.status === 413 || response.status === 422)) ||
+              (response.status === 409 && detail?.code === 'kad_source_conflict')) {
+            releaseFirstTransfer?.();
+            await send('bridge-finish', pending.requestId).catch(() => {});
+            pending = null;
+            save();
+            if (!queueBusy && form.elements.kad_reprocess) form.elements.kad_reprocess.disabled = false;
+            if (response.status === 413) throw new Error('PDF превышает допустимый размер для загрузки в Office. Проверьте документ во вкладке КАД.');
+            if (response.status === 422) throw new Error('Office отклонил PDF или сведения о деле. Проверьте документ во вкладке КАД.');
+            throw new Error(detail.message || 'Выбранный источник уже обрабатывается. Проверьте список заданий.');
+          }
+          throw new Error('Приём документа не подтверждён. Повторное нажатие проверит результат и использует тот же ключ.');
+        }
+        await complete(taskURL(await response.json()));
+        choices.replaceChildren();
+      } catch (error) {
+        status.textContent = pending?.cancelRequested ? cancelUnconfirmed
+          : error.message || 'Запуск остановлен. Проверьте список заданий.';
+        candidateSignature = '';
+        choices.replaceChildren();
+        if (offerPrintedDate && !progress) offerDateCheck(caseNumber, actDate);
+        if (pending?.importStarted) {
+          // A lost response can race the Office commit. Only retry receipt
+          // reads after a POST, never Find, PDF navigation or the POST itself.
+          if (posted) {
+            status.textContent = 'Проверяю, получил ли Office документ…';
+            try {
+              const key = keyFor(pending.requestId);
+              let known = await receipt(key);
+              if (!known) {
+                await pause(1500);
+                known = await receipt(key);
+              }
+              if (known) { await complete(known); return; }
+            } catch { /* Keep the same key for explicit recovery. */ }
+            status.textContent = 'Office не подтвердил приём PDF. Нажмите «Продолжить приём PDF» для сверки перед повтором.';
+          } else if (!queueBusy) {
+            // A receipt can appear while a resumed job is reporting a lost buffer.
+            try {
+              const known = await receipt(keyFor(pending.requestId));
+              if (known) { await complete(known); return; }
+            } catch { /* Leave the pending receipt accessible. */ }
+            status.textContent = 'Приём PDF пока не подтверждён. Проверьте «Мои поступления из КАД» перед повтором. Для другого дела откройте поиск в новой вкладке.';
+            if (newSearchTab) newSearchTab.hidden = false;
+          }
+        } else if (pending && !pending.cancelRequested) {
+          if (!posted) releaseFirstTransfer?.();
           await send('bridge-finish', pending.requestId).catch(() => {});
-          pending = null;
-          save();
-          if (form.elements.kad_reprocess) form.elements.kad_reprocess.disabled = false;
-          if (response.status === 413) throw new Error('PDF превышает допустимый размер для загрузки в Office. Проверьте документ во вкладке КАД.');
-          if (response.status === 422) throw new Error('Office отклонил PDF или сведения о деле. Проверьте документ во вкладке КАД.');
-          throw new Error(detail.message || 'Выбранный источник уже обрабатывается. Проверьте список заданий.');
+          pending = null; save();
+          if (error.rowOnly) completedRow = {rowError: status.textContent};
+          if (manualSearch) manualSearch.hidden = error.pdfFailed === true;
+          if (error.pdfFailed) status.textContent += ' Office не получил PDF. Если он открылся в КАД, сохраните его и выберите «Загрузить PDF с компьютера».';
+          if (!queueBusy && form.elements.kad_reprocess) form.elements.kad_reprocess.disabled = false;
         }
-        throw new Error('Приём документа не подтверждён. Повторное нажатие проверит результат и использует тот же ключ.');
-      }
-      await complete(taskURL(await response.json()));
-      choices.replaceChildren();
-    } catch (error) {
-      status.textContent = pending?.cancelRequested ? cancelUnconfirmed
-        : error.message || 'Запуск остановлен. Проверьте список заданий.';
-      candidateSignature = '';
-      choices.replaceChildren();
-      if (offerPrintedDate) offerDateCheck(caseNumber, actDate);
-      if (pending?.importStarted) {
-        // A lost response can race the Office commit. Only retry receipt
-        // reads after a POST, never Find, PDF navigation or the POST itself.
-        if (posted) {
-          status.textContent = 'Проверяю, получил ли Office документ…';
-          try {
-            const key = keyFor(pending.requestId);
-            let known = await receipt(key);
-            if (!known) {
-              await pause(1500);
-              known = await receipt(key);
-            }
-            if (known) { await complete(known); return; }
-          } catch { /* Keep the same key for explicit recovery. */ }
-          status.textContent = 'Office не подтвердил приём PDF. Нажмите «Продолжить приём PDF» для сверки перед повтором.';
-        } else if (!queueBusy) {
-          // A receipt can appear while a resumed job is reporting a lost buffer.
-          try {
-            const known = await receipt(keyFor(pending.requestId));
-            if (known) { await complete(known); return; }
-          } catch { /* Leave the pending receipt accessible. */ }
-          status.textContent = 'Приём PDF пока не подтверждён. Проверьте «Мои поступления из КАД» перед повтором. Для другого дела откройте поиск в новой вкладке.';
-          if (newSearchTab) newSearchTab.hidden = false;
-        }
-      } else if (pending && !pending.cancelRequested) {
-        if (!posted) releaseFirstTransfer?.();
-        await send('bridge-finish', pending.requestId).catch(() => {});
-        pending = null; save();
-        if (manualSearch) manualSearch.hidden = error.pdfFailed === true;
-        if (error.pdfFailed) status.textContent += ' Office не получил PDF. Если он открылся в КАД, сохраните его и выберите «Загрузить PDF с компьютера».';
-        if (form.elements.kad_reprocess) form.elements.kad_reprocess.disabled = false;
-      }
-    } finally {
-      busy = false;
-      updateSearchAction();
-      if (button) button.disabled = queueBusy || form.dataset.kadBridge !== 'ready';
-    }
-  }
-  form.addEventListener('submit', async event => {
-    event.preventDefault(); event.stopImmediatePropagation();
-    if (queueBusy) return;
-    if (pending?.queue) {
-      const panel = document.querySelector('#kad-queue');
-      if (panel && !panel.hidden) {
-        panel.open = true;
-        panel.querySelector('#kad-queue-start').focus();
-        return;
-      }
-    }
-    await search();
-  }, true);
-
-  const panel = document.querySelector('#kad-queue');
-  if (panel && employee && globalThis.SroKadQueue) {
-    globalThis.SroKadQueue(panel, employee, {
-      async enter(mode) {
-        await initialized;
-        if (busy || queueBusy || (mode !== 'clear' && form.dataset.kadBridge !== 'ready')) {
-          throw new Error('Завершите текущий поиск и проверьте подключение помощника.');
-        }
-        queueBusy = true;
-        submitButton.disabled = true;
-      },
-      leave() {
-        queueBusy = false;
+      } finally {
+        busy = false;
         updateSearchAction();
-        submitButton.disabled = form.dataset.kadBridge !== 'ready';
-      },
+        if (button) button.disabled = queueBusy || form.dataset.kadBridge !== 'ready';
+      }
+    }
+    return {
+      get busy() { return busy; },
+      get pending() { return pending; },
+      updateSearchAction, search,
       async reconcile(items, mode) {
         // Clearing the encrypted local list never requires PDF permission.
         // Leave an unrelated single lookup or another account's tab untouched.
@@ -598,7 +638,6 @@
             if (newSearchTab) newSearchTab.hidden = false;
           }
           pending = null; save();
-          if (form.elements.kad_reprocess) form.elements.kad_reprocess.disabled = false;
           return;
         }
         const active = await checkBridgeState('bridge-resume');
@@ -616,7 +655,6 @@
         if (row.task_url || !active.requestId || expired) {
           if (active.requestId) await send('bridge-finish', id, {taskUrl: row.task_url});
           pending = null; save();
-          if (form.elements.kad_reprocess) form.elements.kad_reprocess.disabled = false;
           status.textContent = '';
           status.dataset.quiet = '';
         } else {
@@ -624,16 +662,71 @@
           save();
         }
       },
-      async run(row, beforeTransfer, deferChoices) {
+      async run(row, beforeTransfer, deferChoices, observer) {
         if (pending && pending.requestId !== row.requestId) throw new Error('Сначала завершите прежний поиск.');
         completedRow = null;
-        await search(row, beforeTransfer, deferChoices);
-        if (completedRow) {
-          status.textContent = '';
-          status.dataset.quiet = '';
-          if (form.elements.kad_reprocess) form.elements.kad_reprocess.disabled = false;
+        if (observer) {
+          progress = observer;
+          status = document.createElement('span');
+          choices = document.createElement('section');
         }
-        return completedRow;
+        try {
+          await search(row, beforeTransfer, deferChoices);
+          if (observer && !completedRow) throw new Error(status.textContent || 'Проверьте приём документа.');
+          if (!observer && completedRow) {
+            status.textContent = '';
+            status.dataset.quiet = '';
+          }
+          return completedRow;
+        } finally {
+          if (observer) dismiss();
+          progress = null;
+          status = mainStatus;
+          choices = choicePanel;
+        }
+      },
+    };
+  }
+
+  const lanes = [0, 1, 2].map(createLane);
+  const primary = lanes[0];
+  form.addEventListener('submit', async event => {
+    event.preventDefault(); event.stopImmediatePropagation();
+    if (queueBusy) return;
+    if (lanes.some(slot => slot.pending?.queue)) {
+      if (panel && !panel.hidden) {
+        panel.open = true;
+        panel.querySelector('#kad-queue-start').focus();
+        return;
+      }
+    }
+    await primary.search();
+  }, true);
+
+  if (panel && employee && globalThis.SroKadQueue) {
+    globalThis.SroKadQueue(panel, employee, {
+      async enter(mode) {
+        await initialized;
+        if (primary.busy || queueBusy || (mode !== 'clear' && form.dataset.kadBridge !== 'ready')) {
+          throw new Error('Завершите текущий поиск и проверьте подключение помощника.');
+        }
+        queueBusy = true;
+        if (form.elements.kad_reprocess) form.elements.kad_reprocess.disabled = true;
+        submitButton.disabled = true;
+      },
+      leave() {
+        queueBusy = false;
+        primary.updateSearchAction();
+        if (form.elements.kad_reprocess) form.elements.kad_reprocess.disabled = !!primary.pending;
+        submitButton.disabled = form.dataset.kadBridge !== 'ready';
+      },
+      get width() { return parallel ? lanes.length : 1; },
+      async reconcile(items, mode) {
+        for (const slot of lanes.slice(0, this.width)) await slot.reconcile(items, mode);
+        return lanes.map(slot => slot.pending?.requestId);
+      },
+      run(row, beforeTransfer, deferChoices, observer) {
+        return lanes[observer?.lane ?? 0].run(row, beforeTransfer, deferChoices, observer);
       },
     });
   }

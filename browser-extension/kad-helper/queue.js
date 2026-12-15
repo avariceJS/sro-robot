@@ -29,10 +29,39 @@ globalThis.SroKadQueue = function (panel, employee, bridge) {
     } catch { throw new Error(problem); }
     saved = next;
   }
+  const stages = new Map(), errors = new Map();
+  let limited = false, append = null, pauseRun = null;
+  // Retain the first marker in the format used by earlier installations.
+  function transfers() {
+    return saved?.transferring
+      ? {[saved.transferring]: saved.fingerprint, ...saved.additional} : {};
+  }
+  function updateTransfers(values) {
+    const {transferring, fingerprint, additional, ...plan} = saved;
+    const entries = Object.entries(values);
+    if (entries.length) {
+      [plan.transferring, plan.fingerprint] = entries.shift();
+      if (entries.length) plan.additional = Object.fromEntries(entries);
+    }
+    write(plan);
+  }
+  function mark(id, fingerprint) {
+    const current = transfers();
+    if (Object.hasOwn(current, id)) {
+      if (fingerprint !== current[id]) throw new Error('Для повтора нужен тот же PDF. Сверьте документ в журнале КАД.');
+      return;
+    }
+    updateTransfers({...current, [id]: fingerprint});
+    return () => {
+      const latest = transfers();
+      delete latest[id];
+      updateTransfers(latest);
+    };
+  }
   function nextRow() {
     return items.find(item => !item.task_url && !saved.deferred?.includes(item.requestId));
   }
-  function render(active = null) {
+  function render() {
     const accepted = items.filter(item => item.task_url).length;
     const complete = items.length > 0 && accepted === items.length;
     const next = nextRow();
@@ -41,16 +70,17 @@ globalThis.SroKadQueue = function (panel, employee, bridge) {
     input.disabled = busy;
     clear.hidden = !saved || busy;
     clear.textContent = complete ? 'Новый список' : 'Убрать список';
-    start.hidden = complete;
+    start.hidden = complete || !!pauseRun;
     start.disabled = busy;
     start.textContent = !saved ? 'Проверить список' : saved.transferring ? 'Проверить приём PDF'
       : !items.length ? 'Восстановить список' : !next ? 'Вернуться к отложенным'
       : accepted || saved.deferred?.length ? 'Продолжить поиск' : 'Начать поиск';
-    pause.hidden = !active;
+    pause.hidden = !pauseRun;
     pause.disabled = stopping;
     if (items.length) {
       const held = items.filter(item => !item.task_url && saved.deferred?.includes(item.requestId)).length;
-      message('Принято PDF · ' + accepted + ' из ' + items.length + (held ? ' · Отложено ' + held : ''));
+      message('Принято PDF · ' + accepted + ' из ' + items.length + (held ? ' · Отложено ' + held : '') +
+        (stages.size ? ' · В работе ' + stages.size : '') + (limited ? ' · КАД отвечает с задержкой, новые дела по одному' : ''));
     }
     list.replaceChildren();
     for (const item of items) {
@@ -63,29 +93,38 @@ globalThis.SroKadQueue = function (panel, employee, bridge) {
         result.textContent = 'Открыть задание';
         result.target = '_blank';
         result.rel = 'noopener';
-      } else if (active === item) {
+      } else if (stages.has(item.requestId)) {
         row.setAttribute('aria-current', 'step');
-        result.textContent = stopping ? 'Завершаем поиск' : 'Поиск в КАД';
+        result.textContent = stages.get(item.requestId);
       } else {
-        result.textContent = saved.transferring === item.requestId ? 'Приём не подтверждён'
-          : saved.deferred?.includes(item.requestId) ? 'Отложено' : 'В очереди';
+        result.textContent = Object.hasOwn(transfers(), item.requestId) ? 'Приём не подтверждён'
+          : errors.get(item.requestId) || (saved.deferred?.includes(item.requestId) ? 'Отложено' : 'В очереди');
         if (!busy && !saved.transferring && item === next && items.length - accepted > 1) {
           const defer = document.createElement('button');
           defer.textContent = 'Отложить';
           defer.type = 'button';
           defer.setAttribute('aria-label', 'Отложить дело ' + item.caseNumber);
           defer.addEventListener('click', () => execute('defer', item.requestId));
-          result.replaceChildren(defer);
+          if (errors.has(item.requestId)) result.append(defer);
+          else result.replaceChildren(defer);
         }
       }
       row.append(number, result);
       list.append(row);
-      if (active === item) list.scrollTop = row.offsetTop - list.offsetTop;
+      if (stages.keys().next().value === item.requestId) list.scrollTop = row.offsetTop - list.offsetTop;
     }
   }
-  async function refresh(raw = '') {
+  // A slow snapshot must never overwrite receipts returned by a later one.
+  let reading = Promise.resolve();
+  function refresh(raw = '', extra = '') {
+    const turn = reading.then(() => readPlan(raw, extra));
+    reading = turn.catch(() => {});
+    return turn;
+  }
+  async function readPlan(raw, extra) {
     if (saved?.damaged) throw new Error('Список повреждён. Уберите его и проверьте журнал КАД.');
     const body = new URLSearchParams({employee, dated_queue: '1', ...(saved ? {token: saved.token} : {dockets: raw})});
+    if (extra) body.set('append_token', extra);
     const response = await fetch('/kad-helper/queue', {
       method: 'POST', credentials: 'same-origin', redirect: 'error', cache: 'no-store',
       signal: AbortSignal.timeout(15000), body,
@@ -96,21 +135,132 @@ globalThis.SroKadQueue = function (panel, employee, bridge) {
       error.status = response.status;
       throw error;
     }
-    if (!data.token || (saved && data.token !== saved.token) || !data.items?.length ||
+    if (!data.token || (saved && !extra && data.token !== saved.token) || !data.items?.length ||
         data.items.some(row => row.task_url && !/^\/tasks\/\d+$/.test(row.task_url))) {
       throw new Error('Не удалось сверить список дел.');
     }
-    if (!saved) write({token: data.token});
+    if (extra) {
+      if (data.items.length <= items.length || items.some((item, i) => item.requestId !== data.items[i].requestId))
+        throw new Error(changed);
+      write({...saved, token: data.token});
+    } else if (!saved) write({token: data.token});
     items = data.items;
-    if (saved.transferring && items.some(row => row.requestId === saved.transferring && row.task_url)) {
-      const {transferring, fingerprint, ...rest} = saved;
-      write(rest);
+    const pending = transfers();
+    const accepted = items.filter(row => row.task_url && Object.hasOwn(pending, row.requestId));
+    if (accepted.length) {
+      for (const row of accepted) delete pending[row.requestId];
+      updateTransfers(pending);
     }
   }
+
+  async function processRows(reserved) {
+    const width = bridge.width || 1;
+    const running = new Map(), attempted = new Set();
+    let failure, wake, appending, nextStart = 0;
+    const recovery = Object.keys(transfers());
+    pauseRun = () => { stopping = true; wake?.(); };
+    function stop(error) {
+      failure ||= error;
+      stopping = true;
+      wake?.();
+    }
+    function defer(id) {
+      write({...saved, deferred: [...(saved.deferred || []), id]});
+    }
+    function stage(id, value) {
+      if (stages.get(id) === value) return;
+      stages.set(id, value);
+      render();
+    }
+    async function run(row, lane) {
+      const id = row.requestId;
+      try {
+        errors.delete(id);
+        stage(id, 'Поиск в КАД');
+        const result = await bridge.run(row, fingerprint => mark(id, fingerprint),
+          width === 1 && !saved.manual && !saved.transferring && items.length > 1,
+          width > 1 ? {
+            lane, stop, blocked: () => stopping,
+            stage: label => stage(id, label),
+            slow() { if (!limited) { limited = true; render(); } },
+          } : null);
+        await refresh();
+        const receipt = items.find(item => item.requestId === id)?.task_url;
+        if ((result?.deferred || result?.rowError) && !receipt && !Object.hasOwn(transfers(), id)) {
+          if (result.rowError) errors.set(id, result.rowError);
+          defer(id);
+        } else if (!receipt || receipt !== result) {
+          throw new Error(Object.hasOwn(transfers(), id) ? 'Приём не подтверждён. Проверьте квитанцию перед продолжением.'
+            : 'Поиск приостановлен. Проверьте результат текущего дела.');
+        }
+      } catch (error) {
+        errors.set(id, error.message);
+        stop(error);
+      } finally {
+        stages.delete(id);
+        running.delete(lane);
+        render();
+        wake?.();
+      }
+    }
+    // A single dispatcher owns admission. Each active request keeps its lane
+    // until Office has reconciled that exact row, even across a page reload.
+    function pick(lane) {
+      const own = reserved[lane];
+
+      return items.find(row => !row.task_url && !attempted.has(row.requestId) &&
+        (own ? row.requestId === own : !reserved.includes(row.requestId)) &&
+        (!recovery.some(id => !attempted.has(id)) || recovery.includes(row.requestId) || own) &&
+        !saved.deferred?.includes(row.requestId));
+    }
+    if (width > 1) {
+      panel.dataset.parallel = '3';
+      append = () => {
+        if (stopping || appending || (saved.transferring && !stages.size)) return;
+        const token = localStorage.getItem('sro-kad-waiting-v1:' + employee);
+        if (!token) return;
+        panel.dataset.appending = '1';
+        appending = refresh('', token).then(render, error => message(error.message))
+          .finally(() => { appending = null; delete panel.dataset.appending; wake?.(); });
+      };
+    }
+    try {
+      while (true) {
+        const free = Array.from({length: width}, (_, lane) => lane)
+          .filter(lane => !running.has(lane));
+        const lane = free.find(n => reserved[n] && pick(n)) ?? free.find(n => pick(n));
+        const admit = !stopping && lane !== undefined && running.size < (limited ? 1 : width);
+        const delay = nextStart - Date.now();
+        if (admit && delay <= 0) {
+          const row = pick(lane);
+          reserved[lane] = null;
+          nextStart = Date.now() + 1500;
+          attempted.add(row.requestId);
+          running.set(lane, Promise.resolve().then(() => run(row, lane)));
+          continue;
+        }
+        if (!running.size && !appending && !admit) break;
+        let timer;
+        await new Promise(resolve => {
+          wake = resolve;
+          if (admit) timer = setTimeout(resolve, delay);
+        });
+        clearTimeout(timer);
+      }
+    } finally {
+      pauseRun = null;
+      append = null;
+      delete panel.dataset.parallel;
+      await Promise.allSettled([...running.values()]);
+    }
+    if (failure) throw failure;
+  }
+
   async function execute(mode, id = null) {
     if (busy) return;
     busy = true;
     stopping = false;
+    limited = false;
     let entered = false, notice = '';
     try {
       await navigator.locks.request(key, {ifAvailable: true}, async lock => {
@@ -138,7 +288,9 @@ globalThis.SroKadQueue = function (panel, employee, bridge) {
         }
         await bridge.enter(mode);
         entered = true;
-        await bridge.reconcile(items, mode);
+        const reserved = await bridge.reconcile(items, mode) || [];
+        if (mode === 'start' && Object.keys(transfers()).some(id => !items.some(row => row.requestId === id)))
+          throw new Error('Проверьте незавершённую передачу PDF в журнале.');
         if (mode === 'restore') return;
         if (mode === 'defer') {
           if (saved.transferring || nextRow()?.requestId !== id) throw new Error(changed);
@@ -146,6 +298,7 @@ globalThis.SroKadQueue = function (panel, employee, bridge) {
           return;
         }
         if (mode === 'clear') {
+          errors.clear();
           write(null);
           items = [];
           message('');
@@ -153,41 +306,12 @@ globalThis.SroKadQueue = function (panel, employee, bridge) {
         }
         if (checkOnly) {
           if (saved.transferring) {
-            if (!window.confirm('Квитанции пока нет. Продолжить приём с тем же ключом? При утрате PDF помощник заново найдёт дело в КАД.')) return;
+            const count = Object.keys(transfers()).length;
+            if (!window.confirm(`Без подтверждения приёма PDF — ${count}. Продолжить с теми же ключами? При утрате PDF помощник заново найдёт дело в КАД.`)) return;
           } else return;
         }
         if (!nextRow() && saved.deferred?.length) write({...saved, deferred: [], manual: true});
-        while (!stopping) {
-          const row = nextRow();
-          if (!row) break;
-          if (saved.transferring && saved.transferring !== row.requestId) {
-            throw new Error('Сначала проверьте незавершённый приём PDF.');
-          }
-          render(row);
-          const url = await bridge.run(row, fingerprint => {
-            if (saved.transferring && fingerprint !== saved.fingerprint) {
-              throw new Error('Для повтора нужен тот же PDF. Сверьте документ в журнале КАД.');
-            }
-            // Only a new marker can be released on a definitive rejection.
-            // A replay must keep the original fingerprint until its receipt.
-            if (saved.transferring) return;
-            const previous = saved;
-            write({...saved, transferring: row.requestId, fingerprint});
-            return () => write(previous);
-          }, !saved.manual && !saved.transferring && items.length > 1);
-          await refresh();
-          const receipt = items.find(item => item.requestId === row.requestId)?.task_url;
-          if (url?.deferred === true && !receipt && !saved.transferring && nextRow()?.requestId === row.requestId) {
-            write({...saved, deferred: [...(saved.deferred || []), row.requestId]});
-          } else if (!receipt || !url || url !== receipt) {
-            notice = saved.transferring ? 'Приём не подтверждён. Проверьте квитанцию перед продолжением.'
-              : 'Поиск приостановлен. Проверьте результат текущего дела.';
-            break;
-          }
-          if (nextRow() && !stopping) {
-            await new Promise(resolve => setTimeout(resolve, 1500));
-          }
-        }
+        await processRows(reserved);
       });
     } catch (error) {
       notice = error instanceof TypeError || error.name === 'TimeoutError'
@@ -200,14 +324,15 @@ globalThis.SroKadQueue = function (panel, employee, bridge) {
     }
   }
   if (!navigator.locks) return;
+  panel.addEventListener('kad-append', () => append?.());
   panel.dataset.datedQueue = '1';
   panel.hidden = false;
   start.addEventListener('click', () => execute('start'));
   clear.addEventListener('click', () => execute('clear'));
   pause.addEventListener('click', () => {
-    stopping = true;
+    pauseRun?.();
     pause.disabled = true;
-    message('Остановимся после текущего дела.');
+    message('Новые поиски приостановлены. Завершаем начатые передачи PDF.');
   });
   function restore() {
     if (busy) return;

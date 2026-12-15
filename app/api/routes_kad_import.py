@@ -101,13 +101,15 @@ def docket_queue(
     dated_queue: bool = Form(False),
     dockets: str = Form("", max_length=4096),
     token: str = Form("", max_length=16384),
+    append_token: str = Form("", max_length=16384),
     user: User = Depends(current_user),
     db: Session = Depends(get_session),
 ):
     if employee != user.id:
         raise HTTPException(409, "Учётная запись изменилась. Обновите страницу.")
     try:
-        state = kad_queue.queue_state(db, user.id, settings.secret_key, raw=dockets, token=token)
+        state = kad_queue.queue_state(db, user.id, settings.secret_key, raw=dockets, token=token,
+                                      append_token=append_token)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from None
     if not dated_queue and any(row.get("actDate") for row in state["items"]):

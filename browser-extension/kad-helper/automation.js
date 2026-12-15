@@ -526,7 +526,7 @@
             }
             const candidates = collectOpenChronologyCandidates(doc, q, parsedCard.href, sections);
             if (candidates) {
-              const page = requestedDate ? chronologyPage(doc, sections) : null;
+              const page = chronologyPage(doc, sections);
               const events = page ? chronologyRows(doc, page.section) : [];
               const rows = events.map(node => JSON.stringify([
                 node.getAttribute('data-id'), node.getAttribute('data-date'), node.innerText ?? node.textContent,
@@ -541,12 +541,14 @@
               const signature = JSON.stringify([rows, candidates.map(item => `${item.href}|${item.actDate || ""}`).sort()]);
               if (signature !== inventorySignature) { inventorySignature = signature; inventorySince = now(); }
               if (now() - inventorySince >= candidateSettleMs) {
-                const canAdvance = page?.next && events.length && pagesAdvanced < 3
-                  && !candidates.some(item => item.actDate === requestedDate)
-                  && events.every(event => {
-                    const date = chronologyEventDate(event);
-                    return date && date > requestedDate;
-                  });
+                // Without a date only skip fully loaded pages with no visible PDF.
+                const needOlder = requestedDate
+                  ? !candidates.some(item => item.actDate === requestedDate) && events.every(event => {
+                      const date = chronologyEventDate(event);
+                      return date && date > requestedDate;
+                    })
+                  : !candidates.length;
+                const canAdvance = page?.next && events.length && pagesAdvanced < 3 && needOlder;
                 if (canAdvance) {
                   pageTransition = {header: page.section.header, expected: page.number + 1, previousRows: new Set(rows)};
                   pagesAdvanced += 1;

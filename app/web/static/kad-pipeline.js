@@ -17,6 +17,7 @@
   const empty = () => !entry.hidden && !list.children.length;
   const complete = () => list.children.length && list.querySelectorAll('a[href]').length === list.children.length;
   const numbers = () => Array.from(list.children, row => row.firstElementChild.textContent);
+  const appended = () => pending.length && JSON.stringify(numbers().slice(-pending.length)) === JSON.stringify(pending);
   let opened = false, restored = false, expanded = false;
   try { restored = !!localStorage.getItem(currentKey); } catch { /* The helper reports unavailable storage. */ }
   let pending = [], token = '', running = false, auto = false, initialized = false;
@@ -54,6 +55,7 @@
     get('list-summary').textContent = count
       ? ' · ' + (paused ? 'пауза · ' : '') + 'принято PDF ' + accepted + ' из ' + count : '';
     get('version').hidden = dated();
+    get('parallel-hint').hidden = search.dataset.kadParallel !== '3';
     resume.hidden = !pending.length || auto || running || start.disabled || !(empty() || complete());
     waiting.textContent = pending.length ? 'Ожидают поиска (' + pending.length + ') · ' + pending.join(', ') : '';
     panel.classList.toggle('pipeline-empty', empty() && !start.disabled);
@@ -90,10 +92,33 @@
       button.click();
     });
   }
+  async function joinRunningList() {
+    if (panel.dataset.parallel !== '3' || pending.length + list.children.length > 50) return;
+    // The helper owns the active Web Lock and merges both employee-bound tokens.
+    panel.dispatchEvent(new Event('kad-append'));
+    if (!panel.dataset.appending) return;
+    await new Promise((resolve, reject) => {
+      const timeout = setTimeout(() => {
+        observer.disconnect();
+        reject(new Error('Проверьте добавленные дела в списке перед продолжением.'));
+      }, 70000);
+      const observer = new MutationObserver(() => {
+        if (panel.dataset.appending) return;
+        clearTimeout(timeout);
+        observer.disconnect();
+        resolve();
+      });
+      observer.observe(panel, {attributes: true, attributeFilter: ['data-appending']});
+    });
+    if (appended()) {
+      persist(null);
+      auto = false;
+    }
+  }
   async function advance() {
     if (!pending.length || !auto || start.disabled || !ready()) return;
     if (!dated() && pending.some(row => row.includes('|'))) throw new Error(get('version').textContent);
-    if (JSON.stringify(numbers()) === JSON.stringify(pending)) {
+    if (appended()) {
       // A reload between validation and handoff must not submit the same batch again.
       persist(null);
       auto = false;
@@ -123,7 +148,7 @@
           token = localStorage.getItem(key) || '';
           if (token) pending = (await validate({token})).rows;
           initialized = true;
-          if (pending.length && JSON.stringify(numbers()) === JSON.stringify(pending)) persist(null);
+          if (appended()) persist(null);
         }
         if (action === 'add') {
           const raw = input.value;
@@ -143,6 +168,7 @@
             : 'Добавлено в очередь';
           input.focus();
           auto = true;
+          if (start.disabled) await joinRunningList();
         }
         if (action === 'resume') auto = true;
         await advance();

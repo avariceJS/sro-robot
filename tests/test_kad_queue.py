@@ -31,3 +31,18 @@ class KadQueueTests(unittest.TestCase):
         for actor, secret in ((4, "a" * 32), (3, "b" * 32), (3, "short")):
             with self.assertRaises(ValueError):
                 queue_state(db, actor, secret, raw="", token=plan["token"])
+
+    def test_append_preserves_existing_request_ids_and_is_employee_bound(self):
+        db = Mock()
+        db.execute.return_value = []
+        def plan(raw="", token="", extra="", actor=3):
+            return queue_state(db, actor, "a" * 32, raw=raw, token=token, append_token=extra)
+        first = plan("А1-1/2099")
+        more = plan("А2-2/2099 | 01.03.2099")
+        joined = plan(token=first["token"], extra=more["token"])
+        self.assertEqual(joined["items"], first["items"] + more["items"])
+        self.assertEqual(plan(token=joined["token"]), joined)
+        for rejected in (first, plan("А3-3/2099", actor=4),
+                         plan("\n".join(f"А4-{i}/2099" for i in range(50)))):
+            with self.assertRaises(ValueError):
+                plan(token=first["token"], extra=rejected["token"])

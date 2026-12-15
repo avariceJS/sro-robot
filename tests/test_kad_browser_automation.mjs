@@ -887,3 +887,14 @@ test('inactive-tab placeholder state is finalized before the single filter click
   assert.equal(fixture.add.clicks, 1);
   assert.equal(fixture.button.clicks, 1);
 });
+
+test('undated searches advance past empty pages and stop at the first page with a PDF', async () => {
+  const {doc, options, links, clicks} = pagedChronology(['29.02.2024', '28.02.2024', '27.02.2024'], {
+    pagesWithoutPdf: [1],
+  });
+  const result = await kad.runCard(doc, CASE, {...options, requestedDate: null});
+  assert.deepEqual(clicks, [2]);
+  assert.equal(result.chronologyPage, 2);
+  assert.deepEqual(result.candidates.map(item => item.href), [links[1].href]);
+  assert.equal(result.inventoryComplete, false);
+});

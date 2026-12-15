@@ -154,7 +154,9 @@ async function handle(message, sender) {
         url.pathname === '/' && !url.search;
       const keepTab = manual || (job.phase === 'card' && ['documents-timeout', 'card-chronology'].includes(message.reason))
         || (job.phase === 'searching' && message.reason === 'timeout' && !!job.searchClaimedAt);
-      job = {...job, phase: 'stopped', gatewayResume: false, keepTab, reason: stopReasons[message.reason] || 'КАД не подтвердил документ или запуск остановлен. Откройте обычный режим расширения для проверки.'};
+      const flowControl = ['challenge', 'rate-limited'].includes(message.reason) ? 'stop'
+        : message.reason?.startsWith('gateway-') ? 'slow' : 'row';
+      job = {...job, phase: 'stopped', gatewayResume: false, keepTab, flowControl, reason: stopReasons[message.reason] || 'КАД не подтвердил документ или запуск остановлен. Откройте обычный режим расширения для проверки.'};
     } else if (message.type === 'candidates') {
       if (job.phase !== 'card' || P.cardURL(url.href) !== job.cardUrl) throw new Error('invalid_transition');
       if (message.inventoryComplete !== false) throw new Error('incomplete_inventory');
@@ -191,7 +193,9 @@ async function handle(message, sender) {
         const reason = code === 'pdf_http' && Number.isInteger(error.httpStatus)
           ? `КАД не выдал полный PDF (HTTP ${error.httpStatus}). Распознавание не запущено.`
           : stopReasons[code];
-        job = {...job, phase: 'stopped', reason, pdfFailed: true};
+        const flowControl = code === 'pdf_html_challenge' || [403, 429].includes(error.httpStatus) ? 'stop'
+          : ['pdf_http', 'pdf_timeout', 'pdf_network'].includes(code) ? 'slow' : 'row';
+        job = {...job, phase: 'stopped', reason, pdfFailed: true, flowControl};
         await extensionApi.storage.session.set({[key]: job});
         throw error;
       }

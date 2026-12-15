@@ -1,6 +1,6 @@
 {
   "name": "sro-kad-desktop",
-  "version": "0.3.10",
+  "version": "0.3.11",
   "private": true,
   "scripts": {
     "start": "python3 build.py --local && electron out/app",

@@ -867,3 +867,69 @@ test('dated list requires the exact requested date before PDF transfer', async (
   assert.equal(h.requests.some(r => r.url === '/kad-helper/import'), false);
   assert.equal(JSON.parse(queue.data.get('sro-kad-queue-v1:7')).transferring, undefined);
 });
+
+async function parallelList(size, handler) {
+  const queue = queueFixture();
+  for (let i = 1; i < size; i++) queue.items.push({
+    caseNumber: 'А9-' + i + '/2099', requestId: String(i) + RUN.slice(1),
+  });
+  const context = vm.createContext({
+    localStorage: queue.storage, navigator: queue.navigator, URLSearchParams, AbortSignal,
+    document: {createElement: tag => new SyntheticElement(tag)}, setTimeout, clearTimeout,
+    window: {addEventListener() {}}, fetch: (_, options) => queue.response(options.body),
+  });
+  vm.runInContext(await readFile(new URL('queue.js', ROOT), 'utf8'), context);
+  context.SroKadQueue(queue.panel, '7', {
+    width: 3, async enter() {}, leave() {}, async reconcile() { return []; },
+    run(row, mark, _defer, observer) {
+      return handler(queue.items.find(item => item.requestId === row.requestId), mark, observer);
+    },
+  });
+  queue.control('list').value = CASE;
+  await queue.click('start');
+  return queue;
+}
+
+test('overlapping transfers retain the correct unknown fingerprint on sibling rejection and success', async () => {
+  const releases = [];
+  const queue = await parallelList(3, async (row, mark, {lane}) => {
+    const release = mark('hash-' + lane);
+    await new Promise(resolve => { releases[lane] = resolve; });
+    if (lane === 0) { release(); return {rowError: 'rejected'}; }
+    if (lane === 1) return row.task_url = '/tasks/91';
+    throw Error('lost receipt');
+  });
+  const completed = queue.click('start');
+  const state = () => JSON.parse(queue.data.get('sro-kad-queue-v1:7'));
+  for (let i = 0; i < 100 && !releases[2]; i++) await new Promise(resolve => setTimeout(resolve, 50));
+  assert.equal(Object.keys(state().additional).length, 2);
+  releases[1]();
+  releases[0]();
+  releases[2]();
+  await completed;
+  assert.equal(state().transferring, queue.items[2].requestId);
+  assert.equal(state().fingerprint, 'hash-2');
+  assert.equal(state().additional, undefined);
+  assert.deepEqual(state().deferred, [RUN]);
+  assert.equal(queue.control('results').children[1].children[1].href, '/tasks/91?pipeline=1');
+});
+
+test('a slow gateway reduces concurrency and a challenge stops new admissions', async () => {
+  let starts = 0, release;
+  const queue = await parallelList(4, async (row, _mark, observer) => {
+    starts++;
+    if (starts === 1) {
+      observer.slow();
+      await new Promise(resolve => { release = resolve; });
+      return {rowError: 'gateway'};
+    }
+    throw Error('challenge');
+  });
+  const completed = queue.click('start');
+  await new Promise(resolve => setTimeout(resolve, 1800));
+  assert.equal(starts, 1);
+  release();
+  await completed;
+  assert.equal(starts, 2);
+  assert.equal(queue.control('state').textContent, 'challenge');
+});

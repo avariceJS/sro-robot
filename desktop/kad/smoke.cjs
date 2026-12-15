@@ -2,7 +2,7 @@
 const electron = require('electron');
 const assert = require('node:assert/strict');
 const {execFileSync} = require('node:child_process');
-const {X509Certificate, createHash} = require('node:crypto');
+const {X509Certificate, createHash, randomUUID} = require('node:crypto');
 const {existsSync, mkdtempSync, readFileSync, rmSync} = require('node:fs');
 const {tmpdir} = require('node:os');
 const {join} = require('node:path');
@@ -32,6 +32,15 @@ const fixture = JSON.parse(execFileSync(process.platform === 'win32' ? 'python' 
   'print(json.dumps([CASE, SELECTED_PDF_PATH, search_fixture(), card_fixture()]))',
 ].join('\n')], {cwd: join(__dirname, '../..')}));
 const [number, selected, search, card] = fixture;
+const cardId = selected.split('/')[3];
+const batch = [1, 2, 3].map(n => ({
+  caseNumber: 'А41-' + n + '/2099', requestId: randomUUID(), id: cardId.slice(0, -1) + n,
+}));
+const queue = `<details id="kad-queue" open><summary>Queue</summary>
+  <div id="kad-queue-entry"><textarea id="kad-queue-list"></textarea></div>
+  <span id="kad-queue-state"></span><span id="kad-queue-hint"></span>
+  <button id="kad-queue-start"></button><button id="kad-queue-pause"></button>
+  <button id="kad-queue-clear"></button><ol id="kad-queue-results"></ol></details>`;
 const intake = `<!doctype html><meta charset="utf-8">
   <form id="kad-browser-search" data-kad-employee="7" data-kad-import-employee="1">
     <input name="case_number" value="${number}">
@@ -61,6 +70,15 @@ const server = https.createServer({key: readFileSync(key), cert: readFileSync(ce
   };
   if (req.headers.host === 'kad.arbitr.ru') {
     assert.equal(req.headers.cookie, undefined);
+    if (mode === 'parallel') {
+      if (path === '/') return html(search.replace(cardId, cardId.slice(0, -1) + '${committed.split("-")[1][0]}'));
+      const row = batch.find(item => path.includes(item.id));
+      if (row && path.startsWith('/Card/')) return html(card.replaceAll(cardId, row.id).replaceAll(number, row.caseNumber));
+      if (row && path === selected.replace(cardId, row.id)) {
+        res.writeHead(200, {'Content-Type': 'application/pdf', 'Cache-Control': 'no-store'});
+        return res.end(pdf);
+      }
+    }
     if (path === '/') return html(search);
     if (path.startsWith('/Card/')) return html(card);
     const redirect = selected.replace('/Kad/PdfDocument/', '/Document/Pdf/');
@@ -79,7 +97,11 @@ const server = https.createServer({key: readFileSync(key), cert: readFileSync(ce
   } else if (req.headers.host === 'sro-office.ru') {
     if (path === '/debtors/intake') {
       res.setHeader('Set-Cookie', 'synthetic=yes; Secure; HttpOnly; SameSite=Strict; Path=/');
-      return html(intake);
+      return html(mode === 'parallel' ? intake + queue : intake);
+    }
+    if (path === '/kad-helper/queue' && mode === 'parallel') {
+      req.resume();
+      return res.end(JSON.stringify({token: 'synthetic', items: batch}));
     }
     if (path === '/kad-helper/import') {
       assert.equal(req.method, 'POST');
@@ -88,6 +110,16 @@ const server = https.createServer({key: readFileSync(key), cert: readFileSync(ce
       for await (const chunk of req) chunks.push(chunk);
       const data = await new Response(Buffer.concat(chunks), {headers: {'content-type': req.headers['content-type']}}).formData();
       assert.equal(data.get('employee'), '7');
+      if (mode === 'parallel') {
+        const source = JSON.parse(data.get('source'));
+        const row = batch.find(item => item.requestId === source.requestId);
+        assert.equal(row.caseNumber, source.caseNumber);
+        assert.equal(row.task_url, undefined);
+        assert.equal(source.selectedUrl, 'https://kad.arbitr.ru' + selected.replace(cardId, row.id));
+        assert.deepEqual(Buffer.from(await data.get('file').arrayBuffer()), pdf);
+        row.task_url = '/tasks/' + (51 + batch.indexOf(row));
+        return res.end(JSON.stringify({task_url: row.task_url}));
+      }
       assert.equal(JSON.parse(data.get('source')).selectedUrl, 'https://kad.arbitr.ru' + selected);
       assert.deepEqual(Buffer.from(await data.get('file').arrayBuffer()), pdf);
       receipt = '/kad-helper/receipt/' + data.get('idempotency_key');
@@ -123,10 +155,24 @@ async function test() {
   require('./out/app/adapter.cjs').install(windows);
   const win = windows.activate();
   const contents = win.webContents;
-  for (mode of ['direct', 'cancel', 'handoff', 'invalid']) {
+  for (mode of ['direct', 'cancel', 'handoff', 'parallel', 'invalid']) {
     if (mode !== 'direct') await contents.loadURL(office + '/debtors/intake');
     await waitFor(contents, 'document.querySelector("form")?.dataset.kadBridge === "ready"');
     assert.equal(await contents.executeJavaScript('typeof require + ":" + typeof window.SroKadProtocol'), 'undefined:undefined');
+    if (mode === 'parallel') {
+      await contents.executeJavaScript(`document.querySelector('#kad-queue-list').value = ${JSON.stringify(batch.map(r => r.caseNumber).join('\n'))};
+        document.querySelector('#kad-queue-start').click()`);
+      await waitFor(contents, 'document.querySelectorAll("li").length === 3 && !document.querySelector("#kad-queue-start").disabled');
+      await contents.executeJavaScript('document.querySelector("#kad-queue-start").click()');
+      await waitFor(contents, 'Array.from(document.querySelectorAll("li")).filter(row => row.textContent.includes("Выберите акт")).length === 3');
+      assert.equal(BrowserWindow.getAllWindows().length, 4);
+      for (let i = 0; i < 3; i++)
+        await contents.executeJavaScript('document.querySelector("article button:enabled").click()');
+      await waitFor(contents, 'document.querySelectorAll("#kad-queue-results a").length === 3 && !document.querySelector("#kad-queue-start").disabled');
+      assert.equal(BrowserWindow.getAllWindows().length, 1);
+      console.log('Passed: three concurrent KAD windows, distinct selections and receipt cleanup');
+      continue;
+    }
     if (!pdf) pdf = await contents.printToPDF({});
     await contents.executeJavaScript('document.querySelector("form").requestSubmit()');
     await waitFor(contents, 'document.querySelectorAll("article button").length === 2');

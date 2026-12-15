@@ -26,7 +26,7 @@ Selecting a field label reveals its source. The latest selection wins even
 after a slow page response. Keep scanned pages without geometry available
 for manual inspection.
 
-Helper 0.3.6 adds checked list search, sequential intake, deferral and
+Helper 0.3.11 supports three concurrent KAD searches, explicit deferral and
 receipt-based recovery in the same profile. See [helper administration](KAD_HELPER_ADMIN.md)
 for persistence and recovery limits. Packaged Chromium exercised two
 synthetic acts, loss of a successful import response, reload before

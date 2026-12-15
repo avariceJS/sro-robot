@@ -212,7 +212,14 @@ ol.panel > li { padding-block: 12px; }
 #kad-pipeline-status:not(:empty),#kad-export { margin-top: 14px; }
 #kad-pipeline-status { font-weight: 530; }
 #kad-queue summary span { color: var(--muted); font-weight: 450; }
-#kad-restored { font-size: 14px; }
+#kad-restored,#kad-parallel-hint { font-size: 14px; }
+#kad-parallel-hint { margin: 10px 0 0; }
+#kad-candidate-choices section .kad-choices-intro {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: 8px; font-weight: 600;
+}
+#kad-candidate-choices section .kad-choices-intro button { font-size: 14px; font-weight: 450; }
+#kad-candidate-choices section .kad-candidate-action { font-variant-numeric: tabular-nums; }
 .kad-steps { padding: 0; margin: 16px 0; list-style: none; counter-reset: step; }
 .kad-steps li { display: flex; gap: 12px; align-items: center; margin: 12px 0; }
 .kad-steps li::before {

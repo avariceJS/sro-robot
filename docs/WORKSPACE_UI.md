@@ -25,13 +25,18 @@ authorized Office jobs are unaffected by the switch.
 
 ## Main work areas
 
-At `/debtors/intake`, use a queue-capable KAD helper. Version 0.3.10 supports
-dated lists and deferring document choices during the first pass.
+At `/debtors/intake`, helper 0.3.11 and the corresponding desktop client
+run up to three background searches for the same Office list. Older clients
+retain sequential acquisition. The parallel-search hint appears after the
+helper confirms support.
 Paste up to 50 dockets, separated by whitespace, commas or semicolons.
 **Распознать** or Enter adds them to the queue. Shift+Enter inserts a line.
-Keep that tab open for browser acquisition. Additional numbers wait in an
-employee-bound encrypted list on this browser. The helper owns the active
-list and handles ambiguous acts, receipt reconciliation and manual resumption.
+Keep that tab open during acquisition. New entries can join the active list
+while it fits the 50-row limit. Overflow waits in a separate encrypted list.
+Choose by title and date above the progress list. The next available case
+appears immediately while the previous PDF is in transit. **Отложить это дело**
+releases an unselected case. **Приостановить поиск** stops new admissions,
+leaving receipt reconciliation in place for current transfers.
 After interruption, **Список в этом браузере** identifies a paused list.
 Resume explicitly or remove that list after confirmation. Removing the list
 preserves received PDFs and numbers still waiting in the separate input queue.

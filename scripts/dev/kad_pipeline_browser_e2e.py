@@ -30,7 +30,9 @@ def main():
         if path == '/debtors/intake':
             route.fulfill(content_type='text/html; charset=utf-8', body=markup)
         elif path == '/debtors/intake/case-work':
-            assert parse_qs(route.request.post_data)['case_number'] == ['А1-1/2099']
+            if parse_qs(route.request.post_data)['case_number'] != ['А1-1/2099']:
+                route.fulfill(json={'matches': []})
+                return
             route.fulfill(json={'matches': [{'task': 77, 'status': 'Сверка'}]})
         elif path == '/kad-review/import.xlsx':
             route.fulfill(json={'dockets': kad_excel.read(route.request.post_data_buffer)})
@@ -40,7 +42,8 @@ def main():
             db = Mock()
             db.execute.return_value = []
             try:
-                data = queue_state(db, 7, 's' * 32, raw=args.get('dockets', [''])[0], token=args.get('token', [''])[0])
+                data = queue_state(db, 7, 's' * 32, raw=args.get('dockets', [''])[0], token=args.get('token', [''])[0],
+                                   append_token=args.get('append_token', [''])[0])
             except ValueError as exc:
                 route.fulfill(status=422, json={'detail': str(exc)})
                 return
@@ -135,9 +138,74 @@ def main():
         expect(page.locator('#kad-waiting')).to_contain_text('А3-1/2099')
         expect(page.locator('#kad-resume')).to_be_visible()
         assert page.evaluate('seen') == []
+        # Exercise the actual service and page scripts. Hold the first PDF
+        # while choosing other cases, including a late addition to a live list.
+        page.evaluate("localStorage.clear()")
+        page.goto('http://127.0.0.1:8000/debtors/intake')
+        page.evaluate('''() => {
+          const tabs = new Map(), original = window.fetch;
+          window.started = []; window.finished = []; window.hold = true;
+          window.browser = {runtime: {async sendMessage(m) {
+            const key = m.lane || 0, job = tabs.get(key);
+            if (m.type === 'bridge-capabilities') return {protocol: 1, version: '0.3.11', parallelQueue: 3,
+              capabilities: ['https-origin', 'explicit-document-choice', 'receipt-reconciliation'], pdfPermissionReady: true};
+            if (m.type === 'bridge-resume') return {requestId: job?.requestId || null};
+            if (m.type === 'bridge-start') {
+              if (job || tabs.size >= 3) throw Error('capacity');
+              started.push(m.caseNumber);
+              tabs.set(key, m);
+              return {phase:'searching'};
+            }
+            if (!job || job.requestId !== m.requestId) throw Error('crossed request');
+            if (m.type === 'bridge-status') {
+              if (!job.url) return {phase:'documents', caseNumber:job.caseNumber, candidates:[1,2].map(n =>
+                ({label:job.caseNumber + ' акт ' + n, actDate:'2099-01-0' + n, url:job.caseNumber + '/' + n}))};
+              if (hold && job.caseNumber === started[0]) return {phase:'acquiring'};
+              return {phase:'ready',body:btoa('%PDF-1.7 synthetic'),source:{
+                requestId:m.requestId,caseNumber:job.caseNumber,selectedUrl:job.url}};
+            }
+            if (m.type === 'bridge-select') { job.url = m.url; return {phase:'acquiring'}; }
+            if (m.type === 'bridge-importing') return {ok:true};
+            if (m.type === 'bridge-finish') {
+              if (!m.taskUrl) throw Error('unconfirmed');
+              finished.push(job.caseNumber);
+              tabs.delete(key);
+              return {ok:true};
+            }
+            throw Error('unexpected message');
+          }}};
+          window.fetch = async (url, opts) => {
+            if (url !== '/kad-helper/import') return original(url, opts);
+            const source = JSON.parse(opts.body.get('source'));
+            if (source.selectedUrl !== source.caseNumber + '/2') throw Error('wrong PDF');
+            return Response.json({task_url:await accept(source)});
+          };
+        }''')
+        for script in ('app/web/static/kad-pipeline.js', 'browser-extension/kad-helper/protocol.js',
+                       'browser-extension/kad-helper/queue.js', 'browser-extension/kad-helper/service.js'):
+            page.add_script_tag(path=ROOT / script)
+        numbers.fill('А5-1/2099')
+        numbers.press('Enter')
+        intro = page.locator('#kad-candidate-choices .kad-choices-intro')
+        expect(intro).to_contain_text('А5-1/2099')
+        numbers.fill('\n'.join(f'А5-{n}/2099' for n in range(2, 6)))
+        numbers.press('Enter')
+        expect(page.locator('#kad-queue-results li')).to_have_count(5)
+        expect(page.locator('#kad-waiting')).to_be_empty()
+        page.wait_for_function('started.length === 3', timeout=7000)
+        expect(intro).to_have_count(1)
+        for n in range(1, 6):
+            expect(intro).to_contain_text(f'А5-{n}/2099')
+            page.locator('#kad-candidate-choices .kad-candidate-action').nth(1).click()
+        expect(page.locator('#kad-queue-results a')).to_have_count(4)
+        assert page.evaluate('finished.length === 4 && !finished.includes(started[0])')
+        page.evaluate('hold = false')
+        expect(page.locator('#kad-queue-results a')).to_have_count(5)
+        assert page.evaluate('finished[4] === started[0] && started.length === 5')
+        assert '2099' not in page.evaluate('JSON.stringify(localStorage)')
         assert not errors, errors
         browser.close()
-    print('KAD pipeline: sequential submissions, encrypted waiting list, receipts, 50-row batch and pause passed')
+    print('KAD pipeline: overlapping lookups, ordered choices, incremental submissions, encrypted waiting list, receipts, 50-row batch and pause passed')
 
 
 if __name__ == '__main__':

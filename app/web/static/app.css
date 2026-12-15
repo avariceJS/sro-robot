@@ -1599,8 +1599,26 @@ ol.panel > li {
   color: var(--muted);
   font-weight: 450;
 }
-#kad-restored {
+#kad-restored,#kad-parallel-hint {
   font-size: 14px;
+}
+#kad-parallel-hint {
+  margin: 10px 0 0;
+}
+#kad-candidate-choices section .kad-choices-intro {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-weight: 600;
+}
+#kad-candidate-choices section .kad-choices-intro button {
+  font-size: 14px;
+  font-weight: 450;
+}
+#kad-candidate-choices section .kad-candidate-action {
+  font-variant-numeric: tabular-nums;
 }
 .kad-steps {
   padding: 0;

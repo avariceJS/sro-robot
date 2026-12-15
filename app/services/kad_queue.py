@@ -72,8 +72,9 @@ def _cipher(secret: str, user_id: int) -> Fernet:
     return Fernet(urlsafe_b64encode(key))
 
 
-def queue_state(db: Session, user_id: int, secret: str, *, raw: str, token: str) -> dict:
-    if bool(raw) == bool(token):
+def queue_state(db: Session, user_id: int, secret: str, *, raw: str, token: str,
+                append_token: str = "") -> dict:
+    if bool(raw) == bool(token) or (append_token and not token):
         raise ValueError("Укажите один список дел.")
     cipher = _cipher(secret, user_id)
     if raw:
@@ -82,6 +83,15 @@ def queue_state(db: Session, user_id: int, secret: str, *, raw: str, token: str)
     else:
         try:
             items = json.loads(cipher.decrypt(token.encode()))
+            if append_token:
+                incoming = json.loads(cipher.decrypt(append_token.encode()))
+                combined = items + incoming
+                if len(combined) > MAX_DOCKETS:
+                    raise ValueError(f"За один раз можно добавить до {MAX_DOCKETS} дел.")
+                if len({(row["caseNumber"], row.get("actDate")) for row in combined}) != len(combined):
+                    raise ValueError("Дело уже есть в списке.")
+                items = combined
+                token = cipher.encrypt(json.dumps(items, ensure_ascii=False).encode()).decode()
         except InvalidToken:
             raise ValueError("Не удалось восстановить список. Проверьте учётную запись.") from None
 

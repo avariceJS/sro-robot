@@ -13,7 +13,8 @@
   const controllers = new Map();
   const acquisitions = new Map();
   const MAX = 25 * 1024 * 1024;
-  const serviceKey = id => `service:${id}`;
+  const lanes = [0, 1, 2];
+  const serviceKey = (id, lane = 0) => lane ? `service:${id}:${lane}` : `service:${id}`;
   const kadKey = id => `kad:${id}`;
   function serviceURL(raw, messageType) {
     const url = new URL(raw);
@@ -35,7 +36,7 @@
       buffers.delete(id);
       controllers.delete(id);
       acquisitions.delete(id);
-      await api.storage.session.remove([serviceKey(serviceTab), kadKey(id)]);
+      await api.storage.session.remove([serviceKey(serviceTab, binding.lane), kadKey(id)]);
       return current;
     });
     if (keepTab || active?.keepTab || job?.keepTab || job?.requestId !== binding.requestId) return;
@@ -73,13 +74,15 @@
   }
   async function receive(message, sender) {
     const origin = serviceURL(sender.url, message.type);
-    const key = serviceKey(sender.tab.id);
+    const lane = message.lane ?? 0;
+    if (!lanes.includes(lane)) throw new Error('invalid_binding');
+    const key = serviceKey(sender.tab.id, lane);
     let binding = await get(key);
     if (message.type === 'bridge-capabilities') {
       const required = nativePdfPermissions();
       const pdfPermissionReady = !!required && await api.permissions.contains({permissions: required});
       return {
-        protocol: 1,
+        protocol: 1, parallelQueue: lanes.length,
         version: api.runtime.getManifest().version,
         capabilities: ['https-origin', 'explicit-document-choice', 'receipt-reconciliation'],
         pdfPermissionReady,
@@ -95,6 +98,12 @@
       if (!pdfPermissions) throw new Error('native_pdf_unavailable');
       if (!await api.permissions.contains({permissions: pdfPermissions})) throw new Error('native_pdf_permission');
       const requestId = P.requestId(message.requestId);
+      for (const other of lanes) {
+        if (other === lane) continue;
+        const sibling = await get(serviceKey(sender.tab.id, other));
+        if (sibling && (sibling.requestId === requestId || sibling.origin !== origin ||
+            sibling.employee !== message.employee)) throw new Error('invalid_binding');
+      }
       const caseNumber = P.normalizeCase(message.caseNumber);
       const actDate = P.actDate(message.actDate);
       const verifyPrintedDate = message.verifyPrintedDate === true;
@@ -102,11 +111,11 @@
       const employee = message.employee;
       if (employee !== undefined && (typeof employee !== 'string' || !/^[1-9]\d{0,18}$/.test(employee))) throw new Error('invalid_service');
       const tab = await api.tabs.create({url: api.runtime.getURL('opening.html'), active: false, windowId: sender.tab.windowId});
-      binding = {requestId, tabId: tab.id, origin, ...(employee ? {employee} : {})};
+      binding = {requestId, ...(lane ? {lane} : {}), tabId: tab.id, origin, ...(employee ? {employee} : {})};
       const job = {requestId, caseNumber, actDate, phase: 'prepared', startedAt: Date.now(),
                    ...(message.inspectSingle === true && employee && !actDate ? {inspectSingle: true} : {}),
                    ...(verifyPrintedDate ? {verifyPrintedDate} : {}),
-                   bridge: {serviceTab: sender.tab.id, origin}};
+                   bridge: {serviceTab: sender.tab.id, origin, ...(lane ? {lane} : {})}};
       let confirmed = false;
       try {
         await api.storage.session.set({[key]: binding, [kadKey(tab.id)]: job});
@@ -166,7 +175,11 @@
     }
     const status = {phase: (job.selectedUrl || P.inspectSingle(job)) && job.phase === 'documents' ? 'acquiring' : job.phase, reason: job.reason};
     if (job.pdfFailed) status.pdfFailed = true;
+    if (job.flowControl) status.flowControl = job.flowControl;
     const active = acquisitions.get(binding.tabId);
+    if (!status.flowControl && (job.gatewayResume || active?.retry ||
+        (job.phase === 'searching' && job.searchClaimedAt && Date.now() - job.searchClaimedAt >= 15000)))
+      status.flowControl = 'slow';
     if (status.phase === 'acquiring' && active?.requestId === job.requestId && active.retry)
       status.notice = 'КАД временно недоступен. Жду выдачу выбранного PDF…';
     if (status.phase === 'documents')
@@ -195,7 +208,7 @@
       }, {frameId: 0});
       if (!proof?.retry || signal.aborted) return false;
       const owner = await api.tabs.get(job.bridge.serviceTab);
-      const binding = await get(serviceKey(job.bridge.serviceTab));
+      const binding = await get(serviceKey(job.bridge.serviceTab, job.bridge.lane));
       const tab = await api.tabs.get(tabId);
       return !signal.aborted && serviceURL(owner.url) === job.bridge.origin &&
         binding?.tabId === tabId && binding.requestId === job.requestId &&
@@ -243,7 +256,7 @@
     if (new TextDecoder().decode(bytes.slice(0, 5)) !== '%PDF-') throw new Error('not_pdf');
     let binary = '';
     for (let at = 0; at < bytes.length; at += 32768) binary += String.fromCharCode(...bytes.subarray(at, at + 32768));
-    const binding = await get(serviceKey(job.bridge.serviceTab));
+    const binding = await get(serviceKey(job.bridge.serviceTab, job.bridge.lane));
     if (controller.signal.aborted || !binding || binding.tabId !== tabId || binding.requestId !== job.requestId) throw new Error('acquisition_cancelled');
     buffers.set(tabId, btoa(binary));
     // Keep cancellation identity through ready/receipt, including the async state write.
@@ -259,7 +272,7 @@
       storedKey.startsWith('service:') && value?.tabId === id);
     if (owner) {
       const [storedKey, binding] = owner;
-      const serviceTab = Number(storedKey.slice('service:'.length));
+      const serviceTab = Number(storedKey.split(':')[1]);
       await globalThis.SroKadWithLock(serviceTab, async () => {
         const current = await get(storedKey);
         if (current?.tabId !== id || current.requestId !== binding.requestId) return;
@@ -271,9 +284,9 @@
       });
       return;
     }
-    const binding = await get(serviceKey(id));
-    if (binding) {
-      await cleanup(id, binding);
+    for (const lane of lanes) {
+      const binding = await get(serviceKey(id, lane));
+      if (binding) await cleanup(id, binding);
     }
   });
   function cancel(tabId, requestId, url) {

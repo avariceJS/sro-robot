@@ -122,11 +122,30 @@ directly to its document review. The uploaded file keeps its manual intake
 receipt and staff verify the docket and date against the PDF. If transfer may
 already have started, reconcile the KAD receipt before uploading that file.
 
+### Parallel lists (0.3.11)
+
+Each list holds one employee-scoped Web Lock. Its dispatcher reserves up to
+three background tabs, pacing starts at least 1.5 seconds apart. Each tab
+has a separate pending request, choice, PDF buffer and transfer fingerprint.
+The service serializes receipt reads and merges additional encrypted rows
+without changing existing request IDs. After an interrupted transfer check
+all outstanding receipts before explicitly resuming. Changing a selected
+document on replay is rejected. Successful receipts permit closing only
+the matching owned tabs. Retain unconfirmed selected PDFs for recovery.
+
+Only one choice panel is visible at a time. Choices arrive in readiness
+order and a later arrival never replaces the current decision. A row error
+can be set aside independently. A slow gateway lowers admission to one
+for the run. An access challenge or rate limit stops further admissions.
+When no date was supplied the helper can pass up to three loaded pages
+without PDFs, stopping at the first page with visible candidates. Page
+identity and inventory are checked again before the native handoff.
+
 ### Dated lists and document choices (0.3.10)
 
 This version advertises dated queue support. A client without that capability
 cannot start or restore a dated list. Both transfer and receipt checks must
-match the requested date. A multi-row first pass can defer a visible choice
+match the requested date. The 0.3.10 multi-row first pass can defer a visible choice
 before PDF acquisition, including a dated choice. It closes the active search
 and preserves the unreceipted row. Use **Вернуться к отложенным** to select
 acts individually. Access challenges and uncertain deliveries still stop the
@@ -199,7 +218,7 @@ The original browser profile stores the plan under the office origin.
 The token is bound to the employee. A Web Lock limits concurrent list execution
 within that profile. The 1.5 second delay is local pacing, not a KAD quota.
 No list auto-starts on page load. Local storage contains the encrypted plan,
-deferred request IDs and, during transfer, a request ID and a digest over
+deferred request IDs and, per transfer, a request ID and a digest over
 source identity and PDF bytes. Never collect these values in support logs.
 The server uses a dedicated employee-scoped key derived from the app secret.
 Clearing site data or rotating that secret loses resume access. Accepted

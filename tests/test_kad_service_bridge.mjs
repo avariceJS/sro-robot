@@ -642,3 +642,35 @@ test('late selection grants a fresh bounded PDF window', async () => {
   job.selectedAt -= 310000;
   assert.equal((await status()).phase, 'stopped');
 });
+
+test('three independent KAD tabs reject crossed selections and clean up only their own receipts', async () => {
+  const h = await harness({captureImpl: async () => PDF_BYTES});
+  const owner = serviceSender(8);
+  const runs = [0, 1, 2].map(lane => ({lane, employee: '7', caseNumber: CASE,
+    requestId: String(lane) + RUN.slice(1)}));
+  const send = (lane, type, extra = {}) => h.bridge.receive({...runs[lane], type, ...extra}, owner);
+  await send(0, 'bridge-start');
+  await assert.rejects(send(1, 'bridge-start', {requestId: runs[0].requestId}), /invalid_binding/);
+  await send(1, 'bridge-start');
+  await send(2, 'bridge-start');
+  await assert.rejects(send(0, 'bridge-start', {lane: 3}), /invalid_binding/);
+  await assert.rejects(send(2, 'bridge-select', {requestId: runs[0].requestId, url: PDF_URL}), /invalid_binding/);
+  for (const lane of [2, 0, 1]) {
+    const id = 100 + lane;
+    const job = {...eligibleJob({serviceTab: 8, origin: 'http://localhost:8000'}),
+      ...h.stored.get('kad:' + id), phase: 'documents'};
+    h.tabs.set(8, owner);
+    h.tabs.get(id).url = PDF_URL;
+    h.stored.set('kad:' + id, await h.bridge.acquire(job, id));
+    assert.equal((await send(lane, 'bridge-status')).source.requestId, runs[lane].requestId);
+  }
+  await send(1, 'bridge-importing');
+  await send(1, 'bridge-finish', {taskUrl: '/tasks/91'});
+  assert.equal(h.tabs.has(101), false);
+  assert.equal((await send(2, 'bridge-status')).phase, 'ready');
+  assert.equal((await send(0, 'bridge-status')).phase, 'ready');
+  await h.extensionApi.tabs.remove(8);
+  assert.equal(h.tabs.has(102), true);
+  assert.equal(h.tabs.has(100), true);
+  assert.equal(h.stored.size, 0);
+});
