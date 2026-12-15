@@ -47,6 +47,7 @@ tbody tr:hover,tbody tr:focus-within { background: var(--muted); }
 .common-upload-drop { cursor: auto; min-height: 146px; padding: clamp(18px, 3.2vw, 40px); gap: 18px; }
 .common-upload-drop .icon { width: 28px; height: 28px; color: var(--office-accent); }
 .common-upload-drop strong { display: block; font-size: 17px; }
+.common-upload-paste { display: block; font-size: 13px; margin-top: 4px; }
 .common-upload-choices,.common-upload-submit,.drop-zone { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .common-upload-choices { margin-left: auto; }
 .common-upload-submit { margin-top: 16px; }
@@ -290,6 +291,13 @@ ol.panel > li { padding-block: 12px; }
 .kad-overview.card { align-self: stretch; padding: 20px; }
 .kad-overview .kad-summary-heading { gap: 8px; }
 .kad-overview .kad-summary-heading a { flex-shrink: 0; }
+.kad-recent { padding: 0; margin: 0 0 14px; list-style: none; }
+.kad-recent .item { justify-content: space-between; color: var(--text); }
+.kad-recent-number { font-family: var(--font-mono); }
+.kad-recent-stage { color: var(--office-muted); }
+.kad-recent-stage[data-stage=review] { color: var(--review); }
+.kad-recent-stage[data-stage=problem] { color: var(--error); }
+.kad-recent-stage[data-stage=finished] { color: var(--success); }
 .recent-uploads { margin-top: 36px; }
 .recent-uploads .table { min-width: 560px; }
 .recent-uploads th,.recent-uploads td { padding: 12px 10px; text-align: start; }
@@ -297,3 +305,27 @@ ol.panel > li { padding-block: 12px; }
 .recent-uploads tr:has([aria-pressed=true]) { background: var(--accent); }
 .recent-uploads td:last-child > .btn + .btn { margin-inline-start: .4rem; }
 .upload-batch-pagination { display: flex; justify-content: flex-end; gap: 8px; }
+
+.folder-records .table { min-width: 36rem; }
+@media (max-width: 640px) {
+  :is(.folder-index, .revision-table, .recent-uploads .table),
+  :is(.folder-index, .revision-table, .recent-uploads .table) tbody {
+    display: block; min-width: 0;
+  }
+  :is(.folder-index, .revision-table, .recent-uploads .table) thead { @apply sr-only; }
+  :is(.folder-index, .revision-table, .recent-uploads .table) tbody tr {
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px 14px; padding: 14px 10px;
+  }
+  :is(.folder-index, .revision-table, .recent-uploads .table) tbody :is(th,td) {
+    padding: 0; white-space: normal; overflow-wrap: anywhere;
+  }
+  .revision-table tbody .revision-value { white-space: pre-wrap; }
+  :is(.folder-index,.revision-table) [data-label]::before {
+    content: attr(data-label); display: block; color: var(--office-muted); font: 500 .75rem Inter, sans-serif;
+  }
+  :is(.folder-index,.revision-table) tbody tr > :first-child,
+  .recent-uploads td:last-child { grid-column: 1 / -1; }
+  .recent-uploads td:nth-child(3)::after { content: " файлов"; color: var(--office-muted); }
+  .recent-uploads td:nth-child(4) { justify-self: end; }
+}

@@ -233,6 +233,9 @@ class KadSourceIdentityPostgreSQLTests(unittest.TestCase):
         summary = client.get("/kad-review/summary").text
         self.assertIn('data-stage="review">К сверке <strong>2</strong>', summary)
         self.assertIn('data-stage="held">Отложены <strong>1</strong>', summary)
+        for task_id in ids[1:]:
+            self.assertIn(f"/tasks/{task_id}?pipeline=1", summary)
+        self.assertNotIn(f"/tasks/{ids[0]}?pipeline=1", summary)
         held_page = client.get(held_url).text
         self.assertIn("Правки сохранены", held_page)
         self.assertIn(f"/tasks/{ids[1]}?pipeline=1", held_page)

@@ -6,6 +6,8 @@
 {% block title %}{{ registry_title if mixed_upload else 'Задания загрузки' if operation_ids else 'Поиск в КАД' }} — СРО-робот{% endblock %}
 {% block extra_head %}
 {% if not mixed_upload and not operation_ids %}
+<script src="{{ url_for('static', path='ui-basecoat.js') }}?v={{ review_asset_versions.get('ui-basecoat.js', '') }}" defer></script>
+<script src="{{ url_for('static', path='ui-tabs.js') }}?v={{ review_asset_versions.get('ui-tabs.js', '') }}" defer></script>
 <script src="{{ url_for('static', path='kad-page-location.js') }}?v={{ review_asset_versions['kad-page-location.js'] }}"></script>
 <script src="{{ url_for('static', path='kad-upload-comparison.js') }}?v={{ review_asset_versions['kad-upload-comparison.js'] }}" defer></script>
 {% endif %}
@@ -144,7 +146,7 @@
   </details>
   </div>
   <aside class="kad-overview card" aria-label="Мои дела из КАД">
-    <section hx-get="/kad-review/summary" hx-trigger="load, every 8s" hx-swap="innerHTML">
+    <section hx-get="/kad-review/summary" hx-trigger="load, every 8s" hx-swap="innerHTML" data-poll-preserve-focus>
       <a href="/intake-history?source=kad" target="_blank" rel="noopener">Открыть очередь сверки ↗</a>
     </section>
     <p class="kad-background-note">{{ icon('history') }}<span>До приёма PDF оставьте эту вкладку открытой. Сверка откроется в соседней вкладке.</span></p>
@@ -177,7 +179,8 @@
     <div class="common-upload-drop" id="document-drop-zone">
       {{ icon('mixed') }}
       <div><strong>Перетащите файлы или папки сюда</strong>
-      <span class="muted">PDF и изображения · до {{ upload_max_batch_files }} файлов за раз</span></div>
+      <span class="muted">PDF и изображения · до {{ upload_max_batch_files }} файлов за раз</span>
+      <span class="common-upload-paste muted">Можно вставить файлы из буфера</span></div>
       <div class="common-upload-choices">
         <label for="document-files" class="btn" data-variant="primary" data-size="lg">Выбрать файлы</label>
         <input id="document-files" class="sr-only" type="file" name="files" multiple required accept=".pdf,.jpg,.jpeg,.png,.heic,.tif,.tiff,.bmp,.webp">
@@ -185,7 +188,7 @@
         <button id="choose-document-folder" type="button" class="btn" data-variant="outline" data-size="lg" hidden>Выбрать папку</button>
       </div>
     </div>
-    <div class="common-upload-submit">
+    <div id="common-upload-submit" class="common-upload-submit">
       <button type="submit" class="btn" data-variant="primary">Загрузить документы</button>
       <span id="drop-selection" role="status"></span>
     </div>
@@ -248,8 +251,6 @@
   <div class="section-heading">
     <h2 id="intake-title">Документы</h2>
     <div class="intake-links">
-      <a href="{{ url_for('kad_metrics_page') }}">{{ icon('metrics') }}Статистика КАД</a>
-      <a href="{{ url_for('case_packages_page') }}">{{ icon('folder') }}Папки дел</a>
       <a href="{{ url_for('intake_history_page') }}">{{ icon('history') }}История загрузок</a>
     </div>
   </div>

@@ -3111,9 +3111,31 @@ def main() -> int:
             for file_path in shared_files:
                 file_path.unlink(missing_ok=True)
 
+            common_upload = context.new_page()
+            common_upload.goto(base + "/debtors/intake?registry=mixed")
+            submit = common_upload.get_by_role("button", name="Загрузить документы", exact=True)
+            expect(submit).to_be_hidden()
+            common_upload.evaluate("""bytes => {
+              const clipboardData = new DataTransfer();
+              clipboardData.items.add(new File([Uint8Array.from(bytes)], "synthetic-clipboard.pdf", {
+                type: "application/pdf",
+              }));
+              document.body.dispatchEvent(new ClipboardEvent("paste", {
+                clipboardData, bubbles: true, cancelable: true,
+              }));
+            }""", list(_synthetic_pdf("Synthetic common upload from clipboard")))
+            expect(common_upload.locator("#drop-selection")).to_have_text("Выбрано файлов: 1")
+            expect(common_upload.get_by_role("link", name="Открыть результаты", exact=True)).to_have_count(0)
+            submit.click()
+            common_upload.get_by_role("link", name="Открыть результаты", exact=True).click(timeout=15000)
+            common_upload.wait_for_url("**/upload-batches/*/work")
+            expect(common_upload.get_by_role("heading", name="Результаты загрузки")).to_be_visible()
+            common_upload.close()
+
             result = {
                 "synthetic_only": True,
                 "chromium": "pass",
+                "common_upload_clipboard_waits_for_explicit_submission": True,
                 "shared_upload_batch_resumed_by_second_employee": True,
                 "failed_batch_resume_lookup_blocks_legacy_upload": True,
                 "shared_batch_work_page_empty_batch_is_explicit": True,

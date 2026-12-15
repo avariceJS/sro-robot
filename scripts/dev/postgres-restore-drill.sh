@@ -442,6 +442,52 @@ SRO_DRILL_REDIS_CONTAINER_NAME="$redis_container_name" \
   "$python_bin" scripts/dev/case_packages_browser_e2e.py \
     --output "$upload_dir/case_packages_browser_result.json" \
     --log "$upload_dir/case_packages_uvicorn.log"
+# Personal KAD closure records are forward-only. Keep tests that create them
+# out of the restore seed used later for the legacy-schema adoption drill.
+DATABASE_URL="$case_packages_url" APP_DEBUG=1 SRO_UPLOAD_DIR="$upload_dir" \
+SRO_TEST_POSTGRES=1 SRO_DISPOSABLE_DRILL=1 SRO_CASE_PACKAGE_TEST_DATABASE=1 \
+SRO_DRILL_CONTAINER_NAME="$container_name" \
+  "$python_bin" -m unittest tests.test_kad_source_identity -v
+
+kad_closure_signature() {
+  docker exec "$container_name" psql -v ON_ERROR_STOP=1 -U postgres -d "$1" -Atc \
+    "COPY (SELECT user_id, task_id, closed_at FROM kad_failure_closure ORDER BY user_id, task_id) TO STDOUT" \
+    | shasum -a 256 | awk '{print $1}'
+}
+kad_restore_db="kad_closure_restore_target"
+kad_restore_url="postgresql+psycopg://postgres@127.0.0.1:${host_port}/${kad_restore_db}"
+docker exec "$container_name" pg_dump -U postgres -Fc -d case_packages_target -f /tmp/sro-kad-closure-restore.dump
+docker exec "$container_name" createdb -U postgres "$kad_restore_db"
+docker exec "$container_name" pg_restore --exit-on-error --no-owner --no-privileges \
+  -U postgres -d "$kad_restore_db" /tmp/sro-kad-closure-restore.dump
+source_kad_closures="$(kad_closure_signature case_packages_target)"
+if [[ "$(kad_closure_signature "$kad_restore_db")" != "$source_kad_closures" ]]; then
+  echo "Backup/restore changed employee KAD closure records" >&2
+  exit 1
+fi
+DATABASE_URL="$kad_restore_url" APP_DEBUG=1 SRO_UPLOAD_DIR="$upload_dir" \
+  "$python_bin" - <<'PY'
+from alembic import command
+from alembic.config import Config
+from sqlalchemy.exc import DBAPIError
+from sro_robot.config import ROOT
+
+try:
+    command.downgrade(Config(str(ROOT / "alembic.ini")), "20261214_assignment_photo")
+except DBAPIError as exc:
+    if (getattr(exc.orig, "sqlstate", None) != "P0001"
+            or exc.orig.diag.message_primary != "Personal KAD closure records require a forward migration"):
+        raise
+else:
+    raise SystemExit("Downgrade discarded synthetic KAD closure history")
+PY
+if [[ "$(kad_closure_signature "$kad_restore_db")" != "$source_kad_closures" || \
+      "$(docker exec "$container_name" psql -U postgres -d "$kad_restore_db" -Atc 'SELECT version_num FROM alembic_version')" != "$expected_head" ]]; then
+  echo "Refused downgrade changed restored history or schema revision" >&2
+  exit 1
+fi
+echo "Restored KAD closure history survived the guarded downgrade refusal"
+docker exec "$container_name" dropdb -U postgres "$kad_restore_db"
 docker rm -fv "$redis_container_name" >/dev/null
 docker exec "$container_name" dropdb -U postgres case_packages_target
 
@@ -455,7 +501,6 @@ SRO_TEST_POSTGRES=1 SRO_DISPOSABLE_DRILL=1 SRO_DRILL_CONTAINER_NAME="$container_
     tests.test_schema_preflight_timeout_postgres \
     tests.test_db_session_timeouts_postgres \
     tests.test_bulk_processing_postgres \
-    tests.test_kad_source_identity \
     tests.test_training_postgres \
     -v
 
@@ -827,14 +872,14 @@ echo "synthetic_storage_audit_files=${expected_storage_files} missing=0 unrefere
 
 database_row_signature() {
   local database="$1"
-  local -a tables=('"user"' document task event task_lease intake_operation job_outbox intake_item assignment_create_request debtor_card_create_request kad_failure_closure)
-  local -a keys=(id id id id task_id id id id request_hash request_hash 'user_id, task_id')
+  local -a tables=('"user"' document task event task_lease intake_operation job_outbox intake_item assignment_create_request debtor_card_create_request)
+  local -a keys=(id id id id task_id id id id request_hash request_hash)
   local index table key digest
   for index in "${!tables[@]}"; do
     table="${tables[$index]}"
     key="${keys[$index]}"
     digest="$(docker exec "$container_name" psql -U postgres -d "$database" -Atc \
-      "COPY (SELECT row_to_json(row_data)::text FROM public.${table} AS row_data ORDER BY ${key}) TO STDOUT" \
+      "COPY (SELECT row_to_json(row_data)::text FROM public.${table} AS row_data ORDER BY row_data.${key}) TO STDOUT" \
       | shasum -a 256 | awk '{print $1}')"
     printf '%s=%s\n' "$table" "$digest"
   done
@@ -896,33 +941,6 @@ verify_workload_document_links restore_target
 # Revert post-preview schema additions on this disposable clone through their
 # guarded migrations before rehearsing the older unversioned baseline.
 adoption_url="postgresql+psycopg://postgres@127.0.0.1:${host_port}/restore_target"
-DATABASE_URL="$adoption_url" APP_DEBUG=1 SRO_UPLOAD_DIR="$upload_dir" \
-  "$python_bin" - <<'PY'
-from alembic import command
-from alembic.config import Config
-from sqlalchemy.exc import DBAPIError
-from sro_robot.config import ROOT
-
-try:
-    command.downgrade(Config(str(ROOT / "alembic.ini")), "20261214_assignment_photo")
-except DBAPIError as exc:
-    if (getattr(exc.orig, "sqlstate", None) != "P0001"
-            or exc.orig.diag.message_primary != "Personal KAD closure records require a forward migration"):
-        raise
-else:
-    raise SystemExit("Downgrade discarded synthetic KAD closure history")
-PY
-if [[ "$(database_row_signature restore_target)" != "$source_row_signature" || \
-      "$(docker exec "$container_name" psql -U postgres -d restore_target -Atc 'SELECT version_num FROM alembic_version')" != "$expected_head" ]]; then
-  echo "Refused downgrade changed restored history or schema revision" >&2
-  exit 1
-fi
-echo "Restored KAD closure history survived the guarded downgrade refusal"
-
-# Remove only this disposable clone's synthetic closure fixture to model the
-# older baseline. Keep the populated source and the guarded migration intact.
-docker exec "$container_name" psql -v ON_ERROR_STOP=1 -U postgres -d restore_target \
-  -c "DELETE FROM kad_failure_closure" >/dev/null
 DATABASE_URL="$adoption_url" APP_DEBUG=1 SRO_UPLOAD_DIR="$upload_dir" \
   "$python_bin" - <<'PY'
 from alembic import command

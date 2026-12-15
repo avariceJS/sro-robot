@@ -13,6 +13,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from fastapi import FastAPI, Request
+from fastapi.exception_handlers import http_exception_handler
 from fastapi.responses import JSONResponse, PlainTextResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from redis import Redis
@@ -21,6 +22,8 @@ from rq.registry import StartedJobRegistry
 from sqlalchemy import text
 from starlette.middleware.sessions import SessionMiddleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
+from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.responses import Response
 
 from . import training
 from .api import (
@@ -52,6 +55,7 @@ from .security import (
 )
 from .settings import settings
 from .services.auth import SESSION_MAX_AGE_SECONDS
+from .web.templates import templates
 from .worker_health import has_fresh_worker_heartbeat
 
 STATIC_DIR = Path(__file__).resolve().parent / "web" / "static"
@@ -143,6 +147,22 @@ def _document_storage_is_ready() -> bool:
 @app.exception_handler(NotAuthenticated)
 async def not_authenticated(request: Request, exc: NotAuthenticated) -> RedirectResponse:
     return RedirectResponse(request.url_for("login_page"), status_code=303)
+
+
+@app.exception_handler(StarletteHTTPException)
+async def document_error(request: Request, exc: StarletteHTTPException) -> Response:
+    if exc.status_code not in (403, 404, 409) or request.method != "GET":
+        return await http_exception_handler(request, exc)
+    if (request.headers.get("sec-fetch-mode") == "navigate"
+            and request.headers.get("sec-fetch-dest") == "document"
+            and "text/html" in request.headers.get("accept", "")):
+        response = templates.TemplateResponse(
+            request, "error.html", {"status": exc.status_code}, status_code=exc.status_code, headers=exc.headers,
+        )
+    else:
+        response = await http_exception_handler(request, exc)
+    response.headers.add_vary_header("Accept, Sec-Fetch-Mode, Sec-Fetch-Dest")
+    return response
 
 
 @app.exception_handler(Exception)
