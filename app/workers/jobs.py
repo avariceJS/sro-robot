@@ -128,7 +128,7 @@ def _recognize(task_id, open_session):
             intake_actor = getattr(task, "assignee_id", None)
             path = task.document.stored_path
             content_hash = task.document.content_hash
-            profile = get_profile(task.profile)
+            profile_name = task.profile
     except Exception as exc:
         logger.error(
             "Document recognition claim or setup failed task_id=%s error_type=%s",
@@ -138,6 +138,7 @@ def _recognize(task_id, open_session):
         return
 
     try:
+        profile = get_profile(profile_name)
         task_service.validate_stored_document_file(path, content_hash)
         ocr_budget = OcrBudget(
             deadline_seconds=settings.ocr_deadline_seconds,

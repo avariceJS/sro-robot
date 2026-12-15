@@ -500,6 +500,23 @@ with session_scope() as db:
             self.assertEqual(task.error, "Document recognition failed (ValueError)")
             self.assertNotIn("sensitive-parse-message", task.error)
 
+    def test_worker_closes_a_task_with_an_unavailable_document_profile(self) -> None:
+        with (
+            patch.object(jobs.settings, "ocr_task_leases_enabled", True),
+            patch.object(jobs, "_recognize_document") as recognize_document,
+        ):
+            jobs.recognize(self.task_id)
+            jobs.recognize(self.task_id)
+
+        recognize_document.assert_not_called()
+        with session_scope() as db:
+            task = db.get(Task, self.task_id)
+            lease = db.get(TaskLease, self.task_id)
+            self.assertEqual(task.status, TaskStatus.failed)
+            self.assertEqual(task.error, "Document recognition failed (KeyError)")
+            self.assertEqual(lease.attempt, 1)
+            self.assertNotIn(self.task_id, reconcilable_ocr_task_ids(db))
+
     def test_rq_recognition_rejects_changed_storage_bytes_before_local_parser(self) -> None:
         profile = MagicMock()
         with session_scope() as db:
