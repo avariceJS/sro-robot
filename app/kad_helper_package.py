@@ -73,6 +73,9 @@ def store_archive(browser: str) -> bytes:
 
     def source(filename: str) -> bytes:
         raw = (HELPER_ROOT / filename).read_bytes()
+        # Windows checkouts may use CRLF. Keep the preview guard and package bytes identical.
+        if filename.endswith((".js", ".html", ".json")):
+            raw = raw.replace(b"\r\n", b"\n")
         if filename == "manifest.json":
             manifest = json.loads(raw)
             manifest["host_permissions"] = ["https://kad.arbitr.ru/*", STORE_ORIGIN + "/*"]
