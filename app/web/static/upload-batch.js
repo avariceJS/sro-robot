@@ -188,14 +188,17 @@
     });
   }
 
-  async function uploadTransportChunks(options) {
-    const acceptedFiles = options.batch.chunks
+  function acceptedFilesInBatch(batch) {
+    return batch.chunks
       .filter((chunk) => chunk.accepted)
       .reduce((sum, chunk) => sum + Math.min(
-        options.batch.files_per_chunk,
-        options.batch.file_count - chunk.index * options.batch.files_per_chunk,
+        batch.files_per_chunk,
+        batch.file_count - chunk.index * batch.files_per_chunk,
       ), 0);
-    let completed = acceptedFiles;
+  }
+
+  async function uploadTransportChunks(options) {
+    let completed = acceptedFilesInBatch(options.batch);
     for (const chunk of options.batch.chunks) {
       if (chunk.accepted) continue;
       const start = chunk.index * options.batch.files_per_chunk;
@@ -637,11 +640,13 @@
   const status = document.querySelector("#document-upload-status");
   const dropZone = document.querySelector("#document-drop-zone");
   const selection = document.querySelector("#drop-selection");
+  const acceptanceProgress = form.querySelector("#upload-acceptance-progress");
   const folderInput = form.querySelector("#document-folder");
   let readingFolder = false;
   if (!form.dataset.inlineRegistry && dropZone && typeof dropZone.addEventListener === "function"
     && typeof fileInput.addEventListener === "function") {
     const renderSelection = () => {
+      if (acceptanceProgress) acceptanceProgress.hidden = true;
       const count = (fileInput.files || []).length;
       if (selection) selection.textContent = count ? `Выбрано файлов: ${count}` : "";
     };
@@ -764,7 +769,7 @@
   const recoveryPanel = typeof document.getElementById === "function"
     ? document.getElementById("upload-batch-recovery")
     : null;
-  const recoveryOptions = recoveryPanel?.parentElement;
+  const recoveryOptions = recoveryPanel?.closest("details");
   let selectedTransportBatch = null;
   let selectingTransportBatch = false;
   let batchListPage = 0;
@@ -778,6 +783,12 @@
   let linkedResumeState = linkedResumeBatchId === null
     ? "none"
     : (/^[0-9a-f]{32}$/.test(linkedResumeBatchId) ? "pending" : "invalid");
+
+  function showSelectedBatch() {
+    for (const option of recoveryPanel.querySelectorAll("button[data-resume-batch]")) {
+      option.setAttribute("aria-pressed", String(option.dataset.resumeBatch === selectedTransportBatch?.id));
+    }
+  }
 
   async function selectTransportBatch(batchId, { linked = false } = {}) {
     const selectionGeneration = ++batchSelectionGeneration;
@@ -984,32 +995,79 @@
         await openLinkedResumeIfNeeded();
         return;
       }
-      renderPager();
+      const recent = form.dataset.commonUpload === "true";
+      let tableBody;
+      if (recent) {
+        const container = document.createElement("div");
+        container.className = "table-container";
+        container.tabIndex = 0;
+        container.setAttribute("role", "region");
+        container.setAttribute("aria-label", "Партии загрузки");
+        const table = document.createElement("table");
+        table.className = "table";
+        const header = table.createTHead().insertRow();
+        for (const title of ["Партия", "Добавлено", "Файлы", "Приём файлов", "Действия"]) {
+          const column = document.createElement("th");
+          column.scope = "col";
+          column.textContent = title;
+          header.append(column);
+        }
+        tableBody = table.createTBody();
+        container.append(table);
+        recoveryPanel.append(container);
+      }
+      const formatTime = new Intl.DateTimeFormat("ru-RU", { dateStyle: "short", timeStyle: "short" });
       for (const batch of batches) {
-        const row = document.createElement("p");
-        const accepted = batch.chunks.filter((chunk) => chunk.accepted).length;
+        const acceptedChunks = batch.chunks.filter((chunk) => chunk.accepted);
+        const accepted = acceptedChunks.length;
         const button = document.createElement("button");
         button.type = "button";
-        button.className = "btn-secondary";
-        button.textContent = `${batch.id.slice(0, 8)} · принято ${accepted} из ${batch.chunk_count} частей · ${batch.file_count} файлов`;
+        button.className = "btn";
+        button.dataset.variant = "outline";
+        button.dataset.resumeBatch = batch.id;
+        button.textContent = recent
+          ? "Продолжить загрузку"
+          : `${batch.id.slice(0, 8)} · принято ${accepted} из ${batch.chunk_count} частей · ${batch.file_count} файлов`;
         button.setAttribute("aria-pressed", String(selectedTransportBatch?.id === batch.id));
         button.addEventListener("click", async () => {
           if (busy) return;
           button.disabled = true;
           await selectTransportBatch(batch.id);
           button.disabled = false;
-          refreshTransportBatches();
+          showSelectedBatch();
         });
-        row.appendChild(button);
         const workLink = document.createElement("a");
         workLink.className = "btn";
+        workLink.dataset.variant = "ghost";
         workLink.href = `${new URL(form.action).origin}/upload-batches/${batch.id}/work`;
-        workLink.textContent = "Открыть принятые задания";
-        row.appendChild(document.createTextNode(" "));
-        row.appendChild(workLink);
-        recoveryPanel.appendChild(row);
+        workLink.textContent = recent ? "Открыть партию" : "Открыть принятые задания";
+        if (tableBody) {
+          const row = tableBody.insertRow();
+          const label = batch.id.slice(0, 8);
+          const files = acceptedFilesInBatch(batch);
+          const time = new Date(batch.created_at);
+          row.insertCell().textContent = label;
+          row.insertCell().textContent = batch.created_at && !Number.isNaN(time.valueOf()) ? formatTime.format(time) : "—";
+          row.insertCell().textContent = `${files} из ${batch.file_count}`;
+          const status = document.createElement("span");
+          status.className = "status";
+          status.dataset.state = files === batch.file_count ? "done" : "needs_review";
+          status.textContent = files === batch.file_count ? "Приняты" : files ? "Приняты частично" : "Ожидает файлов";
+          row.insertCell().append(status);
+          const actions = row.insertCell();
+          workLink.setAttribute("aria-label", `Открыть партию ${label}`);
+          button.setAttribute("aria-label", `Продолжить загрузку партии ${label}`);
+          actions.append(workLink);
+          if (files < batch.file_count) actions.append(button);
+        } else {
+          const row = document.createElement("p");
+          row.append(button, " ", workLink);
+          recoveryPanel.append(row);
+        }
       }
+      renderPager();
       await openLinkedResumeIfNeeded();
+      showSelectedBatch();
     } catch (_error) {
       if (generation !== listRefreshGeneration) return;
       recoveryPanel.textContent = "Список незавершённых партий временно недоступен.";
@@ -1102,7 +1160,7 @@
     const { batch, identity } = await resolveSharedTransport(files, selectedBatchAtSubmit, newProcessingRun);
     selectedTransportBatch = batch;
     root.dispatchEvent(new root.CustomEvent("sro:mixed-upload-started", {detail: {batch_id: batch.id}}));
-    const showUploadStatus = (message) => {
+    const showUploadStatus = (message, accepted) => {
       const workLink = document.createElement("a");
       workLink.href = `${new URL(form.action).origin}/upload-batches/${batch.id}/work`;
       workLink.target = "_blank";
@@ -1110,8 +1168,14 @@
       workLink.dataset.uploadProgressLink = "true";
       workLink.textContent = "Посмотреть результаты в новой вкладке";
       status.replaceChildren(document.createTextNode(`${message} Не закрывайте эту вкладку до окончания отправки. `), workLink);
+      if (acceptanceProgress) {
+        acceptanceProgress.hidden = false;
+        acceptanceProgress.setAttribute("aria-valuemax", String(files.length));
+        acceptanceProgress.setAttribute("aria-valuenow", String(accepted));
+        acceptanceProgress.firstElementChild.style.width = `${100 * accepted / files.length}%`;
+      }
     };
-    showUploadStatus("Начинаю отправку файлов на сервер.");
+    showUploadStatus("Начинаю отправку файлов на сервер.", acceptedFilesInBatch(batch));
     const result = await uploadTransportChunks({
       endpoint: form.action,
       batch,
@@ -1123,14 +1187,15 @@
         const mb = (bytes) => (bytes / (1024 * 1024)).toFixed(1);
         const percent = total ? Math.min(100, Math.floor(loaded * 100 / total)) : null;
         const transferred = total ? `${mb(loaded)} из ${mb(total)} МБ (${percent}%)` : `${mb(loaded)} МБ`;
-        showUploadStatus(`Принято сервером ${acceptedFiles} из ${totalFiles} файлов. Часть ${chunkIndex + 1} из ${chunkCount}: ${transferred}.${percent === 100 ? " Файлы переданы; ожидаем подтверждение сервера." : ""}`);
+        showUploadStatus(`Принято сервером ${acceptedFiles} из ${totalFiles} файлов. Часть ${chunkIndex + 1} из ${chunkCount}: ${transferred}.${percent === 100 ? " Файлы переданы; ожидаем подтверждение сервера." : ""}`, acceptedFiles);
       },
-      onProgress: (accepted, total) => { showUploadStatus(`Принято сервером ${accepted} из ${total} файлов. Принятые документы уже распознаются.`); },
+      onProgress: (accepted, total) => { showUploadStatus(`Принято сервером ${accepted} из ${total} файлов. Принятые документы уже распознаются.`, accepted); },
       refreshBatches: refreshTransportBatches,
       onComplete: form.dataset.mixedBatch === "true" && form.dataset.commonUpload !== "true"
         ? (acceptedBatch) => dispatchMixedUploadAccepted(root, acceptedBatch)
         : undefined,
     });
+    if (acceptanceProgress && result.complete) acceptanceProgress.hidden = true;
     await refreshTransportBatches();
     if (result.complete) {
       if (selectedTransportBatch?.id === batch.id) selectedTransportBatch = null;

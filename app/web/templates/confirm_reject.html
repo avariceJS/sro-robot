@@ -6,10 +6,10 @@
   {% if task.document %}<p class="muted">{{ task.intake_item.filename if task.intake_item else task.document.filename }}</p>{% endif %}
   <p>Задание уйдёт из очереди проверки. Исходный документ и история останутся доступны.</p>
   <div class="actions">
-    <a class="btn" href="{{ back_url }}">Отмена</a>
+    <a class="btn" data-variant="outline" href="{{ back_url }}">Отмена</a>
     <form method="post" action="{{ reject_url }}">
       <input type="hidden" name="employee" value="{{ user.id }}">
-      <button type="submit" class="btn-danger">Подтвердить отклонение</button>
+      <button type="submit" class="btn" data-variant="destructive">Подтвердить отклонение</button>
     </form>
   </div>
 </div>

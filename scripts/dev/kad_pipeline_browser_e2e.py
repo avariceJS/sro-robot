@@ -19,7 +19,9 @@ from app.services.kad_queue import queue_state  # noqa: E402
 
 def main():
     source = (ROOT / 'app/web/templates/tasks.html').read_text()
-    markup = Template(source[source.index('<section id="kad-search"'):source.index('  <script src=', source.index('id="kad-queue"'))]).render(
+    base = (ROOT / 'app/web/templates/base.html').read_text()
+    tab_macro = base[base.index('{% macro tab('):base.index('<a class="skip-link"')]
+    markup = Template(tab_macro + source[source.index('<section id="kad-search"'):source.index('  <script src=', source.index('id="kad-queue"'))]).render(
         user={'id': 7}, request={'query_params': {}}, icon=lambda name: '', url_for=lambda name: URL('/'),
     )
     receipts = {}
@@ -66,12 +68,22 @@ def main():
         page.route('**/*', respond)
         page.expose_function('accept', accept)
 
+        def provision_tabs():
+            for script in ('ui-basecoat.js', 'ui-tabs.js'):
+                page.add_script_tag(path=ROOT / 'app/web/static' / script)
+            page.evaluate('basecoat.initAll(); basecoat.start()')
+            expect(page.locator('.kad-search-tabs')).to_have_attribute('data-tabs-initialized', 'true')
+
         def open_search():
             page.goto('http://127.0.0.1/debtors/intake')
             page.add_style_tag(path=ROOT / 'app/web/static/app.css')
+            provision_tabs()
             page.add_script_tag(path=ROOT / 'app/web/static/kad-helper-launch.js')
             page.add_script_tag(path=ROOT / 'app/web/static/kad-pipeline.js')
             page.add_script_tag(path=ROOT / 'browser-extension/kad-helper/queue.js')
+            docket = page.locator('#kad-case-number')
+            docket.fill('А1-10/2099')
+            docket.focus()
             page.evaluate("""() => {
               Object.assign(document.querySelector('#kad-browser-search').dataset, {kadBridge: 'ready', kadProtocol: '1'});
               window.seen = [];
@@ -85,6 +97,12 @@ def main():
                 }
               });
             }""")
+            expect(page.locator('#kad-pipeline')).not_to_have_attribute('hidden', '')
+            expect(docket).to_be_focused()
+            expect(docket).to_have_value('А1-10/2099')
+            expect(page.locator('#kad-single-tab')).to_have_attribute('aria-selected', 'true')
+            page.locator('#kad-single-tab').press('ArrowRight')
+            expect(page.locator('#kad-list-input-tab')).to_be_focused()
 
         open_search()
         numbers = page.locator('#kad-numbers')
@@ -142,6 +160,8 @@ def main():
         # while choosing other cases, including a late addition to a live list.
         page.evaluate("localStorage.clear()")
         page.goto('http://127.0.0.1:8000/debtors/intake')
+        provision_tabs()
+        page.locator('#kad-list-input-tab').click()
         page.evaluate('''() => {
           const tabs = new Map(), original = window.fetch;
           window.started = []; window.finished = []; window.hold = true;
@@ -184,6 +204,7 @@ def main():
         for script in ('app/web/static/kad-pipeline.js', 'browser-extension/kad-helper/protocol.js',
                        'browser-extension/kad-helper/queue.js', 'browser-extension/kad-helper/service.js'):
             page.add_script_tag(path=ROOT / script)
+        expect(page.locator('#kad-add')).to_be_enabled()
         numbers.fill('А5-1/2099')
         numbers.press('Enter')
         intro = page.locator('#kad-candidate-choices .kad-choices-intro')

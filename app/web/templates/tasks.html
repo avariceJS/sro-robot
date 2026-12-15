@@ -15,7 +15,6 @@
 {% if mixed_upload %}
 <section class="page-heading app-page-heading common-upload-heading">
   <h1>Общая загрузка</h1>
-  <a href="{{ url_for('intake_history_page') }}">{{ icon('history') }}История загрузок</a>
 </section>
 {% elif operation_ids %}
 <header class="app-page-heading">
@@ -30,18 +29,47 @@
   <p role="status" class="field-warning">Карточка уже есть. Правки сохранены в задании.</p>
   {% endif %}
   <div class="kad-intake-grid">
-  <div class="panel kad-entry">
+  <div class="kad-entry">
+  <div class="tabs kad-search-tabs">
+    <nav role="tablist" aria-label="Режим поиска" aria-orientation="horizontal" data-variant="line">
+      {{ tab('kad-single', 'Одно дело', true) }}
+      {{ tab('kad-list-input', 'Список дел и Excel') }}
+    </nav>
+    <div role="tabpanel" id="kad-single" aria-labelledby="kad-single-tab" tabindex="0">
+  <form id="kad-browser-search" data-kad-inspect-single="1" data-kad-verify-pdf-date="1" data-kad-employee="{{ user.id }}" data-kad-import-employee="1" action="{{ url_for('tasks_page') }}" method="get">
+    {% if kad_retry_case %}<p class="muted">Сверьте номер дела и дату с PDF.</p>{% endif %}
+    <div class="kad-search-fields">
+      <label for="kad-case-number">Номер дела
+        <input id="kad-case-number" type="text" name="case_number" value="{{ kad_retry_case }}" placeholder="А40-12345/2026" maxlength="64" required autocomplete="off" spellcheck="false" class="input kad-search-input"{% if local_review_result or not request.query_params %} autofocus{% endif %}>
+      </label>
+      <label for="kad-act-date">Дата акта <span class="muted">по желанию</span>
+        <input id="kad-act-date" type="date" name="act_date" value="{{ kad_retry_date }}" aria-describedby="kad-act-date-help" class="input kad-search-input">
+      </label>
+      <button type="submit" class="btn" data-variant="primary" data-size="lg" disabled>{{ icon('kad') }}Найти дело в КАД</button>
+    </div>
+    <div class="kad-search-tools">
+      <details id="kad-search-options">
+        <summary>Параметры поиска<span class="kad-reprocess-active"> · повторный разбор</span></summary>
+        <label><input type="checkbox" name="kad_manual_pick"> Выбрать PDF вручную</label>
+        <label><input type="checkbox" name="kad_reprocess"> Повторно обработать тот же PDF</label>
+      </details>
+    </div>
+    <p id="kad-act-date-help" class="sr-only">Дата на первой странице акта. Можно вставить в формате ДД.ММ.ГГГГ. Без даты будут показаны видимые документы дела.</p>
+  </form>
+    </div>
+    <div role="tabpanel" id="kad-list-input" aria-labelledby="kad-list-input-tab" tabindex="0" hidden>
+      <p class="muted" id="kad-list-offline">Подключите помощник КАД, чтобы искать по списку и загружать Excel.</p>
   <form id="kad-pipeline" hidden>
     <div class="kad-entry-heading">
       <label for="kad-numbers">Номера дел</label>
       <span class="muted">До 50 за раз</span>
     </div>
-    <textarea id="kad-numbers" rows="3" maxlength="4096" required spellcheck="false" autocomplete="off"
+    <textarea class="textarea" id="kad-numbers" rows="3" maxlength="4096" required spellcheck="false" autocomplete="off"
               aria-describedby="kad-input-help" placeholder="А40-12345/2026&#10;А41-67890/2026"></textarea>
     <p id="kad-input-help" class="muted">Вставьте список или вводите по одному. Enter — добавить, Shift + Enter — новая строка.</p>
     <div class="actions">
-      <button class="btn-primary" type="submit" id="kad-add">{{ icon('kad') }}Распознать</button>
-      <button type="button" class="btn-secondary" id="kad-import">{{ icon('file') }}Загрузить Excel</button>
+      <button class="btn" data-variant="primary" type="submit" id="kad-add">{{ icon('kad') }}Распознать</button>
+      <button type="button" class="btn" data-variant="outline" id="kad-import">{{ icon('file') }}Загрузить Excel</button>
       <input type="file" id="kad-xlsx" accept=".xlsx" hidden>
       <a href="/kad-review/template.xlsx">Шаблон Excel</a>
     </div>
@@ -51,29 +79,9 @@
     <p id="kad-waiting"></p>
     <button type="button" id="kad-resume" hidden>Продолжить очередь</button>
   </form>
-  <form id="kad-browser-search" data-kad-inspect-single="1" data-kad-verify-pdf-date="1" data-kad-employee="{{ user.id }}" data-kad-import-employee="1" action="{{ url_for('tasks_page') }}" method="get">
-    {% if kad_retry_case %}<p class="muted">Сверьте номер дела и дату с PDF.</p>{% endif %}
-    <details id="kad-single" open>
-    <summary>Поиск по дате, выбор PDF и повторный разбор</summary>
-    <div class="kad-search-fields">
-      <label for="kad-case-number">Номер дела
-        <input id="kad-case-number" type="text" name="case_number" value="{{ kad_retry_case }}" placeholder="А40-12345/2026" maxlength="64" required autocomplete="off" spellcheck="false" class="kad-search-input"{% if local_review_result or not request.query_params %} autofocus{% endif %}>
-      </label>
-      <label for="kad-act-date">Дата акта <span class="muted">по желанию</span>
-        <input id="kad-act-date" type="date" name="act_date" value="{{ kad_retry_date }}" aria-describedby="kad-act-date-help" class="kad-search-input">
-      </label>
-      <button type="submit" class="btn-primary" disabled>{{ icon('kad') }}Найти дело в КАД</button>
     </div>
-    <div class="kad-search-tools">
-      <details id="kad-search-options">
-        <summary>Параметры поиска<span class="kad-reprocess-active"> · повторный разбор</span></summary>
-        <label><input type="checkbox" name="kad_manual_pick"> Выбрать PDF вручную</label>
-        <label><input type="checkbox" name="kad_reprocess"> Повторно обработать тот же PDF</label>
-      </details>
-    </div>
-    </details>
+  </div>
     <div id="kad-case-work" aria-live="polite" hidden></div>
-    <p id="kad-act-date-help" class="sr-only">Дата на первой странице акта. Можно вставить в формате ДД.ММ.ГГГГ. Без даты будут показаны видимые документы дела.</p>
     <p id="kad-browser-status" data-state="checking"
        data-unavailable-message="{{ 'Откройте приложение или установите расширение для поиска.' if kad_desktop and kad_store_listings else 'Откройте приложение для поиска в КАД.' if kad_desktop else 'Для поиска в КАД нужна локальная сборка помощника.' if kad_local_download else 'Для поиска в КАД нужно расширение.' if kad_store_listings else 'Помощник не подключён. Установка расширения пока недоступна.' }}"
        role="status" aria-live="polite" class="kad-search-status">Подключаем помощник КАД…</p>
@@ -114,7 +122,6 @@
     <p id="kad-manual-search" hidden><a href="https://kad.arbitr.ru/" target="_blank" rel="noopener noreferrer">Открыть КАД вручную</a></p>
     <div id="kad-receipt-recovery" class="mt-2" hidden><button type="button" class="btn-secondary">Проверить приём PDF</button></div>
     <p id="kad-new-search-tab" hidden><a href="{{ url_for('tasks_page').include_query_params(**({'registry': registry} if registry in ('persons', 'organizations', 'assignments') else {})) }}" target="_blank" rel="noopener">Открыть поиск в новой вкладке</a></p>
-  </form>
   <div id="kad-candidate-choices" aria-live="polite"></div>
   <details id="kad-queue" hidden>
     <summary>Список в этом браузере <span id="kad-list-summary"></span></summary>
@@ -136,10 +143,10 @@
     </div>
   </details>
   </div>
-  <aside class="panel kad-overview" aria-label="Мои дела из КАД">
-    <div hx-get="/kad-review/summary" hx-trigger="load, every 8s" hx-swap="innerHTML">
+  <aside class="kad-overview card" aria-label="Мои дела из КАД">
+    <section hx-get="/kad-review/summary" hx-trigger="load, every 8s" hx-swap="innerHTML">
       <a href="/intake-history?source=kad" target="_blank" rel="noopener">Открыть очередь сверки ↗</a>
-    </div>
+    </section>
     <p class="kad-background-note">{{ icon('history') }}<span>До приёма PDF оставьте эту вкладку открытой. Сверка откроется в соседней вкладке.</span></p>
   </aside>
   </div>
@@ -151,10 +158,10 @@
 
 {% if not operation_ids or mixed_upload %}
 {% if mixed_upload %}
-<div class="panel upload-panel common-upload" id="document-upload">
+<div class="upload-panel common-upload" id="document-upload">
 {% else %}
 <details class="panel upload-panel office-disclosure" id="document-upload"{% if request.query_params.get('resume_batch') or request.query_params.get('retry_kad_upload') %} open{% endif %}>
-  <summary id="kad-manual-upload" data-employee="{{ user.id }}">Загрузить PDF с компьютера</summary>
+  <summary id="kad-manual-upload" class="btn" data-variant="outline" data-employee="{{ user.id }}">Загрузить PDF с компьютера</summary>
 {% endif %}
   {% if not mixed_upload %}<p class="muted">До {{ upload_max_batch_files }} PDF и фотографий за загрузку.</p>{% endif %}
   <form id="document-upload-form" method="post" action="{{ url_for('upload_documents') }}" enctype="multipart/form-data"
@@ -172,17 +179,20 @@
       <div><strong>Перетащите файлы или папки сюда</strong>
       <span class="muted">PDF и изображения · до {{ upload_max_batch_files }} файлов за раз</span></div>
       <div class="common-upload-choices">
-        <label for="document-files" class="btn">Выбрать файлы</label>
+        <label for="document-files" class="btn" data-variant="primary" data-size="lg">Выбрать файлы</label>
         <input id="document-files" class="sr-only" type="file" name="files" multiple required accept=".pdf,.jpg,.jpeg,.png,.heic,.tif,.tiff,.bmp,.webp">
         <input id="document-folder" type="file" webkitdirectory hidden>
-        <button id="choose-document-folder" type="button" class="btn-secondary" hidden>Выбрать папку</button>
+        <button id="choose-document-folder" type="button" class="btn" data-variant="outline" data-size="lg" hidden>Выбрать папку</button>
       </div>
     </div>
     <div class="common-upload-submit">
-      <button type="submit" class="btn-primary">Загрузить документы</button>
+      <button type="submit" class="btn" data-variant="primary">Загрузить документы</button>
       <span id="drop-selection" role="status"></span>
     </div>
-    <p class="common-upload-mode muted">После загрузки откройте партию и сверьте поля. Вернуться к файлам можно через историю загрузок.</p>
+    <div class="progress upload-acceptance-progress" id="upload-acceptance-progress" role="progressbar"
+         aria-label="Принято файлов сервером" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" hidden>
+      <span></span>
+    </div>
     <p id="document-upload-status" role="status"></p>
     {% else %}
     <label class="drop-zone" id="document-drop-zone" for="document-files"><strong>Перетащите документы сюда</strong><span>или нажмите, чтобы выбрать файлы</span><span id="drop-selection" class="drop-selection"></span><input id="document-files" type="file" name="files" multiple required accept=".pdf,.jpg,.jpeg,.png,.heic,.tif,.tiff,.bmp,.webp"></label>
@@ -191,7 +201,7 @@
     <button id="choose-document-folder" type="button" class="btn-secondary mt-2" hidden>Выбрать папку</button>
     {% endif %}
     {% endif %}
-    <details id="upload-options" class="my-3 text-sm text-slate-700">
+    <details id="upload-options" class="my-3 text-sm text-muted-foreground">
       <summary class="cursor-pointer">Параметры загрузки<span class="upload-reprocess-active"> · Повторное OCR включено</span></summary>
       <p class="mt-2"><label class="inline-option"><input type="checkbox" name="new_processing_run"> Создать новые задания OCR для тех же файлов</label><br>
       <small>Сначала проверьте результат предыдущей загрузки.</small></p>
@@ -208,11 +218,21 @@
     <div data-mixed-content aria-live="polite"></div>
   </section>
   {% endif %}
-  <details id="upload-batch-options" class="mt-3 text-sm text-slate-700"{% if request.query_params.get('resume_batch') is not none %} open{% endif %}>
+  {% if mixed_upload %}
+  <section class="recent-uploads" aria-labelledby="recent-uploads-title">
+    <div class="section-heading">
+      <h2 id="recent-uploads-title">Последние партии</h2>
+      <a href="{{ url_for('intake_history_page') }}">История загрузок {{ icon('arrow-up-right') }}</a>
+    </div>
+    <div id="upload-batch-recovery" aria-live="polite"><p class="muted">Получаем список партий…</p></div>
+  </section>
+  {% else %}
+  <details id="upload-batch-options" class="mt-3 text-sm text-muted-foreground"{% if request.query_params.get('resume_batch') is not none %} open{% endif %}>
     <summary class="cursor-pointer">Продолжить прежнюю загрузку</summary>
     <p class="muted">Выберите партию и добавьте тот же набор файлов в исходном порядке.</p>
     <div id="upload-batch-recovery" aria-live="polite"><p class="muted">Проверяем последние партии загрузки…</p></div>
   </details>
+  {% endif %}
   <script src="{{ url_for('static', path='upload-batch.js') }}?v={{ review_asset_versions['upload-batch.js'] }}" defer></script>
   <script src="{{ url_for('static', path='mixed-batches.js') }}?v={{ review_asset_versions.get('mixed-batches.js', '') }}" defer></script>
 {% if mixed_upload %}

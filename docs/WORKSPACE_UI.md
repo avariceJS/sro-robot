@@ -40,7 +40,9 @@ leaving receipt reconciliation in place for current transfers.
 After interruption, **Список в этом браузере** identifies a paused list.
 Resume explicitly or remove that list after confirmation. Removing the list
 preserves received PDFs and numbers still waiting in the separate input queue.
-Single search keeps date selection, manual PDF choice and reprocessing.
+The search opens on **Одно дело**, with an optional act date, manual PDF
+choice and reprocessing. **Список дел и Excel** opens batch entry. Helper
+connection updates availability without switching tabs or moving focus.
 
 **Шаблон Excel** downloads a two-column workbook. **Загрузить Excel** reads
 the first sheet of an XLSX up to 1 MiB. Supply one docket per row under
@@ -93,7 +95,7 @@ Recognition proceeds on the server after each PDF is accepted. New common
 uploads also stop at field review. Older batch previews retain their recovery
 actions. **Загрузить PDF с компьютера** opens the local upload control.
 The workspace links to both debtor registries,
-appointments and mixed upload. The header is the single entry point for
+appointments and mixed upload. The sidebar is the entry point for
 general section navigation. On small screens open **Разделы**. Keep
 contextual actions on the page when they open an upload control, carry
 forward a case or date, or return to a specific batch or OCR attempt.

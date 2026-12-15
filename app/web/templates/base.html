@@ -1,7 +1,7 @@
 {% set test_mode = training_active is defined and training_active() %}
 {% set mode_switch = training_enabled is defined and user and training_enabled() %}
 <!DOCTYPE html>
-<html lang="ru">
+<html lang="ru" class="dark">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -9,36 +9,34 @@
   <script src="{{ url_for('static', path='/htmx.min.js') }}"></script>
   <script src="{{ url_for('static', path='staff-controls.js') }}?v={{ review_asset_versions['staff-controls.js'] }}" defer></script>
   {% if mode_switch %}<script src="{{ url_for('static', path='workspace-mode.js') }}?v={{ review_asset_versions['workspace-mode.js'] }}" defer></script>{% endif %}
+  <script src="{{ url_for('static', path='ui-basecoat.js') }}?v={{ review_asset_versions.get('ui-basecoat.js', '') }}" defer></script>
+  <script src="{{ url_for('static', path='ui-tabs.js') }}?v={{ review_asset_versions.get('ui-tabs.js', '') }}" defer></script>
   {% block extra_head %}{% endblock %}
   <link rel="stylesheet" href="{{ url_for('static', path='app.css') }}?v={{ review_asset_versions['app.css'] }}">
   {% block head %}{% endblock %}
 </head>
 <body>
   {% macro brand() %}
-    <span class="app-brand">
-      <svg aria-hidden="true" width="32" height="32" viewBox="0 0 32 32" fill="none">
-        <rect width="32" height="32" rx="9" fill="currentColor"/>
-        <path d="M22 8H12a5 5 0 0 0-5 5v8" stroke="#fff" stroke-width="3"/>
-        <path d="M10 24h10a5 5 0 0 0 5-5v-8" stroke="#fff" stroke-width="3"/>
-        <path d="m12 16 3 3 6-7" stroke="#fff" stroke-width="2.3" stroke-linejoin="round"/>
-      </svg>СРО-робот
-    </span>
+    <span class="app-brand">СРО-робот</span>
   {% endmacro %}
   {% macro icon(key) -%}
-    {% set paths = {
-      'kad':'M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 0 1 15 0ZM16 16l5 5',
-      'persons':'M13 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0ZM2 21v-1a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v1M17 5a4 4 0 0 1 0 7m1 4q4 1 4 5',
-      'organizations':'M2 21h20M4 21V4h10v17m0-12h6v12M8 8h2m-2 4h2m-2 4h2',
-      'assignments':'M8 5H5v16h14V5h-3M8 3h8v4H8zM8 14l3 3 5-6',
-      'mixed':'M12 16V3m-5 5 5-5 5 5M3 15v5h18v-5',
-      'logout':'M10 4H4v16h6m-1-8h12m-5-5 5 5-5 5',
-      'plus':'M5 12h14M12 5v14',
-      'history':'M3 4v6h6M3 10a9 9 0 1 1 1 7m8-10v5l3 2',
-      'folder':'M3 5h7l3 3h8v12H3Z',
-      'metrics':'M5 20v-6m7 6V4m7 16V9',
-      'file':'M5 3h9l5 5v13H5ZM14 3v6h5M9 13h6m-6 4h4'
+    {% set names = {
+      'kad':'search', 'persons':'users-round', 'organizations':'building-2',
+      'assignments':'briefcase-business', 'mixed':'upload', 'logout':'log-out', 'plus':'plus',
+      'history':'history', 'review':'clipboard-check', 'folder':'folder',
+      'metrics':'chart-no-axes-column', 'file':'file-text'
     } %}
-    <svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="{{ paths[key] }}"/></svg>
+    <svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round" stroke-linecap="round"><use href="{{ url_for('static', path='lucide.svg') }}?v={{ review_asset_versions.get('lucide.svg', '') }}#{{ names.get(key, key) }}"/></svg>
+  {%- endmacro %}
+  {% macro tab(id, title, active=false) -%}
+    <button type="button" role="tab" id="{{ id }}-tab" aria-controls="{{ id }}" aria-selected="{{ 'true' if active else 'false' }}" tabindex="{{ 0 if active else -1 }}">{{ title }}</button>
+  {%- endmacro %}
+  {% macro pager(previous, following, page, pages, label) -%}
+    <nav class="pagination" aria-label="{{ label }}">
+      {% if previous %}<a class="btn" data-variant="outline" rel="prev" href="{{ previous }}">← Предыдущие</a>{% endif %}
+      <span aria-current="page">Страница {{ page }} из {{ pages }}</span>
+      {% if following %}<a class="btn" data-variant="outline" rel="next" href="{{ following }}">Следующие →</a>{% endif %}
+    </nav>
   {%- endmacro %}
   <a class="skip-link" href="#main-content">Перейти к содержимому</a>
   {% set current_path = request.url.path %}
@@ -47,30 +45,55 @@
   {% if test_registry %}{% set section_active = 'test' %}
   {% elif mixed_upload_active %}{% set section_active = 'mixed' %}
   {% elif current_path.startswith(('/assignments', '/assignment-workdays')) %}{% set section_active = 'assignments' %}
-  {% elif current_path.startswith('/case-packages') %}{% set section_active = 'kad' %}
-  {% elif current_path == '/intake-history' and request.query_params.get('source') == 'kad' %}{% set section_active = 'history' %}
+  {% elif current_path.startswith('/case-packages') %}{% set section_active = 'folder' %}
+  {% elif current_path == '/intake-history' and request.query_params.get('source') == 'kad' %}{% set section_active = 'review' %}
   {% elif current_path == '/debtors/intake' and request.query_params.get('intake') %}{% set section_active = 'mixed' %}
-  {% elif current_path in ('/debtors/intake', '/debtors/intake/metrics') %}{% set section_active = 'kad' %}
+  {% elif current_path == '/debtors/intake/metrics' %}{% set section_active = 'metrics' %}
+  {% elif current_path == '/debtors/intake' %}{% set section_active = 'kad' %}
   {% elif task is defined and request.query_params.get('from_registry') in ('persons','organizations') %}{% set section_active = request.query_params.get('from_registry') %}
   {% elif task is defined and (review_intake_query or mixed_batch_work_url or ocr_review_operation_id) %}{% set section_active = 'mixed' %}
-  {% elif task is defined and (task.recognized|default({}, true)).get('_kad_source_v1') %}{% set section_active = 'history' %}
+  {% elif task is defined and (task.recognized|default({}, true)).get('_kad_source_v1') %}{% set section_active = 'review' %}
   {% elif task is defined and task.scenario == 'entity_review' and not request.query_params.get('registry') %}{% set section_active = 'organizations' %}
   {% elif card is defined %}{% set section_active = 'persons' if card.entity_kind == 'person' else 'organizations' %}
   {% elif entity_kind is defined %}{% set section_active = 'persons' if entity_kind == 'person' else 'organizations' %}
   {% else %}{% set section_active = registry %}{% endif %}
-  {% set menu = [('Поиск в КАД', '/debtors/intake', 'kad'), ('Сверка', '/intake-history?source=kad', 'history'), ('Физические лица', '/debtors', 'persons'), ('Юрлица и ИП', '/debtors?registry=organizations', 'organizations'), ('Назначения', '/assignments', 'assignments'), ('Общая загрузка', '/debtors/intake?registry=mixed#document-upload', 'mixed')] %}
-  <div class="app-shell">
-    {% if user is defined and user %}
+  {% set menu = [
+    ('Поиск в КАД', 'КАД', '/debtors/intake', 'kad'),
+    ('Сверка', 'Сверка', '/intake-history?source=kad', 'review'),
+    ('Общая загрузка', 'Загрузка', '/debtors/intake?registry=mixed#document-upload', 'mixed'),
+    ('Физические лица', 'Физлица', '/debtors', 'persons'),
+    ('Юридические лица и ИП', 'Юрлица и ИП', '/debtors?registry=organizations', 'organizations'),
+    ('Назначения', 'Назначения', '/assignments', 'assignments'),
+    ('Папки дел', 'Папки дел', '/case-packages', 'folder'),
+    ('Статистика КАД', 'Статистика', '/debtors/intake/metrics', 'metrics')
+  ] %}
+  <div class="app-shell{% if user %} app-shell--staff{% endif %}">
+    {% if user %}
+    <nav class="app-nav" aria-label="Разделы">
+      <span class="app-nav-mark" aria-hidden="true">
+        <svg class="app-brand-mark" aria-hidden="true" viewBox="0 0 36 36" fill="none">
+          <path d="M30.2873 9.3964A15 15 0 0 0 11.6607 4.4054M4.4054 11.6607A15 15 0 0 0 9.3964 30.2873M19.3073 32.9429A15 15 0 0 0 32.9429 19.3073" stroke="currentColor" stroke-width="4.3" stroke-linecap="round"/>
+          <circle cx="18" cy="18" r="4" fill="currentColor"/>
+        </svg>
+      </span>
+      <button type="button" id="app-nav-toggle" class="btn app-nav-toggle" data-variant="ghost" aria-controls="app-navigation" aria-expanded="false" hidden>Разделы {{ icon('chevron-down') }}</button>
+      <ul class="app-nav-list" id="app-navigation">
+      {% for title, short, target, section in menu %}
+        <li><a href="{{ target }}"{% if section == 'review' and current_path == '/debtors/intake' and registry != 'mixed' %} target="_blank" rel="noopener"{% endif %} class="app-nav-link{% if section_active == section %} is-current current{% endif %}"{% if section_active == section %} aria-current="page"{% endif %} aria-label="{{ title }}" title="{{ title }}">{{ icon(section) }}{{ short }}</a></li>
+      {% endfor %}
+      </ul>
+    </nav>
+    {% endif %}
+    <div class="app-frame">
+    {% if user %}
     <header class="app-topbar">
-      {{ brand() }}
-      <nav class="app-nav" aria-label="Разделы">
-        <button type="button" id="app-nav-toggle" class="app-nav-toggle" aria-controls="app-navigation" aria-expanded="false" hidden>Разделы</button>
-        <ul class="app-nav-list" id="app-navigation">
-        {% for title, target, section in menu %}
-          <li><a href="{{ target }}"{% if section == 'history' and current_path == '/debtors/intake' and registry != 'mixed' %} target="_blank" rel="noopener"{% endif %} class="app-nav-link{% if section_active == section %} is-current current{% endif %}"{% if section_active == section %} aria-current="page"{% endif %}>{{ icon(section) }}{{ title }}</a></li>
+      <div class="app-breadcrumb">
+        {{ brand() }}
+        {% for title, short, target, section in menu if section_active == section %}
+        {{ icon('chevron-right') }}<span>{{ title }}</span>
         {% endfor %}
-        </ul>
-      </nav>
+        {% if section_active == 'test' %}{{ icon('chevron-right') }}<span>Тестовый СРОАрбитр</span>{% endif %}
+      </div>
       {% set employee = user.full_name or user.login|default('') %}
       <div class="app-user-bar">
         {% if mode_switch %}
@@ -82,11 +105,26 @@
           </button>
         </form>
         {% endif %}
-        <span class="avatar" aria-hidden="true">{{ employee[:1]|upper }}</span>
+        <span class="staff-avatar" aria-hidden="true">{{ employee[:1]|upper }}</span>
         <span class="employee" title="{{ employee }}">{{ employee }}</span>
-        <form class="inline" method="post" action="{{ url_for('logout') }}"><button class="app-logout" type="submit" title="Выйти">{{ icon("logout") }}<span class="sr-only">Выйти</span></button></form>
+        <form class="inline" method="post" action="{{ url_for('logout') }}"><button class="btn app-logout" data-variant="ghost" data-size="icon" type="submit" title="Выйти">{{ icon("logout") }}<span class="sr-only">Выйти</span></button></form>
       </div>
     </header>
+    {% if mode_switch and test_mode %}
+    <dialog class="alert-dialog" id="workspace-mode-confirmation" role="alertdialog"
+            aria-labelledby="workspace-mode-title" aria-describedby="workspace-mode-message">
+      <form method="dialog">
+        <header>
+          <h2 id="workspace-mode-title">Выйти из режима TEST?</h2>
+          <p id="workspace-mode-message">Сохранения в СРОАрбитре будут настоящими. Тестовые записи останутся в отдельной базе.</p>
+        </header>
+        <footer>
+          <button class="btn" data-variant="outline" type="submit" value="cancel" autofocus>Остаться в TEST</button>
+          <button class="btn" data-variant="primary" type="button" id="workspace-mode-confirm">Перейти в рабочий режим</button>
+        </footer>
+      </form>
+    </dialog>
+    {% endif %}
     {% if test_mode %}
     <aside class="practice-banner" aria-label="Учебный режим">
       <strong>TEST</strong><span>Отдельная база. Сохранение только в тестовый реестр. КАД и распознавание работают как обычно.</span>
@@ -97,6 +135,7 @@
       <main id="main-content" class="content app-content">
         {% block content %}{% endblock %}
       </main>
+    </div>
   </div>
 </body>
 </html>

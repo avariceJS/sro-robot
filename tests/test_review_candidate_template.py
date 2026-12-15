@@ -355,7 +355,7 @@ class ReviewCandidateTemplateTests(unittest.TestCase):
         )
         rendered = template.render(**context)
         self.assertIn('Дело А99-1234/2099</span>', rendered)
-        self.assertRegex(rendered, r'(?s)<details id="review-document-menu"[^>]*>.*<summary class="btn">О документе</summary>.*<details id="kad-source-chronology"')
+        self.assertRegex(rendered, r'(?s)<details id="review-document-menu"[^>]*>.*<summary class="btn" data-variant="outline">О документе</summary>.*<details id="kad-source-chronology"')
         self.assertIn("Документ выбрал сотрудник в списке найденных PDF.", rendered)
         self.assertIn("КАД вернул другую версию файла. Создан повторный OCR-запуск №2.", rendered)
         self.assertIn("Основан на задании", rendered)
@@ -379,7 +379,7 @@ class ReviewCandidateTemplateTests(unittest.TestCase):
         self.assertNotIn("Выбрать проверенную карточку для назначения", without_appointment_evidence)
         self.assertRegex(
             without_appointment_evidence,
-            r'class="btn-primary">Подтвердить только карточку</button>\s+<details>\s+'
+            r'class="btn" data-variant="primary">Подтвердить только карточку</button>\s+<details>\s+'
             r'<summary class="cursor-pointer">Назначение по этому акту</summary>',
         )
         self.assertIn("Подтвердить и подготовить назначение", without_appointment_evidence)

@@ -50,9 +50,9 @@
       <p>Подписано {{ file.signed_on.strftime('%d.%m.%Y') }}.{% if file.valid_through %} Действует по {{ file.valid_through.strftime('%d.%m.%Y') }} включительно.{% endif %}</p>
       {% endif %}
       {% if next_kind %}
-      <p><a class="btn btn-primary" href="{{ url_for('assignment_document_page', assignment_id=draft.id, kind=next_kind) }}">Сверить следующий PDF</a></p>
+      <p><a class="btn" data-variant="primary" href="{{ url_for('assignment_document_page', assignment_id=draft.id, kind=next_kind) }}">Сверить следующий PDF</a></p>
       {% elif package_ready %}
-      <p><a class="btn btn-primary" href="{{ url_for('download_assignment_package', assignment_id=draft.id) }}">Скачать комплект ZIP</a></p>
+      <p><a class="btn" data-variant="primary" href="{{ url_for('download_assignment_package', assignment_id=draft.id) }}">Скачать комплект ZIP</a></p>
       {% endif %}
       {% elif file.case_check == 'matched' %}
       <p class="muted">Текст PDF содержит номер текущего дела. Сверьте остальные реквизиты.</p>
@@ -64,19 +64,19 @@
         <input type="hidden" name="version" value="{{ version }}">
         <input type="hidden" name="scope" value="{{ scope }}">
         {% if kind == 'consent' %}
-        <p><label for="consent-signed">Дата подписания</label><br><input type="date" id="consent-signed" name="signed_on" value="{{ consent_retry.get('signed_on', '') }}" required></p>
-        <p><label for="consent-expires">Действует по, если срок указан</label><br><input type="date" id="consent-expires" name="valid_through" value="{{ consent_retry.get('valid_through', '') }}"></p>
+        <p><label for="consent-signed">Дата подписания</label><br><input class="input" type="date" id="consent-signed" name="signed_on" value="{{ consent_retry.get('signed_on', '') }}" required></p>
+        <p><label for="consent-expires">Действует по, если срок указан</label><br><input class="input" type="date" id="consent-expires" name="valid_through" value="{{ consent_retry.get('valid_through', '') }}"></p>
         <p><label><input type="checkbox" name="checked" value="1" required{% if consent_retry %} checked{% endif %}> Подтверждаю, что это действующее подписанное согласие выбранного управляющего по этому делу.</label></p>
         {% else %}
         <p><label><input type="checkbox" name="checked" value="1" required> Сверены форма, реквизиты и читаемость PDF.</label></p>
         {% endif %}
-        <button type="submit" class="btn-primary" name="action" value="confirm">Подтвердить сверку</button>
+        <button type="submit" class="btn" data-variant="primary" name="action" value="confirm">Подтвердить сверку</button>
       </form>
       {% elif not missing and state == 'reviewed' %}
       <form method="post" action="{{ url_for('review_assignment_document', assignment_id=draft.id, kind=kind) }}">
         <input type="hidden" name="version" value="{{ version }}">
         <input type="hidden" name="scope" value="{{ scope }}">
-        <button type="submit" name="action" value="clear">{{ 'Снять подтверждение согласия' if kind == 'consent' else 'Отменить сверку' }}</button>
+        <button class="btn" data-variant="outline" type="submit" name="action" value="clear">{{ 'Снять подтверждение согласия' if kind == 'consent' else 'Отменить сверку' }}</button>
       </form>
       {% endif %}
     </section>
@@ -86,7 +86,7 @@
     <section class="panel" aria-labelledby="court-eligibility-source-heading">
       <h2 id="court-eligibility-source-heading">Печать в СРОАрбитр</h2>
       <p>В карточке управляющего откройте «СРО», нажмите «Печать» в строке регистрации и выберите «информация о соответствии_1л». Затем приложите скачанный файл.</p>
-      <a class="btn" target="_blank" rel="noopener"
+      <a class="btn" data-variant="outline" target="_blank" rel="noopener"
          href="{{ url_for('open_eligibility_source', assignment_id=draft.id).include_query_params(scope=scope) }}">Открыть карточку управляющего</a>
     </section>
     {% endif %}
@@ -98,7 +98,7 @@
         <input type="hidden" name="version" value="{{ version }}">
         <input type="hidden" name="scope" value="{{ scope }}">
         <p><input type="file" name="file" aria-label="Файл документа" aria-describedby="court-file-upload-format" accept="{{ '.pdf' if kind == 'consent' else '.pdf,.docx' }}" required></p>
-        <button type="submit"{{ ' class=btn-primary' if not file }}>Загрузить и открыть PDF</button>
+        <button type="submit" class="btn" data-variant="{{ 'outline' if file else 'primary' }}">Загрузить и открыть PDF</button>
         <p class="muted" data-upload-status role="status"></p>
       </form>
     </section>

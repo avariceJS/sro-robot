@@ -39,15 +39,16 @@ def test_applicant_assignment_list_shows_applicant_and_missing_debtor_and_manage
     template = Environment(loader=DictLoader({
         "base.html": "{% block title %}{% endblock %}{% block content %}{% endblock %}",
         "assignments.html": (TEMPLATES / "assignments.html").read_text(),
+        "received_time.html": (TEMPLATES / "received_time.html").read_text(),
     })).get_template("assignments.html")
     rendered = template.render(
         url_for=_url_for, drafts=[_draft()], statuses={"draft": "Черновик"},
-        total=1, query="", selected_status="", page=1, pages=1,
+        total=1, query="", selected_status="", page=1, pages=1, icon=lambda name: "",
         previous_url="", next_url="", source_batch_work_urls={91: "/upload-batches/abc/work?registry=assignments"},
     )
     assert "Заявитель: Иванов Иван" in rendered
     assert "Должник не выбран" in rendered
-    assert 'class="assignment-worklist-meta">Не указан</td>' in rendered
+    assert 'aria-hidden="true">Управляющий</span>Не указан</td>' in rendered
     assert 'href="/upload-batches/abc/work?registry=assignments"' in rendered
 
 

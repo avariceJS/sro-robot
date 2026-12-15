@@ -48,7 +48,7 @@ def counts() -> tuple[int, int, int]:
 
 def assert_active_section(page, expected: str) -> None:
     current_links = page.locator("nav.app-nav a[aria-current=page]")
-    labels = [label.strip() for label in current_links.all_text_contents()]
+    labels = [link.get_attribute("aria-label") or link.inner_text().strip() for link in current_links.all()]
     if labels != [expected]:
         raise AssertionError(
             f"Expected one active navigation item {expected!r}, found {labels!r}"
@@ -192,6 +192,7 @@ def main() -> int:
         page = context.new_page()
         page.goto(base + "/debtors/intake", wait_until="networkidle")
         assert_active_section(page, "Поиск в КАД")
+        page.locator("#kad-manual-upload").click()
         page.locator('input[name="files"]').set_input_files(intake_paths)
         page.get_by_role("button", name="Загрузить").click()
         operation_ids = open_upload_results(page, expected_task_count)
@@ -390,6 +391,7 @@ def main() -> int:
 
         replay_page = context.new_page()
         replay_page.goto(base + "/debtors/intake", wait_until="networkidle")
+        replay_page.locator("#kad-manual-upload").click()
         replay_page.locator('input[name="files"]').set_input_files(intake_paths)
         replay_page.get_by_role("button", name="Загрузить").click()
         replay_operation_ids = open_upload_results(replay_page, expected_task_count)
@@ -426,6 +428,7 @@ def main() -> int:
                 )
             repeat_page = context.new_page()
             repeat_page.goto(base + "/debtors/intake", wait_until="networkidle")
+            repeat_page.locator("#kad-manual-upload").click()
             repeat_page.locator('input[name="files"]').set_input_files(
                 str(args.corpus / repeated_source_item["filename"])
             )
@@ -586,6 +589,7 @@ def main() -> int:
                     entity_paths.append(pdf_path)
                 entity_page = context.new_page()
                 entity_page.goto(base + "/debtors/intake", wait_until="networkidle")
+                entity_page.locator("#kad-manual-upload").click()
                 entity_page.locator('input[name="files"]').set_input_files([str(path) for path in entity_paths])
                 entity_page.get_by_role("button", name="Загрузить").click()
                 entity_operation_ids = open_upload_results(entity_page, len(entity_browser_cases))
@@ -615,7 +619,7 @@ def main() -> int:
                     kind = review_form.locator('[name="entity_kind"]')
                     if kind.input_value() != case["expected_kind"]:
                         raise AssertionError("OCR debtor kind differs from synthetic scan label")
-                    assert_active_section(entity_page, "Юрлица и ИП")
+                    assert_active_section(entity_page, "Юридические лица и ИП")
                     if case["expected_kind"] == "legal_entity":
                         expect(review_form.locator('[name="legal_name"]')).to_be_visible()
                         expect(review_form.locator('[name="debtor_name"]')).to_be_hidden()

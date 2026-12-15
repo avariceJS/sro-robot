@@ -6,7 +6,7 @@
   <div class="section-heading">
     <h1>{{ 'Черновик заявителя' if draft.source_role == 'applicant' else 'Назначение' }} №{{ draft.id }}</h1>
     <span class="badge badge-{{ draft.status }}">{{ statuses.get(draft.status, draft.status) }}</span>
-    <a class="btn" href="{{ url_for('assignment_documents_page', assignment_id=draft.id) }}">Открыть комплект</a>
+    <a class="btn" data-variant="outline" href="{{ url_for('assignment_documents_page', assignment_id=draft.id) }}">Открыть комплект</a>
   </div>
   <p>{% if draft.debtor_card %}Должник: <a href="{{ url_for('debtor_card_page', debtor_id=draft.debtor_card_id) }}">{{ draft.debtor_card.display_name }}</a>
     · {{ entity_kinds.get(draft.debtor_card.entity_kind, draft.debtor_card.entity_kind) }}{% else %}Должник: не выбран{% endif %}
@@ -26,7 +26,7 @@
   <div class="panel panel-preview" role="alert">
     <strong>Назначение успело измениться. Актуальные сохранённые значения и ваша отправленная версия приведены по каждому отличающемуся полю.</strong>
     <p>Форма содержит последнюю сохранённую версию. Применяйте только нужные вам значения и сохраните после проверки.</p>
-    {% if conflict_rows %}<div class="table-wrap"><table><thead><tr><th>Поле</th><th>Сохранено сейчас</th><th>Ваше значение</th><th></th></tr></thead><tbody>
+    {% if conflict_rows %}<div class="table-container"><table class="table"><thead><tr><th>Поле</th><th>Сохранено сейчас</th><th>Ваше значение</th><th></th></tr></thead><tbody>
       {% for name, label, current, submitted in conflict_rows %}<tr><td>{{ label }}</td><td>{{ current or "—" }}</td><td>{{ submitted or "—" }}</td><td>
         {% if name == "practitioner" %}<button type="button" id="assignment-practitioner-conflict" data-reference="{{ conflict_values.get('practitioner_reference', '') }}" data-name="{{ conflict_values.get('practitioner', '') }}">Применить моё значение</button>
         {% else %}<button type="button" data-conflict-copy data-form="assignment-edit-form" data-target="{{ name }}" data-value="{{ submitted }}">Применить моё значение</button>{% endif %}
@@ -53,7 +53,7 @@
   {% elif registry %}
   <section id="assignment-transfer" aria-label="Перенос назначения в СРОАрбитр">
     <div class="record-links">
-      <button type="button" class="btn btn-primary" id="assignment-registry-check"
+      <button type="button" class="btn" data-variant="primary" id="assignment-registry-check"
               data-url="{{ url_for('check_assignment_registry', assignment_id=draft.id) }}"
               data-scope="{{ registry.scope }}" hidden>Проверить дело в СРОАрбитре</button>
       <a href="{{ sro_assignment_list_url }}" target="_blank" rel="noopener noreferrer">Открыть реестр назначений ↗</a>
@@ -64,26 +64,26 @@
       <h2>Назначение в СРОАрбитре</h2>
       <p>Office проверит данные, откроет бланк в СРОАрбитре и покажет снимок. Исходящий документ должен быть зарегистрирован в СРОАрбитре. Назначение сохраняется только после подтверждения.</p>
       <p>Должник: {{ draft.debtor_card.display_name }}<br>Дело {{ registry.docket }}</p>
-      <button class="btn-primary" type="button" id="assignment-bind"
+      <button class="btn" data-variant="primary" type="button" id="assignment-bind"
               data-employee="{{ user.id }}"
               data-url="{{ url_for('assignment_bindings', assignment_id=draft.id) }}">Заполнить в СРОАрбитре</button>
-      <button class="btn-secondary" type="button" id="assignment-verify-save">Сверить сохранение</button>
+      <button class="btn" data-variant="outline" type="button" id="assignment-verify-save">Сверить сохранение</button>
       <p role="status" id="assignment-bind-status"></p>
       <div id="assignment-sro-preview" class="shots" hidden>
         <a id="assignment-sro-original" target="_blank" rel="noopener noreferrer" aria-label="Открыть снимок назначения в полном размере">
           <img id="assignment-sro-shot" alt="Заполненная форма назначения в СРОАрбитре">
         </a>
-        <button type="button" class="btn-primary" id="assignment-confirm" hidden>Сохранить назначение в СРОАрбитре</button>
+        <button type="button" class="btn" data-variant="primary" id="assignment-confirm" hidden>Сохранить назначение в СРОАрбитре</button>
       </div>
     </div>
     {% endif %}
     <details class="office-disclosure">
       <summary>Реквизиты для переноса · <span class="whitespace-nowrap">{{ registry.docket }}</span></summary>
       {% for title, rows in registry.groups.items() if rows %}
-      <table><caption>{{ title }}</caption><tbody>
+      <table class="table"><caption>{{ title }}</caption><tbody>
       {% for label, value in rows %}
         <tr><th scope="row">{{ label }}</th><td data-transfer-value>{{ value }}</td>
-        <td><button type="button" class="btn-secondary" data-transfer-copy aria-label="Скопировать поле «{{ label }}»" hidden>Копировать</button></td></tr>
+        <td><button type="button" class="btn" data-variant="outline" data-transfer-copy aria-label="Скопировать поле «{{ label }}»" hidden>Копировать</button></td></tr>
       {% endfor %}
       </tbody></table>
       {% endfor %}
@@ -137,16 +137,16 @@
     <input type="hidden" name="employee" value="{{ user.id }}">
     <input type="hidden" name="version" value="{{ form_values.get('version', draft.version) }}">
     <h2 class="office-form-heading" id="case-section">Дело и судебный акт</h2>
-    <p><label for="assignment-case-number">Номер дела</label><input id="assignment-case-number" type="text" name="case_number" maxlength="64" value="{{ form_values.get('case_number', draft.case_number) }}"></p>
-    <p><label for="assignment-case-date">Дата судебного акта</label><input id="assignment-case-date" type="text" name="case_date" maxlength="32" placeholder="ДД.ММ.ГГГГ" value="{{ form_values.get('case_date', draft.values.get('case_date', '')) }}"></p>
+    <p><label for="assignment-case-number">Номер дела</label><input class="input" id="assignment-case-number" type="text" name="case_number" maxlength="64" value="{{ form_values.get('case_number', draft.case_number) }}"></p>
+    <p><label for="assignment-case-date">Дата судебного акта</label><input class="input" id="assignment-case-date" type="text" name="case_date" maxlength="32" placeholder="ДД.ММ.ГГГГ" value="{{ form_values.get('case_date', draft.values.get('case_date', '')) }}"></p>
     <div id="assignment-court-picker" class="office-form-wide" {% if court_lookup_url %}data-options-url="{{ court_lookup_url }}"{% endif %}>
       <label for="assignment-court">Арбитражный суд</label>
-      <input id="assignment-court" type="search" name="arbitration_court" maxlength="2000" value="{{ form_values.get('arbitration_court', draft.values.get('arbitration_court', '')) }}" autocomplete="off">
+      <input class="input" id="assignment-court" type="search" name="arbitration_court" maxlength="2000" value="{{ form_values.get('arbitration_court', draft.values.get('arbitration_court', '')) }}" autocomplete="off">
       {% if court_lookup_url %}<button type="button" id="assignment-court-search">Найти суд по делу и дате акта</button>{% endif %}
       <p id="assignment-court-status" class="muted" role="status" aria-live="polite"></p>
       {% if court_lookup_url %}<p id="assignment-court-option" hidden><button type="button" id="assignment-court-apply">Подставить найденный суд</button></p>{% endif %}
     </div>
-    <p data-normal-workflow-section><label for="assignment-next-hearing">Дата следующего заседания</label><input id="assignment-next-hearing" type="text" name="next_hearing" maxlength="32" placeholder="ДД.ММ.ГГГГ" value="{{ form_values.get('next_hearing', draft.values.get('next_hearing', '')) }}" data-normal-workflow></p>
+    <p data-normal-workflow-section><label for="assignment-next-hearing">Дата следующего заседания</label><input class="input" id="assignment-next-hearing" type="text" name="next_hearing" maxlength="32" placeholder="ДД.ММ.ГГГГ" value="{{ form_values.get('next_hearing', draft.values.get('next_hearing', '')) }}" data-normal-workflow></p>
     {% if not draft.debtor_card %}
     <section aria-labelledby="assignment-debtor-heading">
       <h2 id="assignment-debtor-heading">Должник</h2>
@@ -154,10 +154,10 @@
       <div id="applicant-debtor-picker" data-options-url="{{ debtor_options_url }}" aria-labelledby="applicant-debtor-picker-title">
         <h3 id="applicant-debtor-picker-title">Выбрать проверенную карточку должника</h3>
         {% set debtor_name = source_values.get('debtor_name') or '' %}
-        <label for="applicant-debtor-query">ФИО, наименование или ИНН должника</label><input id="applicant-debtor-query" form="applicant-debtor-bind" type="search" maxlength="120" value="{{ debtor_name if debtor_name|length <= 120 else '' }}" autocomplete="off">
+        <label for="applicant-debtor-query">ФИО, наименование или ИНН должника</label><input class="input" id="applicant-debtor-query" form="applicant-debtor-bind" type="search" maxlength="120" value="{{ debtor_name if debtor_name|length <= 120 else '' }}" autocomplete="off">
         <button type="button" id="applicant-debtor-search">Найти проверенные карточки</button>
         <label for="applicant-debtor-options">Проверенные внутренние карточки</label>
-        <select id="applicant-debtor-options" form="applicant-debtor-bind" name="debtor_card_id" required disabled><option value="">Сначала выполните поиск</option></select>
+        <select class="select" id="applicant-debtor-options" form="applicant-debtor-bind" name="debtor_card_id" required disabled><option value="">Сначала выполните поиск</option></select>
         <p id="applicant-debtor-search-status" class="muted" role="status" aria-live="polite"></p>
         <button type="submit" form="applicant-debtor-bind" id="applicant-debtor-bind-button" disabled>Связать выбранную карточку</button>
       </div>
@@ -165,9 +165,9 @@
     </section>
     {% endif %}
     <h2 class="office-form-heading" id="decision-section">Решение по назначению</h2>
-    <p><label for="assignment-workflow-mode">Решение сотрудника</label><select id="assignment-workflow-mode" name="workflow_mode"><option value="normal" {% if mode == 'normal' %}selected{% endif %}>Представить кандидатуру</option><option value="refusal" {% if mode == 'refusal' %}selected{% endif %}>Отказ</option></select></p>
+    <p><label for="assignment-workflow-mode">Решение сотрудника</label><select class="select" id="assignment-workflow-mode" name="workflow_mode"><option value="normal" {% if mode == 'normal' %}selected{% endif %}>Представить кандидатуру</option><option value="refusal" {% if mode == 'refusal' %}selected{% endif %}>Отказ</option></select></p>
     <p id="assignment-refusal-notice" class="muted office-form-wide" {% if mode != 'refusal' %}hidden{% endif %}>При сохранении отказа очистятся управляющий, дата его назначения и дата заседания.</p>
-    <p><label for="assignment-applicant">Заявитель (если заявление подал другой участник)</label><textarea id="assignment-applicant" name="applicant" rows="2" maxlength="2000">{{ form_values.get('applicant', draft.values.get('applicant', '')) }}</textarea></p>
+    <p><label for="assignment-applicant">Заявитель (если заявление подал другой участник)</label><textarea class="textarea" id="assignment-applicant" name="applicant" rows="2" maxlength="2000">{{ form_values.get('applicant', draft.values.get('applicant', '')) }}</textarea></p>
     {% set practitioner_name = form_values.get('practitioner', draft.values.get('practitioner', '')) %}
     {% set practitioner_reference = form_values.get('practitioner_reference', draft.values.get('practitioner_reference', '')) %}
     <section id="assignment-practitioner-picker" class="office-form-wide" {% if practitioner_options_url %}data-options-url="{{ practitioner_options_url }}"{% endif %} data-normal-workflow-section>
@@ -175,25 +175,25 @@
       <input type="text" hidden id="assignment-practitioner-reference" name="practitioner_reference" value="{{ practitioner_reference }}" data-normal-workflow>
       <label for="assignment-practitioner-query">Арбитражный управляющий</label>
       <div class="assignment-practitioner-control">
-        <input id="assignment-practitioner-query" type="text" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="assignment-practitioner-options" maxlength="120" value="{{ practitioner_name }}" placeholder="Фамилия или № в реестре СРО" autocomplete="off" data-normal-workflow data-unsaved-ignore>
+        <input class="input" id="assignment-practitioner-query" type="text" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="assignment-practitioner-options" maxlength="120" value="{{ practitioner_name }}" placeholder="Фамилия или № в реестре СРО" autocomplete="off" data-normal-workflow data-unsaved-ignore>
         <button type="button" id="assignment-practitioner-clear" aria-label="Очистить выбор управляющего" {% if not (practitioner_name or practitioner_reference) %}hidden{% endif %} data-normal-workflow></button>
         <ul id="assignment-practitioner-options" class="assignment-practitioner-options" role="listbox" aria-label="Управляющие из реестра СРО" hidden></ul>
       </div>
       <p id="assignment-practitioner-legacy" class="muted"{% if not practitioner_name or practitioner_reference %} hidden{% endif %}>Ранее указано вручную. Чтобы связать со справочником, выберите управляющего из списка.</p>
       <p id="assignment-practitioner-status" class="muted" role="status" aria-live="polite"></p>
     </section>
-    <p data-normal-workflow-section><label for="assignment-practitioner-date">Дата назначения АУ</label><input id="assignment-practitioner-date" type="text" name="practitioner_appointment_date" maxlength="32" placeholder="ДД.ММ.ГГГГ" value="{{ form_values.get('practitioner_appointment_date', draft.values.get('practitioner_appointment_date', '')) if mode != 'refusal' else '' }}" data-normal-workflow></p>
+    <p data-normal-workflow-section><label for="assignment-practitioner-date">Дата назначения АУ</label><input class="input" id="assignment-practitioner-date" type="text" name="practitioner_appointment_date" maxlength="32" placeholder="ДД.ММ.ГГГГ" value="{{ form_values.get('practitioner_appointment_date', draft.values.get('practitioner_appointment_date', '')) if mode != 'refusal' else '' }}" data-normal-workflow></p>
     <h2 class="office-form-heading" id="protocol-section">Исходящий номер и протокол</h2>
     <p><label for="assignment-outgoing-number">Исходящий номер</label>
-      <input id="assignment-outgoing-number" type="text" name="outgoing_number" maxlength="2000" value="{{ form_values.get('outgoing_number', draft.values.get('outgoing_number', '')) }}" aria-describedby="assignment-outgoing-hint">
+      <input class="input" id="assignment-outgoing-number" type="text" name="outgoing_number" maxlength="2000" value="{{ form_values.get('outgoing_number', draft.values.get('outgoing_number', '')) }}" aria-describedby="assignment-outgoing-hint">
       <small id="assignment-outgoing-hint">{{ 'Номер из списка, выданный для этого судебного акта.' if draft.debtor_card else 'Сначала выберите проверенную карточку должника.' }}</small>
     </p>
     {% if outgoing_confirmation_target %}
     <p class="office-form-wide"><label><input id="assignment-confirm-outgoing" type="checkbox" name="outgoing_confirmation" value="{{ outgoing_confirmation_target }}"> Сверен исходящий номер для дела {{ form_values.case_number }} и акта от {{ form_values.case_date }}.</label></p>
     {% endif %}
-    <p><label for="assignment-protocol-number">Номер протокола</label><input id="assignment-protocol-number" type="text" name="protocol_number" maxlength="2000" value="{{ form_values.get('protocol_number', draft.values.get('protocol_number', '')) }}"></p>
-    <p><label for="assignment-protocol-item">Порядковый номер в протоколе</label><input id="assignment-protocol-item" type="text" name="protocol_item_number" maxlength="2000" value="{{ form_values.get('protocol_item_number', draft.values.get('protocol_item_number', '')) }}"></p>
-    <p><label for="assignment-protocol-date">Дата протокола</label><input id="assignment-protocol-date" type="text" name="protocol_date" maxlength="32" placeholder="ДД.ММ.ГГГГ" value="{{ form_values.get('protocol_date', draft.values.get('protocol_date', '')) }}"></p>
+    <p><label for="assignment-protocol-number">Номер протокола</label><input class="input" id="assignment-protocol-number" type="text" name="protocol_number" maxlength="2000" value="{{ form_values.get('protocol_number', draft.values.get('protocol_number', '')) }}"></p>
+    <p><label for="assignment-protocol-item">Порядковый номер в протоколе</label><input class="input" id="assignment-protocol-item" type="text" name="protocol_item_number" maxlength="2000" value="{{ form_values.get('protocol_item_number', draft.values.get('protocol_item_number', '')) }}"></p>
+    <p><label for="assignment-protocol-date">Дата протокола</label><input class="input" id="assignment-protocol-date" type="text" name="protocol_date" maxlength="32" placeholder="ДД.ММ.ГГГГ" value="{{ form_values.get('protocol_date', draft.values.get('protocol_date', '')) }}"></p>
     {% if draft.debtor_card and draft.case_number and draft.values.get('case_date') and draft.values.get('outgoing_number') and draft.values.get('outgoing_debtor_card_id') == draft.debtor_card.id|string %}
     <div class="notice info office-form-wide">
       <strong style="overflow-wrap: anywhere">Исходящий {{ draft.values['outgoing_number'] }} · дело {{ draft.case_number }} · акт от {{ draft.values['case_date'] }}</strong>
@@ -206,22 +206,22 @@
       <summary>Публикация, архив и отказ</summary>
       {% for name, label in [('publication', 'Публикация'), ('archive', 'Архив'), ('refusal', 'Отказ')] %}
       {% set enabled = name == 'publication' or mode == 'refusal' %}
-      <p><label for="assignment-{{ name }}">{{ label }}</label><select id="assignment-{{ name }}" name="{{ name }}" data-workflow-flag disabled><option value="" {% if not enabled %}selected{% endif %}>Нет</option><option value="1" {% if enabled %}selected{% endif %}>Да</option></select></p>
+      <p><label for="assignment-{{ name }}">{{ label }}</label><select class="select" id="assignment-{{ name }}" name="{{ name }}" data-workflow-flag disabled><option value="" {% if not enabled %}selected{% endif %}>Нет</option><option value="1" {% if enabled %}selected{% endif %}>Да</option></select></p>
       {% endfor %}
     </details>
-    <p data-normal-workflow-section><label for="assignment-comments">Комментарий</label><textarea id="assignment-comments" name="comments" rows="2" maxlength="2000">{{ form_values.get('comments', draft.values.get('comments', '')) }}</textarea></p>
-    <p data-normal-workflow-section><label for="assignment-region">Сопроводительное письмо для суда</label><select id="assignment-region" name="workflow_region">{% for value, label in (workflow_regions|default({'standard': 'Стандартный комплект', 'dagestan': 'Дагестан', 'krasnodar': 'Краснодарский край', 'arkhangelsk': 'Архангельская область'})).items() %}<option value="{{ value }}" {% if region == value %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></p>
-    <p><label for="assignment-status">Статус назначения</label><select id="assignment-status" name="status">{% for value, label in statuses.items() if not (can_finish and value == 'ready_for_review' and edit_status != value) %}<option value="{{ value }}" {% if edit_status == value %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></p>
+    <p data-normal-workflow-section><label for="assignment-comments">Комментарий</label><textarea class="textarea" id="assignment-comments" name="comments" rows="2" maxlength="2000">{{ form_values.get('comments', draft.values.get('comments', '')) }}</textarea></p>
+    <p data-normal-workflow-section><label for="assignment-region">Сопроводительное письмо для суда</label><select class="select" id="assignment-region" name="workflow_region">{% for value, label in (workflow_regions|default({'standard': 'Стандартный комплект', 'dagestan': 'Дагестан', 'krasnodar': 'Краснодарский край', 'arkhangelsk': 'Архангельская область'})).items() %}<option value="{{ value }}" {% if region == value %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></p>
+    <p><label for="assignment-status">Статус назначения</label><select class="select" id="assignment-status" name="status">{% for value, label in statuses.items() if not (can_finish and value == 'ready_for_review' and edit_status != value) %}<option value="{{ value }}" {% if edit_status == value %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></p>
     <details class="office-disclosure"><summary>Дополнительные сведения назначения</summary>
-      {% for name, label in fields %}{% if name not in ['case_date', 'arbitration_court', 'next_hearing', 'applicant', 'practitioner', 'practitioner_reference', 'practitioner_appointment_date', 'outgoing_number', 'protocol_number', 'protocol_item_number', 'protocol_date', 'workflow_mode', 'publication', 'archive', 'refusal', 'comments', 'workflow_region'] %}<p><label>{{ label }}<br><textarea name="{{ name }}" rows="2" maxlength="2000">{{ form_values.get(name, draft.values.get(name, '')) }}</textarea></label></p>{% endif %}{% endfor %}
+      {% for name, label in fields %}{% if name not in ['case_date', 'arbitration_court', 'next_hearing', 'applicant', 'practitioner', 'practitioner_reference', 'practitioner_appointment_date', 'outgoing_number', 'protocol_number', 'protocol_item_number', 'protocol_date', 'workflow_mode', 'publication', 'archive', 'refusal', 'comments', 'workflow_region'] %}<p><label>{{ label }}<br><textarea class="textarea" name="{{ name }}" rows="2" maxlength="2000">{{ form_values.get(name, draft.values.get(name, '')) }}</textarea></label></p>{% endif %}{% endfor %}
     </details>
     {% if not draft.values.get('_kad_prepared') %}
     <div class="form-actions">
-      <button id="assignment-save" type="submit"{% if from_kad %} data-return-to-search{% endif %} class="{{ 'btn-secondary' if can_finish else 'btn-primary' }}">{{ 'Сохранить и выйти' if from_kad or edit_status == 'ready_for_review' else 'Сохранить черновик' }}</button>
+      <button id="assignment-save" type="submit"{% if from_kad %} data-return-to-search{% endif %} class="btn" data-variant="{{ 'outline' if can_finish else 'primary' }}">{{ 'Сохранить и выйти' if from_kad or edit_status == 'ready_for_review' else 'Сохранить черновик' }}</button>
       {% if test_mode and draft.status == 'ready_for_review' %}
-      <button class="btn-primary" type="submit" name="save_to_test" value="1">Сохранить назначение в СРОАрбитре</button>
+      <button class="btn" data-variant="primary" type="submit" name="save_to_test" value="1">Сохранить назначение в СРОАрбитре</button>
       {% endif %}
-      {% if can_finish %}<button class="btn-primary" type="submit" name="finish" value="1">Завершить назначение</button>{% endif %}
+      {% if can_finish %}<button class="btn" data-variant="primary" type="submit" name="finish" value="1">Завершить назначение</button>{% endif %}
     </div>
     {% endif %}
   </form>
@@ -242,7 +242,7 @@
     {% else %}
     {% if source_documents|length > 1 %}
     <label for="assignment-source-select">Выбрать акт для сверки</label>
-    <select id="assignment-source-select" data-primary-source="{{ draft.source_task_id }}" aria-controls="assignment-source-preview">
+    <select class="select" id="assignment-source-select" data-primary-source="{{ draft.source_task_id }}" aria-controls="assignment-source-preview">
       {% for item in source_documents %}<option value="{{ item.task_id }}" data-preview-url="{{ item.preview_url }}?raster=1" data-download-url="{{ item.download_url }}" {% if item.task_id == draft.source_task_id %}selected{% endif %}>{{ item.label }}</option>{% endfor %}
     </select>
     {% endif %}
@@ -260,12 +260,12 @@
     data-documents-url-template="{{ url_for('assignment_case_package_documents', assignment_id=draft.id, package_id=0) }}">
     <h2 id="assignment-package-evidence-heading">Документы рабочей папки для сверки</h2>
     <label for="assignment-package-select">Рабочая папка</label>
-    <select id="assignment-package-select">
+    <select class="select" id="assignment-package-select">
       <option value="">Выберите папку</option>
       {% for package in membership_packages %}<option value="{{ package.id }}">{{ package.title }}{% if package.case_number %} · {{ package.case_number }}{% endif %}</option>{% endfor %}
     </select>
     <label for="assignment-package-task-select">Точное задание и поступивший файл</label>
-    <select id="assignment-package-task-select" disabled><option value="">Сначала выберите папку</option></select>
+    <select class="select" id="assignment-package-task-select" disabled><option value="">Сначала выберите папку</option></select>
     <div class="pagination" aria-label="Страницы документов папки">
       <button type="button" id="assignment-package-previous" disabled>← Предыдущие</button>
       <span id="assignment-package-page" aria-live="polite">Страница —</span>

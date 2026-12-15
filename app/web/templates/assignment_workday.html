@@ -4,12 +4,12 @@
 <div class="page-heading app-page-heading">
   <h1>Документы за день</h1>
   {% if entries %}
-  <a class="btn" href="{{ url_for('download_workday_archive').include_query_params(day=day) }}">Скачать документы за день в ZIP</a>
+  <a class="btn" data-variant="outline" href="{{ url_for('download_workday_archive').include_query_params(day=day) }}">Скачать документы за день в ZIP</a>
   {% endif %}
 </div>
 <script src="{{ url_for('static', path='assignment-workday.js') }}?v={{ review_asset_versions['assignment-workday.js'] }}" defer></script>
 <form class="panel filters workday-picker" method="get" action="{{ url_for('assignment_workday_page') }}">
-  <label>Дата протокола <input type="date" name="day" required value="{{ day.isoformat() }}"></label>
+  <label>Дата протокола <input class="input" type="date" name="day" required value="{{ day.isoformat() }}"></label>
   <button type="submit">Открыть день</button>
 </form>
 <section class="panel">
@@ -18,7 +18,7 @@
   <div class="section-heading">
     <strong>№ {{ protocol.number }} от {{ day.strftime('%d.%m.%Y') }} · {{ protocol.entries|length }} назначений</strong>
     {% if protocol.error %}<p class="muted">{{ protocol.error }}</p>{% else %}
-    <a class="btn" href="{{ url_for('download_workday_protocol').include_query_params(day=day, number=protocol.number) }}">Создать протокол DOCX</a>
+    <a class="btn" data-variant="outline" href="{{ url_for('download_workday_protocol').include_query_params(day=day, number=protocol.number) }}">Создать протокол DOCX</a>
     {% endif %}
   </div>
   {% else %}<p>На эту дату нет назначений с номером протокола.</p>{% endfor %}
@@ -32,8 +32,8 @@
   <button type="button" id="receive-workday-forms" disabled>Получить выписки и письма из СРОАрбитр</button>
   <p id="workday-receive-status" role="status" aria-live="polite" hidden></p>
   {% endif %}
-  <div class="table-wrap">
-  <table>
+  <div class="table-container">
+  <table class="table">
     <thead><tr>{% if can_receive %}<th scope="col">Получить</th>{% endif %}<th scope="col">Дело</th><th scope="col">Протокол</th><th scope="col">Файлы сверены</th></tr></thead>
     <tbody>{% for entry in entries %}
     <tr>

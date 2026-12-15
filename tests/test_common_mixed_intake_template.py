@@ -102,11 +102,12 @@ def test_batch_work_exposes_exact_same_batch_registry_folders():
     assert "2026-11-05T" not in rendered
     assert "Результаты загрузки" in rendered
     assert "Все документы" in rendered
-    assert 'data-recognition-only="true"' in rendered
+    assert 'data-recognition-only="false"' in rendered
     assert "registry=mixed#document-upload" in rendered
 
     assert "data-batch-query" not in rendered
     recognition = template.render(**context, recognition_only=True)
+    assert 'data-recognition-only="true"' in recognition
     assert "data-batch-query" in recognition and "data-batch-filter" in recognition
 
     filtered = template.render(**{**context, "selected_registry": "persons"})

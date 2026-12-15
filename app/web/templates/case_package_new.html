@@ -7,9 +7,9 @@
   {% if error %}<p class="field-warning" role="alert">{{ error }}</p>{% endif %}
   <form method="post" action="{{ url_for('create_case_package') }}" class="form-grid">
     <input type="hidden" name="request_key" value="{{ request_key }}">
-    <label>Название папки<input name="title" maxlength="255" required value="{{ title }}" autocomplete="off"></label>
-    <label>Номер дела (необязательно)<input name="case_number" maxlength="64" value="{{ case_number }}" autocomplete="off"></label>
-    <div class="form-actions"><a class="btn" href="{{ url_for('case_packages_page') }}">Отмена</a><button class="btn-primary" type="submit">Создать папку</button></div>
+    <label>Название папки<input class="input" name="title" maxlength="255" required value="{{ title }}" autocomplete="off"></label>
+    <label>Номер дела (необязательно)<input class="input" name="case_number" maxlength="64" value="{{ case_number }}" autocomplete="off"></label>
+    <div class="form-actions"><a class="btn" data-variant="outline" href="{{ url_for('case_packages_page') }}">Отмена</a><button class="btn" data-variant="primary" type="submit">Создать папку</button></div>
   </form>
 </div>
 {% endblock %}

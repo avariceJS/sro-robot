@@ -8,7 +8,7 @@
   <div><h1>{{ 'Выбрать лицо для назначения' if source_task else registry_title }} <span class="result-count">Всего {{ total }}</span></h1></div>
   <div class="actions">
     {% if not source_task %}<a class="quiet-link" href="{{ url_for('intake_history_page') }}">{{ icon('history') }}История загрузок</a>{% endif %}
-    <a class="btn btn-primary" href="{{ url_for('new_debtor_card_page') }}?entity_kind={{ 'legal_entity' if registry == 'organizations' else 'person' }}">{{ icon('plus') }}Создать карточку вручную</a>
+    <a class="btn" data-variant="primary" href="{{ url_for('new_debtor_card_page') }}?entity_kind={{ 'legal_entity' if registry == 'organizations' else 'person' }}">{{ icon('plus') }}Создать карточку вручную</a>
   </div>
 </section>
 {% if not source_task %}
@@ -25,7 +25,7 @@
       <span><strong>Перетащите фото или PDF для распознавания</strong>
         <span class="registry-paste">или вставьте из буфера <kbd>Ctrl + V</kbd></span>
       </span>
-      <span class="btn">Выбрать файлы</span>
+      <span class="btn" data-variant="outline">Выбрать файлы</span>
       <input id="document-files" type="file" name="files" multiple required accept=".pdf,.jpg,.jpeg,.png,.heic,.tif,.tiff,.bmp,.webp">
     </label>
     <noscript><button type="submit">Распознать</button></noscript>
@@ -41,14 +41,14 @@
   <form method="get" action="{{ url_for('debtor_cards_page') }}" class="filters app-filters">
     <input type="hidden" name="registry" value="{{ registry }}">
     {% if source_task %}<input type="hidden" name="source_task_id" value="{{ source_task.id }}">{% endif %}
-    <label>Поиск карточки <input type="search" name="q" value="{{ query }}" maxlength="120" placeholder="{{ 'Наименование, ИНН, ОГРН/ОГРНИП, дело' if registry == 'organizations' else 'ФИО, ИНН, ОГРН/ОГРНИП, дело' }}"></label>
-    <label>Состояние <select name="status"><option value="">Все карточки</option><option value="draft" {% if selected_state == 'draft' %}selected{% endif %}>{{ 'Без записи СРО' if registry == 'persons' else 'Черновик' }}</option>{% if registry == 'persons' %}<option value="created" {% if selected_state == 'created' %}selected{% endif %}>Создана в СРОАрбитре</option>{% endif %}<option value="prepared" {% if selected_state == 'prepared' %}selected{% endif %}>Требует проверки</option><option value="reviewed" {% if selected_state == 'reviewed' %}selected{% endif %}>Данные подтверждены</option></select></label>
-    <button type="submit">Применить</button>
+    <label>Поиск карточки <input class="input" type="search" name="q" value="{{ query }}" maxlength="120" placeholder="{{ 'Наименование, ИНН, ОГРН/ОГРНИП, дело' if registry == 'organizations' else 'ФИО, ИНН, ОГРН/ОГРНИП, дело' }}"></label>
+    <label>Состояние <select class="select" name="status"><option value="">Все карточки</option><option value="draft" {% if selected_state == 'draft' %}selected{% endif %}>{{ 'Без записи СРО' if registry == 'persons' else 'Черновик' }}</option>{% if registry == 'persons' %}<option value="created" {% if selected_state == 'created' %}selected{% endif %}>Создана в СРОАрбитре</option>{% endif %}<option value="prepared" {% if selected_state == 'prepared' %}selected{% endif %}>Требует проверки</option><option value="reviewed" {% if selected_state == 'reviewed' %}selected{% endif %}>Данные подтверждены</option></select></label>
+    <button class="btn" data-variant="primary" type="submit">Применить</button>
     {% if query or selected_state %}<a href="{{ url_for('debtor_cards_page') }}{{ registry_query }}{% if source_task %}&source_task_id={{ source_task.id }}{% endif %}">Сбросить</a>{% endif %}
   </form>
   {% if notice %}<p role="status">{{ notice }}</p>{% endif %}
   {% if cards %}
-  <div class="table-wrap app-table-wrap"><table role="table" data-sortable><thead role="rowgroup"><tr role="row"><th scope="col" role="columnheader" data-sort="name">Должник</th><th scope="col" role="columnheader">ИНН</th><th scope="col" role="columnheader" data-sort="case">Дело</th><th scope="col" role="columnheader">Статус</th><th scope="col" role="columnheader">СРОАрбитр</th><th scope="col" role="columnheader" data-sort="date">Обновлено</th>{% if source_task %}<th scope="col" role="columnheader">Выбор</th>{% endif %}</tr></thead><tbody role="rowgroup">
+  <div class="table-container app-table-wrap"><table class="table" role="table" data-sortable><thead role="rowgroup"><tr role="row"><th scope="col" role="columnheader" data-sort="name">Должник</th><th scope="col" role="columnheader">ИНН</th><th scope="col" role="columnheader" data-sort="case">Дело</th><th scope="col" role="columnheader">Статус</th><th scope="col" role="columnheader">СРОАрбитр</th><th scope="col" role="columnheader" data-sort="date">Обновлено</th>{% if source_task %}<th scope="col" role="columnheader">Выбор</th>{% endif %}</tr></thead><tbody role="rowgroup">
     {% for card in cards %}<tr role="row">
       {% set status_label = {'draft':'Черновик','prepared':'Требует проверки','reviewed':'Данные подтверждены'} %}
       {% set person_progress = card_progress_by_id.get(card.id) if card.entity_kind == 'person' else none %}
@@ -62,10 +62,6 @@
     {% if source_task %}<p>Нет проверенных карточек для выбора. Сначала проверьте карточку должника или подготовьте её из подтверждённого задания.</p>
     {% else %}<p class="empty-state app-empty-state">{% if query or selected_state %}Карточки не найдены.{% else %}Карточек пока нет. Здесь появятся дела к проверке и сохранённые карточки.<a href="/debtors/intake">Добавить дела из КАД →</a>{% endif %}</p>{% endif %}
   {% endif %}
-  {% if pages > 1 %}<nav class="pagination" aria-label="Страницы карточек">
-    {% if previous_url %}<a class="btn" rel="prev" href="{{ previous_url }}">← Предыдущие</a>{% endif %}
-    <span aria-current="page">Страница {{ page }} из {{ pages }}</span>
-    {% if next_url %}<a class="btn" rel="next" href="{{ next_url }}">Следующие →</a>{% endif %}
-  </nav>{% endif %}
+  {% if pages > 1 %}{{ pager(previous_url, next_url, page, pages, 'Страницы карточек') }}{% endif %}
 </div>
 {% endblock %}

@@ -18,7 +18,7 @@
   const complete = () => list.children.length && list.querySelectorAll('a[href]').length === list.children.length;
   const numbers = () => Array.from(list.children, row => row.firstElementChild.textContent);
   const appended = () => pending.length && JSON.stringify(numbers().slice(-pending.length)) === JSON.stringify(pending);
-  let opened = false, restored = false, expanded = false;
+  let restored = false, expanded = false;
   try { restored = !!localStorage.getItem(currentKey); } catch { /* The helper reports unavailable storage. */ }
   let pending = [], token = '', running = false, auto = false, initialized = false;
 
@@ -37,13 +37,6 @@
   function show() {
     form.hidden = !ready();
     if (form.hidden) return;
-    if (!opened) {
-      opened = true;
-      if (!get('case-number').value && !get('act-date').value) {
-        get('single').open = false;
-        if (document.activeElement === document.body || document.activeElement === get('case-number')) input.focus();
-      }
-    }
     submit.disabled = running;
     upload.disabled = running;
     const count = list.children.length;

@@ -232,8 +232,8 @@ def wait_for_status(page, expected: str, timeout_ms: int = 12000) -> str:
 
 
 def expand_single_search(page) -> None:
-    if not page.locator("#kad-single").evaluate("panel => panel.open"):
-        page.locator("#kad-single > summary").click()
+    if not page.locator("#kad-single").is_visible():
+        page.locator("#kad-single-tab").click()
 
 
 def assert_no_overflow(page, viewport_width: int) -> None:

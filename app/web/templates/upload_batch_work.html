@@ -25,7 +25,7 @@
 {% if not selected_registry and operations %}
 <details class="panel">
   <summary>Квитанции загрузки</summary>
-  <div class="table-wrap"><table>
+  <div class="table-container"><table class="table">
   <thead><tr><th>Часть</th><th>Принята</th><th>Сотрудник</th><th>Файлы</th><th>Задания</th></tr></thead>
   <tbody>
     {% for operation in operations %}
@@ -34,7 +34,7 @@
       <td>{{ operation.accepted_at.strftime('%d.%m.%Y %H:%M') if operation.accepted_at.strftime is defined else operation.accepted_at }}</td>
       <td>{{ operation.accepted_by }}</td>
       <td><ul>{% for filename in operation.files %}<li>{{ filename }}</li>{% endfor %}</ul></td>
-      <td><a class="btn-primary" href="{{ operation.tasks_url }}" data-operation-id="{{ operation.operation_id }}">Открыть задания операции #{{ operation.operation_id }}</a>
+      <td><a class="btn" data-variant="primary" href="{{ operation.tasks_url }}" data-operation-id="{{ operation.operation_id }}">Открыть задания операции #{{ operation.operation_id }}</a>
         {% if operation.parent_tasks_url %}<br><small>Повтор обработки для <a href="{{ operation.parent_tasks_url }}" data-parent-operation-id="{{ operation.parent_operation_id }}">исходной операции #{{ operation.parent_operation_id }}</a></small>{% endif %}
       </td>
     </tr>
@@ -61,8 +61,8 @@
          aria-labelledby="mixed-batch-title">
   {% if recognition_only %}
   <div class="batch-tools" hidden>
-    <label>Поиск в партии<input type="search" data-batch-query placeholder="Имя файла" autocomplete="off"></label>
-    <label>Состояние<select data-batch-filter>
+    <label>Поиск в партии<input class="input" type="search" data-batch-query placeholder="Имя файла" autocomplete="off"></label>
+    <label>Состояние<select class="select" data-batch-filter>
       <option value="">Все документы</option>
       <option value="needs_review">Требуют проверки</option>
       <option value="pending">Ожидают обработки</option>
@@ -82,7 +82,7 @@
   <h2>Ожидают загрузки</h2>
   <p>Для продолжения выберите все исходные файлы в прежнем порядке.</p>
   <ul>{% for chunk in missing_chunks %}<li>Часть {{ chunk.index + 1 }}</li>{% endfor %}</ul>
-  <a class="btn-secondary" href="{{ url_for('tasks_page').include_query_params(resume_batch=batch.id) }}#document-upload">Продолжить эту партию</a>
+  <a class="btn" data-variant="outline" href="{{ url_for('tasks_page').include_query_params(resume_batch=batch.id) }}#document-upload">Продолжить эту партию</a>
 </div>
 {% else %}
 <details class="panel">
@@ -90,7 +90,7 @@
   <p>Загрузите заново все исходные файлы. Прежние задания и история сохранятся.</p>
   <form id="batch-reprocess-form" data-parent-id="{{ batch.id }}" action="{{ url_for('reprocess_upload_batch', batch_id=batch.id) }}" method="post">
     <input type="hidden" name="request_key" id="batch-reprocess-key" value="">
-    <button type="submit" class="btn-secondary" disabled>Повторить обработку</button>
+    <button type="submit" class="btn" data-variant="outline" disabled>Повторить обработку</button>
     <span id="batch-reprocess-status" role="status" aria-live="polite"></span>
   </form>
 </details>
