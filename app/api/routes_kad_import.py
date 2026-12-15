@@ -15,7 +15,7 @@ from .deps import current_user
 from .params import DatabaseId
 from .. import training
 from ..db.base import get_session
-from ..db.models import IntakeOperation, IntakeSource, Task, User
+from ..db.models import IntakeOperation, IntakeSource, KadFailureClosure, Task, User
 from ..observability import request_id_from_scope
 from ..services import outbox, tasks
 from ..services.artifacts import read_document
@@ -217,62 +217,108 @@ def _accept_pdf(
     }
 
 
+def _failure_actor(employee: int = Form(...), user: User = Depends(current_user)) -> User:
+    if employee != user.id:
+        raise HTTPException(409, "Учётная запись изменилась. Откройте очередь заново.")
+    return user
+
+
+def _stored_retry_task(db: Session, user: User, task_id: int) -> Task:
+    task = db.get(Task, task_id)
+    if task is None or bulk.personal_kad_stage(db, user.id, task_id) not in ("problem", "closed", "previous"):
+        raise HTTPException(404, "Задание не найдено в вашей очереди")
+    return task
+
+
+@router.post("/tasks/{task_id}/close-kad-error", name="close_kad_error")
+def close_kad_error(request: Request, task_id: DatabaseId, user: User = Depends(_failure_actor),
+                    db: Session = Depends(get_session)):
+    task = db.get(Task, task_id)
+    if task is None:
+        raise HTTPException(404, "Задание не найдено")
+    tasks.lock_task_for_update(db, task)
+    stage = bulk.personal_kad_stage(db, user.id, task_id)
+    if stage not in ("problem", "closed") or not kad_operations.stored_failure_source(task):
+        raise HTTPException(409, "Обновите очередь и проверьте состояние задания.")
+    if stage != "closed":
+        db.add(KadFailureClosure(task_id=task.id, user_id=user.id))
+        db.commit()
+    kad_review.remember_result(request, user.id, task.id, "closed")
+    return RedirectResponse("/intake-history?source=kad&view=problem&result=closed", status_code=303)
+
+
+@router.post("/tasks/{task_id}/retry-kad-pdf", name="retry_kad_pdf")
+def retry_kad_pdf(request: Request, task_id: DatabaseId, user: User = Depends(_failure_actor),
+                  db: Session = Depends(get_session)):
+    task = _stored_retry_task(db, user, task_id)
+    prior = kad_operations.stored_failure_source(task)
+    if not prior or kad_operations.stored_date_retry_source(task):
+        return RedirectResponse(f"/tasks/{task_id}?kad_date_retry=unavailable", status_code=303)
+    material = f"sro-robot/stored-kad-retry/v1:{user.id}:{task.id}"
+    source = {**prior, "requestId": str(uuid5(NAMESPACE_URL, material))}
+    return _submit_stored_pdf(request, db, user, task, source, material, True)
+
+
+def _stored_redirect(path: str, registry, **flags: str) -> RedirectResponse:
+    if registry in {"persons", "organizations", "assignments"}:
+        flags["registry"] = registry
+    return RedirectResponse(path + ("?" + urlencode(flags) if flags else ""), status_code=303)
+
+
 @router.post("/tasks/{task_id}/check-stored-kad-date", name="check_stored_kad_date")
 def check_stored_kad_date(
     request: Request,
     task_id: DatabaseId,
     act_date: str = Form(max_length=10),
     registry: str | None = None,
-    user: User = Depends(current_user),
+    user: User = Depends(_failure_actor),
     db: Session = Depends(get_session),
 ) -> RedirectResponse:
-    def redirect(path: str, **flags: str) -> RedirectResponse:
-        if registry in {"persons", "organizations", "assignments"}:
-            flags["registry"] = registry
-        return RedirectResponse(path + ("?" + urlencode(flags) if flags else ""), status_code=303)
-
     review_url = f"/tasks/{task_id}"
-    task = db.get(Task, task_id)
-    if task is None:
-        raise HTTPException(404, "Задание не найдено")
+    task = _stored_retry_task(db, user, task_id)
     prior = kad_operations.stored_date_retry_source(task)
     if prior is None:
-        return redirect(review_url, kad_date_retry="unavailable")
+        return _stored_redirect(review_url, registry, kad_date_retry="unavailable")
     same_date = act_date == prior["actDate"]
     if same_date and task.error != ACT_DATE_CAPTION_UNVERIFIED:
-        return redirect(review_url, kad_date_retry="invalid_date")
+        return _stored_redirect(review_url, registry, kad_date_retry="invalid_date")
     if any(item.get("actDate") == act_date and item["url"] != prior["selectedUrl"] for item in prior["candidates"]):
-        return redirect(review_url, kad_date_retry="other_document")
+        return _stored_redirect(review_url, registry, kad_date_retry="other_document")
 
     # A repeat of the same form action resolves its durable receipt, even if
     # the first response was lost or the OCR worker already finished.
     material = f"sro-robot/stored-kad-date/v1:{user.id}:{task.id}:{act_date}"
-    key = hashlib.sha256(material.encode()).hexdigest()[:48]
     try:
         source = validate_source({
             **prior, "requestId": str(uuid5(NAMESPACE_URL, material)),
             "selectionReason": STORED_PDF_DATE_CHECK, "actDate": act_date,
         }, allow_stored_pdf=True)
     except ValueError:
-        return redirect(review_url, kad_date_retry="invalid_date")
+        return _stored_redirect(review_url, registry, kad_date_retry="invalid_date")
 
+    return _submit_stored_pdf(request, db, user, task, source, material, same_date, registry)
+
+
+def _submit_stored_pdf(request, db, user, task, source, material, reprocess, registry=None):
+    review_url = f"/tasks/{task.id}"
+    key = hashlib.sha256(material.encode()).hexdigest()[:48]
     document = task.document
     try:
         content, _, suffix = read_document(document.stored_path, document.content_hash,
                                            training.upload_dir(), settings.upload_max_file_bytes)
     except (OSError, ValueError, TypeError):
-        return redirect(review_url, kad_date_retry="missing_pdf")
+        return _stored_redirect(review_url, registry, kad_date_retry="missing_pdf")
     if suffix != ".pdf":
-        return redirect(review_url, kad_date_retry="missing_pdf")
+        return _stored_redirect(review_url, registry, kad_date_retry="missing_pdf")
     try:
         result = _accept_pdf(db, user.id, key, source, content, request_id_from_scope(request.scope),
-                             reprocess=same_date, stored_task=task)
+                             reprocess=reprocess, stored_task=task)
     except HTTPException as exc:
         db.rollback()
-        return redirect(review_url, kad_date_retry="conflict" if exc.status_code == 409 else "missing_pdf")
+        return _stored_redirect(review_url, registry, kad_date_retry="conflict" if exc.status_code == 409 else "missing_pdf")
     if not result["queued"]:
-        return redirect(result["task_url"], ocr_retry="pending")
-    return redirect(result["task_url"])
+        return _stored_redirect(result["task_url"], registry, ocr_retry="pending")
+    return _stored_redirect(result["task_url"], registry)
 
 
 @router.get("/kad-helper/receipt/{key}", name="kad_import_receipt")

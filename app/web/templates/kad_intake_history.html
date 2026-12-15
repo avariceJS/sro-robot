@@ -19,7 +19,7 @@
     {% endif %}{% endfor %}
   </nav>
   <div class="kad-toolbar">
-    {% if kad_notice and not totals.review and request.query_params.get('result') %}
+    {% if kad_notice and kad_notice.result != 'closed' and not totals.review and request.query_params.get('result') %}
     <strong>Сейчас нет других документов для сверки.</strong>
     {% endif %}
     {% if totals.review and view in ('all','review') %}
@@ -54,14 +54,15 @@
           {% if act.requested_date and act.requested_date.strftime('%d.%m.%Y') != act.act_date %}<small>Дата в запросе {{ act.requested_date.strftime('%d.%m.%Y') }}</small>{% endif %}
         </td>
         <td role="cell">
-          <strong data-group="{{ act.group }}">{{ act.group_title if act.review or act.stage == 'previous' else act.status }}</strong>
+          <strong data-group="{{ act.stage if act.stage in ('previous', 'closed') else act.group }}">{{ act.group_title if act.review or act.stage in ('previous', 'closed') else act.status }}</strong>
+          {% if act.failure %}<small>{{ act.failure }}</small>{% endif %}
           {% if act.review and act.reasons %}<small>{{ act.reasons|join(' · ') }}</small>{% endif %}
           {% if act.review and act.second %}<small>{{ act.second }}</small>{% endif %}
           {% if act.lookup == 'unavailable' %}<small>СРО не ответил. Проверим перед записью.</small>{% endif %}
         </td>
         <td role="cell"><div class="kad-destinations">
           {% if act.review %}<a class="btn btn-secondary" href="{{ review_url }}">{{ 'Продолжить' if act.stage == 'held' else 'Сверить' }}</a>
-          {% elif act.stage != 'finished' or not (act.card_id or act.saved_url or act.existing_url) %}<a href="{{ review_url }}">{{ 'Проверить ошибку' if act.stage == 'problem' else 'Открыть задание' }}</a>{% endif %}
+          {% elif act.stage != 'finished' or not (act.card_id or act.saved_url or act.existing_url) %}<a href="{{ review_url }}">{{ 'Разобрать ошибку' if act.failure else 'Проверить ошибку' if act.stage == 'problem' else 'Открыть задание' }}</a>{% endif %}
           {% if act.test_record %}<a href="{{ act.test_record }}">Открыть в СРО · TEST</a>
           {% elif act.saved_url %}<a href="{{ act.saved_url }}" target="_blank" rel="noopener noreferrer">Открыть в СРОАрбитре ↗</a>
           {% elif act.existing_url %}<a href="{{ act.existing_url }}" target="_blank" rel="noopener noreferrer">Найдена в СРО ↗</a>{% endif %}

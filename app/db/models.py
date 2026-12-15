@@ -460,6 +460,16 @@ class Task(Base):
     )
 
 
+class KadFailureClosure(Base):
+    """Personal queue decision. The failed task and shared receipt remain immutable."""
+
+    __tablename__ = "kad_failure_closure"
+
+    user_id: Mapped[int] = mapped_column(ForeignKey("user.id"), primary_key=True)
+    task_id: Mapped[int] = mapped_column(ForeignKey("task.id"), primary_key=True)
+    closed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
 class TaskLocalFinalizationAttempt(Base):
     """Append-only, actor-attributed result of local projection after SRO Save."""
 

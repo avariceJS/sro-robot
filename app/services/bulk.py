@@ -13,6 +13,7 @@ from ..db.models import (
     AssignmentDraft,
     DebtorCardDraft,
     Document,
+    KadFailureClosure,
     IntakeItem,
     IntakeOperation,
     IntakeSource,
@@ -392,7 +393,7 @@ def _personal_kad_scope(user_id: int):
 
 KAD_STAGES = {
     "review": "К сверке", "held": "Отложены", "processing": "В работе",
-    "problem": "Ошибки", "finished": "Завершены", "other": "Прочие",
+    "problem": "Ошибки", "finished": "Завершены", "closed": "Закрыты", "other": "Прочие",
 }
 
 
@@ -403,6 +404,18 @@ def _kad_work(user_id, held, task_ids=None):
         scope = scope.where(Task.id.in_(task_ids))
     scope = scope.outerjoin(KadSourceRun, KadSourceRun.task_id == Task.id)
     current = kad_operations.latest_completed_run_clause()
+    newer = aliased(KadSourceRun)
+    superseded = select(newer.id).where(
+        newer.source_identity_sha256 == KadSourceRun.source_identity_sha256,
+        newer.generation > KadSourceRun.generation,
+        (newer.created_by_id == user_id) | select(KadImportRequestReceipt.request_hash).where(
+            KadImportRequestReceipt.operation_id == newer.operation_id,
+            KadImportRequestReceipt.user_id == user_id,
+        ).exists(),
+    ).exists()
+    closed = select(KadFailureClosure.task_id).where(
+        KadFailureClosure.task_id == Task.id, KadFailureClosure.user_id == user_id,
+    ).exists()
     review = and_(Task.status == TaskStatus.needs_review,
                   Task.scenario.in_(("person_card", "entity_review")), current)
     saved_here = select(DebtorCardDraft.id).where(
@@ -413,6 +426,9 @@ def _kad_work(user_id, held, task_ids=None):
         (review, "review"),
         (and_(Task.status == TaskStatus.needs_review, ~current), "previous"),
         (Task.browser_decision.in_(("preview_failed", "save_unknown")), "problem"),
+        (and_(Task.status == TaskStatus.failed, closed), "closed"),
+        (and_(Task.status == TaskStatus.failed, Task.approved_by_id.is_(None),
+              func.coalesce(Task.browser_decision, "") == "", superseded), "previous"),
         (Task.status == TaskStatus.failed, "problem"),
         (Task.browser_decision.in_(("saved", "existing_found")), "finished"),
         (and_(Task.status == TaskStatus.approved, saved_here), "finished"),
@@ -435,9 +451,13 @@ def kad_overview(db, user_id, held):
     return _kad_totals(db, _kad_work(user_id, held))
 
 
-def can_review_kad(db, user_id, task_id):
+def personal_kad_stage(db, user_id, task_id):
     work = _kad_work(user_id, (), [task_id])
-    return db.scalar(select(work.c.stage)) == "review"
+    return db.scalar(select(work.c.stage))
+
+
+def can_review_kad(db, user_id, task_id):
+    return personal_kad_stage(db, user_id, task_id) == "review"
 
 
 def next_kad_review(db, user_id, held):
@@ -460,7 +480,7 @@ def personal_kad_history_page(db: Session, user_id: int, page: int, *, ready: bo
         scope = scope.where(work.c.stage.in_(("other", "previous")) if view == "other" else work.c.stage == view)
     order = (work.c.received_at, Task.id) if view == "review" else (work.c.received_at.desc(), Task.id.desc())
     rows = db.execute(
-        scope.options(load_only(Task.id, Task.case_number, Task.recognized, Task.status, Task.dry_run,
+        scope.options(load_only(Task.id, Task.case_number, Task.recognized, Task.status, Task.dry_run, Task.error,
                                 Task.browser_decision, Task.record_url, Task.preview_mode, Task.scenario,
                                 Task.preview_destination, Task.values, Task.approved_by_id, Task.updated_at))
         .order_by(*order).offset((page - 1) * INTAKE_HISTORY_PAGE_SIZE).limit(INTAKE_HISTORY_PAGE_SIZE)
@@ -495,11 +515,14 @@ def personal_kad_history_page(db: Session, user_id: int, page: int, *, ready: bo
             "status": "Сохранено в СРО · TEST" if cards.get(task.id) in practice else "Сохранено у нас" if task.id in cards and task.status == TaskStatus.approved else labels[task.id],
             "participant": fields.summary(task) if task.status not in (TaskStatus.new, TaskStatus.recognizing) else "",
             "stage": stage,
+            "failure": kad_import.failure_message(task.error) if stage == "problem" and task.status == TaskStatus.failed
+                       and not task.browser_decision and task.approved_by_id is None else None,
             "card_id": cards.get(task.id),
             "test_record": practice.get(cards.get(task.id)),
             "assignment_id": assignments.get(task.id),
             **details,
-            "group_title": "Предыдущая версия" if stage == "previous" else kad_review.GROUPS[details["group"]],
+            "group_title": ("Предыдущая версия" if stage == "previous" else
+                            "Закрыто сотрудником" if stage == "closed" else kad_review.GROUPS[details["group"]]),
             "review": stage in ("review", "held"),
             "act_date": _act_date(task) or (requested_date.strftime("%d.%m.%Y") if requested_date else ""),
             "saved_url": tasks.saved_sro_record_url(task),

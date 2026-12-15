@@ -173,11 +173,11 @@ def _inspection_replay(task: Task, source: dict, same_bytes: bool) -> bool:
     return True
 
 
-def stored_date_retry_source(task: Task) -> dict | None:
-    """Only a saved KAD intake with an unresolved act date can be checked locally."""
-    if task.status != TaskStatus.failed or task.error not in (
-        kad_import.ACT_DATE_MISMATCH, kad_import.ACT_DATE_CAPTION_UNVERIFIED,
-    ):
+def stored_failure_source(task: Task) -> dict | None:
+    """Only an unreviewed KAD intake that failed before producing fields."""
+    if (task.status != TaskStatus.failed or getattr(task, "approved_by_id", None) is not None
+            or getattr(task, "browser_decision", None) or getattr(task, "record_url", None)
+            or getattr(task, "values", None)):
         return None
     recognized = task.recognized or {}
     source = recognized.get(kad_import.SOURCE_KEY)
@@ -189,8 +189,18 @@ def stored_date_retry_source(task: Task) -> dict | None:
             or item.document_id != document.id or source.get("sha256") != document.content_hash):
         return None
     try:
-        validated = kad_import.validate_source(source, allow_stored_pdf=True)
+        return kad_import.validate_source(source, allow_stored_pdf=True)
     except ValueError:
+        return None
+
+
+def stored_date_retry_source(task: Task) -> dict | None:
+    if task.status != TaskStatus.failed or task.error not in (
+        kad_import.ACT_DATE_MISMATCH, kad_import.ACT_DATE_CAPTION_UNVERIFIED,
+    ):
+        return None
+    validated = stored_failure_source(task)
+    if not validated:
         return None
     if task.error == kad_import.ACT_DATE_CAPTION_UNVERIFIED and not kad_import.requires_pdf_date_check(validated):
         return None
@@ -240,7 +250,7 @@ def begin_import(
     """
     if db.get_bind().dialect.name != "postgresql":
         raise RuntimeError("Cross-employee KAD operation identity requires PostgreSQL")
-    if source.get("selectionReason") == kad_import.OFFICE_INSPECTION and reprocess:
+    if source.get("selectionReason") == kad_import.OFFICE_INSPECTION and reprocess and correction_of is None:
         raise KadSourceConflict("Для повторного разбора выберите документ вручную")
     identity = source_identity(source)
     metadata_sha256 = kad_import.source_digest(source)
@@ -391,12 +401,15 @@ def begin_import(
 
     caption_retry = (reprocess and source.get("selectionReason") == kad_import.STORED_PDF_DATE_CHECK
                      and latest_task is not None and latest_task.error == kad_import.ACT_DATE_CAPTION_UNVERIFIED)
-    if correction_of is not None and (
-        latest_task is None or latest_task.id != correction_of or not (corrected_date_check or caption_retry)
-        or stored_date_retry_source(latest_task) is None
-        or manifest_sha256 != tasks.intake_manifest("kad_browser", [latest_task.document.content_hash])
-    ):
-        raise KadSourceConflict("Для этого PDF уже открыта другая проверка. Обновите задание.")
+    if correction_of is not None:
+        prior = stored_failure_source(latest_task) if latest_task is not None else None
+        repeat = (reprocess and prior and latest_task.error not in
+                  (kad_import.ACT_DATE_MISMATCH, kad_import.ACT_DATE_CAPTION_UNVERIFIED)
+                  and source == {**prior, "requestId": source["requestId"]})
+        date_check = (corrected_date_check or caption_retry) and stored_date_retry_source(latest_task)
+        if (not prior or latest_task.id != correction_of or not (repeat or date_check)
+                or manifest_sha256 != tasks.intake_manifest("kad_browser", [latest_task.document.content_hash])):
+            raise KadSourceConflict("Для этого PDF уже открыта другая проверка. Обновите задание.")
 
     if reprocess and latest is None:
         raise KadSourceConflict(

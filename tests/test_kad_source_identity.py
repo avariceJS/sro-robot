@@ -21,6 +21,7 @@ from app.db.models import (
     AssignmentDraft,
     DebtorCardDraft,
     Document,
+    KadFailureClosure,
     IntakeItem,
     IntakeOperation,
     IntakeSource,
@@ -918,7 +919,101 @@ class KadSourceIdentityPostgreSQLTests(unittest.TestCase):
             self.assertIn('id="source-heading"', old_page.text)
             latest_page = client.get(f"/tasks/{latest}")
             self.assertEqual(latest_page.status_code, 200)
-            self.assertIn('id="stored-kad-act-date"', latest_page.text)
+            self.assertNotIn('id="stored-kad-act-date"', latest_page.text)
+            self.assertEqual(client.post(f"/tasks/{latest}/check-stored-kad-date",
+                data={"employee": actor.id, "act_date": "2026-02-12"},
+                headers={"Origin": "http://testserver"}).status_code, 404)
+            actor.id = self.users[0]
+            self.assertIn('id="stored-kad-act-date"', client.get(f"/tasks/{latest}").text)
+
+    def test_failed_pdf_retry_reuses_verified_bytes_and_retires_the_old_error(self):
+        owner, colleague = self.users
+        source = {**self.source(), "selectionReason": kad_import.OFFICE_INSPECTION}
+        first = self.create_run(owner, "1" * 48, source)
+        with session_scope() as db:
+            task = db.get(Task, first)
+            self.assertTrue(tasks.claim_unleased_task(db, task))
+            self.assertTrue(tasks.fail(db, task, kad_import.MISMATCH_MESSAGES["case"]))
+        actor = SimpleNamespace(id=owner, full_name="Synthetic staff", is_active=True, sro_login="")
+        url = f"/tasks/{first}"
+        with (patch.dict(app.dependency_overrides, {current_user: lambda: actor}),
+              TestClient(app, follow_redirects=False, headers={"Origin": "http://testserver"}) as client,
+              patch("app.api.routes_kad_import.read_document") as read,
+              patch("app.services.outbox.dispatch_required")):
+            queue = client.get("/intake-history?source=kad&view=problem").text
+            self.assertIn(kad_import.MISMATCH_MESSAGES["case"], queue)
+            page = client.get(url).text
+            self.assertIn("Распознать этот PDF заново", page)
+            self.assertIn("Создать карточку вручную", page)
+            self.assertNotIn('id="review-form"', page)
+            actor.id = colleague
+            self.assertEqual(client.post(url + "/retry-kad-pdf", data={"employee": owner}).status_code, 409)
+            self.assertEqual(client.post(url + "/retry-kad-pdf", data={"employee": actor.id}).status_code, 404)
+            self.assertEqual(client.post(url + "/close-kad-error", data={"employee": actor.id}).status_code, 409)
+            read.assert_not_called()
+            actor.id = owner
+            read.side_effect = ValueError()
+            self.assertIn("missing_pdf", client.post(url + "/retry-kad-pdf", data={"employee": actor.id}).headers["location"])
+            read.side_effect = None
+            read.return_value = (self.pdf_bytes, "application/pdf", ".pdf")
+            retry = client.post(url + "/retry-kad-pdf", data={"employee": actor.id})
+            self.assertEqual(retry.status_code, 303)
+            self.assertEqual(client.post(url + "/retry-kad-pdf", data={"employee": actor.id}).headers["location"], retry.headers["location"])
+            child = int(retry.headers["location"].split("/")[-1])
+            self.assertNotEqual(first, child)
+            self.assertIn("Открыть последнее задание", client.get(url).text)
+            with session_scope() as db:
+                self.assertEqual(bulk.personal_kad_stage(db, owner, first), "previous")
+                self.assertEqual(bulk.personal_kad_stage(db, owner, child), "processing")
+                self.assertEqual(db.get(Task, first).status, TaskStatus.failed)
+                self.assertEqual(db.get(Task, child).document_id, self.document_id)
+                self.assertEqual(db.get(Task, child).recognized[kad_import.SOURCE_KEY]["reprocessed_from_task_id"], first)
+                self.assertEqual(db.scalar(select(func.count()).select_from(KadSourceRun)
+                                           .where(KadSourceRun.task_id.in_([first, child]))), 2)
+
+    def test_another_employees_retry_only_retires_my_error_after_personal_receipt(self):
+        owner, colleague = self.users
+        source = self.source()
+        first = self.create_run(owner, "1" * 48, source)
+        with session_scope() as db:
+            task = db.get(Task, first)
+            self.assertTrue(tasks.claim_unleased_task(db, task))
+            self.assertTrue(tasks.fail(db, task, kad_import.MISMATCH_MESSAGES["case"]))
+        second = self.create_run(colleague, "2" * 48, source, reprocess=True)
+        with session_scope() as db:
+            self.assertEqual(bulk.personal_kad_stage(db, owner, first), "problem")
+        self.assertEqual(self.create_run(owner, "3" * 48, source), second)
+        with session_scope() as db:
+            self.assertEqual(bulk.personal_kad_stage(db, owner, first), "previous")
+
+    def test_closing_an_ocr_failure_is_personal_idempotent_and_preserves_history(self):
+        owner, colleague = self.users
+        source = self.source()
+        first = self.create_run(owner, "1" * 48, source)
+        self.assertEqual(first, self.create_run(colleague, "2" * 48, source))
+        with session_scope() as db:
+            task = db.get(Task, first)
+            self.assertTrue(tasks.claim_unleased_task(db, task))
+            self.assertTrue(tasks.fail(db, task, "Document recognition failed (TimeoutError)"))
+        actor = SimpleNamespace(id=owner, full_name="Synthetic staff", is_active=True, sro_login="")
+        url = f"/tasks/{first}"
+        with (patch.dict(app.dependency_overrides, {current_user: lambda: actor}),
+              TestClient(app, follow_redirects=False, headers={"Origin": "http://testserver"}) as client):
+            page = client.get(url).text
+            self.assertIn("Не хватило времени", page)
+            self.assertNotIn("TimeoutError", page)
+            for _ in range(2):
+                result = client.post(url + "/close-kad-error", data={"employee": actor.id})
+                self.assertEqual(result.status_code, 303)
+            self.assertIn("Ошибка закрыта", client.get(result.headers["location"]).text)
+            self.assertIn("Закрыто сотрудником", client.get("/intake-history?source=kad&view=closed").text)
+            self.assertIn("Распознать этот PDF заново", client.get(url).text)
+        with session_scope() as db:
+            self.assertEqual(bulk.personal_kad_stage(db, owner, first), "closed")
+            self.assertEqual(bulk.personal_kad_stage(db, colleague, first), "problem")
+            self.assertEqual(db.get(Task, first).status, TaskStatus.failed)
+            self.assertIsNotNone(db.get(KadFailureClosure, (owner, first)).closed_at)
+            self.assertIsNone(db.get(KadFailureClosure, (colleague, first)))
 
     def test_same_date_caption_retry_reuses_stored_bytes_and_one_generation(self) -> None:
         prior = {**self.source(), "actDate": "2026-02-09", "selectionReason": kad_import.PDF_DATE_CHECK}

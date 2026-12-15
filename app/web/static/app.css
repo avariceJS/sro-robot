@@ -3450,9 +3450,17 @@ input[type="checkbox"] {
     z-index: 3;
   }
 }
+@media (min-width: 961px) {
+  .kad-failure .kad-jump-source {
+    display: none;
+  }
+}
 @media (max-width: 960px) {
   .review-workspace,.assignment-evidence-workspace {
     grid-template-columns: minmax(0,1fr);
+  }
+  .kad-failure .review-fields {
+    order: -1;
   }
   .review-source {
     position: static;

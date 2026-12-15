@@ -65,8 +65,19 @@ The receipt row links to the reviewed card and a unique assignment by source
 task. A one-time notice links back after advancing. Only confirmed internal
 or TEST saves get a success check. On a different review task the heading
 identifies the newly opened act and the checklist belongs to that act.
-Saving locally from a
-registry or file review opens the resulting card. A conflict stays on the task.
+Saving locally from a registry or file review opens the resulting card.
+A conflict stays on the task.
+
+**Ошибки** shows a safe reason for failed KAD recognition. **Разобрать ошибку**
+opens the source alongside recovery actions. After checking the PDF, retry
+the stored document, correct the first-page date when prompted, select a
+different act in KAD or open manual card creation in another tab. A retry
+checks the stored hash and preserves the source and parent task. It can incur
+recognition costs. Duplicate submissions resolve to the same attempt. An older
+failure moves to **Прочие** when the employee receives a newer attempt.
+**Закрыть ошибку** moves just that employee's failure to **Закрыты**. Manual
+card creation is independent and never closes a failure automatically.
+These controls do not resolve uncertain SRO writes.
 
 **Журнал всех заданий** covers all employees and input channels. Open it
 under **Документы** for cross-office work. **История загрузок** lists local

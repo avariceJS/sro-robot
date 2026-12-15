@@ -14,7 +14,7 @@ from app import training
 from app.db.base import SessionLocal
 from app.db.models import AssignmentDraft, DebtorCardDraft, LoginSession, Task, TaskStatus
 from app.main import app
-from app.services import tasks, assignments
+from app.services import tasks, assignments, kad_import
 from app.settings import settings
 from app.workers import jobs, queues
 from scripts.dev.kad_seamless_browser_e2e import create_staff_cookie
@@ -66,6 +66,21 @@ class TrainingTests(unittest.TestCase):
             mode("office")
             self.assertEqual(client.get(task_url).status_code, 409)
             self.assertEqual(client.post(task_url+"/approve-internal-card", data={"save_to_test": "1"}).status_code, 409)
+            with patch.object(jobs, "_recognize_document", side_effect=kad_import.KadDocumentMismatch("case")):
+                jobs.recognize_training(task_id)
+            mode("test")
+            failure = client.get(task_url)
+            self.assertIn("Распознать этот PDF заново", failure.text)
+            self.assertIn(kad_import.MISMATCH_MESSAGES["case"], failure.text)
+            retry = client.post(task_url + "/retry-kad-pdf", data={"employee": staff + training.OFFSET})
+            self.assertEqual(retry.status_code, 303)
+            task_url = retry.headers["location"]
+            retry_id = int(task_url.split("/")[-1])
+            self.assertNotEqual(task_id, retry_id)
+            self.assertGreater(retry_id, training.OFFSET)
+            task_id = retry_id
+            enqueue.assert_called_with(jobs.recognize_training, task_id)
+            mode("office")
             parsed = synthetic_card("990000000041")
             parsed.case_number.value = number
             parsed.doc_date.value = "10.02.2026"

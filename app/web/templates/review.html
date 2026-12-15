@@ -164,14 +164,16 @@
 </p>
 {% endif %}
 {% if task.status == TaskStatus.failed %}
+{% set failure_panel %}
 <div class="panel" role="alert">
   {% if kad_source %}
   {% set kad_registry = request.query_params.get('registry') %}
   {% set kad_registry_query = {'registry': kad_registry} if kad_registry in ('persons', 'organizations', 'assignments') else {} %}
   {% if newer_kad_review %}
-  <p>По этому акту уже открыто более новое задание.</p>
+  <p>Это предыдущая попытка. По этому акту уже открыто более новое задание.</p>
+  {% if kad_failure_message %}<p>{{ kad_failure_message }}</p>{% endif %}
   {% else %}
-  <p>{{ kad_failure_message or "Не удалось распознать судебный акт из КАД." }}</p>
+  <p class="notice danger">{{ kad_failure_message or "Не удалось обработать судебный акт из КАД." }}</p>
   {% if kad_date_retry_notice == 'invalid_date' %}<p class="field-warning">Укажите исправленную дату акта с первой страницы PDF.</p>
   {% elif kad_date_retry_notice == 'other_document' %}<p class="field-warning">На эту дату в хронологии есть другой акт. Выберите его в КАД.</p>
   {% elif kad_date_retry_notice == 'missing_pdf' %}<p class="field-warning">Исходный PDF недоступен. Выберите документ заново.</p>
@@ -180,19 +182,38 @@
   {% endif %}
   {% if kad_date_retry_available %}
   <form class="actions" method="post" action="{{ url_for('check_stored_kad_date', task_id=task.id).include_query_params(**kad_registry_query) }}">
+    <input type="hidden" name="employee" value="{{ user.id }}">
     <label for="stored-kad-act-date">Дата с первой страницы PDF</label>
     <input id="stored-kad-act-date" type="date" name="act_date"{% if kad_caption_retry %} value="{{ kad_source.actDate }}"{% endif %} required>
     <button class="btn-primary" type="submit">Проверить сохранённый PDF</button>
   </form>
+  {% elif kad_failure_stage in ('problem', 'closed') %}
+  <p>Сверьте номер дела <strong>{{ kad_source.caseNumber }}</strong> и дату на первой странице. Если это нужный акт, запустите распознавание ещё раз.</p>
+  <form method="post" action="{{ url_for('retry_kad_pdf', task_id=task.id) }}">
+    <input type="hidden" name="employee" value="{{ user.id }}">
+    <button class="btn-primary" type="submit">Распознать этот PDF заново</button>
+  </form>
+  <p class="muted">Используем сохранённый PDF. Записи в СРО не будет.</p>
   {% else %}
   <p>Сверьте номер дела и дату на первой странице PDF, затем запустите новый поиск.</p>
   {% endif %}
   {% endif %}
   <div class="actions">
     {% if newer_kad_review %}<a class="btn btn-primary" href="{{ url_for('task_page', task_id=newer_kad_review).include_query_params(**kad_registry_query) }}">Открыть последнее задание по акту</a>{% endif %}
-    {% if task.document %}<a class="btn" href="#source-heading">Посмотреть исходный PDF</a>{% endif %}
-    <a class="btn{% if not kad_date_retry_available %} btn-primary{% endif %}" href="{{ url_for('tasks_page').include_query_params(retry_kad_task=task.id, **kad_registry_query) }}#kad-search">Вернуться к поиску в КАД</a>
+    {% if task.document %}<a class="btn kad-jump-source" href="#source-heading">Посмотреть исходный PDF</a>{% endif %}
+    <a class="btn" href="{{ url_for('tasks_page').include_query_params(retry_kad_task=task.id, **kad_registry_query) }}#kad-search">Вернуться к поиску в КАД</a>
   </div>
+  {% if kad_failure_stage in ('problem', 'closed') %}
+  <p>Если выбран другой акт, в параметрах поиска включите «Выбрать PDF вручную».</p>
+  <p><a href="{{ url_for('new_debtor_card_page').include_query_params(entity_kind='legal_entity' if kad_registry == 'organizations' else 'person') }}" target="_blank" rel="noopener">Создать карточку вручную ↗</a></p>
+  {% if kad_failure_stage == 'problem' %}
+  <form method="post" action="{{ url_for('close_kad_error', task_id=task.id) }}">
+    <input type="hidden" name="employee" value="{{ user.id }}">
+    <button class="btn-secondary" type="submit">Закрыть ошибку</button>
+    <p class="muted">Задание перейдёт в «Закрыты» только у вас. Там можно вернуться к нему позже.</p>
+  </form>
+  {% else %}<p class="notice info">Вы закрыли эту ошибку. Задание осталось в истории.</p>{% endif %}
+  {% endif %}
   {% else %}
   <p>Документ не обработан. Остальные документы партии продолжают обрабатываться.</p>
   {% if ocr_retry_context.eligible %}
@@ -207,6 +228,8 @@
   {% endif %}
   {% endif %}
 </div>
+{% endset %}
+{% if not (kad_source and kad_failure_message) %}{{ failure_panel }}{% endif %}
 {% endif %}
 {% if request.query_params.get("assignment_review") == "refresh" %}
 <p class="field-warning" role="alert">Назначение не создано. Проверьте состояние бланка и актуальные данные карточки.</p>
@@ -516,12 +539,12 @@
 
   {% set source_image_highlights = true %}
   {% set source_text_selection = true %}
-  <div class="review-workspace">
+  <div class="review-workspace{% if kad_failure_message %} kad-failure{% endif %}">
   {% if task.document %}
   <section class="review-source panel" aria-labelledby="source-heading">
     <div class="section-heading">
       <h2 id="source-heading">Исходный документ</h2>
-      <a class="review-fields-jump" href="#review-fields">К распознанным полям</a>
+      <a class="review-fields-jump" href="#review-fields">{{ 'Как исправить' if kad_failure_message else 'К распознанным полям' }}</a>
     </div>
     {% if document_preview_kind in ['.pdf', '.jpg', '.jpeg', '.png', '.heic', '.bmp', '.webp', '.tif', '.tiff'] %}
       {% if document_preview_kind == '.pdf' %}
@@ -545,6 +568,10 @@
   </section>
   {% endif %}
   <section id="review-fields" class="review-fields" aria-labelledby="review-fields-heading" tabindex="-1">
+  {% if kad_source and kad_failure_message and task.status == TaskStatus.failed %}
+  <h2 id="review-fields-heading">Не удалось распознать документ</h2>
+  {{ failure_panel }}
+  {% else %}
   <h2 id="review-fields-heading">{{ 'Данные должника' if task.scenario in ('person_card', 'entity_review') else 'Распознанные поля' }}</h2>
   {% if preparation_reason in ("debtor_role_uncertain", "field_role_uncertain") %}
   <p class="muted" role="status">Роль должника не подтверждена автоматически.</p>
@@ -737,6 +764,7 @@
     </div>
     {% endif %}
   </form>
+  {% endif %}
   </section>
   </div>
 </div>

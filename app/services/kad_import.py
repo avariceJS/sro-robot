@@ -23,6 +23,15 @@ MISMATCH_MESSAGES = {
 UUID = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
 
 
+def failure_message(error: str | None) -> str:
+    """Only operator-safe explanations can reach the queue and review."""
+    if error in MISMATCH_MESSAGES.values():
+        return error
+    if error and ("Timeout" in error or "Deadline" in error):
+        return "Не хватило времени на распознавание PDF. Попробуйте ещё раз."
+    return "Не удалось извлечь данные из PDF. Проверьте, что документ открывается и текст читается."
+
+
 class KadDocumentMismatch(ValueError):
     """The local parser did not confirm the requested case or act date."""
 

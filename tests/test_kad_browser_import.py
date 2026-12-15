@@ -1126,6 +1126,7 @@ class KadBrowserImportHttpTests(unittest.TestCase):
             document=self.document,
             intake_item=SimpleNamespace(source=IntakeSource.kad, document_id=self.document.id),
         )
+        self.db.scalar.return_value = "problem"
         self.db.get.return_value = failed
         return failed
 
@@ -1137,7 +1138,7 @@ class KadBrowserImportHttpTests(unittest.TestCase):
         with patch("app.api.routes_kad_import.read_document", return_value=(PDF_BYTES, "application/pdf", ".pdf")):
             response = self.client.post(
                 "/tasks/1100/check-stored-kad-date?registry=assignments",
-                data={"act_date": "2026-02-10"}, headers={"Origin": "http://testserver"},
+                data={"employee": self.user.id, "act_date": "2026-02-10"}, headers={"Origin": "http://testserver"},
                 follow_redirects=False,
             )
 
@@ -1156,7 +1157,7 @@ class KadBrowserImportHttpTests(unittest.TestCase):
 
     def test_staff_can_recheck_an_unverified_caption_on_the_original_requested_date(self) -> None:
         failed = self.failed_date_check()
-        form = {"act_date": "2026-02-09"}
+        form = {"employee": self.user.id, "act_date": "2026-02-09"}
         url = "/tasks/1100/check-stored-kad-date"
         with patch("app.api.routes_kad_import.read_document", return_value=(PDF_BYTES, "application/pdf", ".pdf")) as read:
             rejected = self.client.post(url, data=form, headers={"Origin": "http://testserver"}, follow_redirects=False)
@@ -1181,7 +1182,7 @@ class KadBrowserImportHttpTests(unittest.TestCase):
     def test_stored_date_check_requires_the_office_origin(self) -> None:
         self.failed_date_check()
         response = self.client.post(
-            "/tasks/1100/check-stored-kad-date", data={"act_date": "2026-02-10"},
+            "/tasks/1100/check-stored-kad-date", data={"employee": self.user.id, "act_date": "2026-02-10"},
             headers={"Origin": "https://unrelated.example"}, follow_redirects=False,
         )
         self.assertEqual(response.status_code, 403)
@@ -1194,7 +1195,7 @@ class KadBrowserImportHttpTests(unittest.TestCase):
         ])
         with patch("app.api.routes_kad_import.read_document") as read:
             response = self.client.post(
-                "/tasks/1100/check-stored-kad-date", data={"act_date": "2026-02-11"},
+                "/tasks/1100/check-stored-kad-date", data={"employee": self.user.id, "act_date": "2026-02-11"},
                 headers={"Origin": "http://testserver"}, follow_redirects=False,
             )
         self.assertEqual(response.headers["location"], "/tasks/1100?kad_date_retry=other_document")
@@ -1205,7 +1206,7 @@ class KadBrowserImportHttpTests(unittest.TestCase):
         failed = self.failed_date_check()
         with patch("app.api.routes_kad_import.read_document", side_effect=FileNotFoundError) as read:
             response = self.client.post(
-                "/tasks/1100/check-stored-kad-date", data={"act_date": "2026-02-10"},
+                "/tasks/1100/check-stored-kad-date", data={"employee": self.user.id, "act_date": "2026-02-10"},
                 headers={"Origin": "http://testserver"}, follow_redirects=False,
             )
         self.assertEqual(response.headers["location"], "/tasks/1100?kad_date_retry=missing_pdf")
@@ -1218,7 +1219,7 @@ class KadBrowserImportHttpTests(unittest.TestCase):
         self.dispatch.side_effect = QueueUnavailable("synthetic queue failure")
         with patch("app.api.routes_kad_import.read_document", return_value=(PDF_BYTES, "application/pdf", ".pdf")):
             response = self.client.post(
-                "/tasks/1100/check-stored-kad-date", data={"act_date": "2026-02-10"},
+                "/tasks/1100/check-stored-kad-date", data={"employee": self.user.id, "act_date": "2026-02-10"},
                 headers={"Origin": "http://testserver"}, follow_redirects=False,
             )
         self.assertEqual(response.headers["location"], "/tasks/1101?ocr_retry=pending")

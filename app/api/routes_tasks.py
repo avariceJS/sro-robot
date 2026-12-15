@@ -1138,7 +1138,9 @@ def task_page(
         else {"eligible": False, "reason": "preview_not_ready"}
     )
     kad_date_retry_available = kad_operations.stored_date_retry_source(task) is not None
-    check_newer_run = kad_date_retry_available or (
+    kad_ocr_failure = kad_operations.stored_failure_source(task) is not None
+    failure_stage = bulk.personal_kad_stage(db, user.id, task.id) if kad_ocr_failure else None
+    check_newer_run = kad_ocr_failure or (
         task.status == TaskStatus.needs_review and kad_import.SOURCE_KEY in (task.recognized or {})
     )
     newer_kad_review = kad_operations.newer_review_for_run(db, task.id) if check_newer_run else None
@@ -1254,11 +1256,9 @@ def task_page(
             "existing_card_test_mode": settings.sro_existing_card_test_mode,
             "internal_card_error": internal_card_error,
             "matching_debtor": matching_debtor,
-            "kad_failure_message": (
-                task.error if task.status == TaskStatus.failed and task.error in kad_import.MISMATCH_MESSAGES.values()
-                else None
-            ),
-            "kad_date_retry_available": kad_date_retry_available,
+            "kad_failure_message": kad_import.failure_message(task.error) if kad_ocr_failure else None,
+            "kad_failure_stage": failure_stage,
+            "kad_date_retry_available": kad_date_retry_available and failure_stage in ("problem", "closed"),
             "kad_caption_retry": kad_date_retry_available and task.error == kad_import.ACT_DATE_CAPTION_UNVERIFIED,
             "newer_kad_review": newer_kad_review,
             "kad_date_retry_notice": request.query_params.get("kad_date_retry"),
