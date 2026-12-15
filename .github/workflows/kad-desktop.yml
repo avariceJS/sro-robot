@@ -42,7 +42,7 @@ jobs:
           node-version: '24'
       - run: npm ci --ignore-scripts
       - run: python build.py
-      - run: node node_modules/electron/cli.js smoke.cjs
+      - run: node smoke.cjs
       - run: node --test ../../tests/test_kad_service_bridge.mjs ../../tests/test_kad_native_pdf.mjs ../../tests/test_kad_service_content.mjs
       - run: node package.mjs
       - name: Validate Windows packaging with a disposable signing identity
@@ -75,7 +75,7 @@ jobs:
           node-version: '24'
       - run: npm ci --ignore-scripts
       - run: python build.py
-      - run: node node_modules/electron/cli.js smoke.cjs
+      - run: node smoke.cjs
       - run: node package.mjs
       - name: Sign and verify Windows package
         env:

@@ -4,7 +4,7 @@
   "private": true,
   "scripts": {
     "start": "python3 build.py --local && electron out/app",
-    "test": "python3 build.py && electron smoke.cjs",
+    "test": "python3 build.py && node smoke.cjs",
     "package": "python3 build.py && node package.mjs",
     "package:local": "python3 build.py --local && node package.mjs"
   },

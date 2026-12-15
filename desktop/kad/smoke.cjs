@@ -1,5 +1,5 @@
 // Standalone test entry point, never included in the application.
-const {app, BrowserWindow} = require('electron');
+const electron = require('electron');
 const assert = require('node:assert/strict');
 const {execFileSync} = require('node:child_process');
 const {X509Certificate, createHash} = require('node:crypto');
@@ -8,10 +8,22 @@ const {tmpdir} = require('node:os');
 const {join} = require('node:path');
 const https = require('node:https');
 const {setTimeout: delay} = require('node:timers/promises');
+// Chromium keeps files open past the quit event on Windows. The parent owns cleanup.
+if (!process.versions.electron) {
+  const profile = mkdtempSync(join(tmpdir(), 'sro-kad-smoke-'));
+  try {
+    execFileSync(electron, [__filename, profile], {stdio: 'inherit', timeout: 240000});
+  } finally {
+    rmSync(profile, {recursive: true, force: true, maxRetries: 6});
+  }
+  return;
+}
+const {app, BrowserWindow} = electron;
 const windows = require('./out/app/windows.cjs');
 const {office} = require('./out/app/package.json');
 
-const profile = mkdtempSync(join(tmpdir(), 'sro-kad-smoke-'));
+const profile = process.argv[2];
+assert.ok(profile, 'Launch the smoke test through Node');
 app.setPath('userData', profile);
 app.enableSandbox();
 const fixture = JSON.parse(execFileSync(process.platform === 'win32' ? 'python' : 'python3', ['-c', [
@@ -125,6 +137,7 @@ async function test() {
       await waitFor(contents, 'document.querySelector("#kad-browser-status").textContent.includes("остановлен")');
       assert.equal(posts, 1);
       assert.equal(BrowserWindow.getAllWindows().length, 1);
+      console.log('Passed: cancel');
       continue;
     }
     await contents.executeJavaScript('document.querySelector("article button:enabled").click()');
@@ -150,7 +163,4 @@ server.listen(0, '127.0.0.1', () => {
     app.exit(1);
   });
 });
-app.on('quit', () => {
-  server.close();
-  rmSync(profile, {recursive: true, force: true, maxRetries: 3});
-});
+app.on('quit', () => server.close());
