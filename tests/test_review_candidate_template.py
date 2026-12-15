@@ -140,6 +140,22 @@ class ReviewCandidateTemplateTests(unittest.TestCase):
         self.assertEqual(form.count("return_to=next"), 3)
         for action in ("Сохранить у нас", "Сохранить в СРО", "Отложить", "перейти к следующему", "Сверьте адрес"):
             self.assertIn(action, form)
+        self.assertNotIn("Открыт следующий", page)
+        task.recognized["doc_type"] = {"value": "определение"}
+        notice = {"task": 15, "result": "test", "record_id": 7}
+        advanced = template.render(**context, pipeline=True, kad_notice=notice, training_active=lambda: True,
+                                   kad_check={"reasons": ["Сверьте адрес"]})
+        self.assertIn('href="/test-registry/7"', advanced)
+        self.assertIn('href="/tasks/15"', advanced)
+        self.assertIn("Предыдущая карточка сохранена в тестовом СРОАрбитре", advanced)
+        self.assertIn("Открыто следующее определение", advanced)
+        self.assertIn("Дело А99-123/2099", advanced)
+        self.assertIn("Что сверить в новом документе", advanced)
+        self.assertNotIn("Открыто следующее", template.render(**context, pipeline=True,
+                                                             kad_notice={**notice, "task": task.id}))
+        queued = template.render(**context, pipeline=True, kad_notice={"task": 15, "result": "queued"})
+        self.assertIn("передано на сохранение", queued)
+        self.assertNotIn("kad-saved", queued)
         self.assertIn("Открыть последнее задание по акту №17", template.render(**context, newer_kad_review=17))
         self.assertNotIn("предыдущий результат", template.render(**context))
         for staged in (None, SimpleNamespace(id=9, values={"_kad_prepared": True})):

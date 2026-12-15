@@ -246,6 +246,11 @@ class KadSourceIdentityPostgreSQLTests(unittest.TestCase):
         with patch("app.services.assignments.create_debtor_card_from_task") as save:
             self.assertEqual(submit(ids[2], "save_and_exit").headers["location"], "/kad-review/next?result=local")
             save.assert_called_once()
+        advanced = client.get("/kad-review/next?result=local", follow_redirects=True)
+        self.assertEqual(advanced.url.path, f"/tasks/{ids[3]}")
+        self.assertIn("Открыт следующий документ", advanced.text)
+        self.assertIn("Предыдущая карточка сохранена в нашей системе", advanced.text)
+        self.assertNotIn("Открыт следующий документ", client.get(advanced.url).text)
         with (patch("app.services.person_submission.admit", return_value="nonce"),
               patch("app.api.routes_tasks.enqueue_person_submission") as send):
             self.assertEqual(submit(ids[3], "save_to_sro").headers["location"], "/kad-review/next?result=queued")

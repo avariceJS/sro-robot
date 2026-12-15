@@ -1,2 +1,14 @@
-{% set notice = {'test': 'Карточка сохранена в тестовом СРОАрбитре.', 'local': 'Карточка сохранена в нашей системе.', 'queued': 'Предыдущее дело передано на сохранение в СРО. Результат появится в очереди.', 'held': 'Дело отложено. Правки сохранены в задании.'}.get(kad_notice.result if kad_notice else none) %}
-{% if notice %}<p role="status" class="notice">{{ notice }} {% if test_mode and kad_notice.record_id %}<a href="/test-registry/{{ kad_notice.record_id }}">Открыть запись →</a> · {% endif %}<a href="/tasks/{{ kad_notice.task }}">Открыть предыдущее дело</a></p>{% endif %}
+{% set notice = {
+  'test': 'Предыдущая карточка сохранена в тестовом СРОАрбитре.',
+  'local': 'Предыдущая карточка сохранена в нашей системе.',
+  'queued': 'Предыдущее дело передано на сохранение в СРО. Результат появится в очереди.',
+  'held': 'Предыдущее дело отложено. Правки сохранены в задании.'
+}.get(kad_notice.result if kad_notice else none) %}
+{% if notice %}
+{% set saved = kad_notice.result in ('test', 'local') %}
+<div role="status" class="notice kad-result {{ 'kad-saved' if saved else 'info' }}">
+  <strong>{% if saved %}<span aria-hidden="true">✓ </span>{% endif %}{{ notice }}</strong>
+  {% if test_mode and kad_notice.record_id %}<a href="/test-registry/{{ kad_notice.record_id }}">Открыть запись →</a>{% endif %}
+  <a href="/tasks/{{ kad_notice.task }}">Открыть предыдущее дело</a>
+</div>
+{% endif %}

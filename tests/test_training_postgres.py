@@ -93,6 +93,8 @@ class TrainingTests(unittest.TestCase):
             self.assertEqual(response.headers["location"], "/kad-review/next?result=test")
             next_page = client.get(response.headers["location"], follow_redirects=True)
             self.assertIn("/test-registry/1", next_page.text)
+            self.assertIn("Сейчас нет других документов для сверки", next_page.text)
+            self.assertNotIn("Открыто следующее", next_page.text)
             record = client.get("/test-registry/1").text
             self.assertIn("Синтетический", record)
             self.assertIn("По месту регистрации", record)

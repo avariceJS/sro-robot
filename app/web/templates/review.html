@@ -13,6 +13,7 @@
 {% set review_editable = task.status in (TaskStatus.needs_review, TaskStatus.approved) and not review_conflict and not person_chrome_autostart %}
 {% set registry_tasks_url = url_for('tasks_page').include_query_params(**({'registry': request.query_params.get('registry')} if request.query_params.get('registry') else {})) %}
 {% set kad_source = (task.recognized or {}).get('_kad_source_v1') %}
+{% set next_act = kad_source and pipeline and kad_notice and kad_notice.task != task.id %}
 {% set from_registry = request.query_params.get('from_registry') %}
 {% set review_query = {'from_registry': from_registry} if from_registry in ('persons', 'organizations') else ({'registry': request.query_params.get('registry')} if request.query_params.get('registry') else {}) %}
 {% if ocr_review_operation_id %}
@@ -276,9 +277,16 @@
 {% endif %}
 <div class="panel office-record">
   <header class="review-header">
-    <div class="review-heading">
+    <div class="review-heading{% if next_act %} kad-next-act{% endif %}">
     <div class="review-title">
+      {% if next_act %}
+      {% set act_type = task.recognized.get('doc_type') or {} %}
+      {% set determination = act_type.value == 'определение' and not act_type.warning
+                             and (task.values or {}).get('doc_type', act_type.value) == act_type.value %}
+      <h1>{{ 'Открыто следующее определение' if determination else 'Открыт следующий документ' }}</h1>
+      {% else %}
       <h1>{{ 'Сверка судебного акта' if kad_source else 'Сверка документа' }}</h1>
+      {% endif %}
     <span
       id="task-status"
       role="status"
@@ -551,7 +559,12 @@
   <form method="post" id="review-form" {% if form_editable or review_conflict_dirty %}data-unsaved-guard data-unsaved-initially-dirty="{{ 'true' if review_conflict_dirty else 'false' }}"{% endif %}>
     {% if review_editable and kad_source %}
     {% if kad_check %}
-    {% if kad_check.reasons %}<p class="field-warning">{{ kad_check.reasons|join(' · ') }}</p>{% endif %}
+    {% if kad_check.reasons %}
+    <div class="kad-review-tips">
+      <strong>{{ 'Что сверить в новом документе' if next_act else 'Что сверить в этом документе' }}</strong>
+      <ul>{% for reason in kad_check.reasons %}<li>{{ reason }}</li>{% endfor %}</ul>
+    </div>
+    {% endif %}
     {% if kad_check.second %}<p>{{ kad_check.second }}{% for f in fields if f.attr in kad_check.differences %} · {{ f.title }}{% endfor %}</p>{% endif %}
     {% endif %}
     {% if kad_hint == 'ambiguous' %}<p class="field-warning">Возможен дубль. Проверьте личность должника в СРО.</p>

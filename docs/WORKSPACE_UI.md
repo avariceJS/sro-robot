@@ -62,7 +62,10 @@ available offers internal save or SRO submission followed by the next task.
 External submission proceeds in the background. Check the queue for the
 confirmed result. An uncertain enqueue keeps the operator on that task.
 The receipt row links to the reviewed card and a unique assignment by source
-task. A session notice links back after advancing. Saving locally from a
+task. A one-time notice links back after advancing. Only confirmed internal
+or TEST saves get a success check. On a different review task the heading
+identifies the newly opened act and the checklist belongs to that act.
+Saving locally from a
 registry or file review opens the resulting card. A conflict stays on the task.
 
 **Журнал всех заданий** covers all employees and input channels. Open it

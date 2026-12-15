@@ -19,6 +19,9 @@
     {% endif %}{% endfor %}
   </nav>
   <div class="kad-toolbar">
+    {% if kad_notice and not totals.review and request.query_params.get('result') %}
+    <strong>Сейчас нет других документов для сверки.</strong>
+    {% endif %}
     {% if totals.review and view in ('all','review') %}
     <a href="/kad-review/next" class="btn btn-primary">Начать сверку →</a>
     <span class="muted">Сначала самые ранние поступления</span>
