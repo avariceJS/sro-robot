@@ -486,7 +486,9 @@ def main() -> int:
             manual_row.locator("a").filter(has_text="Проверить").first.click()
             replay_page.locator("[data-tiff-preview]").scroll_into_view_if_needed()
         replay_page.wait_for_url("**/tasks/*")
-        assert_active_section(replay_page, "Физические лица")
+        if parse_qs(urlsplit(replay_page.url).query).get("intake") != [intake_value]:
+            raise AssertionError("Review did not preserve the exact replayed upload context")
+        assert_active_section(replay_page, "Общая загрузка")
         preview_response = preview_response_info.value
         replay_page.locator('#source-image[data-loaded-page="1"]').wait_for()
         raster_readback = replay_page.request.get(preview_response.url)
@@ -619,7 +621,7 @@ def main() -> int:
                     kind = review_form.locator('[name="entity_kind"]')
                     if kind.input_value() != case["expected_kind"]:
                         raise AssertionError("OCR debtor kind differs from synthetic scan label")
-                    assert_active_section(entity_page, "Юридические лица и ИП")
+                    assert_active_section(entity_page, "Общая загрузка")
                     if case["expected_kind"] == "legal_entity":
                         expect(review_form.locator('[name="legal_name"]')).to_be_visible()
                         expect(review_form.locator('[name="debtor_name"]')).to_be_hidden()
@@ -660,7 +662,7 @@ def main() -> int:
                     if case["name"] == "legal_entity_duplicate":
                         entity_page.wait_for_url(f"**/tasks/{row.id}?internal_card=duplicate")
                         matching_card_id = entity_card_ids[0]
-                        match = entity_page.get_by_role("status").filter(has_text="найдена проверенная карточка")
+                        match = entity_page.get_by_role("region", name="Проверенная карточка должника")
                         if not (match.get_by_role("link").get_attribute("href") or "").endswith(f"/debtors/{matching_card_id}"):
                             raise AssertionError("Duplicate review did not identify the existing reviewed company")
                         with SessionLocal() as db:
@@ -729,9 +731,9 @@ def main() -> int:
                             f"**/assignments?saved={assignment_id}"
                         )
                         expect(entity_page.get_by_role("status").filter(has_text="Черновик сохранён")).to_be_visible()
-                        assignment_link = entity_page.locator(f'tbody a[href$="/assignments/{assignment_id}"]')
+                        assignment_link_selector = f'a[href$="/assignments/{assignment_id}"]'
                         assignment_row = entity_page.locator("tbody tr").filter(
-                            has=assignment_link
+                            has=entity_page.locator(assignment_link_selector),
                         )
                         if assignment_row.count() != 1 or "Ожидает информацию" not in assignment_row.inner_text():
                             raise AssertionError(
@@ -740,7 +742,7 @@ def main() -> int:
                                 f"rows={entity_page.locator('tbody tr').all_inner_texts()!r}, "
                                 f"page={entity_page.locator('body').inner_text()[-800:]!r}"
                             )
-                        assignment_link.click()
+                        assignment_row.locator(assignment_link_selector).click()
                         entity_page.wait_for_url(f"**/assignments/{assignment_id}")
                         assert_active_section(entity_page, "Назначения")
                         resumed_form = entity_page.locator("#assignment-edit-form")
