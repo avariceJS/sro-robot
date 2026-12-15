@@ -6,6 +6,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from jinja2 import DictLoader, Environment
+from playwright.sync_api import expect, sync_playwright
 
 from app.web.templates import templates
 
@@ -92,3 +93,47 @@ class AssignmentEditorTemplateTests(unittest.TestCase):
         self.assertIn('id="assignment-practitioner-conflict" data-reference="52" data-name="Второй АУ"', rendered)
         self.assertIn('role="combobox"', rendered)
         self.assertNotIn("Связанная карточка управляющего", rendered)
+
+    def test_staff_can_repeat_a_read_only_save_check_after_reopening(self):
+        scope = "a" * 64
+        draft = SimpleNamespace(
+            id=91, status="ready_for_review", version=2, source_role="debtor", source_task_id=None,
+            debtor_card_id=17, debtor_card=SimpleNamespace(
+                id=17, display_name="Должник Тестовый", entity_kind="person", source_task_id=None,
+            ),
+            case_number="А40-123/2099", values={"workflow_mode": "refusal"},
+        )
+        rendered = self.render_editor(
+            draft=draft, statuses={"ready_for_review": "Готово"},
+            registry=SimpleNamespace(scope=scope, docket=draft.case_number, groups={}),
+        )
+        calls = []
+
+        def respond(route):
+            if route.request.url.endswith("/assignment"):
+                route.fulfill(content_type="text/html; charset=utf-8", body=rendered)
+            elif route.request.url.endswith("/assignment_bindings"):
+                calls.append(route.request.post_data_json)
+                if len(calls) == 1:
+                    route.fulfill(status=409, json={"detail": "Результат не подтверждён."})
+                else:
+                    route.fulfill(json={"result": "existing"})
+            else:
+                route.abort()
+
+        script = Path(__file__).parents[1] / "app/web/static/staff-controls.js"
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch()
+            page = browser.new_page(offline=True, service_workers="block")
+            page.route("**/*", respond)
+            verify = page.get_by_role("button", name="Сверить сохранение")
+            feedback = page.locator("#assignment-bind-status")
+            for expected in ("Результат не подтверждён", "Реквизиты и связи совпадают"):
+                page.goto("http://127.0.0.1/assignment")
+                page.add_script_tag(path=script)
+                verify.click()
+                expect(feedback).to_contain_text(expected)
+                expect(page.locator("#assignment-confirm")).to_be_hidden()
+            browser.close()
+
+        self.assertEqual(calls, [{"action": "check", "scope": scope, "token": ""}] * 2)

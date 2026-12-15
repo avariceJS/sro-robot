@@ -521,8 +521,10 @@ A matching existing assignment is reported separately and never edited.
 SROArbitr may leave a blank record even if Save failed. A committed
 `assignment_sro_effect` claim prevents repeating Add by assignment, docket
 or outgoing record. The same table reserves overlapping print numbers.
-Unconfirmed operations require read-only reconciliation in the registry.
-Do not reset receipts to retry.
+Use **Сверить сохранение** after an uncertain assignment Save. A registry
+match closes the original claim only if the saved scope, staff member,
+allocated GUID and verified fields and bindings match. An unconfirmed
+result keeps the original claim. Do not reset receipts to retry.
 
 Remote read-only checks covered the empty search, court, debtor, manager,
 outgoing field mapping and registration dialog. Add, selection postbacks,

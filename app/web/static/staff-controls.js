@@ -438,6 +438,7 @@
     }
     if (controls && confirmSave && feedback && preview && shot) {
       const prepare = document.getElementById("assignment-bind");
+      const verifySave = document.getElementById("assignment-verify-save");
       controls.hidden = false;
       const submit = async (event, action) => {
         if (event.defaultPrevented || prepare.disabled || check.disabled || !refresh()) return;
@@ -446,9 +447,12 @@
         clearCheck();
         const current = revision;
         prepare.disabled = check.disabled = true;
-        feedback.textContent = action === "prepare"
-          ? "Заполняем форму в СРОАрбитре и готовим снимок…"
-          : "Сохраняем назначение в СРОАрбитре и проверяем результат…";
+        if (verifySave) verifySave.disabled = true;
+        feedback.textContent = {
+          prepare: "Заполняем форму в СРОАрбитре и готовим снимок…",
+          save: "Сохраняем назначение в СРОАрбитре и проверяем результат…",
+          check: "Сверяем сохранённое назначение с реестром СРОАрбитра…",
+        }[action];
         try {
           const response = await fetch(prepare.dataset.url, {
             method: "POST", credentials: "same-origin", redirect: "error",
@@ -481,8 +485,10 @@
               clearCheck();
               feedback.textContent = "Не удалось показать снимок. Заполните форму в СРОАрбитре ещё раз из Office.";
             }
-          } else if (payload.result === "saved" || payload.result === "existing") {
+          } else if (payload.result === "existing" || (action === "save" && payload.result === "saved")) {
             feedback.textContent = payload.result === "saved" ? "Назначение сохранено и проверено в СРОАрбитре." : "Назначение уже есть в СРОАрбитре. Реквизиты и связи совпадают.";
+          } else if (action === "check" && payload.result === "ready") {
+            feedback.textContent = "Соответствующее назначение в СРОАрбитре не найдено.";
           } else {
             feedback.textContent = "Результат не подтверждён. Сверьте дело в реестре.";
           }
@@ -490,10 +496,12 @@
           if (current === revision) feedback.textContent = "Не удалось получить ответ. Сверьте реестр перед дальнейшими действиями.";
         } finally {
           prepare.disabled = check.disabled = false;
+          if (verifySave) verifySave.disabled = false;
         }
       };
       prepare.addEventListener("click", event => submit(event, "prepare"));
       confirmSave.addEventListener("click", event => submit(event, "save"));
+      verifySave?.addEventListener("click", event => submit(event, "check"));
     }
     if (navigator.clipboard?.writeText) {
       for (const button of transfer.querySelectorAll("[data-transfer-copy]")) {

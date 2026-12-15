@@ -66,6 +66,7 @@
       <p>Должник: {{ draft.debtor_card.display_name }}<br>Дело {{ registry.docket }}</p>
       <button class="btn-primary" type="button" id="assignment-bind"
               data-url="{{ url_for('assignment_bindings', assignment_id=draft.id) }}">Заполнить в СРОАрбитре</button>
+      <button class="btn-secondary" type="button" id="assignment-verify-save">Сверить сохранение</button>
       <p role="status" id="assignment-bind-status"></p>
       <div id="assignment-sro-preview" class="shots" hidden>
         <a id="assignment-sro-original" target="_blank" rel="noopener noreferrer" aria-label="Открыть снимок назначения в полном размере">
