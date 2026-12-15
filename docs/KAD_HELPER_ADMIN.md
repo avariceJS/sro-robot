@@ -1,5 +1,8 @@
 # KAD helper administration
 
+For the standalone Mac development app and Windows MSIX channel see
+[KAD desktop](KAD_DESKTOP.md).
+
 This page is an administrator runbook for distributing the store-approved
 extension to managed Windows Chrome and Edge. It is a target procedure: no
 publisher listing, approved store ID, Windows Chrome/Edge live KAD pilot, or

@@ -435,6 +435,10 @@ def tasks_page(
             **dashboard,
             "kad_retry_case": retry_source.get("caseNumber", ""),
             "kad_retry_date": retry_source.get("actDate", ""),
+            "kad_desktop": (
+                not settings.debug and settings.public_app_origin == "https://sro-office.ru"
+                and Path("/var/www/sro-office/kad-desktop/SroKad.appinstaller").is_file()
+            ),
             "kad_store_listings": [
                 (browser, url) for browser, url in (
                     ("Chrome", settings.kad_chrome_store_url),

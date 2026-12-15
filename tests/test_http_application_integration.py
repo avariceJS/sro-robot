@@ -973,6 +973,12 @@ class HTTPApplicationIntegrationTests(unittest.TestCase):
                 with patch.multiple(main.settings, kad_chrome_store_url=store_url, kad_edge_store_url=None, kad_firefox_store_url=None):
                     response = self.client.get("/debtors/intake", follow_redirects=False)
                     mixed = self.client.get("/debtors/intake?registry=mixed")
+                    with patch.multiple(main.settings, debug=False, public_app_origin="https://sro-office.ru"):
+                        with patch("app.api.routes_tasks.Path") as desktop_path:
+                            desktop_path.return_value.is_file.return_value = True
+                            desktop = self.client.get("/debtors/intake")
+                            desktop_path.return_value.is_file.return_value = False
+                            unavailable = self.client.get("/debtors/intake")
                 with patch.multiple(main.settings, debug=True, kad_chrome_store_url=None, kad_edge_store_url=None, kad_firefox_store_url=None):
                     local = self.client.get("http://127.0.0.1:8000/debtors/intake")
                     unconfigured = self.client.get("/debtors/intake")
@@ -997,6 +1003,11 @@ class HTTPApplicationIntegrationTests(unittest.TestCase):
         self.assertRegex(response.text, r'id="kad-helper-install"[^>]+\bhidden\b')
         self.assertIn(f'data-kad-store-link href="{store_url}" target="_blank" rel="noopener noreferrer"', response.text)
         self.assertIn('Установить помощник КАД', response.text)
+        self.assertIn('href="srokad://open"', desktop.text)
+        self.assertIn('href="/kad-desktop/SroKad.appinstaller"', desktop.text)
+        self.assertIn(store_url, desktop.text)
+        self.assertNotIn('srokad://', unavailable.text)
+        self.assertNotIn('srokad://', local.text)
         self.assertNotIn('Настроить помощник', response.text)
         self.assertNotIn('Доступ и обработка документов', response.text)
         self.assertEqual(mixed.status_code, 200)

@@ -5,7 +5,7 @@
   function nativePdfPermissions() {
     if (typeof api.runtime?.getBrowserInfo === 'function') return ['webRequest', 'webRequestBlocking', 'webRequestFilterResponse'];
     const agent = globalThis.navigator?.userAgent || '';
-    if (/Chrome\/|Edg\//.test(agent) && !/Firefox\//.test(agent)) return ['debugger'];
+    if (api.debugger?.attach || (/Chrome\/|Edg\//.test(agent) && !/Firefox\//.test(agent))) return ['debugger'];
     return null;
   }
   const P = globalThis.SroKadProtocol;

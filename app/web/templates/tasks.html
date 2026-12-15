@@ -74,8 +74,17 @@
     <div id="kad-case-work" aria-live="polite" hidden></div>
     <p id="kad-act-date-help" class="sr-only">Дата на первой странице акта. Можно вставить в формате ДД.ММ.ГГГГ. Без даты будут показаны видимые документы дела.</p>
     <p id="kad-browser-status" data-state="checking"
-       data-unavailable-message="{{ 'Для поиска в КАД нужна локальная сборка помощника.' if kad_local_download else 'Для поиска в КАД нужно расширение.' if kad_store_listings else 'Помощник не подключён. Установка расширения пока недоступна.' }}"
+       data-unavailable-message="{{ 'Откройте приложение или установите расширение для поиска.' if kad_desktop and kad_store_listings else 'Откройте приложение для поиска в КАД.' if kad_desktop else 'Для поиска в КАД нужна локальная сборка помощника.' if kad_local_download else 'Для поиска в КАД нужно расширение.' if kad_store_listings else 'Помощник не подключён. Установка расширения пока недоступна.' }}"
        role="status" aria-live="polite" class="kad-search-status">Подключаем помощник КАД…</p>
+    {% if kad_desktop %}
+    <div id="kad-desktop" class="mt-2">
+      <div class="actions">
+        <a class="btn btn-secondary" href="srokad://open">Открыть КАД в приложении</a>
+        <a href="/kad-desktop/SroKad.appinstaller" download>Установить для Windows</a>
+      </div>
+      <p class="muted">Войдите в СРО Офис и введите номера дел в окне приложения.</p>
+    </div>
+    {% endif %}
     {% if kad_local_download or kad_store_listings %}
     <div id="kad-helper-install" class="mt-2" hidden>
       {% if kad_local_download %}

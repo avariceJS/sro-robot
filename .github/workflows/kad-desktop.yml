@@ -1,0 +1,103 @@
+name: KAD desktop
+on:
+  push:
+    branches: [develop, main]
+    paths:
+      - 'desktop/kad/**'
+      - 'browser-extension/kad-helper/**'
+      - 'app/kad_helper_package.py'
+      - 'scripts/dev/kad_browser_fixtures.py'
+      - '.github/workflows/kad-desktop.yml'
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish a signed Windows update to sro-office.ru
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: desktop/kad
+
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: '3.13'
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '24'
+      - run: npm ci --ignore-scripts
+      - run: python build.py
+      - run: node node_modules/electron/cli.js smoke.cjs
+      - run: node --test ../../tests/test_kad_service_bridge.mjs ../../tests/test_kad_native_pdf.mjs ../../tests/test_kad_service_content.mjs
+      - run: node package.mjs
+      - name: Validate Windows packaging with a disposable signing identity
+        if: runner.os == 'Windows'
+        run: ./windows.ps1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: runner.os == 'Windows'
+        with:
+          name: kad-windows-ci-only
+          path: desktop/kad/out/feed/*.msix
+          if-no-files-found: error
+          retention-days: 7
+
+  release:
+    if: github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/main'
+    needs: verify
+    environment: kad-desktop
+    concurrency: kad-desktop-production
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: '3.13'
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '24'
+      - run: npm ci --ignore-scripts
+      - run: python build.py
+      - run: node node_modules/electron/cli.js smoke.cjs
+      - run: node package.mjs
+      - name: Sign and verify Windows package
+        env:
+          KAD_PFX_BASE64: ${{ secrets.KAD_PFX_BASE64 }}
+          KAD_PFX_PASSWORD: ${{ secrets.KAD_PFX_PASSWORD }}
+          KAD_PUBLISHER: ${{ vars.KAD_PUBLISHER }}
+        run: ./windows.ps1 -Release
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: signed-kad-${{ github.run_id }}-${{ github.run_attempt }}
+          path: desktop/kad/out/feed/
+          if-no-files-found: error
+          retention-days: 30
+      - name: Publish and read back the signed package before the update descriptor
+        shell: bash
+        env:
+          KAD_FEED_KEY: ${{ secrets.KAD_FEED_KEY }}
+        run: |
+          set -euo pipefail
+          test -n "$KAD_FEED_KEY"
+          umask 077
+          key=$(mktemp)
+          trap 'rm -- "$key"' EXIT
+          printf '%s\n' "$KAD_FEED_KEY" > "$key"
+          python publish.py --key "$(cygpath -w "$key")"
