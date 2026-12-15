@@ -395,6 +395,35 @@ class SubmissionTests(unittest.TestCase):
         self.browser.assert_not_called()
         self.db.commit.assert_not_called()
 
+    def test_outgoing_lookup_failure_allows_a_corrected_draft_to_prepare(self):
+        prepared = self.patch(submission, "prepared_effect")
+        prepared.return_value = None
+        self.patch(submission, "record_prepared")
+        claim = self.patch(submission, "claim")
+        error = "Не найден исходящий документ с этим номером."
+        corrected_binding = native.Binding("ctrl_selector2", "16", "№ 16", GUID)
+        self.writer.resolve.side_effect = [SroError(error), (corrected_binding,)]
+
+        with self.assertRaises(self.routes.HTTPException) as stopped:
+            self.submit("prepare")
+        self.assertEqual(stopped.exception.detail, error)
+        claim.assert_not_called()
+        self.writer.prepare_new.assert_not_called()
+        self.writer.save_prepared.assert_not_called()
+
+        def prepare(authorize, on_owned):
+            self.assertTrue(authorize("add"))
+            on_owned(URL)
+
+        self.draft.values["outgoing_number"] = "16"
+        self.writer.prepare_new.side_effect = prepare
+        self.writer.preview_screenshot.return_value = b"\x89PNG\r\n\x1a\nsynthetic"
+        response = self.submit("prepare")
+        self.assertEqual(json.loads(response.body)["result"], "preview")
+        self.assertEqual(self.writer.resolve.call_args.kwargs["values"]["outgoing_number"], "16")
+        claim.assert_called_once()
+        self.writer.save_prepared.assert_not_called()
+
     def test_existing_or_inactive_never_adds_and_lost_save_does_not_confirm(self):
         with self.assertRaises(ValueError):
             self.submit("auto")

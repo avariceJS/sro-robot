@@ -221,6 +221,7 @@ class NumberedRequest(RegistryCheck):
     version: str = Field(pattern=r"^[0-9]{1,10}$")
     first: int = Field(strict=True, ge=1, le=999999999)
     copies: int = Field(strict=True, ge=1, le=50)
+    employee: int | None = Field(default=None, strict=True, ge=1)
 
 
 def _active_staff(db, user_id, login):
@@ -391,6 +392,7 @@ def receive_eligibility(
     user: User = Depends(current_user),
     db: Session = Depends(get_session),
 ):
+    require_form_employee(selection.employee, user.id)
     kind = "eligibility"
     if selection.first + selection.copies - 1 > 999999999:
         raise HTTPException(422, "Проверьте последний номер экземпляра.")
