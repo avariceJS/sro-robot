@@ -321,9 +321,12 @@ def assignment_bindings(
 
                     def record_owned(url):
                         nonlocal prepared_url
-                        check_snapshot()
+                        # The Add already happened. Record its identity against
+                        # the committed claim before revalidating the live draft.
                         submission.record_prepared(db, keys[0], assignment_id, actor, selection.scope, url)
                         prepared_url = url
+                        check_snapshot()
+                        db.rollback()
 
                     if prepared_url:
                         client.prepare_owned(prepared_url)

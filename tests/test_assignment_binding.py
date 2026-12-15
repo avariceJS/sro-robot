@@ -408,6 +408,25 @@ class SubmissionTests(unittest.TestCase):
         with self.assertRaises(self.routes.HTTPException):
             self.submit("check")
 
+    def test_prepare_records_allocated_form_even_if_draft_changes_during_add(self):
+        self.patch(submission, "prepared_effect").return_value = None
+        record = self.patch(submission, "record_prepared")
+
+        def prepare(authorize, on_owned):
+            self.assertTrue(authorize("add"))
+            self.draft.values["comments"] = "Из другой вкладки"
+            on_owned(URL)
+            self.fail("Changed draft must stop before filling the form")
+
+        self.writer.prepare_new.side_effect = prepare
+        with self.assertRaises(self.routes.HTTPException):
+            self.submit("prepare")
+
+        record.assert_called_once()
+        self.assertEqual(record.call_args.args[-1], URL)
+        self.writer.preview_screenshot.assert_not_called()
+        self.writer.save_prepared.assert_not_called()
+
     def test_numbered_receipt_and_file_share_commit_and_refuse_stale_catalogue(self):
         routes = self.routes
         browser = self.patch(routes, "EligibilityPrintClient")
