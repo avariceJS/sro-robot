@@ -34,6 +34,9 @@
     {% endif %}
   </div>
   {% endif %}
-  {% if pages > 1 %}{{ pager(previous_url, next_url, page, pages, 'Страницы карточек') }}{% endif %}
+  {% if pages > 1 %}
+  {{ pager(previous_url, next_url, page, pages, 'Страницы карточек') }}
+  <p class="muted">Всего карточек: {{ total }}</p>
+  {% endif %}
 </div>
 {% endblock %}
