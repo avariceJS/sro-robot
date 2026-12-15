@@ -42,6 +42,7 @@ class AssignmentEditorTemplateTests(unittest.TestCase):
             values={"workflow_mode": "refusal", "comments": "Отказ"},
         )
         context = dict(
+            user=SimpleNamespace(id=7),
             draft=draft, url_for=lambda name, **params: "/" + name, statuses={"draft": "Черновик"},
             entity_kinds={}, fields=[("judge_name", "Судья")], form_values={}, form_initially_dirty=False,
             source_documents=[], membership_packages=[], revisions=[], revision_total=0,
@@ -136,4 +137,4 @@ class AssignmentEditorTemplateTests(unittest.TestCase):
                 expect(page.locator("#assignment-confirm")).to_be_hidden()
             browser.close()
 
-        self.assertEqual(calls, [{"action": "check", "scope": scope, "token": ""}] * 2)
+        self.assertEqual(calls, [{"action": "check", "scope": scope, "token": "", "employee": 7}] * 2)

@@ -65,6 +65,7 @@
       <p>Office проверит данные, откроет бланк в СРОАрбитре и покажет снимок. Исходящий документ должен быть зарегистрирован в СРОАрбитре. Назначение сохраняется только после подтверждения.</p>
       <p>Должник: {{ draft.debtor_card.display_name }}<br>Дело {{ registry.docket }}</p>
       <button class="btn-primary" type="button" id="assignment-bind"
+              data-employee="{{ user.id }}"
               data-url="{{ url_for('assignment_bindings', assignment_id=draft.id) }}">Заполнить в СРОАрбитре</button>
       <button class="btn-secondary" type="button" id="assignment-verify-save">Сверить сохранение</button>
       <p role="status" id="assignment-bind-status"></p>
@@ -116,6 +117,7 @@
   {% endif %}
   {% if draft.source_role == 'applicant' and not draft.debtor_card_id %}
   <form id="applicant-debtor-bind" method="post" action="{{ bind_debtor_url }}">
+    <input type="hidden" name="employee" value="{{ user.id }}">
     <input type="hidden" name="version" value="{{ draft.version }}">
   </form>
   {% endif %}
@@ -132,6 +134,7 @@
   </nav>
   <div class="assignment-evidence-workspace">
   <form id="assignment-edit-form" method="post" action="{{ url_for('save_assignment_draft', assignment_id=draft.id) }}" class="form-grid office-fields" data-unsaved-guard data-unsaved-initially-dirty="{{ 'true' if form_initially_dirty else 'false' }}">
+    <input type="hidden" name="employee" value="{{ user.id }}">
     <input type="hidden" name="version" value="{{ form_values.get('version', draft.version) }}">
     <h2 class="office-form-heading" id="case-section">Дело и судебный акт</h2>
     <p><label for="assignment-case-number">Номер дела</label><input id="assignment-case-number" type="text" name="case_number" maxlength="64" value="{{ form_values.get('case_number', draft.case_number) }}"></p>

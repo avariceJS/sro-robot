@@ -8,6 +8,7 @@
   <div class="actions">
     <a class="btn" href="{{ back_url }}">Отмена</a>
     <form method="post" action="{{ reject_url }}">
+      <input type="hidden" name="employee" value="{{ user.id }}">
       <button type="submit" class="btn-danger">Подтвердить отклонение</button>
     </form>
   </div>

@@ -462,7 +462,7 @@
           const response = await fetch(prepare.dataset.url, {
             method: "POST", credentials: "same-origin", redirect: "error",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ scope: check.dataset.scope, action, token }),
+            body: JSON.stringify({ scope: check.dataset.scope, action, token, employee: Number(prepare.dataset.employee) }),
             signal: AbortSignal.timeout(300000),
           });
           const payload = await response.json();
