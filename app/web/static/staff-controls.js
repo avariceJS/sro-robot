@@ -35,6 +35,11 @@
 
   const pollWarning = document.getElementById("poll-warning");
   if (pollWarning) {
+    document.addEventListener("htmx:beforeRequest", (event) => {
+      if (document.hidden && event.detail.elt.getAttribute("hx-trigger")?.startsWith("every ")) {
+        event.preventDefault();
+      }
+    });
     for (const event of ["htmx:sendError", "htmx:responseError", "htmx:timeout", "htmx:afterSwap"]) {
       document.addEventListener(event, () => { pollWarning.hidden = event === "htmx:afterSwap"; });
     }

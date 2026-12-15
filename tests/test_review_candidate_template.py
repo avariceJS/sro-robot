@@ -14,6 +14,40 @@ from app.web.templates import templates
 
 
 class ReviewCandidateTemplateTests(unittest.TestCase):
+    def test_staff_polling_waits_for_a_visible_tab(self):
+        root = Path(__file__).parents[1] / "app/web/static"
+        requests = []
+
+        def respond(route):
+            path = route.request.url.rsplit("/", 1)[-1]
+            if path == "office":
+                route.fulfill(content_type="text/html", body="""
+                    <p id="poll-warning" hidden>Stale status</p>
+                    <button hx-get="/manual" hx-swap="none">Check now</button>
+                    <section id="status" hx-get="/status" hx-trigger="every 100ms">Working</section>
+                """)
+            elif path in ("manual", "status"):
+                requests.append(path)
+                route.fulfill(status=286 if path == "status" else 200, body="Done")
+            else:
+                route.abort()
+
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch()
+            page = browser.new_page(offline=True, service_workers="block")
+            page.route("**/*", respond)
+            page.goto("http://127.0.0.1/office")
+            page.evaluate("Object.defineProperty(document, 'hidden', { value: true, configurable: true })")
+            page.add_script_tag(path=root / "staff-controls.js")
+            page.add_script_tag(path=root / "htmx.min.js")
+            page.get_by_role("button", name="Check now").click()
+            page.wait_for_timeout(350)
+            self.assertEqual(requests, ["manual"])
+            page.evaluate("delete document.hidden")
+            page.wait_for_function("document.querySelector('#status').textContent === 'Done'")
+            self.assertEqual(requests, ["manual", "status"])
+            browser.close()
+
     def test_person_review_has_explicit_direct_save_instead_of_photo_confirmation(self):
         task = SimpleNamespace(
             id=16, status=TaskStatus.approved, scenario="person_card", document=None,
