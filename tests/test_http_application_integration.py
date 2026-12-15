@@ -1005,6 +1005,12 @@ class HTTPApplicationIntegrationTests(unittest.TestCase):
         self.assertIn('Установить помощник КАД', response.text)
         self.assertIn('href="srokad://open"', desktop.text)
         self.assertIn('href="/kad-desktop/SroKad.appinstaller"', desktop.text)
+        self.assertIn('href="/static/SroKad.cer"', desktop.text)
+        self.assertIn('Доверенные лица', desktop.text)
+        import hashlib
+        cert = self.client.get('/static/SroKad.cer')
+        self.assertEqual(cert.status_code, 200)
+        self.assertIn(hashlib.sha1(cert.content).hexdigest().upper(), desktop.text)
         self.assertIn(store_url, desktop.text)
         self.assertNotIn('srokad://', unavailable.text)
         self.assertNotIn('srokad://', local.text)

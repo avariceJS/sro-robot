@@ -4,7 +4,6 @@ from hashlib import sha256
 import os
 from pathlib import Path
 import re
-import shlex
 import subprocess
 import sys
 import tempfile
@@ -18,14 +17,22 @@ DIRECTORY = Path("/var/www/sro-office/kad-desktop")
 
 def identity(xml: bytes):
     root = ET.fromstring(xml)
-    package = root.find("{http://schemas.microsoft.com/appx/appinstaller/2018}MainPackage")
+    ns = "{http://schemas.microsoft.com/appx/appinstaller/2018}"
+    package = root.find(ns + "MainPackage")
     version = root.get("Version", "")
-    if (root.get("Uri") != BASE + DESCRIPTOR or package is None
+    if (root.tag != ns + "AppInstaller" or root.get("Uri") != BASE + DESCRIPTOR or package is None
             or not re.fullmatch(r"[0-9]+(?:\.[0-9]+){3}", version)
             or package.get("Name") != "SROOffice.Kad" or not package.get("Publisher")
             or package.get("ProcessorArchitecture") != "x64" or package.get("Version") != version
             or package.get("Uri") != BASE + f"SroKad-{version}.msix"):
         raise ValueError("Invalid installer identity")
+    if (set(root.attrib) != {"Uri", "Version"}
+            or set(package.attrib) != {"Name", "Publisher", "ProcessorArchitecture", "Version", "Uri"}
+            or len(package) or [c.tag for c in root] != [ns + "MainPackage", ns + "UpdateSettings"]
+            or root[1].attrib or [c.tag for c in root[1]] != [ns + "OnLaunch", ns + "AutomaticBackgroundTask"]
+            or root[1][0].attrib != {"HoursBetweenUpdateChecks": "0"} or root[1][1].attrib
+            or any(len(c) for c in root[1])):
+        raise ValueError("Unexpected installer update policy")
     return package.get("Publisher"), tuple(map(int, version.split(".")))
 
 
@@ -61,19 +68,46 @@ def install(directory, name, data):
                 Path(stage.name).unlink(missing_ok=True)
 
 
+def receive(directory, command, stream):
+    match = re.fullmatch(
+        r"publish (SroKad(?:\.appinstaller|-[0-9]{1,5}(?:\.[0-9]{1,5}){3}\.msix)) ([a-f0-9]{64}) ([a-f0-9]{768})",
+        command,
+    )
+    if not match:
+        raise ValueError("Invalid publication request")
+    filename, expected, signature = match.groups()
+    with tempfile.NamedTemporaryFile() as proof:
+        proof.write(bytes.fromhex(signature))
+        proof.flush()
+        verified = subprocess.run(
+            ["openssl", "dgst", "-sha256", "-verify", str(Path(__file__).with_name("signer.pem")),
+             "-signature", proof.name],
+            input=f"SRO-KAD-v1 {filename} {expected}".encode("ascii"), stdout=subprocess.DEVNULL,
+        )
+        if verified.returncode:
+            raise ValueError("Invalid delivery signature")
+    limit = 8192 if filename == DESCRIPTOR else 256 * 1024 * 1024
+    payload = stream.read(limit + 1)
+    if not payload or len(payload) > limit or sha256(payload).hexdigest() != expected:
+        raise ValueError("Invalid delivery")
+    if filename == DESCRIPTOR and identity(payload)[0] != "CN=SRO Office KAD":
+        raise ValueError("Incorrect publisher")
+    install(directory, filename, payload)
+
+
 def publish(feed, key):
-    hosts = Path(__file__).resolve().parents[2] / "deploy/cloud/sro-office_known_hosts"
+    hosts = Path(__file__).with_name("known_hosts").resolve()
     ssh = ["ssh", "-i", str(key), "-o", "IdentitiesOnly=yes", "-o", "BatchMode=yes",
            "-o", "StrictHostKeyChecking=yes", "-o", f"UserKnownHostsFile={hosts}",
-           "-o", "ConnectTimeout=20", "srokad@82.148.241.37"]
+           "-o", "ConnectTimeout=20", "srokad@79.137.194.131"]
     xml = (feed / DESCRIPTOR).read_bytes()
     _, version = identity(xml)
     name = "SroKad-" + ".".join(map(str, version)) + ".msix"
-    script = Path(__file__).read_text(encoding="utf-8")
     for filename in (name, DESCRIPTOR):
         data = (feed / filename).read_bytes()
         digest = sha256(data).hexdigest()
-        command = shlex.join(["python3", "-c", script, "--receive", filename, digest])
+        signature = (feed / (filename + ".sig")).read_bytes().hex()
+        command = f"publish {filename} {digest} {signature}"
         receipt = subprocess.run([*ssh, command], input=data, timeout=300)
         with urlopen(BASE + filename, timeout=90) as response:
             if response.geturl() != BASE + filename or sha256(response.read(len(data) + 1)).hexdigest() != digest:
@@ -83,15 +117,11 @@ def publish(feed, key):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--receive", nargs=2)
+    parser.add_argument("--receive", action="store_true")
     parser.add_argument("--key", type=Path)
     args = parser.parse_args()
     if args.receive:
-        filename, expected = args.receive
-        payload = sys.stdin.buffer.read()
-        if sha256(payload).hexdigest() != expected:
-            raise ValueError("Incomplete transfer")
-        install(DIRECTORY, filename, payload)
+        receive(DIRECTORY, os.environ.get("SSH_ORIGINAL_COMMAND", ""), sys.stdin.buffer)
     elif args.key:
         publish(Path("out/feed"), args.key)
     else:

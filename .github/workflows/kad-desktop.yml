@@ -6,6 +6,7 @@ on:
       - 'desktop/kad/**'
       - 'browser-extension/kad-helper/**'
       - 'app/kad_helper_package.py'
+      - 'app/web/static/SroKad.cer'
       - 'scripts/dev/kad_browser_fixtures.py'
       - '.github/workflows/kad-desktop.yml'
   workflow_dispatch:
@@ -45,6 +46,15 @@ jobs:
       - run: node smoke.cjs
       - run: node --test ../../tests/test_kad_service_bridge.mjs ../../tests/test_kad_native_pdf.mjs ../../tests/test_kad_service_content.mjs
       - run: node package.mjs
+      - name: Report Office HTTPS availability from Windows
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          for endpoint in version readyz; do
+            curl --max-time 12 --silent --show-error --fail --output /dev/null \
+              --write-out "$endpoint HTTP %{http_code}\n" "https://sro-office.ru/$endpoint" ||
+              echo "::warning::Office $endpoint unavailable from this runner"
+          done
       - name: Validate Windows packaging with a disposable signing identity
         if: runner.os == 'Windows'
         run: ./windows.ps1

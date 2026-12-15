@@ -26,11 +26,15 @@ if ($Release) {
         Remove-Item Env:KAD_PFX_BASE64, Env:KAD_PFX_PASSWORD
     }
 } else {
-    $certificate = New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=SRO KAD CI Only' -CertStoreLocation Cert:\CurrentUser\My
+    $certificate = New-SelfSignedCertificate -Type CodeSigningCert -KeyLength 3072 -Subject 'CN=SRO KAD CI Only' -CertStoreLocation Cert:\CurrentUser\My
 }
 if (@($certificate).Count -ne 1 -or !$certificate) { throw 'One signing certificate required' }
 try {
     if ($Release -and $certificate.Subject -cne $env:KAD_PUBLISHER) { throw 'Publisher mismatch' }
+    if ($Release -and (Get-FileHash '../../app/web/static/SroKad.cer').Hash -cne
+        $certificate.GetCertHashString([Security.Cryptography.HashAlgorithmName]::SHA256)) {
+        throw 'Signing identity differs from employee certificate'
+    }
     $publisher = [Security.SecurityElement]::Escape($certificate.Subject)
     $root = 'out/bin/SRO KAD-win32-x64'
     if (!(Test-Path "$root/SroKad.exe")) { throw 'Missing packaged Windows application' }
@@ -71,9 +75,18 @@ try {
     if ($Release) { $stamp = @('/tr', 'http://timestamp.digicert.com', '/td', 'SHA256') }
     & $signTool sign /sha1 $certificate.Thumbprint /fd SHA256 @stamp $package
     if ($LASTEXITCODE) { throw 'MSIX signing failed' }
-    if ($Release) {
+    # Trust just this signing leaf for the duration of verification on the ephemeral runner.
+    $leaf = Join-Path $env:RUNNER_TEMP 'kad-leaf.cer'
+    $trusted = "Cert:\LocalMachine\TrustedPeople\$($certificate.Thumbprint)"
+    if (Test-Path $trusted) { throw 'Expected a clean Windows verification runner' }
+    try {
+        $null = Export-Certificate -Cert $certificate -FilePath $leaf
+        $null = Import-Certificate -FilePath $leaf -CertStoreLocation Cert:\LocalMachine\TrustedPeople
         & $signTool verify /pa $package
         if ($LASTEXITCODE) { throw 'MSIX verification failed' }
+    } finally {
+        if (Test-Path $trusted) { Remove-Item -LiteralPath $trusted }
+        Remove-Item -LiteralPath $leaf -ErrorAction SilentlyContinue
     }
     $descriptor = @"
 <AppInstaller xmlns="http://schemas.microsoft.com/appx/appinstaller/2018" Version="$version" Uri="$base/SroKad.appinstaller">
@@ -85,6 +98,22 @@ try {
     $descriptor | Set-Content $candidate -Encoding utf8
     python check_msix.py $root $package $candidate
     if ($LASTEXITCODE) { throw 'MSIX read-back failed' }
+    # Bind both files to the release signer independently of the SSH transport key.
+    $rsa = [Security.Cryptography.X509Certificates.RSACertificateExtensions]::GetRSAPrivateKey($certificate)
+    try {
+        foreach ($path in $package, $candidate) {
+            $hash = (Get-FileHash $path -Algorithm SHA256).Hash.ToLowerInvariant()
+            $record = [Text.Encoding]::ASCII.GetBytes("SRO-KAD-v1 $([IO.Path]::GetFileName($path)) $hash")
+            $algorithm = [Security.Cryptography.HashAlgorithmName]::SHA256
+            $padding = [Security.Cryptography.RSASignaturePadding]::Pkcs1
+            $proof = $rsa.SignData($record, $algorithm, $padding)
+            if (!$rsa.VerifyData($record, $proof, $algorithm, $padding)) { throw 'Invalid delivery signature' }
+            if ($Release) {
+                $proofPath = Join-Path $PWD "out/feed/$([IO.Path]::GetFileName($path)).sig"
+                [IO.File]::WriteAllBytes($proofPath, $proof)
+            }
+        }
+    } finally { $rsa.Dispose() }
     if ($Release) { Move-Item $candidate 'out/feed/SroKad.appinstaller' -Force }
     else { Remove-Item $candidate }
     Get-FileHash $package -Algorithm SHA256

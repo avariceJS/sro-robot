@@ -45,16 +45,29 @@ Never distribute the CI package to staff. For official
 distribution configure the protected GitHub environment `kad-desktop` on
 reviewed main only. Set variable `KAD_PUBLISHER` to the exact certificate
 subject. Configure secrets `KAD_PFX_BASE64`, `KAD_PFX_PASSWORD` for the
-organization's trusted Windows code-signing certificate and `KAD_FEED_KEY`
+organization's internal code-signing certificate and `KAD_FEED_KEY`
 for a dedicated unprivileged SSH account `srokad` on the pinned Office host.
-Keep the publisher and package name stable. Windows must trust the certificate.
+Keep the publisher and package name stable. Before first installation a local
+administrator must import the public `app/web/static/SroKad.cer` into **Local
+Computer → Trusted People**. Never install it as a root CA. Compare SHA-256
+`C98889922D9F7E267ABCCE87E115DE28631B0EE45DE39D5826E3BBE94E173630`
+with the administrator over a separate channel. This leaf expires 2029-12-14.
+Deploy a replacement with the same publisher to all workstations before
+switching the feed. Keep PFX and password private. The Mac owner's signing
+directory is `~/.local/share/sro-kad-signing` and the password is in Keychain
+under `SRO KAD Windows signing`. Only the public certificate belongs in source.
 The signing job verifies it and timestamps the package. Protect release approval
 and credentials independently from the Office deployment.
 
 One-time host setup under [release authority](RELEASE_WORKFLOW.md) requires the
-Office template and nginx location in this repository. Provision
-`/var/www/sro-office/kad-desktop` writable only by the feed account, readable
-by nginx and traversable by the web worker. The package and descriptor are
+Office template and nginx location in this repository. Use the KAD-specific
+`desktop/kad/known_hosts` after reconciling the Office host and HTTPS identity.
+On the verified host run `bash provision-feed.sh /absolute/path/to/publish.py /absolute/path/to/SroKad.cer < feed.pub`
+as root using the reviewed files from this directory and the dedicated **public**
+key. This provisions `/var/www/sro-office/kad-desktop` and a restricted SSH
+command. The receiver verifies a detached RSA signature over each filename and digest with the pinned public key before accepting bytes. The SSH key can only deliver named packages and descriptors, with no
+interactive shell. Refresh the installed receiver when its protocol changes.
+The package and descriptor are
 public HTTPS files, free of Office credentials or profiles. Office shows the
 links only when the production descriptor is present. Verify TLS, HTTP Range
 support and the two MIME types before the pilot.

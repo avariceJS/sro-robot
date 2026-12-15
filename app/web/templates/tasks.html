@@ -81,7 +81,21 @@
     <div id="kad-desktop" class="mt-2">
       <div class="actions">
         <a class="btn btn-secondary" href="srokad://open">Открыть КАД в приложении</a>
-        <a href="/kad-desktop/SroKad.appinstaller" download>Установить для Windows</a>
+        <details>
+          <summary>Установить для Windows</summary>
+          <ol>
+            <li>При первой установке на этом компьютере попросите администратора
+              <a href="/static/SroKad.cer" download>скачать сертификат СРО Офиса</a>.
+              Откройте его и сверьте отпечаток на вкладке «Состав» с администратором.
+              Издатель — SRO Office KAD. Отпечаток SHA-1
+              <code>54DCBFC107780436B2051106A7EC58748B3E3258</code>.</li>
+            <li>Администратор выбирает «Установить сертификат» → «Локальный компьютер» →
+              «Поместить все сертификаты в следующее хранилище» → «Доверенные лица» (Trusted People).
+              При обновлениях с той же подписью этот шаг пропускайте.</li>
+            <li><a href="/kad-desktop/SroKad.appinstaller" download>Скачать установщик для Windows x64</a>,
+              открыть файл и нажать «Установить». Для обновлений нужен установщик приложений Windows.</li>
+          </ol>
+        </details>
       </div>
       <p class="muted">Войдите в СРО Офис и введите номера дел в окне приложения.</p>
     </div>

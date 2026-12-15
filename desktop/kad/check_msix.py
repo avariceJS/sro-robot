@@ -11,12 +11,6 @@ from publish import identity
 def verify(build, package, descriptor):
     xml = descriptor.read_bytes()
     publisher, parts = identity(xml)
-    root = ET.fromstring(xml)
-    namespace = {"": "http://schemas.microsoft.com/appx/appinstaller/2018"}
-    launch = root.find("UpdateSettings/OnLaunch", namespace)
-    if (launch is None or launch.get("HoursBetweenUpdateChecks") != "0"
-            or root.find("UpdateSettings/AutomaticBackgroundTask", namespace) is None):
-        raise ValueError("Missing launch or background update checks")
     version = ".".join(map(str, parts))
     if package.name != f"SroKad-{version}.msix":
         raise ValueError("Descriptor points to a different file")
