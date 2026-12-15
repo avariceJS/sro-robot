@@ -31,6 +31,13 @@
   {% macro tab(id, title, active=false) -%}
     <button type="button" role="tab" id="{{ id }}-tab" aria-controls="{{ id }}" aria-selected="{{ 'true' if active else 'false' }}" tabindex="{{ 0 if active else -1 }}">{{ title }}</button>
   {%- endmacro %}
+  {% macro pager(previous, following, page, pages, label) -%}
+    <nav class="pagination" aria-label="{{ label }}">
+      {% if previous %}<a class="btn" data-variant="outline" rel="prev" href="{{ previous }}">← Предыдущие</a>{% endif %}
+      <span aria-current="page">Страница {{ page }} из {{ pages }}</span>
+      {% if following %}<a class="btn" data-variant="outline" rel="next" href="{{ following }}">Следующие →</a>{% endif %}
+    </nav>
+  {%- endmacro %}
   <a class="skip-link" href="#main-content">Перейти к содержимому</a>
   {% set current_path = request.url.path %}
   {% set registry = registry|default(request.query_params.get('registry', 'persons')) %}
@@ -103,6 +110,21 @@
         <form class="inline" method="post" action="{{ url_for('logout') }}"><button class="btn app-logout" data-variant="ghost" data-size="icon" type="submit" title="Выйти">{{ icon("logout") }}<span class="sr-only">Выйти</span></button></form>
       </div>
     </header>
+    {% if mode_switch and test_mode %}
+    <dialog class="alert-dialog" id="workspace-mode-confirmation" role="alertdialog"
+            aria-labelledby="workspace-mode-title" aria-describedby="workspace-mode-message">
+      <form method="dialog">
+        <header>
+          <h2 id="workspace-mode-title">Выйти из режима TEST?</h2>
+          <p id="workspace-mode-message">Сохранения в СРОАрбитре будут настоящими. Тестовые записи останутся в отдельной базе.</p>
+        </header>
+        <footer>
+          <button class="btn" data-variant="outline" type="submit" value="cancel" autofocus>Остаться в TEST</button>
+          <button class="btn" data-variant="primary" type="button" id="workspace-mode-confirm">Перейти в рабочий режим</button>
+        </footer>
+      </form>
+    </dialog>
+    {% endif %}
     {% if test_mode %}
     <aside class="practice-banner" aria-label="Учебный режим">
       <strong>TEST</strong><span>Отдельная база. Сохранение только в тестовый реестр. КАД и распознавание работают как обычно.</span>

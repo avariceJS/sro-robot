@@ -62,10 +62,6 @@
     </tr>
     {% endfor %}
   </tbody></table></div>{% else %}<p class="empty-state app-empty-state">{% if query or selected_status or exact_outgoing %}Назначения не найдены.{% else %}Назначений пока нет. Для нового назначения выберите подтверждённую карточку должника.<a href="/intake-history?source=kad&amp;view=review">Перейти к сверке дел →</a>{% endif %}</p>{% endif %}
-  {% if pages > 1 %}<nav class="pagination" aria-label="Страницы назначений">
-    {% if previous_url %}<a class="btn" data-variant="outline" rel="prev" href="{{ previous_url }}">← Предыдущие</a>{% endif %}
-    <span aria-current="page">Страница {{ page }} из {{ pages }}</span>
-    {% if next_url %}<a class="btn" data-variant="outline" rel="next" href="{{ next_url }}">Следующие →</a>{% endif %}
-  </nav>{% endif %}
+  {% if pages > 1 %}{{ pager(previous_url, next_url, page, pages, 'Страницы назначений') }}{% endif %}
 </div>
 {% endblock %}

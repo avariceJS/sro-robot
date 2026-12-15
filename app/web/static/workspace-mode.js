@@ -2,11 +2,25 @@
 (() => {
   const selector = document.querySelector('#workspace-mode');
   if (!selector) return;
-  const testing = selector.elements.mode.value === 'office';
+  const switchButton = selector.elements.mode;
+  const testing = switchButton.value === 'office';
+  const confirmation = document.getElementById('workspace-mode-confirmation');
+  let confirmed = false;
   selector.addEventListener('submit', event => {
-    if (testing && !window.confirm('Выключить TEST? Новые сохранения в СРОАрбитре будут настоящими. Тестовые записи останутся в отдельной базе.')) {
+    if (!testing || confirmed) return;
+    if (typeof confirmation?.showModal === 'function') {
       event.preventDefault();
+      if (!confirmation.open) confirmation.showModal();
+      return;
     }
+    if (!window.confirm('Выключить TEST? Новые сохранения в СРОАрбитре будут настоящими. Тестовые записи останутся в отдельной базе.')) event.preventDefault();
+  });
+  document.getElementById('workspace-mode-confirm')?.addEventListener('click', () => {
+    if (!confirmation.open) return;
+    confirmation.close();
+    confirmed = true;
+    try { selector.requestSubmit(switchButton); }
+    finally { confirmed = false; }
   });
   const key = 'sro-office-workspace';
   const mode = testing ? 'test' : 'office';

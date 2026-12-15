@@ -124,6 +124,7 @@ if (packageUpload) {
       const label = document.createElement("label");
       label.textContent = file.name;
       const selection = document.createElement("select");
+      selection.className = "select";
       selection.id = `court-package-type-${index}`;
       selection.required = true;
       label.htmlFor = selection.id;

@@ -188,14 +188,17 @@
     });
   }
 
-  async function uploadTransportChunks(options) {
-    const acceptedFiles = options.batch.chunks
+  function acceptedFilesInBatch(batch) {
+    return batch.chunks
       .filter((chunk) => chunk.accepted)
       .reduce((sum, chunk) => sum + Math.min(
-        options.batch.files_per_chunk,
-        options.batch.file_count - chunk.index * options.batch.files_per_chunk,
+        batch.files_per_chunk,
+        batch.file_count - chunk.index * batch.files_per_chunk,
       ), 0);
-    let completed = acceptedFiles;
+  }
+
+  async function uploadTransportChunks(options) {
+    let completed = acceptedFilesInBatch(options.batch);
     for (const chunk of options.batch.chunks) {
       if (chunk.accepted) continue;
       const start = chunk.index * options.batch.files_per_chunk;
@@ -637,11 +640,13 @@
   const status = document.querySelector("#document-upload-status");
   const dropZone = document.querySelector("#document-drop-zone");
   const selection = document.querySelector("#drop-selection");
+  const acceptanceProgress = form.querySelector("#upload-acceptance-progress");
   const folderInput = form.querySelector("#document-folder");
   let readingFolder = false;
   if (!form.dataset.inlineRegistry && dropZone && typeof dropZone.addEventListener === "function"
     && typeof fileInput.addEventListener === "function") {
     const renderSelection = () => {
+      if (acceptanceProgress) acceptanceProgress.hidden = true;
       const count = (fileInput.files || []).length;
       if (selection) selection.textContent = count ? `Выбрано файлов: ${count}` : "";
     };
@@ -1039,8 +1044,7 @@
         if (tableBody) {
           const row = tableBody.insertRow();
           const label = batch.id.slice(0, 8);
-          const files = acceptedChunks.reduce((count, chunk) =>
-            count + Math.min(batch.files_per_chunk, batch.file_count - chunk.index * batch.files_per_chunk), 0);
+          const files = acceptedFilesInBatch(batch);
           const time = new Date(batch.created_at);
           row.insertCell().textContent = label;
           row.insertCell().textContent = batch.created_at && !Number.isNaN(time.valueOf()) ? formatTime.format(time) : "—";
@@ -1156,7 +1160,7 @@
     const { batch, identity } = await resolveSharedTransport(files, selectedBatchAtSubmit, newProcessingRun);
     selectedTransportBatch = batch;
     root.dispatchEvent(new root.CustomEvent("sro:mixed-upload-started", {detail: {batch_id: batch.id}}));
-    const showUploadStatus = (message) => {
+    const showUploadStatus = (message, accepted) => {
       const workLink = document.createElement("a");
       workLink.href = `${new URL(form.action).origin}/upload-batches/${batch.id}/work`;
       workLink.target = "_blank";
@@ -1164,8 +1168,14 @@
       workLink.dataset.uploadProgressLink = "true";
       workLink.textContent = "Посмотреть результаты в новой вкладке";
       status.replaceChildren(document.createTextNode(`${message} Не закрывайте эту вкладку до окончания отправки. `), workLink);
+      if (acceptanceProgress) {
+        acceptanceProgress.hidden = false;
+        acceptanceProgress.setAttribute("aria-valuemax", String(files.length));
+        acceptanceProgress.setAttribute("aria-valuenow", String(accepted));
+        acceptanceProgress.firstElementChild.style.width = `${100 * accepted / files.length}%`;
+      }
     };
-    showUploadStatus("Начинаю отправку файлов на сервер.");
+    showUploadStatus("Начинаю отправку файлов на сервер.", acceptedFilesInBatch(batch));
     const result = await uploadTransportChunks({
       endpoint: form.action,
       batch,
@@ -1177,14 +1187,15 @@
         const mb = (bytes) => (bytes / (1024 * 1024)).toFixed(1);
         const percent = total ? Math.min(100, Math.floor(loaded * 100 / total)) : null;
         const transferred = total ? `${mb(loaded)} из ${mb(total)} МБ (${percent}%)` : `${mb(loaded)} МБ`;
-        showUploadStatus(`Принято сервером ${acceptedFiles} из ${totalFiles} файлов. Часть ${chunkIndex + 1} из ${chunkCount}: ${transferred}.${percent === 100 ? " Файлы переданы; ожидаем подтверждение сервера." : ""}`);
+        showUploadStatus(`Принято сервером ${acceptedFiles} из ${totalFiles} файлов. Часть ${chunkIndex + 1} из ${chunkCount}: ${transferred}.${percent === 100 ? " Файлы переданы; ожидаем подтверждение сервера." : ""}`, acceptedFiles);
       },
-      onProgress: (accepted, total) => { showUploadStatus(`Принято сервером ${accepted} из ${total} файлов. Принятые документы уже распознаются.`); },
+      onProgress: (accepted, total) => { showUploadStatus(`Принято сервером ${accepted} из ${total} файлов. Принятые документы уже распознаются.`, accepted); },
       refreshBatches: refreshTransportBatches,
       onComplete: form.dataset.mixedBatch === "true" && form.dataset.commonUpload !== "true"
         ? (acceptedBatch) => dispatchMixedUploadAccepted(root, acceptedBatch)
         : undefined,
     });
+    if (acceptanceProgress && result.complete) acceptanceProgress.hidden = true;
     await refreshTransportBatches();
     if (result.complete) {
       if (selectedTransportBatch?.id === batch.id) selectedTransportBatch = null;

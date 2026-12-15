@@ -28,25 +28,26 @@
     <span class="badge">{{ reviewed_count }} из {{ rows|length }} проверено</span>
   </div>
   {% set states = {'missing': 'Ожидает загрузки', 'pending': 'На сверке', 'stale': 'Данные изменились', 'expired': 'Срок истёк', 'reviewed': 'Проверен'} %}
-  <ul class="court-package-files" role="list">
+  <ul class="item-group court-package-files" role="list">
     {% for kind, label, state in rows %}
-    <li>
-      <a href="{{ url_for('assignment_document_page', assignment_id=draft.id, kind=kind) }}">{{ label }}</a>
+    <li class="item" data-variant="outline">
+      <figure aria-hidden="true">{{ icon('file') }}</figure>
+      <section>
+        <a class="primary-link" href="{{ url_for('assignment_document_page', assignment_id=draft.id, kind=kind) }}">{{ label }}</a>
+        {% if kind == 'consent' and consent_valid_through and state in ['reviewed', 'expired'] %}
+        <small>{% if state == 'reviewed' %}Действует по{% else %}Действовало по{% endif %}
+          <time datetime="{{ consent_valid_through.isoformat() }}">{{ consent_valid_through.strftime('%d.%m.%Y') }}</time> включительно
+        </small>
+        {% endif %}
+      </section>
+      <aside><span class="badge badge-{{ state }}">{{ states[state] }}</span></aside>
       {% if not missing and state in ['pending', 'reviewed'] %}
       {% set download = url_for('download_assignment_document', assignment_id=draft.id, kind=kind, version=files[kind].version).include_query_params(current=1) %}
-      <span class="actions">
-        <a href="{{ download }}" title="{{ label }}">Скачать PDF</a>
-        {% if kind in originals %}<a href="{{ download.include_query_params(original=1) }}" title="{{ label }}">Скачать DOCX</a>{% endif %}
-      </span>
+      <div class="court-package-downloads">
+        <a href="{{ download }}" class="btn" data-variant="ghost" data-size="sm" title="{{ label }}">Скачать PDF</a>
+        {% if kind in originals %}<a href="{{ download.include_query_params(original=1) }}" class="btn" data-variant="ghost" data-size="sm" title="{{ label }}">Скачать DOCX</a>{% endif %}
+      </div>
       {% endif %}
-      <span class="badge badge-{{ state }}">
-        {{ states[state] }}
-        {% if kind == 'consent' and consent_valid_through and state in ['reviewed', 'expired'] %}
-          · {% if state == 'reviewed' %}действует по {% endif %}
-          <time datetime="{{ consent_valid_through.isoformat() }}">{{ consent_valid_through.strftime('%d.%m.%Y') }}</time>
-          {% if state == 'reviewed' %}включительно{% endif %}
-        {% endif %}
-      </span>
     </li>
     {% endfor %}
   </ul>

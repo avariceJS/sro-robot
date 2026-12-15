@@ -13,7 +13,7 @@
 .table { text-align: start; font-variant-numeric: tabular-nums; }
 .table th { color: var(--office-muted); }
 .table :is(th,td) { padding: .8rem 1rem; text-align: start; }
-.table td { white-space: normal; }
+:where(.table) td { white-space: normal; }
 .table tbody tr:focus-within { background: var(--muted); }
 .history-list .table { min-width: 42rem; }
 
@@ -50,6 +50,7 @@ tbody tr:hover,tbody tr:focus-within { background: var(--muted); }
 .common-upload-choices,.common-upload-submit,.drop-zone { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .common-upload-choices { margin-left: auto; }
 .common-upload-submit { margin-top: 16px; }
+.upload-acceptance-progress { max-width: 32rem; margin-top: 12px; }
 .common-upload #document-upload-status:empty { display: none; }
 .common-upload details { padding-top: 12px; }
 .drop-zone { margin-top: 12px; }

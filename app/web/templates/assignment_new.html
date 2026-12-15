@@ -34,11 +34,6 @@
     {% endif %}
   </div>
   {% endif %}
-  {% if pages > 1 %}<nav class="pagination" aria-label="Страницы карточек">
-    {% if previous_url %}<a class="btn" data-variant="outline" rel="prev" href="{{ previous_url }}">← Предыдущие</a>{% endif %}
-    <span aria-current="page">Страница {{ page }} из {{ pages }}</span>
-    {% if next_url %}<a class="btn" data-variant="outline" rel="next" href="{{ next_url }}">Следующие →</a>{% endif %}
-    <span class="muted">Всего карточек: {{ total }}</span>
-  </nav>{% endif %}
+  {% if pages > 1 %}{{ pager(previous_url, next_url, page, pages, 'Страницы карточек') }}{% endif %}
 </div>
 {% endblock %}

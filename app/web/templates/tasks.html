@@ -189,6 +189,10 @@
       <button type="submit" class="btn" data-variant="primary">Загрузить документы</button>
       <span id="drop-selection" role="status"></span>
     </div>
+    <div class="progress upload-acceptance-progress" id="upload-acceptance-progress" role="progressbar"
+         aria-label="Принято файлов сервером" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" hidden>
+      <span></span>
+    </div>
     <p id="document-upload-status" role="status"></p>
     {% else %}
     <label class="drop-zone" id="document-drop-zone" for="document-files"><strong>Перетащите документы сюда</strong><span>или нажмите, чтобы выбрать файлы</span><span id="drop-selection" class="drop-selection"></span><input id="document-files" type="file" name="files" multiple required accept=".pdf,.jpg,.jpeg,.png,.heic,.tif,.tiff,.bmp,.webp"></label>

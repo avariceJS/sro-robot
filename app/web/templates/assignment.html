@@ -133,16 +133,16 @@
   <form id="assignment-edit-form" method="post" action="{{ url_for('save_assignment_draft', assignment_id=draft.id) }}" class="form-grid office-fields" data-unsaved-guard data-unsaved-initially-dirty="{{ 'true' if form_initially_dirty else 'false' }}">
     <input type="hidden" name="version" value="{{ form_values.get('version', draft.version) }}">
     <h2 class="office-form-heading" id="case-section">Дело и судебный акт</h2>
-    <p><label for="assignment-case-number">Номер дела</label><input id="assignment-case-number" type="text" name="case_number" maxlength="64" value="{{ form_values.get('case_number', draft.case_number) }}"></p>
-    <p><label for="assignment-case-date">Дата судебного акта</label><input id="assignment-case-date" type="text" name="case_date" maxlength="32" placeholder="ДД.ММ.ГГГГ" value="{{ form_values.get('case_date', draft.values.get('case_date', '')) }}"></p>
+    <p><label for="assignment-case-number">Номер дела</label><input class="input" id="assignment-case-number" type="text" name="case_number" maxlength="64" value="{{ form_values.get('case_number', draft.case_number) }}"></p>
+    <p><label for="assignment-case-date">Дата судебного акта</label><input class="input" id="assignment-case-date" type="text" name="case_date" maxlength="32" placeholder="ДД.ММ.ГГГГ" value="{{ form_values.get('case_date', draft.values.get('case_date', '')) }}"></p>
     <div id="assignment-court-picker" class="office-form-wide" {% if court_lookup_url %}data-options-url="{{ court_lookup_url }}"{% endif %}>
       <label for="assignment-court">Арбитражный суд</label>
-      <input id="assignment-court" type="search" name="arbitration_court" maxlength="2000" value="{{ form_values.get('arbitration_court', draft.values.get('arbitration_court', '')) }}" autocomplete="off">
+      <input class="input" id="assignment-court" type="search" name="arbitration_court" maxlength="2000" value="{{ form_values.get('arbitration_court', draft.values.get('arbitration_court', '')) }}" autocomplete="off">
       {% if court_lookup_url %}<button type="button" id="assignment-court-search">Найти суд по делу и дате акта</button>{% endif %}
       <p id="assignment-court-status" class="muted" role="status" aria-live="polite"></p>
       {% if court_lookup_url %}<p id="assignment-court-option" hidden><button type="button" id="assignment-court-apply">Подставить найденный суд</button></p>{% endif %}
     </div>
-    <p data-normal-workflow-section><label for="assignment-next-hearing">Дата следующего заседания</label><input id="assignment-next-hearing" type="text" name="next_hearing" maxlength="32" placeholder="ДД.ММ.ГГГГ" value="{{ form_values.get('next_hearing', draft.values.get('next_hearing', '')) }}" data-normal-workflow></p>
+    <p data-normal-workflow-section><label for="assignment-next-hearing">Дата следующего заседания</label><input class="input" id="assignment-next-hearing" type="text" name="next_hearing" maxlength="32" placeholder="ДД.ММ.ГГГГ" value="{{ form_values.get('next_hearing', draft.values.get('next_hearing', '')) }}" data-normal-workflow></p>
     {% if not draft.debtor_card %}
     <section aria-labelledby="assignment-debtor-heading">
       <h2 id="assignment-debtor-heading">Должник</h2>
@@ -150,7 +150,7 @@
       <div id="applicant-debtor-picker" data-options-url="{{ debtor_options_url }}" aria-labelledby="applicant-debtor-picker-title">
         <h3 id="applicant-debtor-picker-title">Выбрать проверенную карточку должника</h3>
         {% set debtor_name = source_values.get('debtor_name') or '' %}
-        <label for="applicant-debtor-query">ФИО, наименование или ИНН должника</label><input id="applicant-debtor-query" form="applicant-debtor-bind" type="search" maxlength="120" value="{{ debtor_name if debtor_name|length <= 120 else '' }}" autocomplete="off">
+        <label for="applicant-debtor-query">ФИО, наименование или ИНН должника</label><input class="input" id="applicant-debtor-query" form="applicant-debtor-bind" type="search" maxlength="120" value="{{ debtor_name if debtor_name|length <= 120 else '' }}" autocomplete="off">
         <button type="button" id="applicant-debtor-search">Найти проверенные карточки</button>
         <label for="applicant-debtor-options">Проверенные внутренние карточки</label>
         <select class="select" id="applicant-debtor-options" form="applicant-debtor-bind" name="debtor_card_id" required disabled><option value="">Сначала выполните поиск</option></select>
@@ -167,29 +167,29 @@
     {% set practitioner_name = form_values.get('practitioner', draft.values.get('practitioner', '')) %}
     {% set practitioner_reference = form_values.get('practitioner_reference', draft.values.get('practitioner_reference', '')) %}
     <section id="assignment-practitioner-picker" class="office-form-wide" {% if practitioner_options_url %}data-options-url="{{ practitioner_options_url }}"{% endif %} data-normal-workflow-section>
-      <input class="input" type="text" hidden id="assignment-practitioner-name" name="practitioner" value="{{ practitioner_name }}" data-normal-workflow>
-      <input class="input" type="text" hidden id="assignment-practitioner-reference" name="practitioner_reference" value="{{ practitioner_reference }}" data-normal-workflow>
+      <input type="text" hidden id="assignment-practitioner-name" name="practitioner" value="{{ practitioner_name }}" data-normal-workflow>
+      <input type="text" hidden id="assignment-practitioner-reference" name="practitioner_reference" value="{{ practitioner_reference }}" data-normal-workflow>
       <label for="assignment-practitioner-query">Арбитражный управляющий</label>
       <div class="assignment-practitioner-control">
-        <input id="assignment-practitioner-query" type="text" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="assignment-practitioner-options" maxlength="120" value="{{ practitioner_name }}" placeholder="Фамилия или № в реестре СРО" autocomplete="off" data-normal-workflow data-unsaved-ignore>
+        <input class="input" id="assignment-practitioner-query" type="text" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="assignment-practitioner-options" maxlength="120" value="{{ practitioner_name }}" placeholder="Фамилия или № в реестре СРО" autocomplete="off" data-normal-workflow data-unsaved-ignore>
         <button type="button" id="assignment-practitioner-clear" aria-label="Очистить выбор управляющего" {% if not (practitioner_name or practitioner_reference) %}hidden{% endif %} data-normal-workflow></button>
         <ul id="assignment-practitioner-options" class="assignment-practitioner-options" role="listbox" aria-label="Управляющие из реестра СРО" hidden></ul>
       </div>
       <p id="assignment-practitioner-legacy" class="muted"{% if not practitioner_name or practitioner_reference %} hidden{% endif %}>Ранее указано вручную. Чтобы связать со справочником, выберите управляющего из списка.</p>
       <p id="assignment-practitioner-status" class="muted" role="status" aria-live="polite"></p>
     </section>
-    <p data-normal-workflow-section><label for="assignment-practitioner-date">Дата назначения АУ</label><input id="assignment-practitioner-date" type="text" name="practitioner_appointment_date" maxlength="32" placeholder="ДД.ММ.ГГГГ" value="{{ form_values.get('practitioner_appointment_date', draft.values.get('practitioner_appointment_date', '')) if mode != 'refusal' else '' }}" data-normal-workflow></p>
+    <p data-normal-workflow-section><label for="assignment-practitioner-date">Дата назначения АУ</label><input class="input" id="assignment-practitioner-date" type="text" name="practitioner_appointment_date" maxlength="32" placeholder="ДД.ММ.ГГГГ" value="{{ form_values.get('practitioner_appointment_date', draft.values.get('practitioner_appointment_date', '')) if mode != 'refusal' else '' }}" data-normal-workflow></p>
     <h2 class="office-form-heading" id="protocol-section">Исходящий номер и протокол</h2>
     <p><label for="assignment-outgoing-number">Исходящий номер</label>
-      <input id="assignment-outgoing-number" type="text" name="outgoing_number" maxlength="2000" value="{{ form_values.get('outgoing_number', draft.values.get('outgoing_number', '')) }}" aria-describedby="assignment-outgoing-hint">
+      <input class="input" id="assignment-outgoing-number" type="text" name="outgoing_number" maxlength="2000" value="{{ form_values.get('outgoing_number', draft.values.get('outgoing_number', '')) }}" aria-describedby="assignment-outgoing-hint">
       <small id="assignment-outgoing-hint">{{ 'Номер из списка, выданный для этого судебного акта.' if draft.debtor_card else 'Сначала выберите проверенную карточку должника.' }}</small>
     </p>
     {% if outgoing_confirmation_target %}
     <p class="office-form-wide"><label><input id="assignment-confirm-outgoing" type="checkbox" name="outgoing_confirmation" value="{{ outgoing_confirmation_target }}"> Сверен исходящий номер для дела {{ form_values.case_number }} и акта от {{ form_values.case_date }}.</label></p>
     {% endif %}
-    <p><label for="assignment-protocol-number">Номер протокола</label><input id="assignment-protocol-number" type="text" name="protocol_number" maxlength="2000" value="{{ form_values.get('protocol_number', draft.values.get('protocol_number', '')) }}"></p>
-    <p><label for="assignment-protocol-item">Порядковый номер в протоколе</label><input id="assignment-protocol-item" type="text" name="protocol_item_number" maxlength="2000" value="{{ form_values.get('protocol_item_number', draft.values.get('protocol_item_number', '')) }}"></p>
-    <p><label for="assignment-protocol-date">Дата протокола</label><input id="assignment-protocol-date" type="text" name="protocol_date" maxlength="32" placeholder="ДД.ММ.ГГГГ" value="{{ form_values.get('protocol_date', draft.values.get('protocol_date', '')) }}"></p>
+    <p><label for="assignment-protocol-number">Номер протокола</label><input class="input" id="assignment-protocol-number" type="text" name="protocol_number" maxlength="2000" value="{{ form_values.get('protocol_number', draft.values.get('protocol_number', '')) }}"></p>
+    <p><label for="assignment-protocol-item">Порядковый номер в протоколе</label><input class="input" id="assignment-protocol-item" type="text" name="protocol_item_number" maxlength="2000" value="{{ form_values.get('protocol_item_number', draft.values.get('protocol_item_number', '')) }}"></p>
+    <p><label for="assignment-protocol-date">Дата протокола</label><input class="input" id="assignment-protocol-date" type="text" name="protocol_date" maxlength="32" placeholder="ДД.ММ.ГГГГ" value="{{ form_values.get('protocol_date', draft.values.get('protocol_date', '')) }}"></p>
     {% if draft.debtor_card and draft.case_number and draft.values.get('case_date') and draft.values.get('outgoing_number') and draft.values.get('outgoing_debtor_card_id') == draft.debtor_card.id|string %}
     <div class="notice info office-form-wide">
       <strong style="overflow-wrap: anywhere">Исходящий {{ draft.values['outgoing_number'] }} · дело {{ draft.case_number }} · акт от {{ draft.values['case_date'] }}</strong>
@@ -213,7 +213,7 @@
     </details>
     {% if not draft.values.get('_kad_prepared') %}
     <div class="form-actions">
-      <button id="assignment-save" type="submit"{% if from_kad %} data-return-to-search{% endif %} class="{{ 'btn-secondary' if can_finish else 'btn-primary' }}">{{ 'Сохранить и выйти' if from_kad or edit_status == 'ready_for_review' else 'Сохранить черновик' }}</button>
+      <button id="assignment-save" type="submit"{% if from_kad %} data-return-to-search{% endif %} class="btn" data-variant="{{ 'outline' if can_finish else 'primary' }}">{{ 'Сохранить и выйти' if from_kad or edit_status == 'ready_for_review' else 'Сохранить черновик' }}</button>
       {% if test_mode and draft.status == 'ready_for_review' %}
       <button class="btn" data-variant="primary" type="submit" name="save_to_test" value="1">Сохранить назначение в СРОАрбитре</button>
       {% endif %}

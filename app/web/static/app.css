@@ -10933,6 +10933,7 @@ input::file-selector-button {
   }
   .app-content {
     width: 100%;
+    margin-block: 0;
   }
   .form-grid {
     grid-template-columns: minmax(0,1fr);
@@ -11096,7 +11097,7 @@ button.mode-switch {
   padding: .8rem 1rem;
   text-align: start;
 }
-.table td {
+:where(.table) td {
   white-space: normal;
 }
 .table tbody tr:focus-within {
@@ -11250,6 +11251,10 @@ tbody tr:hover,tbody tr:focus-within {
 }
 .common-upload-submit {
   margin-top: 16px;
+}
+.upload-acceptance-progress {
+  max-width: 32rem;
+  margin-top: 12px;
 }
 .common-upload #document-upload-status:empty {
   display: none;
@@ -13615,13 +13620,18 @@ input[type="checkbox"] {
   padding: 0;
   list-style: none;
 }
-.court-package-files li {
-  display: flex;
+.court-package-files .item > section {
+  min-width: min(100%, 12rem);
+}
+.court-package-files .item > figure {
+  color: var(--office-muted);
+}
+.court-package-downloads {
   flex-wrap: wrap;
-  justify-content: space-between;
-  gap: .25rem 1rem;
-  padding: .7rem 0;
-  border-top: 1px solid var(--border);
+}
+.badge-pending {
+  --tone: var(--review);
+  --tint: var(--review-bg);
 }
 .court-package-upload input[type="file"] {
   max-width: 100%;

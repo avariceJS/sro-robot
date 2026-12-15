@@ -358,10 +358,10 @@ input[type="checkbox"] {
   .court-file-context dd { margin: 0; }
 
   .court-package-files { margin: 0 0 1rem; padding: 0; list-style: none; }
-  .court-package-files li {
-    display: flex; flex-wrap: wrap; justify-content: space-between;
-    gap: .25rem 1rem; padding: .7rem 0; border-top: 1px solid var(--border);
-  }
+  .court-package-files .item > section { min-width: min(100%, 12rem); }
+  .court-package-files .item > figure { color: var(--office-muted); }
+  .court-package-downloads { flex-wrap: wrap; }
+  .badge-pending { --tone: var(--review); --tint: var(--review-bg); }
   .court-package-upload input[type="file"] { max-width: 100%; }
   .court-package-upload__files p { overflow-wrap: anywhere; }
   .court-package-context, #court-package-summary details { overflow-wrap: anywhere; }

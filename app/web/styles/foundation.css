@@ -224,7 +224,7 @@ input::file-selector-button { font: inherit; padding: 7px 12px; border: 1px soli
   .app-nav-toggle:not([hidden])[aria-expanded=false] + .app-nav-list { display: none; }
   .app-nav-list { grid-template-columns: repeat(auto-fit, minmax(105px, 1fr)); padding-block: 4px 8px; }
   .app-nav-link { min-height: 46px; gap: 5px; font-size: 12px; }
-  .app-content { width: 100%; }
+  .app-content { width: 100%; margin-block: 0; }
   .form-grid { grid-template-columns: minmax(0,1fr); }
   .page-heading,.app-page-heading { gap: 16px; margin-bottom: 18px; }
   .form-actions > * { flex: auto; }

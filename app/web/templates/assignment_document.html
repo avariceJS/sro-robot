@@ -76,7 +76,7 @@
       <form method="post" action="{{ url_for('review_assignment_document', assignment_id=draft.id, kind=kind) }}">
         <input type="hidden" name="version" value="{{ version }}">
         <input type="hidden" name="scope" value="{{ scope }}">
-        <button type="submit" name="action" value="clear">{{ 'Снять подтверждение согласия' if kind == 'consent' else 'Отменить сверку' }}</button>
+        <button class="btn" data-variant="outline" type="submit" name="action" value="clear">{{ 'Снять подтверждение согласия' if kind == 'consent' else 'Отменить сверку' }}</button>
       </form>
       {% endif %}
     </section>
@@ -98,7 +98,7 @@
         <input type="hidden" name="version" value="{{ version }}">
         <input type="hidden" name="scope" value="{{ scope }}">
         <p><input type="file" name="file" aria-label="Файл документа" aria-describedby="court-file-upload-format" accept="{{ '.pdf' if kind == 'consent' else '.pdf,.docx' }}" required></p>
-        <button type="submit"{{ ' class=btn-primary' if not file }}>Загрузить и открыть PDF</button>
+        <button type="submit" class="btn" data-variant="{{ 'outline' if file else 'primary' }}">Загрузить и открыть PDF</button>
         <p class="muted" data-upload-status role="status"></p>
       </form>
     </section>
