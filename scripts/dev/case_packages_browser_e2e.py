@@ -1511,7 +1511,7 @@ def main() -> int:
             retry_conflict_context.close()
 
             page.goto(base + "/debtors/intake", wait_until="domcontentloaded")
-            page.get_by_role("region", name="Документы").get_by_role("link", name="Папки дел").click()
+            page.get_by_role("navigation", name="Разделы").get_by_role("link", name="Папки дел", exact=True).click()
             page.wait_for_url("**/case-packages")
             page.get_by_role("link", name="Создать папку").click()
             page.wait_for_url("**/case-packages/new")
@@ -2945,7 +2945,8 @@ def main() -> int:
             expect(new_run).to_have_css("border-top-width", "1px")
             new_run.press("Space")
             expect(new_run).to_be_checked()
-            expect(new_run).not_to_have_css("background-image", "none")
+            if "/ui-icons/" not in new_run.evaluate("checkbox => getComputedStyle(checkbox, '::after').maskImage"):
+                raise AssertionError("The checked reprocessing control did not render its local checkmark")
             upload_options.click()
             expect(new_run).to_be_hidden()
             expect(upload_options.locator(".upload-reprocess-active")).to_be_visible()

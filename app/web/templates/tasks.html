@@ -52,8 +52,8 @@
     <div class="kad-search-tools">
       <details id="kad-search-options">
         <summary>Параметры поиска<span class="kad-reprocess-active"> · повторный разбор</span></summary>
-        <label><input type="checkbox" name="kad_manual_pick"> Выбрать PDF вручную</label>
-        <label><input type="checkbox" name="kad_reprocess"> Повторно обработать тот же PDF</label>
+        <label><input type="checkbox" class="input" name="kad_manual_pick"> Выбрать PDF вручную</label>
+        <label><input type="checkbox" class="input" name="kad_reprocess"> Повторно обработать тот же PDF</label>
       </details>
     </div>
     <p id="kad-act-date-help" class="sr-only">Дата на первой странице акта. Можно вставить в формате ДД.ММ.ГГГГ. Без даты будут показаны видимые документы дела.</p>
@@ -146,7 +146,7 @@
   </details>
   </div>
   <aside class="kad-overview card" aria-label="Мои дела из КАД">
-    <section hx-get="/kad-review/summary" hx-trigger="load, every 8s" hx-swap="innerHTML" data-poll-preserve-focus>
+    <section id="kad-personal-summary" hx-get="/kad-review/summary" hx-trigger="load, every 8s" hx-swap="innerHTML" data-poll-preserve-focus>
       <a href="/intake-history?source=kad" target="_blank" rel="noopener">Открыть очередь сверки ↗</a>
     </section>
     <p class="kad-background-note">{{ icon('history') }}<span>До приёма PDF оставьте эту вкладку открытой. Сверка откроется в соседней вкладке.</span></p>
@@ -206,7 +206,7 @@
     {% endif %}
     <details id="upload-options" class="my-3 text-sm text-muted-foreground">
       <summary class="cursor-pointer">Параметры загрузки<span class="upload-reprocess-active"> · Повторное OCR включено</span></summary>
-      <p class="mt-2"><label class="inline-option"><input type="checkbox" name="new_processing_run"> Создать новые задания OCR для тех же файлов</label><br>
+      <p class="mt-2"><label class="inline-option"><input type="checkbox" class="input" name="new_processing_run"> Создать новые задания OCR для тех же файлов</label><br>
       <small>Сначала проверьте результат предыдущей загрузки.</small></p>
     </details>
     {% if not mixed_upload %}

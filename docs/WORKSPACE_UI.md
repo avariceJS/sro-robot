@@ -257,8 +257,8 @@ real record or qualify an unverified flow.
   Jinja shell and native controls. Do not mount a second component runtime.
 - Run `npm ci` and `npm run build:css` after dependency changes. Rebuild after
   template or style edits. Commit generated CSS, local icons, Inter Latin and
-  Cyrillic subsets and the OFL notice. The build uses Tailwind 4.3.0, Flowbite
-  4.0.2 and Fontsource Inter 5.3.2. The browser requests local assets only.
+  Cyrillic subsets and the OFL notice. The build uses Tailwind 4.3.0, Basecoat 1.4.6,
+  Lucide 1.92.0 and Fontsource Inter 5.3.2. The browser requests local assets only.
 - HTMX replaces the task list. Keep the document scroll position on the page
   and feedback outside the replaced fragment. Check polling failures, restored
   connectivity, keyboard sorting, mobile rows and preserved form edits.

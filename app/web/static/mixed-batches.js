@@ -253,6 +253,7 @@
       label.className = "mixed-batch-selection";
       const checkbox = documentApi.createElement("input");
       checkbox.type = "checkbox";
+      checkbox.className = "input";
       checkbox.checked = selected.has(row.file_index);
       checkbox.setAttribute("aria-label", `Выбрать ${row.filename} для сохранения в СРО`);
       checkbox.addEventListener("change", () => {

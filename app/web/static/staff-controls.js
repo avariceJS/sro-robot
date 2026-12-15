@@ -34,12 +34,14 @@
   }
 
   const pollWarning = document.getElementById("poll-warning");
-  document.addEventListener("htmx:beforeSwap", event => {
-    const target = event.detail.target;
-    if (target?.matches("[data-poll-preserve-focus]") && target.contains(document.activeElement)) {
-      event.preventDefault();
-    }
-  });
+  if (document.getElementById("kad-receipts") || document.getElementById("kad-personal-summary")) {
+    document.addEventListener("htmx:beforeSwap", event => {
+      const target = event.detail.target;
+      if (target?.matches("[data-poll-preserve-focus]") && target.contains(document.activeElement)) {
+        event.preventDefault();
+      }
+    });
+  }
   if (pollWarning) {
     for (const event of ["htmx:sendError", "htmx:responseError", "htmx:timeout", "htmx:afterSwap"]) {
       document.addEventListener(event, () => { pollWarning.hidden = event === "htmx:afterSwap"; });
