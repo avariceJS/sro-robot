@@ -10,6 +10,7 @@ from redis.exceptions import RedisError
 from sro_robot.core.person_checks import LABELS
 from sro_robot.platform import SroClient, SroError
 
+from .. import training
 from ..db.base import session_scope
 from ..db.models import Task, TaskStatus, User
 from ..settings import settings
@@ -24,8 +25,8 @@ GROUPS = {
 }
 
 
-def remember_result(request, user_id, task_id, result):
-    request.scope.get("session", {})["kad_feedback"] = [user_id, task_id, result]
+def remember_result(request, user_id, task_id, result, *, record_id=None):
+    request.scope.get("session", {})["kad_feedback"] = [user_id, task_id, result, record_id]
 
 
 def take_result(request, user_id):
@@ -36,7 +37,7 @@ def take_result(request, user_id):
     feedback = session.get("kad_feedback")
     if feedback and feedback[0] == user_id and feedback[2] == result:
         session.pop("kad_feedback")
-        return {"task": feedback[1], "result": result}
+        return {"task": feedback[1], "result": result, "record_id": feedback[3] if len(feedback) > 3 else None}
 
 
 def held(request, user_id):
@@ -106,6 +107,8 @@ def lookup(task_id: int, user_id: int):
 
 
 def hints(db, user_id: int, batch):
+    if training.active():
+        return {}
     from ..workers.queues import redis
     candidates = [t for t in batch if t.scenario == "person_card" and t.status == TaskStatus.needs_review
                   and (t.recognized or {}).get(kad_import.SOURCE_KEY)]

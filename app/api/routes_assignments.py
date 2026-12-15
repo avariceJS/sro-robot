@@ -9,6 +9,7 @@ from types import SimpleNamespace
 from urllib.parse import urlencode, urljoin, urlsplit
 
 from sro_robot.config import Config
+from .. import training
 from ..settings import settings
 
 from sro_robot.core.models import confidence_at_least
@@ -29,7 +30,7 @@ from ..db.models import (
     TaskStatus, UploadTransportBatch, UploadTransportBatchItem,
     UploadTransportChunkReceipt, User,
 )
-from ..services import assignment_documents, assignments
+from ..services import assignment_documents, assignments, training_registry
 from ..services import case_packages
 from ..services import bulk, tasks, fields, kad_import, kad_operations, kad_review, person_submission
 from ..observability import request_id_from_scope
@@ -359,9 +360,12 @@ async def approve_internal_debtor_card(
     prepare_assignment = form.get("prepare_assignment") == "1"
     open_sro_form = form.get("open_sro_form") == "1"
     save_and_exit = form.get("save_and_exit") == "1"
+    simulated = form.get("save_to_test") == "1"
     direct = form.get("save_to_sro") == "1"
+    if (simulated and not training.active()) or (training.active() and (direct or open_sro_form)):
+        raise HTTPException(409, "Режим изменился. Откройте дело заново.")
     defer = form.get("defer_kad") == "1"
-    if sum((defer, direct, save_and_exit, prepare_assignment, open_sro_form)) > 1:
+    if sum((defer, direct, simulated, save_and_exit, prepare_assignment, open_sro_form)) > 1:
         raise HTTPException(409, "Выберите одно действие.")
     destination = request.query_params.get("return_to")
 
@@ -384,7 +388,7 @@ async def approve_internal_debtor_card(
     try:
         tasks.assert_review_token(db, task, str(form.get("review_token", "")))
     except ValueError as exc:
-        if not defer and not direct and not open_sro_form and tasks.approved_review_replay_matches(db, task, values, user.id):
+        if not defer and not direct and not simulated and not open_sro_form and tasks.approved_review_replay_matches(db, task, values, user.id):
             existing_card = db.scalar(
                 select(DebtorCardDraft)
                 .where(DebtorCardDraft.source_task_id == task_id)
@@ -449,6 +453,13 @@ async def approve_internal_debtor_card(
             card = assignments.person_window_card(db, task, matching.id, lock=True)
         else:
             card = assignments.create_debtor_card_from_task(db, task_id, user.id)
+        if simulated:
+            record_id = training_registry.save_card(db, user, card, task)
+            db.commit()
+            if advance:
+                kad_review.remember_result(request, user.id, task_id, "test", record_id=record_id)
+                return RedirectResponse("/kad-review/next?result=test", status_code=303)
+            return RedirectResponse(f"/test-registry/{record_id}", status_code=303)
         draft = assignments.create_assignment_draft(
             db, card.id, user.id, source_task_id=task.id,
             initial_status="awaiting_information", office_handoff=True,
@@ -755,6 +766,9 @@ def debtor_cards_page(
     uncertain_source = DebtorCardDraft.source_task.has(
         Task.browser_decision.in_(("save_unknown", "save_started", "save_requested", "preparing", "preview_failed", "saved", "existing_found"))
     )
+    if training.active():
+        saved_source = DebtorCardDraft.id.in_(training_registry.saved_cards())
+        uncertain_source = saved_source
     if registry == "persons" and state == "draft":
         statement = statement.where(DebtorCardDraft.preparation_state != "prepared", ~uncertain_source)
     elif state in {"draft", "prepared", "reviewed"}:
@@ -788,6 +802,7 @@ def debtor_cards_page(
         request,
         "debtors.html",
         {"user": user, "cards": cards, "query": query, "selected_state": state, "source_task": source_task,
+         "test_records": training_registry.links(db, "card", [card.id for card in cards if card.id <= MAX_DATABASE_ID]),
          "card_progress_by_id": {card.id: assignments.debtor_card_progress(card, getattr(card, "source_task", None)) for card in cards},
          "entity_kinds": assignments.ENTITY_KINDS, "registry": registry,
          "upload_idempotency_key": secrets.token_hex(24),
@@ -1154,7 +1169,7 @@ def _render_debtor_card_page(
         and tasks.approval_matches(db, source_task)
     )
     direct_sro_review = (
-        card_entity_kind == "person" and source_task_approved and person_submission.available(source_task, user)
+        card_entity_kind == "person" and source_task_approved and (training.active() or person_submission.available(source_task, user))
     )
     source_card = (fields.card_of(source_task) if card_entity_kind == "person" and source_task_approved
                    and source_task.scenario == "person_card" else None)
@@ -1196,6 +1211,7 @@ def _render_debtor_card_page(
         {
             "user": user,
             "card": card,
+            "test_record": training_registry.links(db, "card", [card.id]).get(card.id),
             "related_person_card": related_person_card,
             "person_card_choices": person_card_choices,
             "person_card_query": person_card_query,
@@ -1238,7 +1254,7 @@ def _render_debtor_card_page(
             "assignment_request_key": secrets.token_hex(32),
             "sro_existing_card_test_mode": settings.sro_existing_card_test_mode,
             "recognition_only": settings.sro_recognition_only,
-            "local_person_window": getattr(settings, "sro_local_person_window", False) and not settings.sro_recognition_only and not settings.sro_existing_card_test_mode,
+            "local_person_window": not training.active() and getattr(settings, "sro_local_person_window", False) and not settings.sro_recognition_only and not settings.sro_existing_card_test_mode,
             "manual_sro_preview_enabled": bool(
                 settings.sro_manual_preview_enabled
                 and card_entity_kind == "person"
@@ -1266,13 +1282,27 @@ async def save_debtor_card(
     field_names = assignments.ENTITY_CARD_FIELDS.get(card.entity_kind, ()) if card is not None else ()
     values = {name: str(form.get(name, "") or "") for name in field_names}
     action = str(form.get("action", "confirm"))
-    if action not in {"draft", "confirm", "close", "assignment", "preview", "sro_review", "sro_save"}:
+    if (action == "test_save" and not training.active()) or (training.active() and action in {"sro_save", "sro_review", "preview"}):
+        raise HTTPException(409, "Режим изменился. Откройте карточку заново.")
+    if action not in {"draft", "confirm", "close", "assignment", "preview", "sro_review", "sro_save", "test_save"}:
         raise HTTPException(status_code=422, detail="Неизвестное действие")
     try:
         if action in {"close", "assignment", "preview", "sro_review", "sro_save"}:
             if card is None or card.entity_kind != "person":
                 raise assignments.DraftNotReady("Карточка физического лица недоступна")
             return _perform_person_card_action(request, db, user, card, version, values, action, form)
+        if action == "test_save":
+            source = db.get(Task, card.source_task_id) if card and card.source_task_id else None
+            if source:
+                tasks.lock_task_for_update(db, source)
+            if card and card.entity_kind == "person" and values.get("address") and form.get("sro_address_kind"):
+                values["address_kind"] = str(form["sro_address_kind"])
+            updated = assignments.update_debtor_card(db, debtor_id, user.id, version, values, confirm=True)
+            if source and source.status == TaskStatus.approved:
+                assignments.sync_card_to_approved_task(db, updated, source, user.id, request_id_from_scope(request.scope))
+            record_id = training_registry.save_card(db, user, updated, source)
+            db.commit()
+            return RedirectResponse(f"/test-registry/{record_id}", status_code=303)
         assignments.update_debtor_card(db, debtor_id, user.id, version, values, confirm=action == "confirm")
         db.commit()
     except assignments.DuplicateDraft:
@@ -1831,7 +1861,7 @@ def _render_assignment_page(
         )}
     registry = None
     registry_error = ""
-    if (draft.status == "ready_for_review" and form_values is None and not error
+    if (not training.active() and draft.status == "ready_for_review" and form_values is None and not error
             and not settings.sro_recognition_only and not settings.sro_existing_card_test_mode):
         try:
             registry = assignment_documents.registry_preparation(db, draft)
@@ -1845,7 +1875,8 @@ def _render_assignment_page(
         {
             "user": user,
             "draft": draft,
-            "local_person_window": getattr(settings, "sro_local_person_window", False) and not settings.sro_recognition_only and not settings.sro_existing_card_test_mode,
+            "test_record": training_registry.links(db, "assignment", [draft.id]).get(draft.id),
+            "local_person_window": not training.active() and getattr(settings, "sro_local_person_window", False) and not settings.sro_recognition_only and not settings.sro_existing_card_test_mode,
             "source_documents": source_documents,
             "source_batch_work_url": source_batch_work_url,
             "membership_packages": membership_packages,
@@ -2005,7 +2036,10 @@ async def save_assignment_draft(
         raise HTTPException(status_code=422, detail="Обновите страницу и повторите сохранение") from exc
     values = {name: str(form.get(name, "") or "") for name, _label in assignments.ASSIGNMENT_FIELDS}
     form_status = str(form.get("status", "draft"))
-    finish = form.get("finish") == "1"
+    simulated = form.get("save_to_test") == "1"
+    if simulated and not training.active():
+        raise HTTPException(409, "Режим изменился. Откройте назначение заново.")
+    finish = form.get("finish") == "1" or simulated
     status = "ready_for_review" if finish else form_status
     try:
         saved = assignments.update_assignment_draft(
@@ -2018,6 +2052,10 @@ async def save_assignment_draft(
             status,
             outgoing_confirmation=str(form.get("outgoing_confirmation", "")),
         )
+        if simulated:
+            record_id = training_registry.save_assignment(db, user, saved)
+            db.commit()
+            return RedirectResponse(f"/test-registry/{record_id}", status_code=303)
         return_to_search = not finish and _assignment_from_kad(db, saved)
         db.commit()
     except assignments.DraftConflict as exc:

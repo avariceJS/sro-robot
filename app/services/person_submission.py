@@ -14,6 +14,7 @@ from sqlalchemy import select
 
 from sro_robot.platform.client import PERSON_GUID_QUERY, SroClient
 
+from .. import training
 from ..db.base import session_scope
 from ..db.models import Event, Task, TaskStatus, User
 from ..settings import settings
@@ -297,6 +298,8 @@ def claim_resume(db, task, user_id: int, nonce: str) -> bool:
 
 def admit(db, task, user, mode: str, review_token: str, *, prepare_address: bool = False,
           address_kind: str = "") -> str:
+    if training.active():
+        raise ValueError("В TEST отправка в СРОАрбитр отключена.")
     tasks.assert_review_token(db, task, review_token)
     if (mode not in ("manual", "direct") or (mode == "direct" and prepare_address)
             or not available(task, user) or not tasks.approval_matches(db, task)):

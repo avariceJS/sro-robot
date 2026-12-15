@@ -448,7 +448,7 @@ def next_kad_review(db, user_id, held):
 
 def personal_kad_history_page(db: Session, user_id: int, page: int, *, ready: bool = False,
                               held=(), task_ids=None, view="all") -> dict:
-    from . import kad_review
+    from . import kad_review, training_registry
     view = "review" if ready else view if view in KAD_STAGES else "all"
     work = _kad_work(user_id, held, task_ids)
     totals = _kad_totals(db, work)
@@ -475,6 +475,7 @@ def personal_kad_history_page(db: Session, user_id: int, page: int, *, ready: bo
     assignments = dict(db.execute(select(AssignmentDraft.source_task_id, func.min(AssignmentDraft.id)).where(
         AssignmentDraft.source_task_id.in_(ids),
     ).group_by(AssignmentDraft.source_task_id).having(func.count() == 1)).all()) if ids else {}
+    practice = training_registry.links(db, "card", cards.values())
     acts = []
     for task, received_at, stage in rows:
         details = kad_review.describe(task, hints.get(task.id), stage == "held", local=task.id in cards)
@@ -491,10 +492,11 @@ def personal_kad_history_page(db: Session, user_id: int, page: int, *, ready: bo
             "act_label": selected.get("label"),
             "requested_date": requested_date,
             "received_at": received_at,
-            "status": "Сохранено у нас" if task.id in cards and task.status == TaskStatus.approved else labels[task.id],
+            "status": "Сохранено в СРО · TEST" if cards.get(task.id) in practice else "Сохранено у нас" if task.id in cards and task.status == TaskStatus.approved else labels[task.id],
             "participant": fields.summary(task) if task.status not in (TaskStatus.new, TaskStatus.recognizing) else "",
             "stage": stage,
             "card_id": cards.get(task.id),
+            "test_record": practice.get(cards.get(task.id)),
             "assignment_id": assignments.get(task.id),
             **details,
             "group_title": "Предыдущая версия" if stage == "previous" else kad_review.GROUPS[details["group"]],

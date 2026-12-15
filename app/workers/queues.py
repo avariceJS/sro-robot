@@ -13,6 +13,7 @@ from rq import Queue
 from rq.job import Job
 from rq.registry import DeferredJobRegistry, ScheduledJobRegistry, StartedJobRegistry
 
+from .. import training
 from ..services.leases import OCR_JOB_TIMEOUT_SECONDS
 from ..settings import settings
 
@@ -52,8 +53,9 @@ def active_ocr_task_ids(task_ids: set[int]) -> set[int]:
             job_ids.update(registry.get_job_ids(cleanup=False))
         jobs = Job.fetch_many(job_ids, connection=redis)
         active: set[int] = set()
+        target = "app.workers.jobs.recognize_training" if training.active() else "app.workers.jobs.recognize"
         for job in jobs:
-            if job is None or job.func_name != "app.workers.jobs.recognize":
+            if job is None or job.func_name != target:
                 continue
             if len(job.args) == 1 and isinstance(job.args[0], int) and job.args[0] in task_ids:
                 active.add(job.args[0])
@@ -67,6 +69,10 @@ def active_ocr_task_ids(task_ids: set[int]) -> set[int]:
 
 
 def _enqueue(queue: Queue, function, *args, job_id: str | None = None, at_front: bool = False) -> str:
+    if training.active():
+        from .jobs import recognize_training
+        if queue is not ocr_queue or function is not recognize_training:
+            raise QueueUnavailable("TrainingOnly")
     try:
         options = {"job_id": job_id} if job_id is not None else {}
         if at_front:
@@ -77,9 +83,9 @@ def _enqueue(queue: Queue, function, *args, job_id: str | None = None, at_front:
 
 
 def enqueue_recognize(task_id: int) -> str:
-    from .jobs import recognize
+    from .jobs import recognize, recognize_training
 
-    return _enqueue(ocr_queue, recognize, task_id)
+    return _enqueue(ocr_queue, recognize_training if training.active() else recognize, task_id)
 
 
 def enqueue_write(task_id: int, live: bool = False, force: bool = False,

@@ -1,11 +1,14 @@
+{% set test_mode = training_active is defined and training_active() %}
+{% set mode_switch = training_enabled is defined and user and training_enabled() %}
 <!DOCTYPE html>
 <html lang="ru">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>{% block title %}СРО-робот{% endblock %}</title>
+  <title>{% if test_mode %}TEST · {% endif %}{% block title %}СРО-робот{% endblock %}</title>
   <script src="{{ url_for('static', path='/htmx.min.js') }}"></script>
   <script src="{{ url_for('static', path='staff-controls.js') }}?v={{ review_asset_versions['staff-controls.js'] }}" defer></script>
+  {% if mode_switch %}<script src="{{ url_for('static', path='workspace-mode.js') }}?v={{ review_asset_versions['workspace-mode.js'] }}" defer></script>{% endif %}
   {% block extra_head %}{% endblock %}
   <link rel="stylesheet" href="{{ url_for('static', path='app.css') }}?v={{ review_asset_versions['app.css'] }}">
   {% block head %}{% endblock %}
@@ -41,7 +44,8 @@
   {% set current_path = request.url.path %}
   {% set registry = registry|default(request.query_params.get('registry', 'persons')) %}
   {% set mixed_upload_active = (current_path == '/debtors/intake' and registry == 'mixed') or current_path.startswith('/upload-batches/') or (current_path.startswith('/intake-history') and request.query_params.get('source') != 'kad') %}
-  {% if mixed_upload_active %}{% set section_active = 'mixed' %}
+  {% if test_registry %}{% set section_active = 'test' %}
+  {% elif mixed_upload_active %}{% set section_active = 'mixed' %}
   {% elif current_path.startswith(('/assignments', '/assignment-workdays')) %}{% set section_active = 'assignments' %}
   {% elif current_path.startswith('/case-packages') %}{% set section_active = 'kad' %}
   {% elif current_path == '/intake-history' and request.query_params.get('source') == 'kad' %}{% set section_active = 'history' %}
@@ -69,11 +73,26 @@
       </nav>
       {% set employee = user.full_name or user.login|default('') %}
       <div class="app-user-bar">
+        {% if mode_switch %}
+        <form class="inline" id="workspace-mode" action="/workspace-mode" method="post">
+          <button type="submit" class="mode-switch" role="switch" aria-checked="{{ 'true' if test_mode else 'false' }}"
+                  name="mode" value="{{ 'office' if test_mode else 'test' }}"
+                  title="{{ 'Вернуться к рабочим данным и настоящему СРОАрбитру' if test_mode else 'Потренироваться в отдельной базе без записи в СРОАрбитр' }}">
+            <span aria-hidden="true"></span>TEST
+          </button>
+        </form>
+        {% endif %}
         <span class="avatar" aria-hidden="true">{{ employee[:1]|upper }}</span>
         <span class="employee" title="{{ employee }}">{{ employee }}</span>
         <form class="inline" method="post" action="{{ url_for('logout') }}"><button class="app-logout" type="submit" title="Выйти">{{ icon("logout") }}<span class="sr-only">Выйти</span></button></form>
       </div>
     </header>
+    {% if test_mode %}
+    <aside class="practice-banner" aria-label="Учебный режим">
+      <strong>TEST</strong><span>Отдельная база. Сохранение только в тестовый реестр. КАД и распознавание работают как обычно.</span>
+      <a href="/test-registry">Тестовый СРОАрбитр →</a>
+    </aside>
+    {% endif %}
     {% endif %}
       <main id="main-content" class="content app-content">
         {% block content %}{% endblock %}

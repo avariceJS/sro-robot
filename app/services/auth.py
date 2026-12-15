@@ -16,6 +16,7 @@ from argon2.exceptions import VerifyMismatchError, VerificationError
 from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
+from .. import training
 from ..db.models import MAX_USER_FIELD_CHARACTERS, LoginSession, User
 
 _hasher = PasswordHasher()
@@ -178,6 +179,8 @@ def active_external_state(
     db: Session, user_id: int, master_key: str
 ) -> tuple[int, bytes] | None:
     """Return the newest unexpired session state belonging only to this user."""
+    if training.active():
+        return None
     from .external_session import InvalidExternalSession, open_storage_state
 
     row = db.scalar(

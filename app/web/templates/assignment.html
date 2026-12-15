@@ -44,7 +44,9 @@
   {% set region = form_values.get('workflow_region', draft.values.get('workflow_region', 'standard')) or 'standard' %}
   {% set edit_status = form_values.get('status', draft.status) %}
   {% set can_finish = draft.values.get('_office_handoff') and draft.status != 'ready_for_review' %}
-  {% if registry_error %}
+  {% if test_mode %}
+  {% if test_record %}<p role="status"><a href="{{ test_record }}">Открыть назначение в тестовом СРОАрбитре →</a></p>{% endif %}
+  {% elif registry_error %}
   <p class="notice info" role="status">{{ registry_error }}
     <a href="{{ sro_assignment_list_url }}" target="_blank" rel="noopener noreferrer">Открыть реестр назначений ↗</a>
   </p>
@@ -89,7 +91,8 @@
   <p id="assignment-transfer-unsaved" role="status" hidden>Сохраните изменения перед переносом в СРОАрбитр.</p>
   {% endif %}
   {% if completion_fields %}
-  {% if can_finish and assignment_preview_enabled %}
+  {% if test_mode and can_finish %}<p class="muted">Завершите назначение, чтобы сохранить его в тестовом СРОАрбитре.</p>
+  {% elif can_finish and assignment_preview_enabled %}
   <p class="muted">После «Завершить назначение» нажмите «Заполнить в СРОАрбитре», чтобы проверить снимок перед сохранением.</p>
   {% endif %}
   {% set required_controls = {'case_number': 'assignment-case-number', 'case_date': 'assignment-case-date', 'arbitration_court': 'assignment-court', 'outgoing_number': 'assignment-outgoing-number', 'protocol_number': 'assignment-protocol-number', 'protocol_item_number': 'assignment-protocol-item', 'protocol_date': 'assignment-protocol-date', 'practitioner_reference': 'assignment-practitioner-query'} %}
@@ -211,6 +214,9 @@
     {% if not draft.values.get('_kad_prepared') %}
     <div class="form-actions">
       <button id="assignment-save" type="submit"{% if from_kad %} data-return-to-search{% endif %} class="{{ 'btn-secondary' if can_finish else 'btn-primary' }}">{{ 'Сохранить и выйти' if from_kad or edit_status == 'ready_for_review' else 'Сохранить черновик' }}</button>
+      {% if test_mode and draft.status == 'ready_for_review' %}
+      <button class="btn-primary" type="submit" name="save_to_test" value="1">Сохранить назначение в СРОАрбитре</button>
+      {% endif %}
       {% if can_finish %}<button class="btn-primary" type="submit" name="finish" value="1">Завершить назначение</button>{% endif %}
     </div>
     {% endif %}

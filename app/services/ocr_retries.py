@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from .. import training
 from ..db.models import (
     Document,
     Event,
@@ -254,7 +255,7 @@ def request_retry(
         read_document(
             document.stored_path,
             document.content_hash,
-            settings.upload_dir,
+            training.upload_dir(),
             settings.upload_max_file_bytes,
         )
     except (OSError, ValueError, TypeError):

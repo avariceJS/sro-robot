@@ -117,5 +117,6 @@ def session_scope() -> Iterator[Session]:
 
 def get_session() -> Iterator[Session]:
     """Зависимость FastAPI."""
-    with session_scope() as session:
+    from .. import training
+    with (training.session() if training.active() else session_scope()) as session:
         yield session

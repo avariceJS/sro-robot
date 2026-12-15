@@ -155,6 +155,7 @@
 {% elif ocr_retry_notice == "existing" %}
 <p class="panel" role="status">Открыта ранее созданная попытка OCR.</p>
 {% endif %}
+{% if test_record %}<div class="notice info"><a href="{{ test_record }}">Открыть карточку в тестовом СРОАрбитре →</a></div>{% endif %}
 {% if kad_notice %}{% include "_kad_notice.html" %}{% endif %}
 {% if kad_source and task.status == TaskStatus.needs_review and newer_kad_review %}
 <p class="panel field-warning" role="status">Вы открыли предыдущий результат распознавания.
@@ -677,8 +678,9 @@
       <button type="submit" formaction="{{ local_action }}" formmethod="post" class="btn-secondary" name="save_and_exit" value="1">{{ 'Сохранить у нас' if pipeline else 'Сохранить на нашем сайте' if open_sro_form_available else 'Сохранить в нашей системе' }}</button>
       {% endif %}
       {% if direct_actions %}
-      <button type="submit" formaction="{{ advance_action }}" formmethod="post" class="btn-primary" name="save_to_sro" value="1">{{ 'Сохранить в СРО' if pipeline else 'Сохранить в СРОАрбитре' }}</button>
-      <p class="muted">При сохранении в СРОАрбитре робот проверит дубли и запишет данные без дополнительного подтверждения. Копия останется в нашей системе.</p>
+      <button type="submit" formaction="{{ advance_action }}" formmethod="post" class="btn-primary" name="{{ 'save_to_test' if test_mode else 'save_to_sro' }}" value="1">{{ 'Сохранить в СРО' if pipeline else 'Сохранить в СРОАрбитре' }}</button>
+      {% if test_mode %}<p class="muted">Карточка сохранится в тестовой базе и тестовом СРОАрбитре.</p>
+      {% else %}<p class="muted">При сохранении в СРОАрбитре робот проверит дубли и запишет данные без дополнительного подтверждения. Копия останется в нашей системе.</p>{% endif %}
       {% if can_prepare_assignment %}
       <details class="office-disclosure"><summary>Назначение по этому акту</summary>
       {% if assignment_needs_act_check %}<p>Сверьте основание для назначения с резолютивной частью PDF.</p>{% endif %}

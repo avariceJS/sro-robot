@@ -13,6 +13,7 @@ from starlette.datastructures import UploadFile
 
 from .deps import current_user
 from .params import DatabaseId
+from .. import training
 from ..db.base import get_session
 from ..db.models import IntakeOperation, IntakeSource, Task, User
 from ..observability import request_id_from_scope
@@ -89,7 +90,7 @@ def next_review(request: Request, user: User = Depends(current_user), db: Sessio
     task_id = bulk.next_kad_review(db, user.id, kad_review.held(request, user.id))
     target = f"/tasks/{task_id}?pipeline=1" if task_id else "/intake-history?source=kad"
     result = request.query_params.get("result")
-    if result in ("local", "queued", "held"):
+    if result in ("local", "queued", "held", "test"):
         target += "&result=" + result
     return RedirectResponse(target, status_code=303)
 
@@ -256,7 +257,7 @@ def check_stored_kad_date(
     document = task.document
     try:
         content, _, suffix = read_document(document.stored_path, document.content_hash,
-                                           settings.upload_dir, settings.upload_max_file_bytes)
+                                           training.upload_dir(), settings.upload_max_file_bytes)
     except (OSError, ValueError, TypeError):
         return redirect(review_url, kad_date_retry="missing_pdf")
     if suffix != ".pdf":

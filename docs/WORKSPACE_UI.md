@@ -1,5 +1,28 @@
 # Staff workspace
 
+## Local TEST workspace
+
+On the development Mac, run `SRO_ROBOT_ENV_FILE="$PWD/.local-run/local.env" .venv/bin/python scripts/dev/setup_training.py`
+with the local stack running. Repeat after schema changes. The command provisions
+a new loopback PostgreSQL database with Office migrations, independent data and a
+practice receipt table. It reserves IDs above one billion for practice employees,
+tasks, cards, operations and assignments. The local Office database must use
+the lower range. The switch is available only on a provisioned debug instance.
+
+The **TEST** switch changes workspaces across tabs for the same browser origin.
+Wait for active acquisition to stop before switching. Office sign-in still checks
+the active employee session. KAD acquisition and configured cloud recognition
+are real and can incur charges. The separate OCR job stays in its workspace even
+if the user switches back. TEST stores no SRO login session and never dispatches
+vendor jobs. Existing Office and vendor records do not populate this workspace.
+
+Use the normal review buttons. Saving to SRO writes an immutable local snapshot
+and returns a link under **Тестовый СРОАрбитр**. Finish an assignment before
+saving its practice snapshot. Opening the same version twice reuses its receipt.
+Switching off restores Office. Practice files, drafts and receipts persist for
+the next training session. They are never promoted to Office. Previously
+authorized Office jobs are unaffected by the switch.
+
 ## Main work areas
 
 At `/debtors/intake`, use a queue-capable KAD helper. Version 0.3.10 supports

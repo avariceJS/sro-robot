@@ -22,7 +22,9 @@ from sqlalchemy import text
 from starlette.middleware.sessions import SessionMiddleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
+from . import training
 from .api import (
+    routes_training,
     routes_assignments,
     routes_auth,
     routes_case_packages,
@@ -55,6 +57,7 @@ from .worker_health import has_fresh_worker_heartbeat
 STATIC_DIR = Path(__file__).resolve().parent / "web" / "static"
 logger = logging.getLogger(__name__)
 app = FastAPI(title="СРО-робот", docs_url="/api/docs" if settings.debug else None)
+app.add_middleware(training.WorkspaceMiddleware)
 app.add_middleware(
     SessionMiddleware,
     secret_key=settings.secret_key,
@@ -92,6 +95,7 @@ app.add_middleware(SafeAccessLogMiddleware)
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
 app.include_router(routes_auth.router)
+app.include_router(routes_training.router)
 app.include_router(routes_tasks.router)
 app.include_router(routes_upload_batches.router)
 app.include_router(routes_mixed_batches.router)

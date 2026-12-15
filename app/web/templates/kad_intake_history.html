@@ -59,7 +59,8 @@
         <td role="cell"><div class="kad-destinations">
           {% if act.review %}<a class="btn btn-secondary" href="{{ review_url }}">{{ 'Продолжить' if act.stage == 'held' else 'Сверить' }}</a>
           {% elif act.stage != 'finished' or not (act.card_id or act.saved_url or act.existing_url) %}<a href="{{ review_url }}">{{ 'Проверить ошибку' if act.stage == 'problem' else 'Открыть задание' }}</a>{% endif %}
-          {% if act.saved_url %}<a href="{{ act.saved_url }}" target="_blank" rel="noopener noreferrer">Открыть в СРОАрбитре ↗</a>
+          {% if act.test_record %}<a href="{{ act.test_record }}">Открыть в СРО · TEST</a>
+          {% elif act.saved_url %}<a href="{{ act.saved_url }}" target="_blank" rel="noopener noreferrer">Открыть в СРОАрбитре ↗</a>
           {% elif act.existing_url %}<a href="{{ act.existing_url }}" target="_blank" rel="noopener noreferrer">Найдена в СРО ↗</a>{% endif %}
           {% if act.card_id %}<a href="{{ url_for('debtor_card_page', debtor_id=act.card_id) }}">Карточка у нас</a>{% endif %}
           {% if act.assignment_id %}<a href="{{ url_for('assignment_page', assignment_id=act.assignment_id) }}">Назначение</a>{% endif %}

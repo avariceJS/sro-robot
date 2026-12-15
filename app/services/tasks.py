@@ -26,6 +26,7 @@ from sqlalchemy.orm import Session
 from sro_robot.core.models import card_to_fields
 from sro_robot.documents import DEFAULT_PROFILE
 from sro_robot.scenarios import DEFAULT_SCENARIO
+from .. import training
 from ..db.models import (
     Document,
     Event,
@@ -711,7 +712,7 @@ def _existing_document_file_matches(path: Path, content_hash: str) -> bool:
 
 def _stored_document_file_matches(path_value: str, content_hash: str) -> bool:
     """Check that a database-referenced document remains in private storage."""
-    root = Path(os.path.abspath(settings.upload_dir))
+    root = Path(os.path.abspath(training.upload_dir()))
     path = Path(os.path.abspath(path_value))
     if Path(os.path.abspath(path.parent)) != root:
         return False
@@ -776,7 +777,7 @@ def store_document(db: Session, filename: str, content: bytes | HashedDocumentCo
         return existing
 
     suffix = Path(filename).suffix.lower()
-    path = settings.upload_dir / f"{content_hash}{suffix}"
+    path = training.upload_dir() / f"{content_hash}{suffix}"
     try:
         _write_document_file(path, content)
     except FileExistsError:

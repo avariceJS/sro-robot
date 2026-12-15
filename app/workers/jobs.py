@@ -16,6 +16,7 @@ from sro_robot.platform import SroClient
 from sro_robot.platform.errors import SroError
 from sro_robot.scenarios import get_scenario
 
+from .. import training
 from ..db.base import engine, session_scope
 from ..db.models import Task, TaskStatus, User
 from ..db.schema import require_current_schema_revision
@@ -95,13 +96,24 @@ def _recognize_document(profile, path, budget, *, kad_source: dict | None):
     return card
 
 
+def recognize_training(task_id: int) -> None:
+    if task_id <= training.OFFSET:
+        raise ValueError("Invalid training task")
+    with training.workspace():
+        _recognize(task_id, training.session)
+
+
 def recognize(task_id: int) -> None:
     _require_current_worker_schema(task_id)
+    _recognize(task_id, session_scope)
+
+
+def _recognize(task_id, open_session):
     claim = None
     lease_mode = settings.ocr_task_leases_enabled
     content_hash = None
     try:
-        with session_scope() as db:
+        with open_session() as db:
             task = db.get(Task, task_id)
             if task is None:
                 return
@@ -152,7 +164,7 @@ def recognize(task_id: int) -> None:
             type(exc).__name__,
         )
         try:
-            with session_scope() as db:
+            with open_session() as db:
                 task = db.get(Task, task_id)
                 if task is not None:
                     if lease_mode:
@@ -188,7 +200,7 @@ def recognize(task_id: int) -> None:
 
     try:
         recognized_saved = False
-        with session_scope() as db:
+        with open_session() as db:
             task = db.get(Task, task_id)
             if task is not None and claim is None:
                 if not task_service.save_recognized(db, task, card):
@@ -217,7 +229,7 @@ def recognize(task_id: int) -> None:
         )
         return
 
-    if recognized_saved:
+    if recognized_saved and not training.active():
         if kad_source and type(intake_actor) is int and person_submission.enabled():
             from ..services import kad_review
             from .queues import _enqueue, sro_preview_queue, QueueUnavailable

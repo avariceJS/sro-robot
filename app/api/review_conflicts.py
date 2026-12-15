@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 
 from sro_robot.core.appointment_extract import APPOINTMENT_EVIDENCE_KEY
 
+from .. import training
 from ..db.models import AssignmentDraft, DebtorCardDraft, Task, TaskStatus, User
 from ..services import case_packages, fields, kad_import, kad_operations, ocr_retries, tasks
 from ..services.assignments import (
@@ -155,7 +156,7 @@ def review_recovery_response(
 
 def person_window_available(task: Task) -> bool:
     return (getattr(task, "scenario", None) == "person_card" and getattr(task, "preview_mode", "live_session") == "live_session"
-            and getattr(settings, "sro_local_person_window", False)
+            and not training.active() and getattr(settings, "sro_local_person_window", False)
             and not settings.sro_recognition_only and not settings.sro_existing_card_test_mode)
 
 

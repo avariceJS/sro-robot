@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% from "received_time.html" import received_time %}
+{% from "card_labels.html" import card_labels %}
+{% block title %}Тестовый СРОАрбитр{% endblock %}
+{% block content %}
+{% if record %}
+<p><a href="/test-registry">← Тестовый СРОАрбитр</a></p>
+<section class="panel">
+  <header class="app-page-heading">
+    <div><h1>{{ record.title }}</h1><p class="muted">{{ 'Карточка' if record.kind == 'card' else 'Назначение' }} №{{ record.id }} · Сохранено {{ received_time(record.saved_at) }}</p></div>
+    {% if record.kind == 'card' %}<a class="btn btn-primary" href="/debtors/{{ record.source_id }}">Карточка и назначения</a>
+    {% else %}<a class="btn" href="/assignments/{{ record.source_id }}">Открыть назначение</a>{% endif %}
+  </header>
+  <dl class="practice-values">
+    {% set labels = card_labels if record.kind == 'card' else dict({'case_number':'Номер дела','debtor':'Должник'}, **assignment_labels) %}
+    {% for key, label in labels.items() if record.data.get(key) %}
+    {% set value = record.data[key] %}
+    <dt>{{ label }}</dt>
+    <dd>{{ value }}</dd>
+    {% endfor %}
+  </dl>
+</section>
+{% else %}
+<header class="app-page-heading"><h1>Тестовый СРОАрбитр</h1><a href="/debtors/intake" class="btn">Добавить дела</a></header>
+<section class="panel">
+{% for row in rows[:50] %}
+  <div class="practice-row">
+    <span class="muted">{{ 'Карточка' if row.kind == 'card' else 'Назначение' }} №{{ row.id }}</span>
+    <a class="primary-link" href="/test-registry/{{ row.id }}">{{ row.title }}</a>
+    {{ received_time(row.saved_at) }}
+  </div>
+{% else %}
+  <p>Пока нет записей. Сверьте дело и нажмите «Сохранить в СРО».</p>
+{% endfor %}
+<nav class="pagination">{% if page > 1 %}<a href="?page={{ page-1 }}">Назад</a>{% endif %}{% if rows|length > 50 %}<a href="?page={{ page+1 }}">Дальше</a>{% endif %}</nav>
+</section>
+{% endif %}
+{% endblock %}

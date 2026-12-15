@@ -21,6 +21,7 @@ from sqlalchemy.orm import Session, joinedload
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import UploadFile
 
+from .. import training
 from ..db.base import get_session
 from ..db.models import AssignmentDocument, AssignmentDraft, DebtorCardDraft, User
 from sro_robot.core.validators import normalize_case_number
@@ -157,9 +158,9 @@ def assignment_documents_page(
         "files": files,
         "originals": {kind for kind, file in files.items() if Path(file.filename).suffix.casefold() == ".docx"},
         "forms_ready": "consent" in plan and all(state == "reviewed" for kind, _, state in rows if kind != "consent"),
-        "numbered_enabled": person_submission.enabled() and draft.status == "ready_for_review",
-        "eligibility_scope": next((slot["scope"] for slot in upload_slots if slot["kind"] == "eligibility"), None),
-        "sro_slots": [
+        "numbered_enabled": not training.active() and person_submission.enabled() and draft.status == "ready_for_review",
+        "eligibility_scope": None if training.active() else next((slot["scope"] for slot in upload_slots if slot["kind"] == "eligibility"), None),
+        "sro_slots": [] if training.active() else [
             slot for slot in upload_slots if slot["kind"] in PRINT_FORMS
             and (slot["kind"] not in files or files[slot["kind"]].scope_digest != slot["scope"])
         ],

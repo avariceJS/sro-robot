@@ -20,6 +20,7 @@ from starlette.datastructures import UploadFile as StarletteUploadFile
 from sqlalchemy import and_, select
 from sqlalchemy.orm import Session
 
+from .. import training
 from ..db.base import get_session
 from ..db.models import (
     MAX_INTAKE_FILENAME_CHARACTERS,
@@ -55,7 +56,7 @@ from ..services.tiff_preview import (
 )
 from ..services.fields import scenario_of
 from ..services.page_text import PAGE_TEXT_SLOTS, selectable_page_lines
-from ..services import assignments, kad_review, person_submission, sro_person_preview
+from ..services import assignments, kad_review, person_submission, sro_person_preview, training_registry
 from ..services.assignments import ENTITY_CARD_FIELDS, PREPARATION_KEY, reviewed_debtor_match
 from ..observability import request_id_from_scope
 from ..web.templates import templates
@@ -694,7 +695,7 @@ def task_document(
         content, media_type, suffix = read_document(
             str(document.stored_path),
             str(document.content_hash),
-            settings.upload_dir,
+            training.upload_dir(),
             settings.upload_max_file_bytes,
         )
     except (OSError, ValueError, TypeError):
@@ -773,7 +774,7 @@ def task_document_preview(
         content, media_type, suffix = read_document(
             str(document.stored_path),
             str(document.content_hash),
-            settings.upload_dir,
+            training.upload_dir(),
             read_limit,
         )
     except (OSError, ValueError, TypeError):
@@ -1198,13 +1199,16 @@ def task_page(
                 and (fields.card_of(task).address.value or "").strip()
             ),
             "submission_card": submission_card,
+            "test_record": training_registry.links(db, "card", [internal_card.id]).get(internal_card.id)
+                           if training.active() and internal_card else None,
             "kad_notice": kad_review.take_result(request, user.id),
             "pipeline": request.query_params.get("pipeline") == "1" and task.status == TaskStatus.needs_review
                         and bulk.can_review_kad(db, user.id, task.id),
             "kad_check": kad_review.report(task) if (task.recognized or {}).get(kad_import.SOURCE_KEY) else None,
             "kad_hint": kad_review.hints(db, user.id, [task]).get(task.id)
                         if (task.recognized or {}).get(kad_import.SOURCE_KEY) else None,
-            "direct_save_available": (
+            "direct_save_available": (training.active() and task.scenario in ("person_card", "entity_review")
+                                      and task.status in (TaskStatus.needs_review, TaskStatus.approved)) or (
                 person_submission.enabled() and task.scenario == "person_card"
                 and getattr(task, "preview_mode", None) == "live_session"
                 and getattr(user, "is_active", False) and bool((getattr(user, "sro_login", "") or "").strip())

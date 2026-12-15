@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-from fastapi import Depends, Request
+from fastapi import Depends, HTTPException, Request
 from sqlalchemy.orm import Session
 
-from ..db.base import get_session
+from .. import training
+from ..db.base import SessionLocal, get_session
 from ..db.models import User
 from ..services import auth
 
@@ -18,6 +19,27 @@ class NotAuthenticated(Exception):
 
 
 def current_user(request: Request, db: Session = Depends(get_session)) -> User:
+    if training.enabled():
+        for key in ("task_id", "debtor_id", "assignment_id", "operation_id"):
+            value = request.path_params.get(key)
+            if (value and str(value).isdecimal()
+                    and (len(str(value)) > 10 or (int(value) > training.OFFSET) != training.active())):
+                raise HTTPException(409, "Режим изменился. Откройте дело заново из очереди.")
+    if training.active():
+        if request.scope["route"].name in {
+            "task_refresh_owned_preview", "task_retry_owned_preview_refresh", "task_run", "submit_person_card",
+            "resume_person_card", "redeliver_person_card", "task_prepare_sro_form", "task_decision",
+            "check_assignment_registry", "assignment_bindings", "receive_eligibility", "receive_assignment_forms",
+            "open_eligibility_source", "prepare_mixed_upload_batch", "save_mixed_upload_batch",
+            "reconcile_mixed_local_finalization", "create_assignment_after_sro_save",
+        } or request.url.path.endswith("/sro-person-preview"):
+            raise HTTPException(403, "В TEST доступ к СРОАрбитру отключён.")
+        with SessionLocal() as office:
+            return training.employee(db, _authenticated(request, office))
+    return _authenticated(request, db)
+
+
+def _authenticated(request, db):
     user_id = request.session.get(SESSION_USER_KEY)
     token = request.session.get(SESSION_TOKEN_KEY)
     if (
