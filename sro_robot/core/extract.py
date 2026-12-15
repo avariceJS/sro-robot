@@ -784,7 +784,7 @@ def _address_caption_title(text: str, offset: int, case_number: str) -> re.Match
     docket = _DECISION_CASE_LINE.search(text, 0, limit)
     if (title and docket and re.search(r"\bарбитражный[ \t]+суд\b", text[:title.start()], re.I)
             and _outside_quotes(text, docket.start())
-            and validators.normalize_case_number(docket["number"]) == case_number):
+            and normalize_document_case_number(docket["number"]) == case_number):
         return title
     return None
 
@@ -1405,7 +1405,7 @@ def _continued_proceeding_person(text: str) -> _ApplicationCandidate | None:
     caption = _CASE_LINE.search(text, 0, min(1300, _page_window_end(text, 0, heading.start())))
     if not caption or not _outside_quotes(text, caption.start()):
         return None
-    case = validators.normalize_case_number(caption["value"])
+    case = normalize_document_case_number(caption["value"])
     if _case_candidates(text) != {case}:
         return None
     history = list(_PRIOR_BANKRUPTCY_JUDGMENT.finditer(text, caption.end(), heading.start()))
@@ -1414,7 +1414,7 @@ def _continued_proceeding_person(text: str) -> _ApplicationCandidate | None:
     judgment = history[0]
     normalized = morph.person_triplet(tuple(judgment["name"].split()))
     if (not normalized or _role_identity_key(judgment["name"]) != _role_identity_key(order["name"])
-            or validators.normalize_case_number(judgment["case"]) != case
+            or normalize_document_case_number(judgment["case"]) != case
             or not _outside_quotes(quotation_context, judgment.start())
             or not _court_finding_precedes(quotation_context, judgment.start())
             or not _outside_quotes(text, judgment.start()) or not _party_context_current(text, judgment.start())
@@ -2065,33 +2065,47 @@ def _header(text: str) -> str:
 
 # --- отдельные поля ---------------------------------------------------------
 
-# One evidenced case-family grammar for selection, source spans and conflicts.
+# Keep the ordinary grammar for formal assignment documents. OCR additionally
+# accepts a numeric sub-index before the year and retains the whole printed span.
 CASE_NUMBER_TOKEN = r"(?:[АA]\s?\d{1,2}|СИП)\s?[-–—]\s?\d{1,7}\s?/\s?\d{4}"
+_INDEXED_CASE_TOKEN = (
+    r"[АA][ \t]?\d{1,2}[ \t]?[-–—][ \t]?\d{1,7}[ \t]?[-–—][ \t]?\d{1,7}[ \t]?/[ \t]?\d{4}"
+    r"(?![-–—/]\w|[ \t]*[-–—/][ \t]*\d)"
+)
+DOCUMENT_CASE_NUMBER_TOKEN = rf"(?:{CASE_NUMBER_TOKEN}|{_INDEXED_CASE_TOKEN})"
 _PRIOR_BANKRUPTCY_JUDGMENT = re.compile(
     r"(?im)^[ \t]*решением[ \t\r\n]+арбитражного[ \t\r\n]+суда"
     r"[ \t\r\n]+[А-ЯЁа-яё \t\r\n-]{2,100}?[ \t\r\n]+от[ \t\r\n]+"
     r"(?P<date>\d{1,2}\.\d{1,2}\.\d{4})"
     r"(?:[ \t\r\n]+\(резолютивная[ \t\r\n]+[А-ЯЁа-яё \t\r\n]{1,60}"
     r"[ \t\r\n]+от[ \t\r\n]+\d{1,2}\.\d{1,2}\.\d{4}\))?"
-    rf"[ \t\r\n]+по[ \t\r\n]+делу[ \t\r\n]+(?:[№N][ \t]*)?(?P<case>{CASE_NUMBER_TOKEN})"
+    rf"[ \t\r\n]+по[ \t\r\n]+делу[ \t\r\n]+(?:[№N][ \t]*)?(?P<case>{DOCUMENT_CASE_NUMBER_TOKEN})"
     rf"[ \t\r\n]+(?P<name>{_OPERATIVE_NAME})[ \t\r\n]*\((?P<bio>{_OPERATIVE_BIOGRAPHY})\)"
     r"[ \t\r\n]+признан[а]?[ \t\r\n]+несостоятельн(?:ым|ой)[ \t\r\n]*\([ \t]*банкротом[ \t]*\)",
 )
 # Preserve the existing compact-only unlabelled fallback; labelled occurrences
 # and the all-occurrence integrity scan retain optional single whitespace.
-CASE_NUMBER_COMPACT_TOKEN = CASE_NUMBER_TOKEN.replace(r"\s?", "")
+CASE_NUMBER_COMPACT_TOKEN = DOCUMENT_CASE_NUMBER_TOKEN.replace(r"\s?", "").replace(r"[ \t]?", "")
+
+
+def normalize_document_case_number(value: str) -> str:
+    """Strip a numeric sub-index only from a complete printed arbitration docket."""
+    cleaned = validators.normalize_case_number(value)
+    if cleaned and "\f" not in value and re.fullmatch(_INDEXED_CASE_TOKEN, cleaned):
+        return re.sub(r"-\d+(?=/)", "", cleaned)
+    return cleaned
 
 
 def find_case_number(text: str) -> Optional[str]:
     patterns = (
-        rf"[Дд]ело\s*[№N]?\s*({CASE_NUMBER_TOKEN})\b",
-        rf"[№N]\s*({CASE_NUMBER_TOKEN})\b",
+        rf"[Дд]ело\s*[№N]?\s*({DOCUMENT_CASE_NUMBER_TOKEN})\b",
+        rf"[№N]\s*({DOCUMENT_CASE_NUMBER_TOKEN})\b",
         rf"\b({CASE_NUMBER_COMPACT_TOKEN})\b",
     )
     for pattern in patterns:
-        m = re.search(pattern, text)
+        m = re.search(pattern, text, re.I)
         if m:
-            return validators.normalize_case_number(m.group(1))
+            return normalize_document_case_number(m.group(1))
     return None
 
 
@@ -2139,9 +2153,9 @@ def _case_candidates(text: str) -> set[str]:
 
 def _case_candidate_locations(text: str) -> tuple[tuple[str, int, int], ...]:
     return tuple(
-        (validators.normalize_case_number(match.group(0)), match.start(), match.end())
+        (normalize_document_case_number(match.group(0)), match.start(), match.end())
         for match in re.finditer(
-            rf"\b{CASE_NUMBER_TOKEN}\b", text
+            rf"\b{DOCUMENT_CASE_NUMBER_TOKEN}\b", text, re.I
         )
     )
 
@@ -2181,11 +2195,11 @@ _DECISION_CASE_LINE = re.compile(
     rf"(?im)^[ \t]*(?:(?P<column_date>(?P<column_quote>«)?\d{{1,2}}(?(column_quote)»)"
     rf"[ \t]+(?:{MONTHS_RE})[ \t]+\d{{4}})[ \t]+(?:года|г\.?)[ \t]+)?"
     r"(?:г\.[ \t]*[а-яё-]+(?:[ \t]+[а-яё-]+){0,3}[ \t]+)?"
-    rf"дело[ \t]+[№N][ \t]*(?P<number>{CASE_NUMBER_TOKEN})[ \t]*\r?\n",
+    rf"дело[ \t]+[№N][ \t]*(?P<number>{DOCUMENT_CASE_NUMBER_TOKEN})[ \t]*\r?\n",
 )
 _PDF_NUMERIC_DECISION_CASE_LINE = re.compile(
     rf"^[ \t]*(?P<column_date>\d{{2}}\.\d{{2}}\.\d{{4}})[ \t]+"
-    rf"дело[ \t]+№[ \t]*(?P<number>{CASE_NUMBER_TOKEN})[ \t]*\r?\n", re.I | re.M,
+    rf"дело[ \t]+№[ \t]*(?P<number>{DOCUMENT_CASE_NUMBER_TOKEN})[ \t]*\r?\n", re.I | re.M,
 )
 _BANKRUPTCY_DECISION_SUBTITLE = re.compile(
     r"[ \t\r\n]*о[ \t]+признании[ \t]+должника[ \t]+банкротом[ \t]+и[ \t]+об[ \t]+"
@@ -2239,7 +2253,7 @@ _DECISION_ANNOUNCEMENT_CAPTION = re.compile(
     rf"(?:объявлена|оглашена)[ \t]+(?P<announced>{_CAPTION_DATE})[ \t]*(?:г\.?|года)?[ \t]*\)"
     r"[ \t]*\r?\n(?:[ \t]*\r?\n)*"
     r"[ \t]*(?:г\.[ \t]*[а-яё-]+(?:[ \t]+[а-яё-]+){0,3}[ \t]+)?"
-    rf"дело[ \t]+[№N][ \t]*(?P<case>{CASE_NUMBER_TOKEN})[ \t]*\r?\n"
+    rf"дело[ \t]+[№N][ \t]*(?P<case>{DOCUMENT_CASE_NUMBER_TOKEN})[ \t]*\r?\n"
     rf"[ \t]*(?P<issued>{_CAPTION_DATE}){_CAPTION_DATE_END}", re.I,
 )
 
@@ -2249,7 +2263,7 @@ def _decision_subtitle_date(text, title, caption_limit, expected_case):
         return None
     pair = _DECISION_ANNOUNCEMENT_CAPTION.match(text, title.end(), caption_limit)
     if not pair or (expected_case
-                    and validators.normalize_case_number(pair["case"]) != validators.normalize_case_number(expected_case)):
+                    and normalize_document_case_number(pair["case"]) != normalize_document_case_number(expected_case)):
         return None
     if not re.search(r"\bарбитражный[ \t]+суд\b", text[:title.start()], re.I):
         return None
@@ -2290,7 +2304,7 @@ def _decision_full_text_date(
             return subtitle_date
     case = numeric_case_row or _DECISION_CASE_LINE.search(text, title.end(), min(title.end() + 250, caption_limit))
     if not case or (
-        expected_case and validators.normalize_case_number(case['number']) != validators.normalize_case_number(expected_case)
+        expected_case and normalize_document_case_number(case['number']) != normalize_document_case_number(expected_case)
     ):
         return None
     if (not _outside_quotes(text, case.start())
@@ -2475,7 +2489,7 @@ _PDF_PRIOR_PROCEEDINGS_DOCKET = re.compile(
     r"(?:[ \t\r\n]+(?:исковое[ \t\r\n]+)?заявление[ \t\r\n]+"
     r"принято[ \t\r\n]+к[ \t\r\n]+производству[ \t\r\n]+суда[ \t]*,)?"
     r"[ \t\r\n]+возбуждено[ \t\r\n]+производство[ \t\r\n]+по[ \t\r\n]+делу[ \t\r\n]*(?:№[ \t]*)?"
-    rf"(?P<case>{CASE_NUMBER_TOKEN})\b"
+    rf"(?P<case>{DOCUMENT_CASE_NUMBER_TOKEN})\b"
     r"(?:[ \t]*/[ \t]*л\.[ \t]*д\.[ \t]*\d{1,4}(?:[ \t]*[-–—][ \t]*\d{1,4})?[ \t]*/)?"
     r"[ \t]*\.[ \t]*\r?$", re.I | re.M,
 )
@@ -2513,6 +2527,7 @@ _PDF_LATER_SINGLE_JUDGE_COMPOSITION = re.compile(
 _PDF_DOCKET_LINE = re.compile(
     rf"(?:^|(?<=\f))[ \t]*(?:(?P<date>{_CAPTION_DATE})(?:[ \t]+(?:года|г\.?))?[ \t]+)?"
     rf"(?:{_DETERMINATION_CITY}[ \t]+)?дело[ \t]+[№N][ \t]*(?P<case>"
+    + rf"{_INDEXED_CASE_TOKEN}|"
     + CASE_NUMBER_TOKEN.replace(r"\d{4}", r"(?:\d{4}|\d{2})")
     + r")(?:[ \t]*-[ \t]*(?P<suffix>\d{1,3}))?[ \t]*\r?$", re.I | re.M,
 )
@@ -2561,14 +2576,14 @@ _RETURN_ORDER_SUBTITLE = r"[ \t\r\n]*о[ \t]+возвращении[ \t]+(?:ис
 _RETURN_ORDER_CAPTION = re.compile(
     _RETURN_ORDER_SUBTITLE +
     r"(?:[ \t]*\r?\n)*"
-    rf"[ \t]*(?-i:{_DETERMINATION_CITY})[ \t]+№[ \t]*(?P<case>{CASE_NUMBER_TOKEN})"
+    rf"[ \t]*(?-i:{_DETERMINATION_CITY})[ \t]+№[ \t]*(?P<case>{DOCUMENT_CASE_NUMBER_TOKEN})"
     r"(?:[ \t]*-\d{1,3}[ \t]*-\d{1,3}|[ \t]*\r?\n[ \t]*\d{1,3}[ \t]*-[ \t]*\d{1,3})?"
     rf"[ \t]*\r?\n(?:[ \t]*\r?\n)*[ \t]*(?P<date>{_CAPTION_DATE}){_CAPTION_DATE_END}",
     re.I,
 )
 _SIP_DATED_DOCKET = (
     rf"[ \t]*(?P<date>{_CAPTION_DATE})[ \t]+(?:года|г\.)[ \t]+"
-    rf"дело[ \t]+№[ \t]*(?P<case>{CASE_NUMBER_TOKEN})[ \t]*\r?$"
+    rf"дело[ \t]+№[ \t]*(?P<case>{DOCUMENT_CASE_NUMBER_TOKEN})[ \t]*\r?$"
 )
 _SIP_RETURN_ORDER_CAPTION = re.compile(
     _RETURN_ORDER_SUBTITLE +
@@ -2633,14 +2648,14 @@ def _printed_issue_caption(
         case_scope = text[:body.start() + composition_end]
     if abbreviated_case or standalone_decision_date:
         short_case = expected_case[:-4] + expected_case[-2:]
-        short_candidates = {validators.normalize_case_number(match[0]) for match in
+        short_candidates = {normalize_document_case_number(match[0]) for match in
                             re.finditer(rf"\b{_KAD_ABBREVIATED_CASE_TOKEN}\b", case_scope, re.I)}
         if short_candidates - {short_case}:
             return None
     if abbreviated_case:
         cases = list(_KAD_ABBREVIATED_CASE_LABEL.finditer(header))
         case_matches = (len(cases) == 1 and cases[0].start() >= title.end()
-                        and validators.normalize_case_number(cases[0]["value"]) == short_case
+                        and normalize_document_case_number(cases[0]["value"]) == short_case
                         and not _case_candidates(header))
     else:
         cases = list(_CASE_LINE.finditer(header))
@@ -2846,7 +2861,7 @@ def _native_paired_decision_caption(
                 and _native_regional_issuer(text, case, "решение", issuer)
                 and not _PDF_LATER_CAPTION_DATE.search(text, body.end())
                 and not _PDF_EXPLICIT_CURRENT_DECISION_DATE.search(text, body.end())
-                and not any(row['date'] or validators.normalize_case_number(row['case']) not in same_case
+                and not any(row['date'] or normalize_document_case_number(row['case']) not in same_case
                             for row in _PDF_DOCKET_LINE.finditer(text, body.end()))
                 and not any(line['composition'] or not line['court']
                             for line in _PDF_ACT_COURT_LINE.finditer(text, page_end))
@@ -2872,7 +2887,7 @@ def _native_return_order_date(text: str, case: str) -> tuple[str, int, int] | No
             or _OTHER_ACT_TITLE.search(text, title.end()) or _CAPTION_ATTACHMENT_LINE.search(text, 0, title.start())):
         return None
     caption = _RETURN_ORDER_CAPTION.match(text, title.end(), page_end)
-    if not caption or not case.startswith('А') or validators.normalize_case_number(caption['case']) != case:
+    if not caption or not case.startswith('А') or normalize_document_case_number(caption['case']) != case:
         return None
     masthead = text[:title.start()]
     courts = list(_PDF_COURT_MASTHEAD.finditer(masthead))
@@ -2906,12 +2921,12 @@ def _native_return_order_date(text: str, case: str) -> tuple[str, int, int] | No
 
 
 def _native_pdf_caption_docket_matches(text: str, case: str, *, allow_missing: bool = False) -> bool:
-    cases = {validators.normalize_case_number(match[0])
-             for match in re.finditer(rf"\b{CASE_NUMBER_TOKEN}\b", text, re.I)}
+    cases = {normalize_document_case_number(match[0])
+             for match in re.finditer(rf"\b{DOCUMENT_CASE_NUMBER_TOKEN}\b", text, re.I)}
     short_case_token = CASE_NUMBER_TOKEN.replace(r"\d{4}", r"\d{2}")
     short_case = case[:-4] + case[-2:]
     return (cases == {case} or (allow_missing and not cases)) and all(
-        validators.normalize_case_number(match[0]) == short_case
+        normalize_document_case_number(match[0]) == short_case
         for match in re.finditer(rf"\b{short_case_token}\b", text, re.I)
     )
 
@@ -2928,7 +2943,7 @@ def _native_sip_return_order_caption(
             or _OTHER_ACT_TITLE.search(text, title.end())):
         return None
     caption = _SIP_RETURN_ORDER_CAPTION.match(text, title.end(), page_end)
-    if not caption or validators.normalize_case_number(caption['case']) != case:
+    if not caption or normalize_document_case_number(caption['case']) != case:
         return None
     officer = re.compile(
         rf"[ \t\r\n]*{_SIP_JUDGE_PREFIX}"
@@ -3055,7 +3070,7 @@ def _native_regional_issuer(
                         if require_named_opening else _COURT_FINDINGS)
     findings = findings_pattern.search(first_page, composition.end())
     opening_end = findings.start() if findings and _outside_quotes(first_page, findings.start()) else len(first_page)
-    if (not judge or len(dockets) != 1 or validators.normalize_case_number(dockets[0]['value']) != case
+    if (not judge or len(dockets) != 1 or normalize_document_case_number(dockets[0]['value']) != case
             or not _direct_act_context(first_page, composition.end() + judge.end())
             or any(_REPRODUCED_ORDER.search(line) for line in first_page.splitlines())
             or _PDF_REPRODUCED_ACT_NOTICE.search(first_page)
@@ -3117,7 +3132,7 @@ def _native_regional_issuer(
                 or (require_named_opening and (_PDF_LOCALITY_DATE.search(body)
                                                or _CAPTION_SEPARATE_DISPOSITION.search(body)))
                 or any(row['date'] or (exact_caption and (
-                    validators.normalize_case_number(row['case']) not in same_case
+                    normalize_document_case_number(row['case']) not in same_case
                     or (row['suffix'] and row['suffix'] != qualifier)
                     or (require_named_opening and _PDF_DATE_BELOW_DOCKET.match(body, row.end()))
                 )) for row in _PDF_DOCKET_LINE.finditer(body))):
@@ -3203,7 +3218,7 @@ def _native_sip_court_caption(text: str, case: str, *, named_panel: bool = False
     if len(courts) != 1 or not courts[0]['sip'] or courts[0].start() >= title.start():
         return None
     dockets = list(_CASE_LINE.finditer(header, title.end()))
-    if (len(dockets) != 1 or validators.normalize_case_number(dockets[0]['value']) != case
+    if (len(dockets) != 1 or normalize_document_case_number(dockets[0]['value']) != case
             or not all(_outside_quotes(header, position) for position in (
                 courts[0].start(), title.start(), dockets[0].start(), len(header),
             )) or not _party_context_current(header, title.start())):
@@ -3220,7 +3235,7 @@ def _native_sip_termination_caption(
     if not title or not title['determination']:
         return None
     caption = _SIP_TERMINATION_CAPTION.match(text, title.end(), page_end)
-    if (not caption or validators.normalize_case_number(caption['case']) != case
+    if (not caption or normalize_document_case_number(caption['case']) != case
             or not (court := _native_sip_court_caption(text, case, named_panel=True))
             or not _PDF_MASTHEAD_PREFIX.fullmatch(text[:court.start()])
             or _PDF_REPRODUCED_ACT_NOTICE.search(text, 0, caption.end())
@@ -3256,7 +3271,7 @@ def _native_first_page_without_prior_proceedings(
         return None
     reference = _PDF_PRIOR_PROCEEDINGS_DOCKET.search(first_page, findings.end())
     if (not reference or not _outside_quotes(first_page, reference.start())
-            or validators.normalize_case_number(reference['case']) == case):
+            or normalize_document_case_number(reference['case']) == case):
         return None
     before_reference = first_page[findings.end():reference.start()].strip()
     if before_reference and not before_reference.endswith("."):
@@ -3288,7 +3303,7 @@ def _native_decision_docket_with_later_references(
     if not title:
         return None
     labelled = list(_CASE_LINE.finditer(first_page, title.end(), min(title.end() + 250, len(first_page))))
-    if len(labelled) != 1 or validators.normalize_case_number(labelled[0]['value']) != case:
+    if len(labelled) != 1 or normalize_document_case_number(labelled[0]['value']) != case:
         return None
     if not _native_pdf_caption_docket_matches(first_page, case):
         check_text = _native_first_page_without_prior_proceedings(first_page, title, case, issue_value)
@@ -3299,11 +3314,11 @@ def _native_decision_docket_with_later_references(
         attachment = _CAPTION_ATTACHMENT_LINE.search(caption)
         if not (attachment or _PDF_COURT_MASTHEAD.search(caption)):
             continue
-        if any(validators.normalize_case_number(match['number']) != case
+        if any(normalize_document_case_number(match['number']) != case
                for pattern in (_DECISION_CASE_LINE, _PDF_NUMERIC_DECISION_CASE_LINE)
                for match in pattern.finditer(caption)):
             return None
-        if attachment and any(validators.normalize_case_number(match['value']) != case[:-4] + case[-2:]
+        if attachment and any(normalize_document_case_number(match['value']) != case[:-4] + case[-2:]
                               for match in _KAD_ABBREVIATED_CASE_LABEL.finditer(caption)):
             return None
     return labelled[0]
@@ -3389,7 +3404,7 @@ def _native_decision_disposition_title(text: str, case: str) -> re.Match[str] | 
             or not _native_pdf_caption_docket_matches(first_page, case)):
         return None
     dockets = list(_DECISION_CASE_LINE.finditer(first_page, title.end(), ruling.start()))
-    return title if len(dockets) == 1 and validators.normalize_case_number(dockets[0]["number"]) == case else None
+    return title if len(dockets) == 1 and normalize_document_case_number(dockets[0]["number"]) == case else None
 
 
 def _retain_pdf_caption_metadata(card, variants: list[str], budget, expected_kad_case: str | None) -> set[str]:
@@ -4184,7 +4199,7 @@ def _historical_practitioner_biographies(reading: str) -> Iterator[str]:
         # A reported appointment must continue an identified court history.
         transition = _HISTORICAL_MANAGER_TRANSITION.match(reading, judgment.end(), heading.start())
         match = _HISTORICAL_FINANCIAL_MANAGER.match(reading, transition.end(), heading.start()) if transition else None
-        if (not match or validators.normalize_case_number(judgment["case"]) != case
+        if (not match or normalize_document_case_number(judgment["case"]) != case
                 or not _outside_quotes(continuous, judgment.start())
                 or not _outside_quotes(continuous, match.start())
                 or not _party_context_current(continuous, judgment.start())
@@ -4473,8 +4488,8 @@ def _literal_self_filing_name(text: str, candidate: _ApplicationCandidate) -> tu
         if len(matches) > 8:
             return None
     if matches and len({
-        validators.normalize_case_number(label[1])
-        for label in re.finditer(rf"\bдело\s*(?:№|N[оoº°]?|Мº)?\s*({CASE_NUMBER_TOKEN})\b", page, re.I)
+        normalize_document_case_number(label[1])
+        for label in re.finditer(rf"\bдело\s*(?:№|N[оoº°]?|Мº)?\s*({DOCUMENT_CASE_NUMBER_TOKEN})\b", page, re.I)
     }) > 1:
         return None
     for start, parts in matches:

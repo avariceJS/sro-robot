@@ -7,7 +7,8 @@ import re
 
 from . import morph
 from .extract import (
-    CASE_NUMBER_TOKEN, _KAD_ABBREVIATED_CASE_TOKEN, MONTHS, MONTHS_RE, NAME_TRIPLE, WORD,
+    normalize_document_case_number,
+    DOCUMENT_CASE_NUMBER_TOKEN, _KAD_ABBREVIATED_CASE_TOKEN, MONTHS, MONTHS_RE, NAME_TRIPLE, WORD,
     ROLE_BOUNDARY, _FOREIGN_BIOGRAPHY_PERSON, _PATRONYMIC_SHAPE, _QUOTE_PAIRS,
     _APPEAL_ARGUMENT_INTRO, _CAPTION_ACT_NAME, _CAPTION_REPORT, _COPIED_ACT_INTRO, _DECISION_CASE_LINE, _DECISION_TITLE,
     _DETERMINATION_DATE_REFERENCE, _OTHER_ACT_TITLE, _PETITION_SELF_REQUEST, _REFERENCED_DECISION_TITLE,
@@ -21,7 +22,7 @@ from .entity_extract import (
 )
 from .models import Field
 from .person_attributes import detect_person_attributes
-from .validators import digits, normalize_case_number
+from .validators import digits
 
 _TITLE = re.compile(
     r"^[ \t]*(?:о[ \t]*п[ \t]*р[ \t]*е[ \t]*д[ \t]*е[ \t]*л[ \t]*е[ \t]*н[ \t]*и[ \t]*е"
@@ -39,19 +40,19 @@ _QUOTED_HEADING = re.compile(
     r"[^:\f]{0,150}\b(?:постановлено|решено|определено))\s*:[ \t\r\n«„\"']*\Z",
     re.I,
 )
-_CASE_LINE = re.compile(rf"\bдело\s*(?:№|N[оoº°]?|Мº)?\s*(?P<value>{CASE_NUMBER_TOKEN})\b", re.I)
+_CASE_LINE = re.compile(rf"\bдело\s*(?:№|N[оoº°]?|Мº)?\s*(?P<value>{DOCUMENT_CASE_NUMBER_TOKEN})\b", re.I)
 _CAPTION_CASE_ROW = re.compile(
     rf"^[ \t]*(?:(?:дело[ \t]+(?:№|N[оoº°]?|М[оoº°]?)?[ \t]*)|(?:№[ \t]*))?"
-    rf"(?P<value>{CASE_NUMBER_TOKEN})[ \t]*\r?$", re.I | re.M,
+    rf"(?P<value>{DOCUMENT_CASE_NUMBER_TOKEN})[ \t]*\r?$", re.I | re.M,
 )
 _RUNNING_CASE_HEADER = re.compile(
-    rf"[ \t\r\n]*(?:(?P<page>\d{{1,3}})[ \t]+)?(?P<value>{CASE_NUMBER_TOKEN})[ \t\r\n]*",
+    rf"[ \t\r\n]*(?:(?P<page>\d{{1,3}})[ \t]+)?(?P<value>{DOCUMENT_CASE_NUMBER_TOKEN})[ \t\r\n]*",
     re.I,
 )
 _CITY_DOCKET_ROW = re.compile(
     rf"^[ \t]*(?i:г\.)[ \t]+[А-ЯЁ][а-яё-]{{1,48}}"
     rf"(?:[ \t]+[А-ЯЁ][а-яё-]{{1,48}}){{0,2}}[ \t]+(?i:дело)[ \t]+[№N][ \t]*"
-    rf"(?P<value>{CASE_NUMBER_TOKEN})[ \t]*\r?$", re.M,
+    rf"(?P<value>{DOCUMENT_CASE_NUMBER_TOKEN})[ \t]*\r?$", re.M,
 )
 _SHORT_CAPTION_CASE = re.compile(
     r"^[ \t]*дело[ \t]*(?:№|N[оoº°]?|М[оoº°]?)[ \t]*"
@@ -451,7 +452,7 @@ def _direct_court_findings(text, start, end):
 def _findings_caption_cases(header):
     header = header.split('\f', 1)[0]
     return {
-        normalize_case_number(match[group])
+        normalize_document_case_number(match[group])
         for pattern, group in (
             (_CAPTION_CASE_ROW, 'value'), (_DECISION_CASE_LINE, 'number'), (_CITY_DOCKET_ROW, 'value'),
         )
@@ -755,7 +756,7 @@ def appointment_requested_filer(text):
     findings = _COURT_FINDINGS.search(text, title.end(), heading.start()) if title else None
     filing = _APPLICATION.search(text, findings.end(), heading.start()) if findings else None
     cases = ({case for case, *_ in _case_candidate_locations(text)}
-             | {normalize_case_number(match['value']) for match in _CASE_LINE.finditer(text)})
+             | {normalize_document_case_number(match['value']) for match in _CASE_LINE.finditer(text)})
     if (len(cases) != 1 or not filing or not _outside_quotes(text, title.start())
             or not filing['pronoun'] or filing['creditor']
             or not re.match(r'поступил[оа]\s+заявление\b', filing[0], re.I)
@@ -854,7 +855,7 @@ def appointment_caption_subject(text):
 def appointment_caption_subject_conflicts(text, candidate, case):
     """Do not turn an inferred role into a substitute for competing evidence."""
     if ({value for value, *_ in _case_candidate_locations(text)}
-            | {normalize_case_number(match['value']) for match in _CASE_LINE.finditer(text)}) - {case}:
+            | {normalize_document_case_number(match['value']) for match in _CASE_LINE.finditer(text)}) - {case}:
         return True
     return bool(_CAPTION_NAMED_ADVERSE_ROLE.search(text) or any(
         not same_appointment_name(candidate, _name_value(match['name']))
@@ -917,7 +918,7 @@ def appointment_filing_biography(text: str):
                if _party_evidence_current(text, match.start(), match.end())]
     if len(dockets) != 1:
         return None
-    docket = normalize_case_number(dockets[0]['value'])
+    docket = normalize_document_case_number(dockets[0]['value'])
     if (_case_candidates(text) != {docket}
             or appointment_caption_subject_conflicts(text[filing.start():heading.start()], filing['name'], docket)
             or debtor_filing_contradicts(text)):
@@ -1163,7 +1164,7 @@ def _pdf_manager_quote_scope(text: str, start: int) -> str:
         return text
     (case,) = cases
     short_case = case[:-4] + case[-2:]
-    if any(normalize_case_number(match[0]) != short_case for match in
+    if any(normalize_document_case_number(match[0]) != short_case for match in
            re.finditer(rf"\b{_KAD_ABBREVIATED_CASE_TOKEN}\b", text, re.I)):
         return text
     unmatched = []
@@ -1206,7 +1207,7 @@ def _preceding_instruction_character(text, start, position, *, check_running_hea
             or (header['page'] and int(header['page']) != _source_page_at(text, position))
             or not _direct_act_context(text, position)):
         return previous
-    case = normalize_case_number(header['value'])
+    case = normalize_document_case_number(header['value'])
     if _findings_caption_cases(text[:start]) != {case} or _case_candidates(text[:position]) != {case}:
         return previous
     before_page = page_break - 1
@@ -1432,7 +1433,7 @@ def extract_appointment_fields(
                     'source_start': start, 'source_end': end, 'source_page': _source_page_at(text, start),
                 })
 
-        cases = [(normalize_case_number(m['value']), *m.span('value')) for m in _CASE_LINE.finditer(header)]
+        cases = [(normalize_document_case_number(m['value']), *m.span('value')) for m in _CASE_LINE.finditer(header)]
         pdf_decision_date = verified_decision_date if not title and len(variants) == 1 and index == 0 else None
         decision_date = (pdf_decision_date or _decision_full_text_date(text)) if not title else None
         act_dates = list(_appointment_caption_dates(header, title)) if title else [decision_date] if decision_date else []
@@ -1443,7 +1444,7 @@ def extract_appointment_fields(
                 and _outside_quotes(header, m.start())]
         if not cases and title:
             if rows:
-                cases = [(normalize_case_number(m['value']), *m.span('value')) for m in rows]
+                cases = [(normalize_document_case_number(m['value']), *m.span('value')) for m in rows]
             if not cases and len(abbreviated) == 1 and len({day for day, *_ in act_dates}) == 1:
                 year = act_dates[0][0][-4:]
                 row = abbreviated[0]
@@ -1451,20 +1452,20 @@ def extract_appointment_fields(
                         and '\f' not in header[:max(title.end(), row.end(), act_dates[0][2])]
                         and _outside_quotes(_CAPTION_DAY_QUOTE.sub(r'\1 ', header), act_dates[0][1])
                         and _outside_quotes(header, row.start())):
-                    number = normalize_case_number(row['value'])[:-2] + year
+                    number = normalize_document_case_number(row['value'])[:-2] + year
                     cases = [(number, *row.span('value'))]
                     short_case = True
             if not cases and not abbreviated:
                 cases = [(v, start + title.end(), end + title.end())
                          for v, start, end in _case_candidate_locations(header[title.end():])]
         if abbreviated and cases:
-            known = {case for case, *_ in cases} | {normalize_case_number(m['value']) for m in rows}
-            if len(known) != 1 or any(normalize_case_number(m['value']) not in
+            known = {case for case, *_ in cases} | {normalize_document_case_number(m['value']) for m in rows}
+            if len(known) != 1 or any(normalize_document_case_number(m['value']) not in
                                       {case[:-4] + case[-2:] for case in known} for m in abbreviated):
                 cases = []
         if index >= len(variants) and primary_cases:
             identified = {value for value, *_ in cases} or {
-                normalize_case_number(match['value']) for match in _CASE_LINE.finditer(text)
+                normalize_document_case_number(match['value']) for match in _CASE_LINE.finditer(text)
             }
             if identified - primary_cases:
                 continue

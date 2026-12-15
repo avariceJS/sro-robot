@@ -14,6 +14,7 @@ from datetime import datetime
 
 from . import morph, validators
 from .extract import (
+    normalize_document_case_number,
     NAME_TRIPLE,
     MONTHS_RE,
     ROLE_BOUNDARY,
@@ -1572,7 +1573,7 @@ def _completion_annotation_continues(text: str, start: int, case: str) -> bool:
     next_page = next_page.split("\f", 1)[0]
     row = re.match(r"[ \t\r\n]*(?P<header>[^\r\n]+)\r?\n", next_page)
     header = _RUNNING_CASE_HEADER.fullmatch(row['header']) if row else None
-    if not header or validators.normalize_case_number(header['value']) != case:
+    if not header or normalize_document_case_number(header['value']) != case:
         return False
     address = _COMPLETION_REGISTERED_ADDRESS.match(next_page, row.end())
     return bool(address and not any(pattern.search(address['address']) for pattern in (ROLE_BOUNDARY, LEGAL_ANYWHERE, STOP)))

@@ -74,6 +74,25 @@ class DeepSeekRecognitionTests(unittest.TestCase):
         self.assertIsNone(unbound.doc_date.source_page)
         self.assertIsNone(unbound.doc_date.source_start)
 
+    def test_numeric_docket_suffix_keeps_literal_caption_evidence(self):
+        printed = "А40-1234-5/2026"
+        expected = "А40-1234/2026"
+        text = TEXT.replace(CASE_NUMBER, printed)
+        self.fields["case_number"] = {"value": printed, "quote": f"Дело № {printed}", "page": 1}
+        card = deepseek._to_card(self.fields, [text])
+        deepseek._bind_native_caption(card, card.raw_text, {1}, expected)
+        case = card.case_number
+        self.assertEqual(case.value, expected)
+        self.assertEqual(card.raw_text[case.source_start:case.source_end], printed)
+        self.assertEqual(card.doc_date.source, ACT_CAPTION_DATE_SOURCE)
+        for lower in ("а40-1234/2026", "a40-1234-5/2026"):
+            self.fields["case_number"] = {"value": lower, "quote": lower, "page": 1}
+            self.assertEqual(deepseek._to_card(self.fields, [text.replace(printed, lower)]).case_number.value, expected)
+        for invalid in (printed + "/7", "А41-1234-5/2026"):
+            self.fields["case_number"] = {"value": printed, "quote": "Дело № " + invalid.removesuffix("/7"), "page": 1}
+            reading = text.replace(printed, invalid) + "Ссылка на дело А40-1234-6/2026"
+            self.assertIsNone(deepseek._to_card(self.fields, [reading]).case_number.value)
+
     def test_short_case_year_requires_native_caption_agreement(self):
         expected = CASE_NUMBER[:-4] + "2025"
         short = expected[:-4] + "25"

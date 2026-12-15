@@ -18,12 +18,13 @@ from . import ocr, person_checks, validators
 from .appointment_extract import appointment_task_proposal, same_appointment_name
 from .entity_extract import EntityDebtorCard
 from .extract import (
+    _case_candidate_locations,
     _date_candidates,
-    _locate_case_number,
     _metadata_warnings,
     _retain_pdf_caption_metadata,
     _set_field_location,
     extract_applicant_evidence,
+    normalize_document_case_number,
 )
 from .models import DebtorCard, Field
 from .source_locations import SourceLocationCollector
@@ -337,8 +338,10 @@ def _field(key: str, data: dict, text: str, *, kind: str) -> Field:
         if not re.fullmatch(r"[А-ЯЁа-яё]+(?:[-‑][А-ЯЁа-яё]+)*", value):
             return Field(warning="Фамилия требует проверки")
     if key == "case_number":
-        value = validators.normalize_case_number(value)
+        value = normalize_document_case_number(value)
         if not re.fullmatch(r"(?:А\d{1,2}|СИП)-\d{1,7}/\d{2,4}", value):
+            return Field(warning="Номер дела требует проверки")
+        if text and value != validators.normalize_case_number(raw) and not span:
             return Field(warning="Номер дела требует проверки")
     if key == "doc_type":
         value = value.lower()
@@ -369,10 +372,14 @@ def _field(key: str, data: dict, text: str, *, kind: str) -> Field:
             dates = [entry for entry in _date_candidates(text[start:end]) if entry[0] == value]
             if len(dates) == 1:
                 start, end = start + dates[0][1], start + dates[0][2]
-        if key == "case_number":
-            docket = _locate_case_number(text[start:end], value)
-            if docket:
-                start, end = start + docket[0], start + docket[1]
+        if key == "case_number" and len(value.rsplit("/", 1)[1]) == 4:
+            # Match in full context so a quote cannot truncate an indexed docket
+            # or borrow the expected number from another part of the document.
+            docket = next(((a, b) for number, a, b in _case_candidate_locations(text)
+                           if number == value and start <= a and b <= end), None)
+            if not docket:
+                return Field(warning="Номер дела требует проверки")
+            start, end = docket
         _set_field_location(field, text, 0, start, end)
     elif quote:
         # A model-reported quote has no verified offsets or geometry.
@@ -424,6 +431,8 @@ def _bind_appointment(card, reading: str, extracted: dict) -> None:
         for key in tuple(fields):
             if key == "debtor_name" and isinstance(card, DebtorCard):
                 value = card.fio
+            elif key == "case_number":
+                value = card.case_number.value
             else:
                 value = extracted[key].get("value")
             match = same_appointment_name if key in {"debtor_name", "applicant", "practitioner"} else _same_text

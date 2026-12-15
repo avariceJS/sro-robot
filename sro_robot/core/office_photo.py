@@ -219,7 +219,7 @@ def _review_person(card, variants, readings, locations=None):
         return
     case = card.case_number.value
     from .appointment_extract import _CASE_LINE
-    if any(any(extract.validators.normalize_case_number(m["value"]) != case for m in _CASE_LINE.finditer(text))
+    if any(any(extract.normalize_document_case_number(m["value"]) != case for m in _CASE_LINE.finditer(text))
            or extract_appointment_fields([text]).get("case_number", {}).get("value", case) != case
            for text in variants):
         return

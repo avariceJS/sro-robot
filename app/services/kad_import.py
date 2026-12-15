@@ -7,8 +7,7 @@ import re
 from datetime import date, datetime
 from urllib.parse import urlsplit
 
-from sro_robot.core.extract import ACT_CAPTION_DATE_SOURCE
-from sro_robot.core.validators import normalize_case_number
+from sro_robot.core.extract import ACT_CAPTION_DATE_SOURCE, normalize_document_case_number
 
 SOURCE_KEY = "_kad_source_v1"
 OFFICE_INSPECTION = "office_pdf_inspection"
@@ -160,7 +159,7 @@ def check_case(source: dict | None, card) -> None:
     verify_pdf_date = requires_pdf_date_check(validated)
     case = getattr(card, "case_number", None)
     actual = getattr(case, "value", None)
-    if not actual or normalize_case_number(str(actual)) != expected:
+    if not actual or normalize_document_case_number(str(actual)) != expected:
         raise KadDocumentMismatch("case")
 
     requested_date = validated.get("actDate")

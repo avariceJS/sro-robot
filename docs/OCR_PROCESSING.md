@@ -43,6 +43,11 @@ and preserve empty page positions. Photos retain the existing orientation-aware
 loader, preprocessing and bounded HEIC resize. Source TSV comes from the same
 Tesseract invocation as text; no second process is needed for word coordinates.
 
+For printed arbitration dockets, recognition removes one numeric index before
+the four-digit year (`А40-1234-5/2026` becomes `А40-1234/2026`). The original
+span includes the index. Court, serial, year and requested act date still have
+to match. KAD search inputs and formal assignment identifiers remain strict.
+
 For a selected KAD act, a two-digit case year printed in the first-page text
 layer can match the full docket from the selected case. The printed court
 caption must confirm the abbreviated docket and the act date and have no

@@ -157,6 +157,59 @@ class KadImportProvenanceTests(unittest.TestCase):
             with self.subTest(card=card), self.assertRaises(kad_import.KadDocumentMismatch):
                 kad_import.check_case(source, card)
 
+    def test_numeric_pdf_suffix_keeps_the_docket_and_full_source_span(self) -> None:
+        from pathlib import Path
+
+        from sro_robot.core import ocr
+        from sro_robot.core.validators import normalize_case_number
+
+        expected = "А40-1234/2026"
+        source = source_payload(caseNumber=expected, actDate="2026-02-10", selectionReason=kad_import.PDF_DATE_CHECK,
+                                candidates=[{"url": PDF_URL, "label": "Synthetic act", "actDate": "2026-02-12"}])
+        for printed in ("А40-1234-5/2026", "A40–1234 — 15/2026"):
+            text = ("Арбитражный суд Учебной области\nОПРЕДЕЛЕНИЕ\n"
+                    f"Дело № {printed}\n10.02.2026\n"
+                    "Арбитражный суд Учебной области в составе судьи.\n"
+                    "Должник: Иванов Иван Иванович (ИНН 990000000041).\nУСТАНОВИЛ:\n\f")
+            with (self.subTest(printed=printed), patch.object(ocr, "_pdf_page_metadata", return_value=(1, [])),
+                  patch.object(ocr, "pdf_text_layer", return_value=text)):
+                card = parse_file(Path("synthetic.pdf"), appointment_caption=True, expected_kad_case=expected)
+                case = card.case_number
+                self.assertEqual(case.value, expected)
+                self.assertEqual(card.raw_text[case.source_start:case.source_end], printed)
+                self.assertEqual(case.source_page, 1)
+                self.assertIsNone(kad_import.check_case(source, card))
+                self.assertNotEqual(normalize_case_number(printed), expected)
+
+    def test_numeric_pdf_suffix_does_not_override_other_case_components(self) -> None:
+        source = source_payload(caseNumber="А40-1234/2026")
+        for value in ("А41-1234-5/2026", "А40-12345-5/2026", "А40-1234-5/2025", "А40-1234-X/2026",
+                      "А40-1234-5", "А40-1234-5-6/2026", "А40-1234-5/2026/7"):
+            with self.subTest(value=value), self.assertRaises(kad_import.KadDocumentMismatch):
+                kad_import.check_case(source, SimpleNamespace(case_number=SimpleNamespace(value=value)))
+
+    def test_indexed_docket_must_be_complete_on_one_page(self) -> None:
+        from pathlib import Path
+
+        from sro_robot.core import ocr
+        from sro_robot.core.extract import find_case_number
+
+        source = source_payload(caseNumber="А40-1234/2026")
+        for printed in ("А40-1234-5/2026/7", "А40-1234-5/2026-7", "А40-1234-5/2026 - 7",
+                        "А40-1234-\f5/2026", "А40-1234-5/\f2026"):
+            with self.subTest(printed=printed):
+                self.assertIsNone(find_case_number(f"Дело № {printed}"))
+        for tail in ("/7", "-7"):
+            text = ("Арбитражный суд Учебной области\nОПРЕДЕЛЕНИЕ\n"
+                    f"Дело № А40-1234-5/2026{tail}\n10.02.2026\n"
+                    "Арбитражный суд Учебной области в составе судьи.\n"
+                    "Должник: Иванов Иван Иванович (ИНН 990000000041).\nУСТАНОВИЛ:\n\f")
+            with (self.subTest(tail=tail), patch.object(ocr, "_pdf_page_metadata", return_value=(1, [])),
+                  patch.object(ocr, "pdf_text_layer", return_value=text)):
+                card = parse_file(Path("synthetic.pdf"), appointment_caption=True, expected_kad_case=source["caseNumber"])
+                with self.assertRaises(kad_import.KadDocumentMismatch):
+                    kad_import.check_case(source, card)
+
     def test_check_case_rejects_parsed_document_date_mismatch(self) -> None:
         source = kad_import.validate_source(source_payload(actDate="2024-02-29", selectionReason="employee_selected_visible_document",
             candidates=[{"url": PDF_URL, "label": "Synthetic leap-day act", "actDate": "2024-02-29"}]))
