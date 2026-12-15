@@ -14,6 +14,8 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.testclient import TestClient
 from fastapi.responses import JSONResponse, PlainTextResponse
 from hypothesis import given, settings, strategies as st
+from sqlalchemy import Column, Integer, MetaData, Table, create_engine, select
+from sqlalchemy.orm import Bundle, Session
 from starlette.requests import Request
 
 from app.api import routes_assignments
@@ -25,6 +27,35 @@ from app.db.models import IntakeSource, TaskStatus
 from app.services import assignments
 from sro_robot.core.models import DebtorCard, Field
 from sro_robot.core.entity_extract import EntityDebtorCard
+
+
+class WorklistCursorTests(unittest.TestCase):
+    def test_existing_cursor_remains_navigable_when_earlier_rows_leave_the_filter(self):
+        engine = create_engine("sqlite://")
+        self.addCleanup(engine.dispose)
+        metadata = MetaData()
+        entries = Table("entries", metadata, Column("id", Integer, primary_key=True))
+        metadata.create_all(engine)
+        with Session(engine) as db:
+            db.execute(entries.insert(), [{"id": row_id} for row_id in range(1, 121)])
+            base = select(Bundle("entry", entries.c.id)).where(entries.c.id.not_in([85, 88, 91]))
+
+            def page(cursor):
+                request = Request({"type": "http", "query_string": cursor.encode()})
+                return routes_assignments._worklist_page(request, db, base, entries.c, "/assignments", {})
+
+            rows, _, _, _, previous, next_page = page("before=71")
+            self.assertEqual([row.id for row in rows], list(range(70, 20, -1)))
+            self.assertEqual(previous, "/assignments?after=70")
+            self.assertEqual(next_page, "/assignments?before=21")
+            rows, _, _, _, previous, next_page = page("before=21")
+            self.assertEqual([row.id for row in rows], list(range(20, 0, -1)))
+            self.assertEqual(previous, "/assignments?after=20")
+            self.assertEqual(next_page, "")
+            rows, _, _, _, previous, next_page = page("after=120")
+            self.assertEqual(rows[0].id, 120)
+            self.assertEqual(previous, "")
+            self.assertTrue(next_page)
 
 
 class AssignmentDraftServiceTests(unittest.TestCase):

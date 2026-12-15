@@ -195,31 +195,23 @@ def _worklist_page(request, db, statement, entity, path, filters):
     total = db.scalar(select(func.count()).select_from(base.subquery())) or 0
     pages = max(1, (total + WORKLIST_PAGE_SIZE - 1) // WORKLIST_PAGE_SIZE)
     maximum = 2 * MAX_DATABASE_ID if path == "/debtors" else MAX_DATABASE_ID
-    before_id = _positive_int(request.query_params.get("before", ""), maximum=maximum)
-    after_id = _positive_int(request.query_params.get("after", ""), maximum=maximum)
+    before_id = after_id = None
+    if pages > 1:
+        before_id = _positive_int(request.query_params.get("before", ""), maximum=maximum)
+        after_id = _positive_int(request.query_params.get("after", ""), maximum=maximum)
+    rows = []
     if before_id:
         rows = db.scalars(
             statement.where(entity.id < before_id)
             .order_by(entity.id.desc()).limit(WORKLIST_PAGE_SIZE)
         ).all()
-        cursor_page = True
     elif after_id:
         rows = list(db.scalars(
             statement.where(entity.id > after_id)
             .order_by(entity.id.asc()).limit(WORKLIST_PAGE_SIZE)
         ).all())
         rows.reverse()
-        cursor_page = True
-    else:
-        raw_page = _positive_int(request.query_params.get("page", "1")) or 1
-        page = min(raw_page, pages)
-        rows = db.scalars(
-            statement.order_by(entity.id.desc())
-            .offset((page - 1) * WORKLIST_PAGE_SIZE).limit(WORKLIST_PAGE_SIZE)
-        ).all()
-        cursor_page = False
-
-    if cursor_page and rows:
+    if rows:
         base_rows = base.subquery()
         preceding = db.scalar(
             select(func.count()).select_from(base_rows).where(base_rows.c.id > rows[0].id)
@@ -227,12 +219,21 @@ def _worklist_page(request, db, statement, entity, path, filters):
         page = min(pages, preceding // WORKLIST_PAGE_SIZE + 1)
     else:
         page = min(_positive_int(request.query_params.get("page", "1")) or 1, pages)
+        if before_id:
+            page = pages
+        elif after_id:
+            page = 1
+        preceding = (page - 1) * WORKLIST_PAGE_SIZE
+        rows = db.scalars(
+            statement.order_by(entity.id.desc())
+            .offset(preceding).limit(WORKLIST_PAGE_SIZE)
+        ).all()
 
     previous_url = next_url = ""
-    if rows and page > 1:
-        previous_url = f"{path}?{urlencode({**filters, 'after': max(row.id for row in rows)})}"
-    if rows and page < pages:
-        next_url = f"{path}?{urlencode({**filters, 'before': min(row.id for row in rows)})}"
+    if rows and preceding:
+        previous_url = f"{path}?{urlencode({**filters, 'after': rows[0].id})}"
+    if rows and preceding + len(rows) < total:
+        next_url = f"{path}?{urlencode({**filters, 'before': rows[-1].id})}"
     return rows, total, page, pages, previous_url, next_url
 
 
