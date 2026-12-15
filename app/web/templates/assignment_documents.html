@@ -83,7 +83,7 @@
   <h2>Сведения о соответствии</h2>
   {% if numbered_enabled %}
   <form id="eligibility-print" method="post" action="{{ url_for('receive_eligibility', assignment_id=draft.id) }}"
-        data-scope="{{ eligibility_scope }}" data-version="{{ files.eligibility.version if 'eligibility' in files else 0 }}">
+        data-employee="{{ user.id }}" data-scope="{{ eligibility_scope }}" data-version="{{ files.eligibility.version if 'eligibility' in files else 0 }}">
     <p>{{ draft.values.get('practitioner') }} · «информация о соответствии_1л»</p>
     <p>Укажите выделенные номера экземпляров. Это отдельная нумерация, исходящий номер сюда не подставляется.</p>
     <label>Первый номер <input class="input" type="number" name="first" min="1" max="999999999" required autocomplete="off"></label>

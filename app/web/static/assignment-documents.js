@@ -226,6 +226,7 @@ if (numbered) {
     const body = {
       scope: numbered.dataset.scope, version: numbered.dataset.version,
       first: numbered.elements.first.valueAsNumber, copies: numbered.elements.copies.valueAsNumber,
+      employee: Number(numbered.dataset.employee),
     };
     button.disabled = true;
     status.textContent = "Проверяем управляющего и получаем сведения…";
@@ -238,6 +239,11 @@ if (numbered) {
       const payload = await response.json();
       if (response.ok && payload.result === "received") {
         window.location.reload();
+        return;
+      }
+      if (response.status === 422) {
+        status.textContent = typeof payload.detail === "string" ? payload.detail : "Проверьте первый номер и количество экземпляров.";
+        button.disabled = false;
         return;
       }
       status.textContent = typeof payload.detail === "string" ? payload.detail : "Сверьте комплект и результат печати.";

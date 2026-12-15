@@ -5,6 +5,8 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
+from playwright.sync_api import expect, sync_playwright
+
 from app.api import routes_assignment_documents as routes
 from app.services import assignment_documents as documents
 
@@ -22,6 +24,66 @@ class AssignmentDocumentTests(unittest.TestCase):
                     "practitioner_reference": "staff-1", "practitioner": "Тестовый Управляющий"},
         )
         self.today = date(2026, 12, 9)
+
+    def test_numbered_print_reopens_only_after_a_preflight_validation_error(self):
+        requests = []
+
+        def respond(route):
+            if route.request.url.endswith("/package"):
+                route.fulfill(content_type="text/html; charset=utf-8", body="""
+                    <form id="eligibility-print" method="post" action="/eligibility"
+                          data-scope="synthetic" data-version="0" data-employee="12">
+                      <input name="first" type="number" value="999999999">
+                      <input name="copies" type="number" value="2">
+                      <button type="submit">Получить сведения</button>
+                      <p role="status"></p>
+                    </form>
+                """)
+            elif route.request.url.endswith("/eligibility"):
+                payload = route.request.post_data_json
+                requests.append(payload)
+                if payload["first"] + payload["copies"] - 1 > 999999999:
+                    route.fulfill(status=422, json={"detail": "Проверьте последний номер экземпляра."})
+                else:
+                    route.fulfill(status=409, json={"detail": "Сверьте результат печати."})
+            else:
+                route.abort()
+
+        script = Path(__file__).parents[1] / "app/web/static/assignment-documents.js"
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch()
+            page = browser.new_page(offline=True, service_workers="block")
+            page.route("**/*", respond)
+            page.goto("http://127.0.0.1/package")
+            page.add_script_tag(path=script)
+            button = page.get_by_role("button", name="Получить сведения")
+            status = page.get_by_role("status")
+
+            button.click()
+            expect(status).to_have_text("Проверьте последний номер экземпляра.")
+            expect(button).to_be_enabled(timeout=1000)
+            page.locator('[name="first"]').fill("42")
+            button.click()
+            expect(status).to_have_text("Сверьте результат печати.")
+            expect(button).to_be_disabled()
+            browser.close()
+
+        self.assertEqual([(request["first"], request["employee"]) for request in requests],
+                         [(999999999, 12), (42, 12)])
+
+    def test_bad_numbered_range_or_stale_employee_never_opens_external_session(self):
+        user = SimpleNamespace(id=12)
+        db = Mock()
+        with patch.object(routes, "_exclusive_sro") as external:
+            for employee, status in ((12, 422), (13, 409)):
+                selection = routes.NumberedRequest(
+                    scope="a" * 64, version="0", first=999999999, copies=2, employee=employee,
+                )
+                with self.assertRaises(routes.HTTPException) as stopped:
+                    routes.receive_eligibility(2, selection, user, db)
+                self.assertEqual(stopped.exception.status_code, status)
+            external.assert_not_called()
+        db.commit.assert_not_called()
 
     def test_existing_print_plan_selects_regional_and_refusal_files(self):
         self.assertEqual(list(documents.document_plan(self.draft)),

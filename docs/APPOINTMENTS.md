@@ -171,7 +171,9 @@ register number, exact template **информация о соответстви
 posted values are required. The server imports the returned original and
 prepares a PDF for review. A direct download and an explicit same-site
 export link are supported. Keep the card link and manual upload for operator
-reconciliation. Never repeat a numbered request with an unknown outcome.
+reconciliation. An invalid number range can be corrected in place before
+any print request is admitted. Never repeat a numbered request with an
+unknown outcome.
 Add the signed consent separately.
 
 Current files can be downloaded directly in the package, including pending files
