@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import secrets
+from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import RedirectResponse
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session, joinedload
@@ -24,7 +25,7 @@ from ..db.models import (
 )
 from ..services import assignments, case_packages
 from ..web.templates import templates
-from .deps import current_user
+from .deps import current_user, require_form_employee
 from .params import DatabaseId
 
 
@@ -118,6 +119,7 @@ async def create_case_package(
     db: Session = Depends(get_session),
 ):
     form = await request.form()
+    require_form_employee(form.get("employee"), user.id)
     title = str(form.get("title", ""))
     case_number = str(form.get("case_number", ""))
     try:
@@ -367,7 +369,9 @@ def add_task_to_case_package(
     expected_event_id: int = 0,
     user: User = Depends(current_user),
     db: Session = Depends(get_session),
+    employee: Annotated[str | None, Form()] = None,
 ):
+    require_form_employee(employee, user.id)
     return _change_membership(request, package_id, task_id, True, user, db, expected_event_id)
 
 
@@ -379,7 +383,9 @@ def remove_task_from_case_package(
     expected_event_id: int = 0,
     user: User = Depends(current_user),
     db: Session = Depends(get_session),
+    employee: Annotated[str | None, Form()] = None,
 ):
+    require_form_employee(employee, user.id)
     return _change_membership(request, package_id, task_id, False, user, db, expected_event_id)
 
 
@@ -434,7 +440,9 @@ def add_assignment_to_case_package(
     expected_event_id: int = 0,
     user: User = Depends(current_user),
     db: Session = Depends(get_session),
+    employee: Annotated[str | None, Form()] = None,
 ):
+    require_form_employee(employee, user.id)
     return _change_assignment_membership(
         request, package_id, assignment_id, True, user, db, expected_event_id
     )
@@ -451,7 +459,9 @@ def remove_assignment_from_case_package(
     expected_event_id: int = 0,
     user: User = Depends(current_user),
     db: Session = Depends(get_session),
+    employee: Annotated[str | None, Form()] = None,
 ):
+    require_form_employee(employee, user.id)
     return _change_assignment_membership(
         request, package_id, assignment_id, False, user, db, expected_event_id
     )

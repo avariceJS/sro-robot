@@ -2,7 +2,7 @@
 
 from contextlib import contextmanager
 from base64 import b64encode
-from typing import Literal
+from typing import Annotated, Literal
 from datetime import datetime, timezone
 from io import BytesIO
 from pathlib import Path
@@ -56,6 +56,7 @@ class SroFormSelection(BaseModel):
 
 class SroFormRequest(BaseModel):
     forms: list[SroFormSelection] = Field(min_length=1, max_length=2)
+    employee: int | None = Field(default=None, strict=True, ge=1)
 
 
 def _require_assignment(db: Session, assignment_id: int, *, lock: bool = False) -> AssignmentDraft:
@@ -464,6 +465,7 @@ def receive_assignment_forms(
     db: Session = Depends(get_session),
     workday: bool = False,
 ):
+    require_form_employee(selection.employee, user.id)
     kinds = {form.kind for form in selection.forms}
     if len(kinds) != len(selection.forms) or not kinds <= PRINT_FORMS.keys():
         raise HTTPException(422, "Выберите доступные формы из СРОАрбитр.")
@@ -640,7 +642,8 @@ async def upload_assignment_document(
     user: User = Depends(current_user),
     db: Session = Depends(get_session),
 ):
-    async with request.form(max_files=1, max_fields=2, max_part_size=256) as form:
+    async with request.form(max_files=1, max_fields=3, max_part_size=256) as form:
+        require_form_employee(form.get("employee"), user.id)
         scope, version = form.get("scope"), form.get("version")
         upload = form.get("file")
         if not isinstance(upload, UploadFile) or not upload.filename:
@@ -741,7 +744,9 @@ def review_assignment_document(
     valid_through: str = Form(""),
     user: User = Depends(current_user),
     db: Session = Depends(get_session),
+    employee: Annotated[str | None, Form()] = None,
 ):
+    require_form_employee(employee, user.id)
     draft = _require_assignment(db, assignment_id, lock=True)
     file = _file(db, assignment_id, kind)
     _require_current(db, draft, kind, scope, version, file)

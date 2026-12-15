@@ -17,7 +17,7 @@ from ..db.models import AssignmentDraft, Event, MixedBatchPrepareIntent, Task, T
 from ..settings import settings
 from ..services import batch_actions, fields, mixed_intake, tasks, upload_transport
 from ..workers.queues import QueueUnavailable, enqueue_sro_durable_save, enqueue_sro_form_preview
-from .deps import current_user
+from .deps import current_user, require_form_employee
 
 
 router = APIRouter(tags=["mixed upload batches"])
@@ -67,6 +67,15 @@ def mixed_batch_state(db: Session, batch_id: str, user_id: int) -> dict:
     batch = _require_batch(db, batch_id)
     grouped = mixed_intake.batch_registry_groups(db, batch.id)
     snapshot = _batch_snapshot(db, batch)
+    display_task_ids = {
+        row.get("display_task_id") or row["task_id"]
+        for rows in grouped["groups"].values() for row in rows
+    }
+    display_task_ids.discard(None)
+    assignments_by_task = {
+        draft.source_task_id: draft
+        for draft in db.scalars(select(AssignmentDraft).where(AssignmentDraft.source_task_id.in_(display_task_ids)))
+    } if display_task_ids else {}
     for registry, rows in grouped["groups"].items():
         for row in rows:
             row["registry"] = registry
@@ -143,7 +152,7 @@ def mixed_batch_state(db: Session, batch_id: str, user_id: int) -> dict:
             row["preview_uses_owned_card"] = bool(
                 owned_bound and technical_state == "preview_ready"
             )
-            assignment = db.scalar(select(AssignmentDraft).where(AssignmentDraft.source_task_id == display_task.id)) if display_task is not None else None
+            assignment = assignments_by_task.get(display_task.id) if display_task is not None else None
             row["assignment_url"] = f"/assignments/{assignment.id}" if assignment is not None else None
             row["assignment_status"] = assignment.status if assignment is not None else None
             row["assignment_needs_debtor"] = bool(
@@ -312,8 +321,9 @@ async def prepare_mixed_upload_batch(
         raise HTTPException(status_code=409, detail="Локальный режим: только распознавание")
     # Manual row actions carry freshness tokens; whole-upload intent may race OCR.
     data = await _json_action(
-        request, {"file_indices", "snapshot_token", "request_key"}, {"row_tokens"}
+        request, {"file_indices", "snapshot_token", "request_key"}, {"row_tokens", "employee"}
     )
+    require_form_employee(data.get("employee"), user.id)
     batch = _require_batch(db, batch_id)
     db.scalar(select(UploadTransportBatch).where(UploadTransportBatch.id == batch.id).with_for_update())
     state = mixed_batch_state(db, batch_id, user.id)
@@ -386,7 +396,8 @@ async def save_mixed_upload_batch(
     """Authorize only exact, individually reviewed closed previews for one Save each."""
     if settings.sro_recognition_only:
         raise HTTPException(status_code=409, detail="Локальный режим: только распознавание")
-    data = await _json_action(request, {"items", "snapshot_token", "request_key"})
+    data = await _json_action(request, {"items", "snapshot_token", "request_key"}, {"employee"})
+    require_form_employee(data.get("employee"), user.id)
     state = mixed_batch_state(db, batch_id, user.id)
     _assert_batch_snapshot(state, data["snapshot_token"])
     items = data["items"]
@@ -469,7 +480,8 @@ async def reconcile_mixed_local_finalization(
     """Retry only local drafts after a verified external Save receipt."""
     if settings.sro_recognition_only:
         raise HTTPException(status_code=409, detail="Локальный режим: только распознавание")
-    data = await _json_action(request, {"file_index", "snapshot_token", "request_key"})
+    data = await _json_action(request, {"file_index", "snapshot_token", "request_key"}, {"employee"})
+    require_form_employee(data.get("employee"), user.id)
     state = mixed_batch_state(db, batch_id, user.id)
     _assert_batch_snapshot(state, data["snapshot_token"])
     row = _selected_rows(state, [data["file_index"]])[0]

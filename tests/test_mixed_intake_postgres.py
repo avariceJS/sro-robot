@@ -5,7 +5,10 @@ from __future__ import annotations
 import os
 import unittest
 
-from app.db.base import session_scope
+from sqlalchemy import event
+
+from app.api.routes_mixed_batches import mixed_batch_state
+from app.db.base import engine, session_scope
 from app.db.models import (
     DebtorCardDraft,
     Document,
@@ -110,6 +113,7 @@ class MixedIntakePostgresTests(unittest.TestCase):
                 ))
             self.accepted_ids = [task.id for task in accepted_tasks]
             self.unrelated_id = unrelated_tasks[0].id
+            user_id = user.id
 
         with session_scope() as db:
             status = batch_recognition_status(db, batch_id)
@@ -127,6 +131,21 @@ class MixedIntakePostgresTests(unittest.TestCase):
                 self.unrelated_id,
                 [row["task_id"] for rows in grouped["groups"].values() for row in rows],
             )
+
+        assignment_queries = []
+
+        def capture(_conn, _cursor, statement, _parameters, _context, _executemany):
+            if "FROM assignment_draft" in statement:
+                assignment_queries.append(statement)
+
+        event.listen(engine, "before_cursor_execute", capture)
+        try:
+            with session_scope() as db:
+                state = mixed_batch_state(db, batch_id, user_id)
+        finally:
+            event.remove(engine, "before_cursor_execute", capture)
+        self.assertEqual(state["total"], 3)
+        self.assertEqual(len(assignment_queries), 1)
 
 
 if __name__ == "__main__":

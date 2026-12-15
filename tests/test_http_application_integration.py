@@ -500,6 +500,31 @@ def _api_routes(routes):
 
 
 class HTTPApplicationIntegrationTests(unittest.TestCase):
+    def test_staff_switch_rejects_stale_court_package_mutations(self):
+        prefix = "/assignments/5/documents"
+        form = {"employee": "12", "scope": "a" * 64, "version": "0"}
+        cases = [
+            (prefix + "/consent/upload", {"data": form, "files": {"file": ("sample.pdf", b"%PDF-1.6")}}),
+            (prefix + "/consent/review", {"data": {**form, "action": "confirm"}}),
+            (prefix + "/from-sro", {"json": {
+                "employee": 12, "forms": [{"kind": "extract", "scope": "a" * 64, "version": "0"}],
+            }}),
+            ("/case-packages", {"data": {"employee": "12", "title": "Синтетическая папка"}}),
+            ("/case-packages/7/tasks/5", {"data": {"employee": "12"}}),
+            ("/case-packages/7/tasks/5/remove", {"data": {"employee": "12"}}),
+            ("/case-packages/7/assignments/5", {"data": {"employee": "12"}}),
+            ("/case-packages/7/assignments/5/remove", {"data": {"employee": "12"}}),
+        ]
+        with patch.dict(app.dependency_overrides, {current_user: lambda: self.user}):
+            for path, payload in cases:
+                with self.subTest(path=path):
+                    response = self.client.post(path, headers={"Origin": "http://testserver"}, **payload)
+                    self.assertEqual(response.status_code, 409, response.text)
+                    self.assertIn("другой профиль", response.json()["detail"])
+        self.assertEqual(self.session.scalar_calls, 0)
+        self.assertEqual(self.session.get_calls, [])
+        self.assertEqual(self.session.commit_calls, 0)
+
     def test_browser_document_error_keeps_http_status_and_api_error_shape(self):
         path = "/missing-synthetic-office-page"
         navigation = self.client.get(path, headers={
@@ -665,8 +690,16 @@ class HTTPApplicationIntegrationTests(unittest.TestCase):
         self.assertTrue(any(hasattr(row, "token_sha256") for row in self.session.events))
 
         with patch("app.api.routes_auth.auth.revoke_login_session", return_value=True) as revoke:
+            stale = self.client.post(
+                "/logout", data={"employee": str(self.user.id + 1)},
+                headers={"Origin": "http://testserver"}, follow_redirects=False,
+            )
+            self.assertEqual(stale.status_code, 409)
+            self.assertIn("session", self.client.cookies)
+            revoke.assert_not_called()
             logout = self.client.post(
                 "/logout",
+                data={"employee": str(self.user.id)},
                 headers={"Origin": "http://testserver"},
                 follow_redirects=False,
             )

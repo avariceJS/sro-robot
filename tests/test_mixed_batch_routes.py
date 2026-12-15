@@ -49,6 +49,24 @@ class MixedBatchRouteTests(unittest.TestCase):
         app.dependency_overrides.pop(get_session, None)
         app.dependency_overrides.pop(current_user, None)
 
+    def test_staff_switch_blocks_batch_actions_from_the_previous_employee(self):
+        requests = {
+            "prepare": {"file_indices": [0]},
+            "save": {"items": [{"file_index": 0, "preview_token": "a" * 64}]},
+            "reconcile-local": {"file_index": 0},
+        }
+        with (patch.object(routes_mixed_batches.settings, "sro_recognition_only", False),
+              patch.object(routes_mixed_batches, "mixed_batch_state") as state):
+            for action, values in requests.items():
+                with self.subTest(action=action):
+                    response = self.client.post(
+                        f"/upload-batches/{BATCH_ID}/mixed/{action}", headers={"Origin": "http://testserver"},
+                        json={**values, "snapshot_token": "f" * 64, "request_key": "a" * 48, "employee": 8},
+                    )
+                    self.assertEqual(response.status_code, 409, response.text)
+            state.assert_not_called()
+        self.db.commit.assert_not_called()
+
     def test_registry_progress_keeps_manifest_order_and_latest_retry_without_review_data(self):
         original = SimpleNamespace(id=100, status=TaskStatus.failed)
         retry = SimpleNamespace(id=104, status=TaskStatus.needs_review, recognized={"name": "private"})
@@ -270,11 +288,11 @@ class MixedBatchRouteTests(unittest.TestCase):
             local_finalization_state="not_applicable",
         )
         assignment = SimpleNamespace(
-            id=19, status="awaiting_information", source_role="applicant",
+            id=19, source_task_id=100, status="awaiting_information", source_role="applicant",
             debtor_card_id=None, values={"practitioner": ""},
         )
         self.db.get.side_effect = lambda model, key: task if model is Task else None
-        self.db.scalar.return_value = assignment
+        self.db.scalars.return_value = [assignment]
         grouped = {"batch_id": BATCH_ID, "groups": {"assignments": [{
             "file_index": 0, "filename": "synthetic.jpg", "task_id": 100,
             "status": "needs_review", "subject_kind": "person",

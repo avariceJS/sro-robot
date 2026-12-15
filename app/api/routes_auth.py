@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import secrets
+from typing import Annotated
 
 from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import RedirectResponse
@@ -21,7 +22,7 @@ from ..security import (
 )
 from ..settings import settings
 from ..web.templates import templates
-from .deps import SESSION_TOKEN_KEY, SESSION_USER_KEY
+from .deps import SESSION_TOKEN_KEY, SESSION_USER_KEY, require_form_employee
 
 router = APIRouter(tags=["auth"])
 logger = logging.getLogger(__name__)
@@ -244,9 +245,12 @@ def login_submit(
 def logout(
     request: Request,
     db: Session = Depends(get_session),
+    employee: Annotated[str | None, Form()] = None,
 ) -> RedirectResponse:
     user_id = request.session.get(SESSION_USER_KEY)
     session_token = request.session.get(SESSION_TOKEN_KEY)
+    if type(user_id) is int:
+        require_form_employee(employee, user_id)
     try:
         revoked = (
             auth.revoke_login_session(db, user_id, session_token)
