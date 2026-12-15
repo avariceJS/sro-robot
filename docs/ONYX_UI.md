@@ -48,7 +48,10 @@ the boundary used by the installed helper.
 
 The visual audit loaded 26 page variants at 390, 1100, 1440 and 1920 pixels.
 The follow-up mobile pass verified stacked upload receipts, folder records
-and revision comparisons. Capture files are local evidence. The repeatable
+and revision comparisons. The assignment card picker keeps the exact result
+count beside its heading. Chromium verified it at 390, 1100 and 1440 pixels,
+and the PostgreSQL suite traversed all 1,006 matches across 21 pages.
+Capture files are local evidence. The repeatable
 functional checks are `scripts/dev/kad_pipeline_browser_e2e.py`,
 `scripts/dev/case_packages_browser_e2e.py` and the PostgreSQL identity and
 TEST suites.
