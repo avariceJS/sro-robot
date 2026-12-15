@@ -74,7 +74,7 @@ from ..workers.queues import (
     enqueue_sro_form_preview,
     enqueue_sro_preview_refresh,
 )
-from .deps import current_user
+from .deps import current_user, require_form_employee
 from .params import DatabaseId, MAX_DATABASE_ID
 from .review_conflicts import (
     person_preview_autostart, person_window_available, review_assignment_context,
@@ -1416,6 +1416,7 @@ async def task_save(
 ):
     task = _require_task(db, task_id)
     form = await request.form()
+    require_form_employee(form.get("employee"), user.id)
     values = await _values_from_form(request, task)
     review_operation_ids = _review_operation_scope(
         db, task, str(form.get("intake", "")) or None
@@ -1490,6 +1491,7 @@ async def task_approve(
 ):
     task = _require_task(db, task_id)
     form = await request.form()
+    require_form_employee(form.get("employee"), user.id)
     values = await _values_from_form(request, task)
     review_operation_ids = _review_operation_scope(
         db, task, str(form.get("intake", "")) or None
@@ -1591,7 +1593,9 @@ def task_reject(
     db: Session = Depends(get_session),
     registry: str | None = None,
     from_list: bool = False,
+    employee: Annotated[str | None, Form()] = None,
 ) -> RedirectResponse:
+    require_form_employee(employee, user.id)
     task = _require_task(db, task_id)
     query = _rejection_worklist_query(request) if from_list else None
     if query is None:

@@ -387,6 +387,14 @@ class SubmissionTests(unittest.TestCase):
         self.reader.verify_saved.assert_called_once_with(owned=URL)
         self.assertEqual(self.db.commit.call_count, 2)
 
+    def test_assignment_binding_rejects_a_tab_from_another_employee(self):
+        request = self.routes.BindingRequest(scope=self.scope, action="prepare", employee=self.user.id + 1)
+        with self.assertRaises(self.routes.HTTPException) as stopped:
+            self.routes.assignment_bindings(1, request, self.user, self.db)
+        self.assertEqual(stopped.exception.status_code, 409)
+        self.browser.assert_not_called()
+        self.db.commit.assert_not_called()
+
     def test_existing_or_inactive_never_adds_and_lost_save_does_not_confirm(self):
         with self.assertRaises(ValueError):
             self.submit("auto")

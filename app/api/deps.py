@@ -18,6 +18,12 @@ class NotAuthenticated(Exception):
     """Перехватывается в main.py и уводит на страницу входа."""
 
 
+def require_form_employee(employee: object, user_id: int) -> None:
+    """Reject actions from a tab rendered for a different employee."""
+    if employee is not None and str(employee) != str(user_id):
+        raise HTTPException(409, "В этой вкладке открыт другой профиль. Откройте форму заново под своей учётной записью.")
+
+
 def current_user(request: Request, db: Session = Depends(get_session)) -> User:
     if training.enabled():
         for key in ("task_id", "debtor_id", "assignment_id", "operation_id"):

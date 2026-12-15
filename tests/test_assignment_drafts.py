@@ -820,6 +820,23 @@ class AssignmentDraftRouteTests(unittest.TestCase):
     def tearDown(self):
         self.client.close()
 
+    def test_staff_switch_rejects_stale_card_and_assignment_mutations(self):
+        for path in ("/debtors/new", "/debtors/5", "/debtors/5/related-person",
+                     "/debtors/5/assignments", "/tasks/41/debtors/5/assignments",
+                     "/tasks/41/approve-internal-card", "/tasks/41/saved-person-assignment",
+                     "/assignments/new", "/assignments/21", "/assignments/21/bind-debtor"):
+            with self.subTest(path=path):
+                response = self.client.post(path, data={"employee": "8", "action": "draft"})
+                self.assertEqual(response.status_code, 409, response.text)
+                self.assertIn("другой профиль", response.json()["detail"])
+        self.db.add.assert_not_called()
+        self.db.commit.assert_not_called()
+
+        with patch.object(assignments, "create_manual_debtor_card_once", return_value=SimpleNamespace(id=5)) as create:
+            response = self.client.post("/debtors/new", data={"employee": "7", "action": "draft"}, follow_redirects=False)
+        self.assertEqual(response.status_code, 303)
+        self.assertEqual(create.call_args.args[1], 7)
+
     def test_preview_link_starts_work_once_only_after_an_explicit_combined_save(self):
         task = SimpleNamespace(
             id=41, approved_by_id=7, status=TaskStatus.approved, browser_decision="",

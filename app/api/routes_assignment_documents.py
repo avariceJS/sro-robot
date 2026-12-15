@@ -40,7 +40,7 @@ from ..services.assignments import lock_assignment_completion_source
 from ..services.pdf_preview import render_pdf_preview
 from ..settings import settings
 from ..web.templates import templates
-from .deps import current_user
+from .deps import current_user, require_form_employee
 from .params import DatabaseId
 
 router = APIRouter(prefix="/assignments/{assignment_id}/documents", tags=["internal-work"])
@@ -214,6 +214,7 @@ def check_assignment_registry(
 class BindingRequest(RegistryCheck):
     action: Literal["check", "prepare", "save"]
     token: str = Field(default="", max_length=140)
+    employee: int | None = Field(default=None, strict=True, ge=1)
 
 
 class NumberedRequest(RegistryCheck):
@@ -259,6 +260,7 @@ def assignment_bindings(
     user: User = Depends(current_user),
     db: Session = Depends(get_session),
 ):
+    require_form_employee(selection.employee, user.id)
     if selection.action == "save" and not selection.token:
         raise HTTPException(409, "Сначала заполните назначение в СРОАрбитре и проверьте снимок.")
     with _exclusive_sro(db, user) as (actor, session, state, current):

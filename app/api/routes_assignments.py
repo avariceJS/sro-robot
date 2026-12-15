@@ -6,6 +6,7 @@ import secrets
 import re
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Annotated
 from urllib.parse import urlencode, urljoin, urlsplit
 
 from sro_robot.config import Config
@@ -14,7 +15,7 @@ from ..settings import settings
 
 from sro_robot.core.models import confidence_at_least
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, RedirectResponse
 from sqlalchemy import BigInteger, String, and_, func, literal, or_, select
 from sqlalchemy.dialects.postgresql import JSONB
@@ -37,7 +38,7 @@ from ..observability import request_id_from_scope
 from ..web.templates import templates
 from ..workers.queues import QueueUnavailable, enqueue_sro_form_preview
 from . import routes_assignment_documents, routes_assignment_workday
-from .deps import current_user
+from .deps import current_user, require_form_employee
 from .params import DatabaseId, MAX_DATABASE_ID
 from .review_conflicts import person_window_available, remember_person_preview, review_conflict_response
 
@@ -357,6 +358,7 @@ async def approve_internal_debtor_card(
     if task is None:
         raise HTTPException(status_code=404, detail="Задание не найдено")
     form = await request.form()
+    require_form_employee(form.get("employee"), user.id)
     values = {spec.attr: str(form.get(spec.attr, "") or "") for spec in fields.scenario_of(task).fields}
     prepare_assignment = form.get("prepare_assignment") == "1"
     open_sro_form = form.get("open_sro_form") == "1"
@@ -535,7 +537,9 @@ def create_assignment_after_sro_save(
     task_id: DatabaseId,
     user: User = Depends(current_user),
     db: Session = Depends(get_session),
+    employee: Annotated[str | None, Form()] = None,
 ):
+    require_form_employee(employee, user.id)
     task = db.get(Task, task_id)
     if task is None:
         raise HTTPException(404, "Задание не найдено")
@@ -837,6 +841,7 @@ async def create_manual_debtor_card(
     db: Session = Depends(get_session),
 ):
     form = await request.form()
+    require_form_employee(form.get("employee"), user.id)
     action = str(form.get("action", "cancel"))
     if action == "cancel":
         return RedirectResponse("/debtors?registry=" + ("persons" if form.get("entity_kind", "person") == "person" else "organizations"), status_code=303)
@@ -1275,6 +1280,7 @@ async def save_debtor_card(
     db: Session = Depends(get_session),
 ):
     form = await request.form()
+    require_form_employee(form.get("employee"), user.id)
     try:
         version = int(str(form.get("version", "")))
     except ValueError as exc:
@@ -1427,6 +1433,7 @@ async def set_sole_proprietor_person_link(
     db: Session = Depends(get_session),
 ):
     form = await request.form()
+    require_form_employee(form.get("employee"), user.id)
     try:
         version = int(str(form.get("version", "")))
     except ValueError as exc:
@@ -1475,6 +1482,7 @@ async def create_assignment_draft(
     db: Session = Depends(get_session),
 ):
     form = await request.form()
+    require_form_employee(form.get("employee"), user.id)
     try:
         draft = assignments.create_assignment_draft_once(
             db, debtor_id, user.id, str(form.get("request_key", "")),
@@ -1501,7 +1509,8 @@ async def link_assignment_to_debtor(
     task = db.get(Task, task_id)
     if task is None:
         raise HTTPException(status_code=404, detail="Задание не найдено")
-    form = await request.form(max_files=0, max_fields=2)
+    form = await request.form(max_files=0, max_fields=3)
+    require_form_employee(form.get("employee"), user.id)
     if "kad_blank_token" in form:
         try:
             draft = assignments.assignment_after_blank(db, task, debtor_id, user.id, str(form["kad_blank_token"]))
@@ -1671,6 +1680,7 @@ async def create_assignment_from_card(
     db: Session = Depends(get_session),
 ):
     form = await request.form()
+    require_form_employee(form.get("employee"), user.id)
     debtor_id = _positive_int(str(form.get("debtor_id", "")))
     if debtor_id is None:
         raise HTTPException(status_code=422, detail="Выберите карточку должника")
@@ -2001,7 +2011,8 @@ async def bind_applicant_debtor(
     db: Session = Depends(get_session),
 ) -> RedirectResponse:
     """Bind an operator-selected reviewed debtor; no external operation."""
-    form = await request.form(max_files=0, max_fields=2)
+    form = await request.form(max_files=0, max_fields=3)
+    require_form_employee(form.get("employee"), user.id)
     debtor_id = _positive_int(str(form.get("debtor_card_id", "")))
     version = _positive_int(str(form.get("version", "")))
     if debtor_id is None or debtor_id > MAX_DATABASE_ID or version is None:
@@ -2031,6 +2042,7 @@ async def save_assignment_draft(
     db: Session = Depends(get_session),
 ):
     form = await request.form()
+    require_form_employee(form.get("employee"), user.id)
     try:
         version = int(str(form.get("version", "")))
     except ValueError as exc:
