@@ -827,14 +827,14 @@ echo "synthetic_storage_audit_files=${expected_storage_files} missing=0 unrefere
 
 database_row_signature() {
   local database="$1"
-  local -a tables=('"user"' document task event task_lease intake_operation job_outbox intake_item assignment_create_request debtor_card_create_request)
-  local -a keys=(id id id id task_id id id id request_hash request_hash)
+  local -a tables=('"user"' document task event task_lease intake_operation job_outbox intake_item assignment_create_request debtor_card_create_request kad_failure_closure)
+  local -a keys=(id id id id task_id id id id request_hash request_hash 'user_id, task_id')
   local index table key digest
   for index in "${!tables[@]}"; do
     table="${tables[$index]}"
     key="${keys[$index]}"
     digest="$(docker exec "$container_name" psql -U postgres -d "$database" -Atc \
-      "COPY (SELECT row_to_json(row_data)::text FROM public.${table} AS row_data ORDER BY row_data.${key}) TO STDOUT" \
+      "COPY (SELECT row_to_json(row_data)::text FROM public.${table} AS row_data ORDER BY ${key}) TO STDOUT" \
       | shasum -a 256 | awk '{print $1}')"
     printf '%s=%s\n' "$table" "$digest"
   done
@@ -896,6 +896,33 @@ verify_workload_document_links restore_target
 # Revert post-preview schema additions on this disposable clone through their
 # guarded migrations before rehearsing the older unversioned baseline.
 adoption_url="postgresql+psycopg://postgres@127.0.0.1:${host_port}/restore_target"
+DATABASE_URL="$adoption_url" APP_DEBUG=1 SRO_UPLOAD_DIR="$upload_dir" \
+  "$python_bin" - <<'PY'
+from alembic import command
+from alembic.config import Config
+from sqlalchemy.exc import DBAPIError
+from sro_robot.config import ROOT
+
+try:
+    command.downgrade(Config(str(ROOT / "alembic.ini")), "20261214_assignment_photo")
+except DBAPIError as exc:
+    if (getattr(exc.orig, "sqlstate", None) != "P0001"
+            or exc.orig.diag.message_primary != "Personal KAD closure records require a forward migration"):
+        raise
+else:
+    raise SystemExit("Downgrade discarded synthetic KAD closure history")
+PY
+if [[ "$(database_row_signature restore_target)" != "$source_row_signature" || \
+      "$(docker exec "$container_name" psql -U postgres -d restore_target -Atc 'SELECT version_num FROM alembic_version')" != "$expected_head" ]]; then
+  echo "Refused downgrade changed restored history or schema revision" >&2
+  exit 1
+fi
+echo "Restored KAD closure history survived the guarded downgrade refusal"
+
+# Remove only this disposable clone's synthetic closure fixture to model the
+# older baseline. Keep the populated source and the guarded migration intact.
+docker exec "$container_name" psql -v ON_ERROR_STOP=1 -U postgres -d restore_target \
+  -c "DELETE FROM kad_failure_closure" >/dev/null
 DATABASE_URL="$adoption_url" APP_DEBUG=1 SRO_UPLOAD_DIR="$upload_dir" \
   "$python_bin" - <<'PY'
 from alembic import command
