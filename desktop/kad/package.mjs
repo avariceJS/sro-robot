@@ -26,6 +26,7 @@ if (mac) {
 }
 const [folder] = await packager({
   dir: 'out/app', out: 'out/bin', overwrite: true, name, executableName: 'SroKad',
+  win32metadata: {CompanyName: 'СРО Офис', FileDescription: 'СРО Офис — КАД'},
   appBundleId: 'ru.sro-office.' + scheme, protocols: [{name, schemes: [scheme]}],
   icon: mac ? 'out/icon.icns' : 'out/icon.ico',
   appVersion: metadata.version, electronVersion: electron.version,
