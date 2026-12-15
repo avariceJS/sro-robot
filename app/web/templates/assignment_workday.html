@@ -37,7 +37,7 @@
     <thead><tr>{% if can_receive %}<th scope="col">Получить</th>{% endif %}<th scope="col">Дело</th><th scope="col">Протокол</th><th scope="col">Файлы сверены</th></tr></thead>
     <tbody>{% for entry in entries %}
     <tr>
-      {% if can_receive %}<td>{% if entry.sro_forms %}<input type="checkbox" aria-label="Получить документы по делу {{ entry.draft.case_number }}"
+      {% if can_receive %}<td>{% if entry.sro_forms %}<input type="checkbox" class="input" aria-label="Получить документы по делу {{ entry.draft.case_number }}"
         data-workday-sro-url="{{ url_for('receive_assignment_forms', assignment_id=entry.draft.id).include_query_params(workday=1) }}"
         data-forms="{{ entry.sro_forms | tojson | forceescape }}">{% endif %}</td>{% endif %}
       <td><a href="{{ url_for('assignment_documents_page', assignment_id=entry.draft.id) }}">{{ entry.draft.case_number or ('Назначение №' ~ entry.draft.id) }}</a></td>

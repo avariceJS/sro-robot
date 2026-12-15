@@ -1511,7 +1511,7 @@ def main() -> int:
             retry_conflict_context.close()
 
             page.goto(base + "/debtors/intake", wait_until="domcontentloaded")
-            page.get_by_role("region", name="Документы").get_by_role("link", name="Папки дел").click()
+            page.get_by_role("navigation", name="Разделы").get_by_role("link", name="Папки дел", exact=True).click()
             page.wait_for_url("**/case-packages")
             page.get_by_role("link", name="Создать папку").click()
             page.wait_for_url("**/case-packages/new")
@@ -2945,7 +2945,8 @@ def main() -> int:
             expect(new_run).to_have_css("border-top-width", "1px")
             new_run.press("Space")
             expect(new_run).to_be_checked()
-            expect(new_run).not_to_have_css("background-image", "none")
+            if "/ui-icons/" not in new_run.evaluate("checkbox => getComputedStyle(checkbox, '::after').maskImage"):
+                raise AssertionError("The checked reprocessing control did not render its local checkmark")
             upload_options.click()
             expect(new_run).to_be_hidden()
             expect(upload_options.locator(".upload-reprocess-active")).to_be_visible()
@@ -3088,6 +3089,27 @@ def main() -> int:
                 rejected_task = db.get(Task, queued_id)
                 if rejected_task.status != TaskStatus.rejected or rejected_task.document_id != queued_document_id:
                     raise AssertionError("Rejection lost the original document association")
+            common_upload = context.new_page()
+            common_upload.goto(base + "/debtors/intake?registry=mixed")
+            submit = common_upload.get_by_role("button", name="Загрузить документы", exact=True)
+            expect(submit).to_be_hidden()
+            common_upload.evaluate("""bytes => {
+              const clipboardData = new DataTransfer();
+              clipboardData.items.add(new File([Uint8Array.from(bytes)], "synthetic-clipboard.pdf", {
+                type: "application/pdf",
+              }));
+              document.body.dispatchEvent(new ClipboardEvent("paste", {
+                clipboardData, bubbles: true, cancelable: true,
+              }));
+            }""", list(_synthetic_pdf("Synthetic common upload from clipboard")))
+            expect(common_upload.locator("#drop-selection")).to_have_text("Выбрано файлов: 1")
+            expect(common_upload.get_by_role("link", name="Открыть результаты", exact=True)).to_have_count(0)
+            submit.click()
+            common_upload.get_by_role("link", name="Открыть результаты", exact=True).click(timeout=15000)
+            common_upload.wait_for_url("**/upload-batches/*/work")
+            expect(common_upload.get_by_role("heading", name="Результаты загрузки")).to_be_visible()
+            common_upload.close()
+
             recovery_context.close()
             context.close()
             shared_browser.close()
@@ -3110,27 +3132,6 @@ def main() -> int:
                 raise AssertionError("Second employee did not resume only the missing chunk with original receipt identity preserved")
             for file_path in shared_files:
                 file_path.unlink(missing_ok=True)
-
-            common_upload = context.new_page()
-            common_upload.goto(base + "/debtors/intake?registry=mixed")
-            submit = common_upload.get_by_role("button", name="Загрузить документы", exact=True)
-            expect(submit).to_be_hidden()
-            common_upload.evaluate("""bytes => {
-              const clipboardData = new DataTransfer();
-              clipboardData.items.add(new File([Uint8Array.from(bytes)], "synthetic-clipboard.pdf", {
-                type: "application/pdf",
-              }));
-              document.body.dispatchEvent(new ClipboardEvent("paste", {
-                clipboardData, bubbles: true, cancelable: true,
-              }));
-            }""", list(_synthetic_pdf("Synthetic common upload from clipboard")))
-            expect(common_upload.locator("#drop-selection")).to_have_text("Выбрано файлов: 1")
-            expect(common_upload.get_by_role("link", name="Открыть результаты", exact=True)).to_have_count(0)
-            submit.click()
-            common_upload.get_by_role("link", name="Открыть результаты", exact=True).click(timeout=15000)
-            common_upload.wait_for_url("**/upload-batches/*/work")
-            expect(common_upload.get_by_role("heading", name="Результаты загрузки")).to_be_visible()
-            common_upload.close()
 
             result = {
                 "synthetic_only": True,

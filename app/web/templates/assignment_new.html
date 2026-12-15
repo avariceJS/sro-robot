@@ -1,7 +1,9 @@
 {% extends "base.html" %}
 {% block title %}Создать назначение — СРО-робот{% endblock %}
 {% block content %}
-<section class="page-heading app-page-heading"><h1>Выберите карточку должника</h1></section>
+<section class="page-heading app-page-heading">
+  <h1>Выберите карточку должника <span class="result-count">Всего {{ total }}</span></h1>
+</section>
 <div class="panel app-worklist card-picker">
   {% if source_task_id|default(none) %}
   <div class="notice info"><strong>Акт по делу {{ appointment_source_values.get('case_number') }}</strong>
@@ -34,9 +36,6 @@
     {% endif %}
   </div>
   {% endif %}
-  {% if pages > 1 %}
-  {{ pager(previous_url, next_url, page, pages, 'Страницы карточек') }}
-  <p class="muted">Всего карточек: {{ total }}</p>
-  {% endif %}
+  {% if pages > 1 %}{{ pager(previous_url, next_url, page, pages, 'Страницы карточек') }}{% endif %}
 </div>
 {% endblock %}

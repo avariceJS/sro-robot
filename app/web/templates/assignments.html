@@ -26,7 +26,7 @@
     <label>Статус <select class="select" name="status"><option value="">Все</option>{% for value, label in statuses.items() %}<option value="{{ value }}" {% if selected_status == value %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
     <button class="btn" data-variant="primary" type="submit">Найти</button>
     {% if query or selected_status or exact_outgoing %}<a href="{{ url_for('assignments_page') }}">Сбросить</a>{% endif %}
-    <label class="outgoing-lookup"><input type="checkbox" name="exact_outgoing" value="1"{% if exact_outgoing %} checked{% endif %}> Точный исходящий номер</label>
+    <label class="outgoing-lookup"><input type="checkbox" class="input" name="exact_outgoing" value="1"{% if exact_outgoing %} checked{% endif %}> Точный исходящий номер</label>
   </form>
 {% if drafts %}<div class="table-container app-table-wrap"><table class="table" role="table" data-sortable>
   <thead role="rowgroup">

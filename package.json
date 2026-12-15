@@ -9,7 +9,6 @@
     "@fontsource-variable/inter": "5.3.2",
     "@tailwindcss/postcss": "4.3.0",
     "basecoat-css": "1.4.6",
-    "flowbite": "4.0.2",
     "lucide-static": "1.92.0",
     "postcss": "8.5.31",
     "tailwindcss": "4.3.0"

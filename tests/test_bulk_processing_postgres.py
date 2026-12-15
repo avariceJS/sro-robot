@@ -2524,7 +2524,7 @@ class BulkProcessingPostgresTests(unittest.TestCase):
             choice_page = client.get("/assignments/new", params={"q": tag})
             choice_first_page_ms = (time.perf_counter() - start) * 1000
             self.assertEqual(choice_page.status_code, 200)
-            self.assertIn("Всего карточек: 1006", choice_page.text)
+            self.assertIn("Всего 1006", choice_page.text)
             self.assertIn("Страница 1 из 21", choice_page.text)
             choice_collected = set(map(int, re.findall(r'name="debtor_id" value="(\d+)"', choice_page.text)))
             self.assertEqual(len(choice_collected), 50)

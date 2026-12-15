@@ -70,7 +70,7 @@
   <form id="court-package-sro" method="post" action="{{ url_for('receive_assignment_forms', assignment_id=draft.id) }}"
         data-employee="{{ user.id }}" data-slots="{{ sro_slots|tojson|forceescape }}">
     {% for slot in sro_slots %}
-    <p><label><input type="checkbox" name="form" value="{{ slot.kind }}"> {{ slot.label }}</label></p>
+    <p><label><input type="checkbox" class="input" name="form" value="{{ slot.kind }}"> {{ slot.label }}</label></p>
     {% endfor %}
     <button class="btn" data-variant="primary" type="submit" disabled>Получить выбранные документы</button>
     <p class="muted" data-sro-status role="status"></p>
