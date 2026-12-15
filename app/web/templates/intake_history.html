@@ -2,8 +2,11 @@
 {% from "received_time.html" import received_time %}
 {% block title %}История загрузок — СРО-робот{% endblock %}
 {% block content %}
-<p><a href="{{ url_for('intake_history_page').include_query_params(source='kad') }}">Мои поступления из КАД</a></p>
-<header class="app-page-heading"><h1>История загрузок</h1></header>
+<header class="app-page-heading">
+  <div><h1>История загрузок</h1><p class="muted">Файлы с компьютера и партии документов всех сотрудников</p></div>
+  <div class="actions"><a href="{{ url_for('intake_history_page').include_query_params(source='kad') }}">Мои поступления из КАД</a>
+    <a class="btn btn-primary" href="/debtors/intake?registry=mixed#document-upload">{{ icon('mixed') }}Загрузить документы</a></div>
+</header>
 <form method="post" action="{{ url_for('intake_history_page') }}" class="panel filters app-filters search-only">
   <label for="intake-filename-search">Найти загрузку по имени файла
     <input id="intake-filename-search" name="filename" type="search" maxlength="255"
@@ -48,7 +51,7 @@
         {% if operation.status_counts %}<ul>{% for status in operation.status_counts %}<li>{{ status.label }}: {{ status.count }}</li>{% endfor %}</ul>{% endif %}
       </td>
       <td role="cell">
-        <a class="btn-primary" href="{{ url_for('tasks_page').include_query_params(intake=operation.operation_id) }}">Открыть задания</a>
+        <a class="btn btn-primary" href="{{ url_for('tasks_page').include_query_params(intake=operation.operation_id) }}">Открыть задания</a>
         {% if operation.failed_count %}
         <a class="btn" href="{{ url_for('intake_ocr_attempts_page', operation_id=operation.operation_id) }}">Ошибки и попытки OCR ({{ operation.failed_count }})</a>
         {% endif %}
@@ -67,7 +70,7 @@
   </tbody>
 </table></div>
 {% else %}
-<p class="panel empty-state">Принятых загрузок пока нет.</p>
+<p class="panel empty-state">{{ 'Файлов с таким именем не найдено.' if filename_query else 'Принятых загрузок пока нет.' }}</p>
 {% endif %}
 {% if pages > 1 %}
 <nav class="pagination" aria-label="Страницы истории загрузок">

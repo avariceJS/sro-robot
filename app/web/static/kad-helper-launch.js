@@ -6,8 +6,12 @@
   const status = document.querySelector('#kad-browser-status');
   const docket = form.elements.case_number;
   const previous = document.querySelector('#kad-case-work');
-  function normalizedDocket() {
-    const value = docket.value.replace(/\s+/g, '').replace(/^№/, '').toUpperCase()
+  const numbers = document.querySelector('#kad-numbers');
+  let lookupInput = docket;
+  function normalizedDocket(input = docket) {
+    const raw = input.value.trim();
+    if (/[\r\n]/.test(raw)) return '';
+    const value = (input === numbers ? raw.split('|')[0] : raw).replace(/\s+/g, '').replace(/^№/, '').toUpperCase()
       .replace(/^A/, 'А').replace(/[‐‑‒–—−]/g, '-');
     return /^А\d{1,3}-\d+\/\d{4}$/.test(value) ? value : '';
   }
@@ -27,7 +31,7 @@
         });
         if (!response.ok) return;
         const {matches, more} = await response.json();
-        if (signal.aborted || normalizedDocket() !== number || !matches.length) return;
+        if (signal.aborted || normalizedDocket(lookupInput) !== number || !matches.length) return;
         const title = document.createElement('strong');
         title.textContent = more ? 'Работа по этому делу · показано 5 записей' : 'Уже в работе по этому делу';
         previous.replaceChildren(title);
@@ -46,17 +50,19 @@
         previous.hidden = false;
       } catch { /* Optional local lookup must never interrupt the KAD request. */ }
     }
-    function scheduleLookup() {
+    function scheduleLookup(event) {
+      if (event.target === numbers || event.target === docket) lookupInput = event.target;
       clearTimeout(timer);
       lookup?.abort();
       previous.hidden = true;
       previous.replaceChildren();
-      const number = normalizedDocket();
+      const number = normalizedDocket(lookupInput);
       if (!number) return;
       lookup = new AbortController();
       timer = setTimeout(findWork, 250, number, lookup.signal);
     }
     docket.addEventListener('input', scheduleLookup);
+    numbers?.addEventListener('input', scheduleLookup);
     docket.addEventListener('change', () => {
       if (normalizedDocket()) docket.value = normalizedDocket();
     });

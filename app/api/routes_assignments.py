@@ -363,6 +363,20 @@ async def approve_internal_debtor_card(
     defer = form.get("defer_kad") == "1"
     if sum((defer, direct, save_and_exit, prepare_assignment, open_sro_form)) > 1:
         raise HTTPException(409, "Выберите одно действие.")
+    destination = request.query_params.get("return_to")
+
+    def saved_response(card_id):
+        if save_and_exit and destination != "card":
+            if destination in ("next", "queue"):
+                kad_review.remember_result(request, user.id, task_id, "local")
+            return _return_to_kad(request)
+        return RedirectResponse(f"/debtors/{card_id}?created=1", status_code=303)
+
+    def duplicate_response():
+        if save_and_exit and not destination:
+            return _return_to_kad(request, duplicate=True)
+        return RedirectResponse(f"/tasks/{task_id}?internal_card=duplicate", status_code=303)
+
     if form.get("save_reviewed") == "1":
         raise HTTPException(409, "Обновите страницу для открытия формы СРОАрбитра")
     if open_sro_form and (prepare_assignment or not person_window_available(task)):
@@ -379,9 +393,7 @@ async def approve_internal_debtor_card(
             if existing_card is not None and existing_card.preparation_state == "reviewed":
                 if not prepare_assignment:
                     db.commit()
-                    if save_and_exit:
-                        return _return_to_kad(request)
-                    return RedirectResponse(f"/debtors/{existing_card.id}?created=1", status_code=303)
+                    return saved_response(existing_card.id)
                 existing_assignment = db.scalar(select(AssignmentDraft).where(
                     AssignmentDraft.source_task_id == task_id,
                     AssignmentDraft.debtor_card_id == existing_card.id,
@@ -392,7 +404,7 @@ async def approve_internal_debtor_card(
                     return RedirectResponse(f"/assignments/{existing_assignment.id}", status_code=303)
             elif save_and_exit and assignments.debtor_duplicate_on_replay(db, task):
                 db.commit()
-                return _return_to_kad(request, duplicate=True)
+                return duplicate_response()
         db.rollback()
         tasks.log_operator_action_not_applied(
             db,
@@ -406,14 +418,14 @@ async def approve_internal_debtor_card(
     try:
         advance = request.query_params.get("return_to") == "next"
         if defer or advance:
-            scope, _ = bulk._personal_kad_scope(user.id)
-            if task.status != TaskStatus.needs_review or not db.scalar(scope.with_only_columns(Task.id).where(Task.id == task_id)):
+            if not bulk.can_review_kad(db, user.id, task_id):
                 raise HTTPException(409, "Задание недоступно в вашей очереди сверки.")
         tasks.save_values(db, task, values, user.id, request_id=request_id_from_scope(request.scope))
         if defer:
             db.commit()
             previous = kad_review.held(request, user.id)
             request.session["kad_hold"] = {"employee": user.id, "tasks": [task_id, *[i for i in previous if i != task_id]][:100]}
+            kad_review.remember_result(request, user.id, task_id, "held")
             return RedirectResponse("/kad-review/next?result=held", status_code=303)
         tasks.approve(db, task, user.id, request_id=request_id_from_scope(request.scope))
         if direct:
@@ -427,6 +439,7 @@ async def approve_internal_debtor_card(
             db.commit()
             delivery = _deliver_submission(task_id, user.id, nonce)
             if advance and delivery.headers["location"].endswith("#sro-preview"):
+                kad_review.remember_result(request, user.id, task_id, "queued")
                 return RedirectResponse("/kad-review/next?result=queued", status_code=303)
             return delivery
         matching = assignments.reviewed_debtor_match(db, task) if open_sro_form else None
@@ -445,12 +458,10 @@ async def approve_internal_debtor_card(
         # This domain conflict occurs before insertion and leaves the transaction
         # usable. Preserve the employee's corrections and approval for review.
         db.commit()
-        if save_and_exit:
-            return _return_to_kad(request, duplicate=True)
         if open_sro_form:
             remember_person_preview(request, task, user.id)
             return RedirectResponse(f"/tasks/{task_id}?chrome_preview=1", status_code=303)
-        return RedirectResponse(f"/tasks/{task_id}?internal_card=duplicate", status_code=303)
+        return duplicate_response()
     except (assignments.DraftNotReady, assignments.DraftConflict, fields.BoundAddressConflict) as exc:
         db.rollback()
         tasks.log_operator_action_not_applied(
@@ -469,8 +480,6 @@ async def approve_internal_debtor_card(
     except (ValueError, IntegrityError) as exc:
         db.rollback()
         raise HTTPException(status_code=409, detail="Данные изменились или не готовы. Обновите страницу и проверьте поля") from exc
-    if save_and_exit:
-        return _return_to_kad(request)
     if draft is not None:
         return RedirectResponse(f"/assignments/{draft.id}?created=1", status_code=303)
     if open_sro_form:
@@ -479,7 +488,7 @@ async def approve_internal_debtor_card(
         # back the reviewed document or the internal card.
         remember_person_preview(request, task, user.id)
         return RedirectResponse(f"/tasks/{task_id}?chrome_preview=1", status_code=303)
-    return RedirectResponse(f"/debtors/{card.id}?created=1", status_code=303)
+    return saved_response(card.id)
 
 
 def _deliver_person_window(task_id: int, user_id: int, blank_request: str | None) -> RedirectResponse:
@@ -728,7 +737,8 @@ def debtor_cards_page(
     registry = request.query_params.get("registry", "persons")
     registry = "organizations" if registry == "organizations" else "persons"
     statement = select(DebtorCardDraft).options(selectinload(DebtorCardDraft.source_task).load_only(
-        Task.id, Task.browser_decision, Task.record_url, Task.dry_run,
+        Task.id, Task.browser_decision, Task.record_url, Task.dry_run, Task.preview_mode,
+        Task.scenario, Task.status, Task.approved_by_id, Task.preview_destination,
     ))
     if source_task is None:
         kinds = ("legal_entity", "sole_proprietor") if registry == "organizations" else ("person",)
@@ -743,7 +753,7 @@ def debtor_cards_page(
         )
     )
     uncertain_source = DebtorCardDraft.source_task.has(
-        Task.browser_decision.in_(("save_unknown", "save_started", "preview_failed", "saved"))
+        Task.browser_decision.in_(("save_unknown", "save_started", "save_requested", "preparing", "preview_failed", "saved", "existing_found"))
     )
     if registry == "persons" and state == "draft":
         statement = statement.where(DebtorCardDraft.preparation_state != "prepared", ~uncertain_source)

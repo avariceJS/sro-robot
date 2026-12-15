@@ -1,0 +1,19 @@
+<div class="kad-summary-heading">
+  <h2>Мои дела из КАД</h2>
+  <a href="/intake-history?source=kad" target="_blank" rel="noopener">Вся очередь ↗</a>
+</div>
+{% if totals.all %}
+<div class="kad-summary-list">
+  {% for key, title in stages.items() %}
+  {% if totals[key] or key in ('processing', 'review') %}
+  <a href="/intake-history?source=kad&amp;view={{ key }}" target="_blank" rel="noopener" data-stage="{{ key }}">{{ title }} <strong>{{ totals[key] }}</strong></a>
+  {% endif %}{% endfor %}
+</div>
+{% if totals.review %}<a class="btn btn-primary" href="/kad-review/next" target="_blank" rel="noopener">Начать сверку ↗</a>
+{% elif totals.held %}<a class="btn" href="/intake-history?source=kad&amp;view=held" target="_blank" rel="noopener">Разобрать отложенные ↗</a>
+{% elif totals.problem %}<a class="btn" href="/intake-history?source=kad&amp;view=problem" target="_blank" rel="noopener">Посмотреть ошибки ↗</a>
+{% elif totals.processing %}<p class="muted">После обработки здесь появится следующий шаг.</p>{% endif %}
+{% else %}
+<p class="muted">Здесь появятся дела, по которым система получила PDF.</p>
+<ol class="kad-steps"><li>Добавьте номера дел</li><li>Сверьте поля с актом</li><li>Сохраните карточку у нас или в СРОАрбитре</li></ol>
+{% endif %}

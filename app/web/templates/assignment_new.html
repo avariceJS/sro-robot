@@ -29,7 +29,8 @@
     {% if source_task_id|default(none) %}
     <a class="btn btn-primary" href="{{ url_for('task_page', task_id=source_task_id) }}">Вернуться к сверке акта</a>
     {% else %}
-    <a class="btn btn-primary" href="{{ url_for('new_debtor_card_page') }}">Добавить карточку вручную</a>
+    <a class="btn btn-primary" href="/intake-history?source=kad&amp;view=review">Сверить поступления из КАД</a>
+    <a class="btn" href="{{ url_for('new_debtor_card_page') }}">Добавить карточку вручную</a>
     {% endif %}
   </div>
   {% endif %}

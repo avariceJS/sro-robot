@@ -3,9 +3,9 @@
 {% set mixed_upload = registry == 'mixed' %}
 {% set registry_title = 'Общая загрузка документов' if mixed_upload else {'persons':'Физические лица', 'organizations':'Юридические лица, ИП', 'assignments':'Назначения'}.get(registry, 'Физические лица') %}
 {% set registry_url = '/debtors' if mixed_upload else '/assignments' if registry == 'assignments' else '/debtors?registry=' ~ registry %}
-{% block title %}{{ registry_title if mixed_upload else 'Поиск в КАД' }} — СРО-робот{% endblock %}
+{% block title %}{{ registry_title if mixed_upload else 'Задания загрузки' if operation_ids else 'Поиск в КАД' }} — СРО-робот{% endblock %}
 {% block extra_head %}
-{% if not mixed_upload %}
+{% if not mixed_upload and not operation_ids %}
 <script src="{{ url_for('static', path='kad-page-location.js') }}?v={{ review_asset_versions['kad-page-location.js'] }}"></script>
 <script src="{{ url_for('static', path='kad-upload-comparison.js') }}?v={{ review_asset_versions['kad-upload-comparison.js'] }}" defer></script>
 {% endif %}
@@ -17,6 +17,11 @@
   <h1>Общая загрузка</h1>
   <a href="{{ url_for('intake_history_page') }}">{{ icon('history') }}История загрузок</a>
 </section>
+{% elif operation_ids %}
+<header class="app-page-heading">
+  <h1 id="intake-title">Задания выбранной загрузки</h1>
+  <a href="{{ url_for('intake_history_page') }}">{{ icon('history') }}История загрузок</a>
+</header>
 {% else %}
 <div class="search-workspace">
 <section id="kad-search" class="kad-search" aria-labelledby="kad-search-title">
@@ -24,20 +29,23 @@
   {% if local_review_result == 'duplicate' %}
   <p role="status" class="field-warning">Карточка уже есть. Правки сохранены в задании.</p>
   {% endif %}
+  <div class="kad-intake-grid">
+  <div class="panel kad-entry">
   <form id="kad-pipeline" hidden>
-    <label for="kad-numbers">Номера дел · до 50 за раз, через пробел или с новой строки</label>
+    <div class="kad-entry-heading">
+      <label for="kad-numbers">Номера дел</label>
+      <span class="muted">До 50 за раз</span>
+    </div>
     <textarea id="kad-numbers" rows="3" maxlength="4096" required spellcheck="false" autocomplete="off"
-              placeholder="А40-12345/2026&#10;А41-67890/2026"></textarea>
+              aria-describedby="kad-input-help" placeholder="А40-12345/2026&#10;А41-67890/2026"></textarea>
+    <p id="kad-input-help" class="muted">Вставьте список или вводите по одному. Enter — добавить, Shift + Enter — новая строка.</p>
     <div class="actions">
-      <button class="btn-primary" type="submit" id="kad-add">Распознать</button>
-      <a href="/intake-history?source=kad" target="_blank" rel="noopener">Очередь сверки ↗</a>
-      <button type="button" class="btn-secondary" id="kad-import">Загрузить Excel</button>
+      <button class="btn-primary" type="submit" id="kad-add">{{ icon('kad') }}Распознать</button>
+      <button type="button" class="btn-secondary" id="kad-import">{{ icon('file') }}Загрузить Excel</button>
       <input type="file" id="kad-xlsx" accept=".xlsx" hidden>
       <a href="/kad-review/template.xlsx">Шаблон Excel</a>
-      <button type="button" class="btn-secondary" id="kad-export" hidden>Результаты списка в Excel</button>
-      <span role="status" id="kad-pipeline-status"></span>
     </div>
-    <p class="muted">Enter добавляет дела, Shift + Enter начинает новую строку. Оставьте вкладку открытой до приёма PDF. Сверку можно открыть в соседней вкладке.</p>
+    <p role="status" id="kad-pipeline-status"></p>
     <p id="kad-version" class="muted" hidden>Для дат в списке нужен помощник КАД 0.3.10. Поиск без даты доступен сейчас.</p>
     <p id="kad-waiting"></p>
     <button type="button" id="kad-resume" hidden>Продолжить очередь</button>
@@ -45,7 +53,7 @@
   <form id="kad-browser-search" data-kad-inspect-single="1" data-kad-verify-pdf-date="1" data-kad-employee="{{ user.id }}" data-kad-import-employee="1" action="{{ url_for('tasks_page') }}" method="get">
     {% if kad_retry_case %}<p class="muted">Сверьте номер дела и дату с PDF.</p>{% endif %}
     <details id="kad-single" open>
-    <summary>Отдельный поиск по дате или с выбором документа</summary>
+    <summary>Поиск по дате, выбор PDF и повторный разбор</summary>
     <div class="kad-search-fields">
       <label for="kad-case-number">Номер дела
         <input id="kad-case-number" type="text" name="case_number" value="{{ kad_retry_case }}" placeholder="А40-12345/2026" maxlength="64" required autocomplete="off" spellcheck="false" class="kad-search-input"{% if local_review_result or not request.query_params %} autofocus{% endif %}>
@@ -54,6 +62,13 @@
         <input id="kad-act-date" type="date" name="act_date" value="{{ kad_retry_date }}" aria-describedby="kad-act-date-help" class="kad-search-input">
       </label>
       <button type="submit" class="btn-primary" disabled>{{ icon('kad') }}Найти дело в КАД</button>
+    </div>
+    <div class="kad-search-tools">
+      <details id="kad-search-options">
+        <summary>Параметры поиска<span class="kad-reprocess-active"> · повторный разбор</span></summary>
+        <label><input type="checkbox" name="kad_manual_pick"> Выбрать PDF вручную</label>
+        <label><input type="checkbox" name="kad_reprocess"> Повторно обработать тот же PDF</label>
+      </details>
     </div>
     </details>
     <div id="kad-case-work" aria-live="polite" hidden></div>
@@ -75,22 +90,16 @@
     <p id="kad-manual-search" hidden><a href="https://kad.arbitr.ru/" target="_blank" rel="noopener noreferrer">Открыть КАД вручную</a></p>
     <div id="kad-receipt-recovery" class="mt-2" hidden><button type="button" class="btn-secondary">Проверить приём PDF</button></div>
     <p id="kad-new-search-tab" hidden><a href="{{ url_for('tasks_page').include_query_params(**({'registry': registry} if registry in ('persons', 'organizations', 'assignments') else {})) }}" target="_blank" rel="noopener">Открыть поиск в новой вкладке</a></p>
-    <div class="kad-search-tools">
-      <details id="kad-search-options">
-        <summary>Параметры поиска<span class="kad-reprocess-active"> · повторный разбор</span></summary>
-        <label><input type="checkbox" name="kad_manual_pick"> Выбрать PDF вручную</label>
-        <label><input type="checkbox" name="kad_reprocess"> Повторно обработать тот же PDF</label>
-      </details>
-    </div>
   </form>
   <details id="kad-queue" hidden>
-    <summary>Поиск в КАД и приём PDF</summary>
+    <summary>Список в этом браузере <span id="kad-list-summary"></span></summary>
     <div class="kad-queue-panel">
       <label id="kad-queue-entry" for="kad-queue-list">До 50 дел, по одному в строке
         <textarea id="kad-queue-list" rows="4" maxlength="4096" autocomplete="off" spellcheck="false"
                   placeholder="А40-12345/2026&#10;А41-67890/2026"></textarea>
       </label>
       <p id="kad-queue-hint">Офисный сервер проверит список. Очередь сохранится в этом браузере.</p>
+      <p id="kad-restored" class="notice info" hidden>Это сохранённый список. Поиск приостановлен. Можно продолжить или убрать список из браузера.</p>
       <p id="kad-queue-state" role="status"></p>
       <div class="kad-queue-actions">
         <button type="button" class="btn-primary" id="kad-queue-start">Проверить список</button>
@@ -98,15 +107,25 @@
         <button type="button" id="kad-queue-clear" hidden>Убрать список</button>
       </div>
       <ol id="kad-queue-results"></ol>
+      <button type="button" class="btn-secondary" id="kad-export" hidden>Результаты списка в Excel</button>
     </div>
   </details>
   <div id="kad-candidate-choices" aria-live="polite"></div>
+  </div>
+  <aside class="panel kad-overview" aria-label="Мои дела из КАД">
+    <div hx-get="/kad-review/summary" hx-trigger="load, every 8s" hx-swap="innerHTML">
+      <a href="/intake-history?source=kad" target="_blank" rel="noopener">Открыть очередь сверки ↗</a>
+    </div>
+    <p class="kad-background-note">{{ icon('history') }}<span>До приёма PDF оставьте эту вкладку открытой. Сверка откроется в соседней вкладке.</span></p>
+  </aside>
+  </div>
   <script src="{{ url_for('static', path='kad-helper-launch.js') }}?v={{ review_asset_versions['kad-helper-launch.js'] }}" defer></script>
   <script src="{{ url_for('static', path='kad-pipeline.js') }}?v={{ review_asset_versions['kad-pipeline.js'] }}" defer></script>
   <script src="{{ url_for('static', path='kad-helper-status.js') }}?v={{ review_asset_versions['kad-helper-status.js'] }}" defer></script>
 </section>
 {% endif %}
 
+{% if not operation_ids or mixed_upload %}
 {% if mixed_upload %}
 <div class="panel upload-panel common-upload" id="document-upload">
 {% else %}
@@ -139,7 +158,7 @@
       <button type="submit" class="btn-primary">Загрузить документы</button>
       <span id="drop-selection" role="status"></span>
     </div>
-    <p class="common-upload-mode muted">После распознавания откройте результаты для сверки полей.</p>
+    <p class="common-upload-mode muted">После загрузки откройте партию и сверьте поля. Вернуться к файлам можно через историю загрузок.</p>
     <p id="document-upload-status" role="status"></p>
     {% else %}
     <label class="drop-zone" id="document-drop-zone" for="document-files"><strong>Перетащите документы сюда</strong><span>или нажмите, чтобы выбрать файлы</span><span id="drop-selection" class="drop-selection"></span><input id="document-files" type="file" name="files" multiple required accept=".pdf,.jpg,.jpeg,.png,.heic,.tif,.tiff,.bmp,.webp"></label>
@@ -177,19 +196,29 @@
 {% else %}
 </details>
 </div>
+{% endif %}
+{% endif %}
+{% if not mixed_upload %}
 <section class="panel app-worklist intake-worklist" aria-labelledby="intake-title">
+  {% if not operation_ids %}
   <div class="section-heading">
     <h2 id="intake-title">Документы</h2>
     <div class="intake-links">
       <a href="{{ url_for('kad_metrics_page') }}">{{ icon('metrics') }}Статистика КАД</a>
       <a href="{{ url_for('case_packages_page') }}">{{ icon('folder') }}Папки дел</a>
-      <a href="{{ url_for('intake_history_page').include_query_params(source='kad') }}" target="_blank" rel="noopener">{{ icon('history') }}Мои поступления из КАД</a>
+      <a href="{{ url_for('intake_history_page') }}">{{ icon('history') }}История загрузок</a>
     </div>
   </div>
+  {% endif %}
   {% if rejected_task_id %}
   <p class="worklist-note" role="status">Задание №{{ rejected_task_id }} отклонено.{% if rejected_task_url %} <a href="{{ rejected_task_url }}">Открыть задание</a>{% endif %}</p>
   {% endif %}
-  {% include "task_rows.html" %}
+  {% if not operation_ids %}
+  <details class="office-journal"{% if status_filter or rejected_task_id or request.query_params.get('registry') or page > 1 or previous_url %} open{% endif %}>
+    <summary>Журнал всех заданий<span class="muted">Все сотрудники и источники</span></summary>
+  {% endif %}
+    {% include "task_rows.html" %}
+  {% if not operation_ids %}</details>{% endif %}
 </section>
 {% endif %}
 

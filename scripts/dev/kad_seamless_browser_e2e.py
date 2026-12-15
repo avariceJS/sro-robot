@@ -293,6 +293,11 @@ def wait_for_status(page, expected: str, timeout_ms: int = 12000) -> str:
     return status.inner_text()
 
 
+def expand_single_search(page) -> None:
+    if not page.locator("#kad-single").evaluate("panel => panel.open"):
+        page.locator("#kad-single > summary").click()
+
+
 def assert_no_overflow(page, viewport_width: int) -> None:
     metrics = page.evaluate("""() => ({
       viewport: document.documentElement.clientWidth,
@@ -356,7 +361,7 @@ def main() -> int:
     app_routes = (
         "/", "/debtors/intake", "/debtors/intake/case-work", "/kad-helper", "/tasks/", "/assignments/",
         "/upload-batches", "/upload-batches/",
-        "/kad-helper/",
+        "/kad-helper/", "/kad-review/summary",
         "/static/", "/assets/", "/health", "/ready",
     )
 
@@ -509,6 +514,7 @@ def main() -> int:
             submit = form.locator('button[type="submit"]')
             if submit.is_disabled() or form.get_attribute("data-kad-bridge") != "ready":
                 raise AssertionError("Installed production helper did not complete the content bridge handshake")
+            expand_single_search(prod_page)
             case_box, date_box = case_input.bounding_box(), date_input.bounding_box()
             if not case_box or not date_box or date_box["x"] <= case_box["x"]:
                 raise AssertionError("Desktop search should show case number and date side by side")
@@ -583,6 +589,7 @@ def main() -> int:
             mobile_screenshot = evidence / "intake-candidates-mobile.png"
             prod_page.set_viewport_size({"width": 390, "height": 844})
             assert_no_overflow(prod_page, 390)
+            expand_single_search(prod_page)
             case_box, date_box = case_input.bounding_box(), date_input.bounding_box()
             if not case_box or not date_box or date_box["y"] <= case_box["y"]:
                 raise AssertionError("Mobile search should stack case number above date")
@@ -830,13 +837,15 @@ def main() -> int:
                 history_page.goto(base_url + "/debtors/intake", wait_until="domcontentloaded")
                 if history_page.evaluate("sessionStorage.getItem('sro-kad-pending-v1')") is not None:
                     raise AssertionError("Closed-tab recovery requires a browser context without a pending key")
-                history_page.get_by_role("link", name="Мои поступления из КАД", exact=True).click(timeout=5000)
-                history_page.get_by_role("heading", name="Мои поступления из КАД", exact=True).wait_for()
-                expect(history_page.locator('.app-nav-link[aria-current="page"]')).to_have_text("Поиск в КАД")
+                with history_context.expect_page() as opened:
+                    history_page.get_by_role("link", name="Вся очередь ↗", exact=True).click(timeout=5000)
+                history_page = opened.value
+                history_page.get_by_role("heading", name="Очередь сверки КАД", exact=True).wait_for()
+                expect(history_page.locator('.app-nav-link[aria-current="page"]')).to_have_text("Сверка")
                 history_link = history_page.get_by_role("link", name=CASE, exact=True)
                 history_link.wait_for(timeout=5000)
                 history_row = history_page.get_by_role("row").filter(has=history_link)
-                expect(history_row.get_by_role("cell").nth(2)).to_have_text(
+                expect(history_row.locator("time[data-local-time]")).to_have_text(
                     kad_received_at.astimezone(staff_timezone).strftime("%d.%m.%Y %H:%M"),
                 )
                 assert_no_overflow(history_page, 390)
@@ -849,9 +858,9 @@ def main() -> int:
                 history_page.screenshot(path=str(screenshot))
                 results["screenshots"].append(str(screenshot))
                 history_link.click()
-                history_page.wait_for_url(f"**/tasks/{task_id}")
+                history_page.wait_for_url(f"**/tasks/{task_id}?pipeline=1*")
                 history_page.go_back(wait_until="domcontentloaded")
-                history_page.get_by_role("link", name="Ручные загрузки", exact=True).click()
+                history_page.get_by_role("link", name="История загрузок", exact=True).click()
                 history_page.get_by_label("Найти загрузку по имени файла", exact=True).wait_for()
                 history_context.add_cookies([{"name": "session", "value": other_cookie, "url": base_url}])
                 history_page.goto(base_url + "/intake-history?source=kad", wait_until="domcontentloaded")
@@ -865,6 +874,7 @@ def main() -> int:
                 for requested_date in ("2026-02-11", ACT_DATE):
                     prod_page.goto(OFFICE_ORIGIN + "/debtors/intake", wait_until="domcontentloaded")
                     wait_for_status(prod_page, "Помощник подключён и совместим")
+                    expand_single_search(prod_page)
                     case_input.fill(CASE)
                     date_input.fill(requested_date)
                     submit.click()
@@ -930,7 +940,8 @@ def main() -> int:
                 staff_page.set_viewport_size({"width": 390, "height": 844})
                 staff_page.goto(base_url + "/debtors/intake", wait_until="domcontentloaded")
                 worklist = staff_page.get_by_role("region", name="Документы")
-                task_link = worklist.get_by_role("table").get_by_role("link", name="Проверить", exact=True)
+                worklist.locator(".office-journal > summary").click()
+                task_link = worklist.get_by_role("table").get_by_role("link", name="Открыть", exact=True)
                 if not task_link.evaluate("""link => {
                   const scroller = link.closest('.table-wrap');
                   const bounds = scroller.getBoundingClientRect();
@@ -952,6 +963,7 @@ def main() -> int:
                 fallback_case = "А41-59/2026"
                 prod_page.goto(OFFICE_ORIGIN + "/debtors/intake?registry=assignments", wait_until="domcontentloaded")
                 wait_for_status(prod_page, "Помощник подключён и совместим")
+                expand_single_search(prod_page)
                 case_input.fill(fallback_case)
                 date_input.fill(ACT_DATE)
                 with prod_context.expect_page() as gateway_tab:
@@ -1027,6 +1039,7 @@ def main() -> int:
                 fallback_context.add_cookies([{"name": "session", "value": staff_cookie, "url": base_url}])
                 fallback_page = fallback_context.new_page()
                 fallback_page.goto(base_url + "/debtors/intake?registry=assignments", wait_until="domcontentloaded")
+                expand_single_search(fallback_page)
                 fallback_page.locator("#kad-case-number").fill(fallback_case.replace("А", "A"))
                 fallback_page.locator("#kad-act-date").fill("2026-02-11")
                 fallback_page.locator("#kad-manual-upload").click()
@@ -1158,6 +1171,7 @@ def main() -> int:
                 )
                 results["receipt_time"] = "both receipt histories used the browser timezone"
                 fallback_page.goto(base_url + "/debtors/intake?registry=assignments", wait_until="domcontentloaded")
+                expand_single_search(fallback_page)
                 fallback_page.locator("#kad-case-number").fill(fallback_case)
                 fallback_page.locator("#kad-act-date").fill("2026-02-11")
                 fallback_page.locator("#kad-manual-upload").click()

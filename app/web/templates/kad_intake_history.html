@@ -2,71 +2,84 @@
 {% from "received_time.html" import received_time %}
 {% block title %}Очередь сверки КАД — СРО-робот{% endblock %}
 {% block content %}
-<header class="app-page-heading"><h1>Очередь сверки КАД</h1>
-  <a href="/debtors/intake">Добавить дела</a>
+<header class="app-page-heading">
+  <div><h1>Очередь сверки КАД</h1><p class="muted">Мои поступления из КАД · по одному заданию на каждый принятый акт</p></div>
+  <div class="actions"><a class="quiet-link" href="/intake-history">{{ icon('history') }}История загрузок</a>
+    <a class="btn" href="/debtors/intake">{{ icon('plus') }}Добавить дела</a></div>
 </header>
 <p id="poll-warning" class="notice danger" role="status" hidden>Не удалось обновить очередь. Проверьте подключение.</p>
-{% if request.query_params.get('local') == 'saved' %}<p role="status">Карточка сохранена в нашей системе.</p>{% endif %}
 {% include "_kad_notice.html" %}
-<nav class="actions" aria-label="Отбор документов">
-  <a href="/kad-review/next" class="btn-primary">Начать сверку →</a>
-  <a href="?source=kad" class="{{ 'btn-secondary' if ready else 'btn-primary' }}">Все поступления</a>
-  <a href="?source=kad&amp;ready=1" class="{{ 'btn-primary' if ready else 'btn-secondary' }}">К сверке</a>
-  <a href="{{ url_for('intake_history_page') }}">Ручные загрузки</a>
-</nav>
-<section id="kad-receipts" hx-get="{{ request.url.path }}?source=kad&amp;page={{ page }}&amp;ready={{ 1 if ready else 0 }}"
-         hx-trigger="every 6s" hx-select="#kad-receipts" hx-swap="outerHTML"
-         class="panel app-worklist intake-worklist kad-receipts" aria-label="Принятые акты КАД">
-  <div class="kad-counts">
-    {% for key, title in groups.items() %}{% if counts[key] or key in ('ready','attention','pending','duplicate','failed') %}
-    <div data-group="{{ key }}"><strong>{{ counts[key] }}</strong> {{ title }}</div>
+<section id="kad-receipts" hx-get="/intake-history?source=kad&amp;page={{ page }}&amp;view={{ view }}"
+         hx-trigger="every 8s" hx-select="#kad-receipts" hx-swap="outerHTML"
+         class="panel app-worklist kad-receipts" aria-label="Принятые акты КАД">
+  <nav class="kad-tabs" aria-label="Этап обработки">
+    {% for key,title in [('all','Все')] + stages.items()|list %}
+    {% if totals[key] or key in ('all','review','held','processing','finished','problem',view) %}
+    <a href="?source=kad&amp;view={{ key }}" data-stage="{{ key }}"{% if view == key %} aria-current="page"{% endif %}>{{ title }} <span>{{ totals[key] }}</span></a>
     {% endif %}{% endfor %}
-  </div>
-  <div class="actions"><span class="muted">На странице {{ acts|length }} из {{ total }} · обновление каждые 6 секунд</span>
-    {% if acts %}<a href="/kad-review/results.xlsx?page={{ page }}&amp;ready={{ 1 if ready else 0 }}">Скачать страницу в Excel</a>{% endif %}
+  </nav>
+  <div class="kad-toolbar">
+    {% if totals.review and view in ('all','review') %}
+    <a href="/kad-review/next" class="btn btn-primary">Начать сверку →</a>
+    <span class="muted">Сначала самые ранние поступления</span>
+    {% elif view == 'held' %}<span>Откройте дело, чтобы продолжить с сохранёнными правками.</span>
+    {% elif view == 'problem' %}<span>Откройте задание и проверьте причину перед повтором.</span>
+    {% elif totals.processing and view in ('processing','all') %}<span>Идёт обработка. Очередь обновляется автоматически.</span>
+    {% elif totals.held and view in ('all','review') %}<a href="?source=kad&amp;view=held">Перейти к отложенным →</a>
+    {% else %}<span class="muted">Очередь обновляется автоматически</span>{% endif %}
+    {% if acts %}<a class="kad-export-page" href="/kad-review/results.xlsx?page={{ page }}&amp;view={{ view }}">{{ icon('file') }}Скачать страницу в Excel</a>{% endif %}
   </div>
   {% if acts %}
   <div class="table-wrap app-table-wrap"><table role="table">
     <thead role="rowgroup"><tr role="row">
-      <th scope="col" role="columnheader">Номер дела</th>
+      <th scope="col" role="columnheader">Дело и участник</th>
       <th scope="col" role="columnheader">Судебный акт</th>
-      <th scope="col" role="columnheader">Приём</th>
       <th scope="col" role="columnheader">Статус</th>
       <th scope="col" role="columnheader">Действие</th>
     </tr></thead>
     <tbody role="rowgroup">
       {% for act in acts %}
-      {% set review_url = url_for('task_page', task_id=act.task_id).include_query_params(pipeline=1) %}
+      {% set review_url = url_for('task_page', task_id=act.task_id).include_query_params(pipeline=1, view=view, page=page) %}
       <tr role="row">
-        <td role="cell"><a class="primary-link" href="{{ review_url }}">{{ act.case_number or 'Открыть задание' }}</a></td>
+        <td role="cell"><a class="primary-link" href="{{ review_url }}">{{ act.case_number or 'Открыть задание' }}</a>
+          {% if act.participant %}<div>{{ act.participant }}</div>{% endif %}
+          <small>Принято {{ received_time(act.received_at) }}</small>
+        </td>
         <td role="cell">
           {{ act.act_label or 'PDF из КАД' }}
-          {% if act.requested_date %}<small>Дата акта в запросе {{ act.requested_date.strftime('%d.%m.%Y') }}</small>{% endif %}
-        </td>
-        <td role="cell">{{ received_time(act.received_at) }}</td>
-        <td role="cell"><strong data-group="{{ act.group }}">{{ groups[act.group] if act.review else act.status }}</strong>
-          {% if act.review and act.reasons %}<small>{{ act.reasons|join(' · ') }}</small>{% endif %}
-          {% if act.review and act.second %}<small>{{ act.second }}</small>{% endif %}
-          {% if act.lookup == 'unavailable' %}<small>Реестр не ответил. Проверим перед записью.</small>{% endif %}
+          {% if act.act_date %}<small>Дата акта {{ act.act_date }}</small>{% endif %}
+          {% if act.requested_date and act.requested_date.strftime('%d.%m.%Y') != act.act_date %}<small>Дата в запросе {{ act.requested_date.strftime('%d.%m.%Y') }}</small>{% endif %}
         </td>
         <td role="cell">
-          {% if act.saved_url %}<a href="{{ act.saved_url }}" target="_blank" rel="noopener noreferrer">Открыть в СРОАрбитре ↗</a>
-          {% else %}
-          {% if act.existing_url %}<a href="{{ act.existing_url }}" target="_blank" rel="noopener noreferrer">Найдена в СРО ↗</a>{% endif %}
-          <a class="{{ 'btn-primary' if act.review else 'primary-link' }}" href="{{ review_url }}">{{ 'Сверить' if act.review else 'Открыть' }}</a>{% endif %}
+          <strong data-group="{{ act.group }}">{{ act.group_title if act.review or act.stage == 'previous' else act.status }}</strong>
+          {% if act.review and act.reasons %}<small>{{ act.reasons|join(' · ') }}</small>{% endif %}
+          {% if act.review and act.second %}<small>{{ act.second }}</small>{% endif %}
+          {% if act.lookup == 'unavailable' %}<small>СРО не ответил. Проверим перед записью.</small>{% endif %}
         </td>
+        <td role="cell"><div class="kad-destinations">
+          {% if act.review %}<a class="btn btn-secondary" href="{{ review_url }}">{{ 'Продолжить' if act.stage == 'held' else 'Сверить' }}</a>
+          {% elif act.stage != 'finished' or not (act.card_id or act.saved_url or act.existing_url) %}<a href="{{ review_url }}">{{ 'Проверить ошибку' if act.stage == 'problem' else 'Открыть задание' }}</a>{% endif %}
+          {% if act.saved_url %}<a href="{{ act.saved_url }}" target="_blank" rel="noopener noreferrer">Открыть в СРОАрбитре ↗</a>
+          {% elif act.existing_url %}<a href="{{ act.existing_url }}" target="_blank" rel="noopener noreferrer">Найдена в СРО ↗</a>{% endif %}
+          {% if act.card_id %}<a href="{{ url_for('debtor_card_page', debtor_id=act.card_id) }}">Карточка у нас</a>{% endif %}
+          {% if act.assignment_id %}<a href="{{ url_for('assignment_page', assignment_id=act.assignment_id) }}">Назначение</a>{% endif %}
+        </div></td>
       </tr>
       {% endfor %}
     </tbody>
   </table></div>
   {% else %}
-  <p class="empty-state">{{ 'Нет дел, ожидающих сверки.' if ready else 'Поступлений из КАД пока нет.' }}</p>
+  <div class="app-empty-state empty-state">
+    {% if not totals.all %}<span>Поступлений из КАД пока нет.</span> <a href="/debtors/intake">Перейти к поиску дел</a>
+    {% elif view == 'review' %}Нет дел, ожидающих сверки.
+    {% else %}В этом разделе пока нет дел. <a href="?source=kad">Все поступления</a>{% endif %}
+  </div>
   {% endif %}
   {% if pages > 1 %}
   <nav class="pagination" aria-label="Страницы поступлений из КАД">
-    {% if page > 1 %}<a href="{{ url_for('intake_history_page').include_query_params(source='kad', ready=1 if ready else 0, page=page-1) }}">Новее</a>{% endif %}
+    {% if page > 1 %}<a rel="prev" href="?source=kad&amp;view={{ view }}&amp;page={{ page-1 }}">Назад</a>{% endif %}
     <span>Страница {{ page }} из {{ pages }}</span>
-    {% if page < pages %}<a href="{{ url_for('intake_history_page').include_query_params(source='kad', ready=1 if ready else 0, page=page+1) }}">Старее</a>{% endif %}
+    {% if page < pages %}<a rel="next" href="?source=kad&amp;view={{ view }}&amp;page={{ page+1 }}">Дальше</a>{% endif %}
   </nav>
   {% endif %}
 </section>

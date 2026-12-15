@@ -28,7 +28,10 @@ def main():
     def respond(route):
         path = urlsplit(route.request.url).path
         if path == '/debtors/intake':
-            route.fulfill(content_type='text/html', body=markup)
+            route.fulfill(content_type='text/html; charset=utf-8', body=markup)
+        elif path == '/debtors/intake/case-work':
+            assert parse_qs(route.request.post_data)['case_number'] == ['А1-1/2099']
+            route.fulfill(json={'matches': [{'task': 77, 'status': 'Сверка'}]})
         elif path == '/kad-review/import.xlsx':
             route.fulfill(json={'dockets': kad_excel.read(route.request.post_data_buffer)})
         elif path == '/kad-helper/queue':
@@ -63,6 +66,7 @@ def main():
         def open_search():
             page.goto('http://127.0.0.1/debtors/intake')
             page.add_style_tag(path=ROOT / 'app/web/static/app.css')
+            page.add_script_tag(path=ROOT / 'app/web/static/kad-helper-launch.js')
             page.add_script_tag(path=ROOT / 'app/web/static/kad-pipeline.js')
             page.add_script_tag(path=ROOT / 'browser-extension/kad-helper/queue.js')
             page.evaluate("""() => {
@@ -86,8 +90,10 @@ def main():
             'buffer': kad_excel.workbook([dict(case_number='А1-1/2099', act_date='10.02.2099', status='')])
         })
         expect(numbers).to_have_value('А1-1/2099 | 10.02.2099')
+        expect(page.locator('#kad-case-work a')).to_have_attribute('href', '/tasks/77')
         assert page.evaluate('seen') == []
         numbers.press('Enter')
+        expect(page.locator('#kad-case-work')).to_be_hidden()
         page.wait_for_function('window.seen.length === 1')
         expect(page.locator('#kad-queue-results')).to_contain_text('10.02.2099')
         expect(numbers).to_be_editable()
@@ -116,6 +122,18 @@ def main():
         expect(page.locator('#kad-waiting')).to_contain_text('А3-1/2099')
         expect(page.locator('#kad-queue-results li')).to_have_count(50)
         expect(page.locator('#kad-queue-start')).to_be_enabled()
+        expect(page.locator('#kad-restored')).to_be_visible()
+        with page.expect_event('dialog') as cancelled:
+            page.click('#kad-queue-clear')
+        cancelled.value.dismiss()
+        expect(page.locator('#kad-restored')).to_be_visible()
+        with page.expect_event('dialog') as confirmed:
+            page.click('#kad-queue-clear')
+        confirmed.value.accept()
+        expect(page.locator('#kad-restored')).to_be_hidden()
+        expect(page.locator('#kad-queue-results li')).to_have_count(0)
+        expect(page.locator('#kad-waiting')).to_contain_text('А3-1/2099')
+        expect(page.locator('#kad-resume')).to_be_visible()
         assert page.evaluate('seen') == []
         assert not errors, errors
         browser.close()

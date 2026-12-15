@@ -1219,7 +1219,8 @@ class HTTPApplicationIntegrationTests(unittest.TestCase):
         self.assertNotIn("Локальная проверка без СРО", response.text)
         self.assertNotIn("Сохранить и открыть следующее", response.text)
         self.assertIn('name="open_sro_form" value="1"', response.text)
-        self.assertEqual(response.text.count('formaction="http://testserver/tasks/904/approve-internal-card"'), 2)
+        self.assertEqual(response.text.count('formaction="http://testserver/tasks/904/approve-internal-card"'), 1)
+        self.assertEqual(response.text.count('formaction="http://testserver/tasks/904/approve-internal-card?return_to=card"'), 1)
         self.assertIn("Роль должника не подтверждена автоматически", response.text)
         self.assertNotIn("Найден кандидат для ручной сверки", response.text)
         self.assertNotIn("Перенести в поле", response.text)
@@ -1247,7 +1248,10 @@ class HTTPApplicationIntegrationTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.text.count(
             'formaction="http://testserver/tasks/904/approve-internal-card?registry=persons"'
-        ), 2)
+        ), 1)
+        self.assertEqual(response.text.count(
+            'formaction="http://testserver/tasks/904/approve-internal-card?registry=persons&amp;return_to=card"'
+        ), 1)
         self.assertIn("Открыть бланк СРОАрбитра", response.text)
         self.assertNotIn('name="continue_review"', response.text)
         self.assertNotIn("Подтвердить и перейти к следующему", response.text)

@@ -24,6 +24,21 @@ GROUPS = {
 }
 
 
+def remember_result(request, user_id, task_id, result):
+    request.scope.get("session", {})["kad_feedback"] = [user_id, task_id, result]
+
+
+def take_result(request, user_id):
+    session = request.scope.get("session", {})
+    result = request.query_params.get("result")
+    if request.query_params.get("local") == "saved":
+        result = "local"
+    feedback = session.get("kad_feedback")
+    if feedback and feedback[0] == user_id and feedback[2] == result:
+        session.pop("kad_feedback")
+        return {"task": feedback[1], "result": result}
+
+
 def held(request, user_id):
     previous = request.scope.get("session", {}).get("kad_hold") or {}
     return previous.get("tasks", []) if previous.get("employee") == user_id else []

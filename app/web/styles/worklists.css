@@ -47,7 +47,7 @@ tbody tr:hover,tbody tr:focus-within { background: #f7f8ff; }
 .common-upload details { padding-top: 14px; border-top: 1px solid var(--border); }
 .drop-zone { margin-top: 12px; }
 #kad-search-title { margin-bottom: 22px; }
-#kad-browser-search { background: white; border: 1px solid var(--border); border-radius: var(--radius); padding: 20px 24px; }
+#kad-pipeline:not([hidden]) + #kad-browser-search { margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--border); }
 .kad-search-fields { display: grid; grid-template-columns: minmax(0,1fr) minmax(230px,26%) auto; gap: 16px; align-items: end; }
 .kad-search-input,.kad-search-fields button { height: 48px; font-size: 16px; }
 .kad-search-fields button { padding-inline: 24px; }
@@ -104,7 +104,7 @@ tbody tr:hover,tbody tr:focus-within { background: #f7f8ff; }
   .registry-paste { display: block; }
 }
 @media (max-width: 740px) {
-  #kad-browser-search,.app-filters { padding: 16px; }
+  .app-filters { padding: 16px; }
   .kad-search-fields,.app-filters,.app-filters.search-only { grid-template-columns: minmax(0,1fr); }
   .app-filters > a { grid-area: auto; }
   .task-status-filters,.mixed-batch-folders { gap: 0 14px; }
@@ -197,3 +197,74 @@ ol.panel > li { padding-block: 12px; }
 #upload-batch-recovery button[aria-pressed=true] { border-color: var(--accent); background: var(--accent-soft); }
 #upload-batch-recovery .btn { margin-left: auto; color: var(--accent); border: none; box-shadow: none; }
 .upload-batch-pagination { justify-content: center; }
+
+.kad-intake-grid { display: grid; grid-template-columns: minmax(0, 2fr) minmax(300px, .92fr); align-items: start; gap: 20px; }
+.kad-intake-grid > .panel { min-width: 0; margin: 0; }
+.kad-entry-heading,.kad-summary-heading,.kad-summary-list a,.kad-toolbar,.kad-tabs,.kad-destinations,.kad-export-page,.kad-background-note {
+  display: flex; align-items: center; gap: 10px;
+}
+.kad-entry-heading,.kad-summary-heading,.kad-summary-list a { justify-content: space-between; }
+.kad-entry-heading label,.kad-summary-heading h2 { font-size: 19px; font-weight: 650; color: var(--text); letter-spacing: -.025em; margin: 0; }
+.kad-entry-heading span,.kad-summary-heading a,.kad-entry .actions a,.kad-overview,.office-journal summary,.kad-toolbar,.kad-tabs { font-size: 14px; }
+.kad-entry .actions { margin: 12px 0 0; }
+#kad-pipeline #kad-numbers { font-size: 17px; padding: 12px 14px; margin: 12px 0 0; line-height: 1.55; }
+#kad-pipeline-status:empty,#kad-waiting:empty { display: none; }
+#kad-pipeline-status:not(:empty),#kad-export { margin-top: 14px; }
+#kad-pipeline-status { font-weight: 530; }
+#kad-queue summary span { color: var(--muted); font-weight: 450; }
+#kad-restored { font-size: 14px; }
+.kad-steps { padding: 0; margin: 16px 0; list-style: none; counter-reset: step; }
+.kad-steps li { display: flex; gap: 12px; align-items: center; margin: 12px 0; }
+.kad-steps li::before {
+  content: counter(step); counter-increment: step; display: grid; place-items: center;
+  width: 26px; height: 26px; flex: none; background: var(--accent-soft); color: var(--accent); border-radius: 50%; font-weight: 650;
+}
+.kad-summary-list { margin: 14px 0; }
+.kad-summary-list a { padding: 7px 0; color: var(--text); }
+.kad-summary-list strong,.kad-tabs span { display: inline-block; font-size: 13px; font-variant-numeric: tabular-nums; min-width: 24px; padding: 1px 6px; border-radius: 6px; text-align: center; background: #edf0f6; color: #434d64; }
+[data-stage=review] strong,.kad-tabs [aria-current] span { color: var(--accent); background: var(--accent-soft); }
+[data-stage=problem] strong { color: var(--error); background: var(--danger-bg); }
+.kad-summary-heading + p,.kad-background-note { margin: 14px 0 0; }
+.kad-background-note { align-items: flex-start; color: var(--muted); border-top: 1px solid var(--border); padding-top: 14px; }
+.kad-overview .btn { width: 100%; justify-content: center; }
+.office-journal { border-top: 1px solid var(--border); }
+.office-journal summary { padding: 14px 22px; background: #fafbfe; }
+.office-journal summary span { margin-left: 12px; }
+.kad-tabs,.kad-toolbar { gap: 10px 24px; flex-wrap: wrap; padding: 0 20px; }
+.kad-tabs { border-bottom: 1px solid var(--border); }
+.kad-tabs a { display: inline-flex; gap: 7px; align-items: center; padding: 15px 0; color: #4a566c; border-bottom: 2px solid transparent; }
+.kad-tabs a:is(:hover,[aria-current]) { color: var(--accent); border-color: currentColor; text-decoration: none; }
+.kad-toolbar { min-height: 60px; padding-block: 14px; }
+.kad-export-page { margin-left: auto; }
+.kad-destinations { flex-direction: column; align-items: flex-start; gap: 6px; }
+.kad-receipts td { vertical-align: top; overflow-wrap: anywhere; }
+.kad-receipts td:nth-child(1) { width: 24%; }
+.kad-receipts td:nth-child(2) { width: 26%; }
+.kad-receipts td:last-child { width: 18%; }
+.kad-receipts td:first-child div { margin-top: 4px; }
+.kad-receipts [data-group] { font-weight: 610; }
+.kad-receipts .empty-state a,.app-empty-state a { display: block; margin-top: 8px; }
+.app-page-heading h1 + p.muted { margin-top: 6px; font-size: 14px; }
+@media (max-width: 960px) {
+  .kad-intake-grid { grid-template-columns: minmax(0,1fr); gap: 14px; }
+  .kad-tabs { gap: 0 16px; }
+}
+@media (max-width: 740px) {
+  .kad-tabs { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); padding: 6px 14px; gap: 0 12px; }
+  .kad-tabs a { justify-content: space-between; padding: 9px 0; font-size: 13px; }
+  .kad-export-page { margin-left: 0; }
+  .kad-receipts table,.kad-receipts tbody,.kad-receipts tr,.kad-receipts td { display: block; min-width: 0; }
+  .kad-receipts thead { @apply sr-only; }
+  .kad-receipts tr { padding: 16px; border-top: 1px solid var(--border); }
+  .kad-receipts tr td:nth-child(n) { width: 100%; padding: 0; border: 0; }
+  .kad-receipts td + td { margin-top: 10px; }
+  .kad-destinations { flex-direction: row; flex-wrap: wrap; gap: 10px; align-items: center; }
+  .office-journal summary span { display: block; margin: 4px 0 0 16px; }
+  .kad-entry .actions { gap: 8px; }
+  .kad-entry .actions button { flex: 1 1 145px; justify-content: center; }
+}
+#kad-receipts .app-table-wrap { max-height: none; }
+#kad-queue[open] #kad-list-summary { display: none; }
+.review-submit { gap: 10px; align-items: center; }
+.review-submit > :is(p,details) { order: 1; flex-basis: 100%; }
+.review-submit > p { font-size: 14px; }

@@ -17,7 +17,8 @@
   const empty = () => !entry.hidden && !list.children.length;
   const complete = () => list.children.length && list.querySelectorAll('a[href]').length === list.children.length;
   const numbers = () => Array.from(list.children, row => row.firstElementChild.textContent);
-  let opened = false;
+  let opened = false, restored = false, expanded = false;
+  try { restored = !!localStorage.getItem(currentKey); } catch { /* The helper reports unavailable storage. */ }
   let pending = [], token = '', running = false, auto = false, initialized = false;
 
   async function validate(fields) {
@@ -44,12 +45,24 @@
     }
     submit.disabled = running;
     upload.disabled = running;
-    download.hidden = !list.children.length;
+    const count = list.children.length;
+    const accepted = list.querySelectorAll('a[href]').length;
+    download.hidden = !count;
+    if ((expanded && empty()) || (start.disabled && list.querySelector('[aria-current]'))) restored = false;
+    const paused = restored && count && accepted < count && !start.disabled;
+    get('restored').hidden = !paused;
+    get('list-summary').textContent = count
+      ? ' · ' + (paused ? 'пауза · ' : '') + 'принято PDF ' + accepted + ' из ' + count : '';
     get('version').hidden = dated();
     resume.hidden = !pending.length || auto || running || start.disabled || !(empty() || complete());
     waiting.textContent = pending.length ? 'Ожидают поиска (' + pending.length + ') · ' + pending.join(', ') : '';
     panel.classList.toggle('pipeline-empty', empty() && !start.disabled);
-    if (!empty()) panel.open = true;
+    if (empty()) expanded = false;
+    if (count && !expanded && !start.disabled) {
+      panel.open = !complete();
+      expanded = true;
+    }
+    if (start.disabled && !complete() && count) panel.open = true;
   }
   function persist(next) {
     if ((localStorage.getItem(key) || '') !== token) throw new Error('Очередь изменилась в другой вкладке. Обновите страницу.');
@@ -121,8 +134,13 @@
           }
           if (!ready()) throw new Error('Проверьте подключение помощника.');
           persist(next);
-          if (input.value === raw) input.value = '';
-          status.textContent = 'Добавлено в очередь';
+          if (input.value === raw) {
+            input.value = '';
+            input.dispatchEvent(new Event('input'));
+          }
+          status.textContent = !empty() && !complete() && !start.disabled
+            ? 'Новые дела ждут. Продолжите текущий список или уберите его и нажмите «Продолжить очередь».'
+            : 'Добавлено в очередь';
           input.focus();
           auto = true;
         }
@@ -157,6 +175,7 @@
       const text = [input.value.trim(), data.dockets].filter(Boolean).join('\n');
       if (text.length > input.maxLength) throw new Error('В списке слишком много данных.');
       input.value = text;
+      input.dispatchEvent(new Event('input'));
       status.textContent = 'Строк из Excel · ' + data.dockets.split('\n').length + '. Нажмите «Распознать».';
       input.focus();
     } catch (error) {
@@ -208,6 +227,9 @@
   }
   const observer = new MutationObserver(sync);
   observer.observe(search, {attributes: true, attributeFilter: ['data-kad-bridge', 'data-kad-protocol']});
-  observer.observe(panel, {attributes: true, subtree: true, attributeFilter: ['hidden', 'disabled'], childList: true});
+  for (const element of [panel, entry, start, clear]) {
+    observer.observe(element, {attributes: true, attributeFilter: ['hidden', 'disabled']});
+  }
+  observer.observe(list, {childList: true});
   sync();
 })();

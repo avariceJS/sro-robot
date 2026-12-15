@@ -185,7 +185,7 @@ def main() -> int:
                     raise AssertionError("Explicit reprocessing control must start unchecked and enabled")
                 control.check()
                 summary.press("Enter")
-                active = summary.get_by_text("Повторное OCR включено")
+                active = summary.get_by_text("повторный разбор")
                 if control.is_visible() or not active.is_visible():
                     raise AssertionError("Collapsing the options must keep the active reprocessing intent visible")
                 summary.press("Enter")

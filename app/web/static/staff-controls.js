@@ -78,8 +78,9 @@
     });
   }
 
-  const receiptTimes = document.querySelectorAll("time[data-local-time]");
-  if (receiptTimes.length) {
+  function showLocalTimes() {
+    const receiptTimes = document.querySelectorAll("time[data-local-time]");
+    if (!receiptTimes.length) return;
     const format = new Intl.DateTimeFormat("ru-RU", {
       year: "numeric", month: "2-digit", day: "2-digit",
       hour: "2-digit", minute: "2-digit", hourCycle: "h23",
@@ -90,6 +91,9 @@
       if (Number.isFinite(timestamp)) time.textContent = format.format(timestamp).replace(", ", " ");
     }
   }
+
+  showLocalTimes();
+  if (pollWarning) document.addEventListener("htmx:afterSwap", showLocalTimes);
 
   let zoom = 1;
   let rotation = 0;

@@ -343,9 +343,8 @@ def main() -> int:
         local_save = page.get_by_role("button", name="Сохранить на нашем сайте", exact=True)
         if local_save.count():
             local_save.click()
-            page.wait_for_url(f"{base}/debtors/intake")
-            expect(page.locator("#kad-case-number")).to_be_focused()
-            page.goto(f"{base}/debtors/{prepared_card_id}", wait_until="domcontentloaded")
+            page.wait_for_url(f"{base}/debtors/{prepared_card_id}?created=1")
+            expect(page.locator("#debtor-edit-form")).to_be_visible()
             page.get_by_role("button", name="Создать назначение", exact=True).click()
             page.wait_for_url("**/assignments/*")
         else:

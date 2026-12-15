@@ -45,8 +45,11 @@
   {% elif current_path.startswith(('/assignments', '/assignment-workdays')) %}{% set section_active = 'assignments' %}
   {% elif current_path.startswith('/case-packages') %}{% set section_active = 'kad' %}
   {% elif current_path == '/intake-history' and request.query_params.get('source') == 'kad' %}{% set section_active = 'history' %}
-  {% elif current_path in ('/debtors/intake', '/debtors/intake/metrics') and not request.query_params.get('registry') and not request.query_params.get('intake') %}{% set section_active = 'kad' %}
-  {% elif task is defined and (task.recognized|default({}, true)).get('_kad_source_v1') %}{% set section_active = 'kad' %}
+  {% elif current_path == '/debtors/intake' and request.query_params.get('intake') %}{% set section_active = 'mixed' %}
+  {% elif current_path in ('/debtors/intake', '/debtors/intake/metrics') %}{% set section_active = 'kad' %}
+  {% elif task is defined and request.query_params.get('from_registry') in ('persons','organizations') %}{% set section_active = request.query_params.get('from_registry') %}
+  {% elif task is defined and (review_intake_query or mixed_batch_work_url or ocr_review_operation_id) %}{% set section_active = 'mixed' %}
+  {% elif task is defined and (task.recognized|default({}, true)).get('_kad_source_v1') %}{% set section_active = 'history' %}
   {% elif task is defined and task.scenario == 'entity_review' and not request.query_params.get('registry') %}{% set section_active = 'organizations' %}
   {% elif card is defined %}{% set section_active = 'persons' if card.entity_kind == 'person' else 'organizations' %}
   {% elif entity_kind is defined %}{% set section_active = 'persons' if entity_kind == 'person' else 'organizations' %}
@@ -60,7 +63,7 @@
         <button type="button" id="app-nav-toggle" class="app-nav-toggle" aria-controls="app-navigation" aria-expanded="false" hidden>Разделы</button>
         <ul class="app-nav-list" id="app-navigation">
         {% for title, target, section in menu %}
-          <li><a href="{{ target }}"{% if section == 'history' and current_path == '/debtors/intake' %} target="_blank" rel="noopener"{% endif %} class="app-nav-link{% if section_active == section %} is-current current{% endif %}"{% if section_active == section %} aria-current="page"{% endif %}>{{ icon(section) }}{{ title }}</a></li>
+          <li><a href="{{ target }}"{% if section == 'history' and current_path == '/debtors/intake' and registry != 'mixed' %} target="_blank" rel="noopener"{% endif %} class="app-nav-link{% if section_active == section %} is-current current{% endif %}"{% if section_active == section %} aria-current="page"{% endif %}>{{ icon(section) }}{{ title }}</a></li>
         {% endfor %}
         </ul>
       </nav>

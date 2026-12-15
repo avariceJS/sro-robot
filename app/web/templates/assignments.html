@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "received_time.html" import received_time %}
 {% block title %}Назначения — СРО-робот{% endblock %}
 {% block content %}
 <section class="page-heading app-page-heading">
@@ -53,14 +54,14 @@
       </td>
       <td role="cell"><span class="badge badge-{{ draft.status }}">{{ statuses.get(draft.status, draft.status) }}</span></td>
       <td role="cell" class="assignment-worklist-meta"><span class="mobile-label" aria-hidden="true">Управляющий</span>{{ draft.values.get('practitioner') or ('Не указан' if draft.source_role == 'applicant' and draft.values.get('workflow_mode') != 'refusal' else '—') }}</td>
-      <td role="cell" class="assignment-worklist-meta"><span class="mobile-label" aria-hidden="true">Обновлено</span><time datetime="{{ draft.updated_at.isoformat() }}">{{ draft.updated_at.strftime("%d.%m.%Y %H:%M") }}</time><small>{{ draft.updated_by.full_name or draft.updated_by.login }}</small></td>
+      <td role="cell" class="assignment-worklist-meta"><span class="mobile-label" aria-hidden="true">Обновлено</span>{{ received_time(draft.updated_at) }}<small>{{ draft.updated_by.full_name or draft.updated_by.login }}</small></td>
       <td role="cell">
         <a href="{{ url_for('assignment_page', assignment_id=draft.id) }}">{{ 'Продолжить заполнение' if saved_assignment and saved_assignment.id == draft.id and incomplete else 'Открыть' }}</a>
         {% if source_batch_work_urls.get(draft.id) %}<br><a href="{{ source_batch_work_urls[draft.id] }}">Папка этой партии</a>{% endif %}
       </td>
     </tr>
     {% endfor %}
-  </tbody></table></div>{% else %}<p class="empty-state app-empty-state">{{ "Назначения не найдены." if query or selected_status or exact_outgoing else "Назначений пока нет." }}</p>{% endif %}
+  </tbody></table></div>{% else %}<p class="empty-state app-empty-state">{% if query or selected_status or exact_outgoing %}Назначения не найдены.{% else %}Назначений пока нет. Для нового назначения выберите подтверждённую карточку должника.<a href="/intake-history?source=kad&amp;view=review">Перейти к сверке дел →</a>{% endif %}</p>{% endif %}
   {% if pages > 1 %}<nav class="pagination" aria-label="Страницы назначений">
     {% if previous_url %}<a class="btn" rel="prev" href="{{ previous_url }}">← Предыдущие</a>{% endif %}
     <span aria-current="page">Страница {{ page }} из {{ pages }}</span>

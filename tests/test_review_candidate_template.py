@@ -138,7 +138,7 @@ class ReviewCandidateTemplateTests(unittest.TestCase):
                                           "differences": ["address"]})
         form = page.split('id="review-form"')[1].split('</form>')[0]
         self.assertEqual(form.count("return_to=next"), 3)
-        for action in ("Сохранить у нас и следующее", "Сохранить в СРО и следующее", "Отложить", "Сверьте адрес"):
+        for action in ("Сохранить у нас", "Сохранить в СРО", "Отложить", "перейти к следующему", "Сверьте адрес"):
             self.assertIn(action, form)
         self.assertIn("Открыть последнее задание по акту №17", template.render(**context, newer_kad_review=17))
         self.assertNotIn("предыдущий результат", template.render(**context))

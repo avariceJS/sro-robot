@@ -9,8 +9,10 @@ Paste up to 50 dockets, separated by whitespace, commas or semicolons.
 Keep that tab open for browser acquisition. Additional numbers wait in an
 employee-bound encrypted list on this browser. The helper owns the active
 list and handles ambiguous acts, receipt reconciliation and manual resumption.
-After interruption check the current list and continue explicitly. The separate
-single search keeps date selection, manual PDF choice and reprocessing.
+After interruption, **Список в этом браузере** identifies a paused list.
+Resume explicitly or remove that list after confirmation. Removing the list
+preserves received PDFs and numbers still waiting in the separate input queue.
+Single search keeps date selection, manual PDF choice and reprocessing.
 
 **Шаблон Excel** downloads a two-column workbook. **Загрузить Excel** reads
 the first sheet of an XLSX up to 1 MiB. Supply one docket per row under
@@ -22,13 +24,22 @@ become links. Download the list before replacing it with another one.
 
 **Сверка** opens the employee's accepted KAD receipts. On the intake page it
 opens in a separate tab. **К сверке** filters to pending field reviews.
-Counts apply to the displayed page. **Начать сверку** opens the oldest
-pending current review for the employee. **Отложить** keeps edits without
+**Мои дела из КАД** and **Сверка** share totals over the entire personal
+queue before pagination. Both refresh every eight seconds. A page export
+uses the current filter and page. **Начать сверку** opens the oldest current
+review for the employee. Older PDF generations remain under **Прочие**. **Отложить** keeps edits without
 approval and skips the task for this session (up to 100 recent holds).
 Open the row directly to finish it. A new person with direct submission
 available offers internal save or SRO submission followed by the next task.
 External submission proceeds in the background. Check the queue for the
 confirmed result. An uncertain enqueue keeps the operator on that task.
+The receipt row links to the reviewed card and a unique assignment by source
+task. A session notice links back after advancing. Saving locally from a
+registry or file review opens the resulting card. A conflict stays on the task.
+
+**Журнал всех заданий** covers all employees and input channels. Open it
+under **Документы** for cross-office work. **История загрузок** lists local
+file receipts. Selecting a batch leads directly to its scoped worklist.
 
 The worker can search SRO for a possible duplicate using the active
 employee session. It checks INN and name and verifies the returned identity.
@@ -56,7 +67,7 @@ the filtered subset. The separate external-action workflow keeps selections
 visible. Each flagged document retains a role check beside the filename.
 
 Both debtor registries accept pasted images, dropped files and a file picker
-directly above the list. Each selection starts local recognition immediately.
+directly above the list. Each selection starts recognition immediately.
 The status row links directly to the document for review. Pasting into search
 keeps normal editing behavior. The assignment debtor picker and manual entry
 form do not listen for files. The [upload guide](BULK_PROCESSING.md) covers

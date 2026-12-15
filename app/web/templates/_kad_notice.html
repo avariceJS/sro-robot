@@ -1,2 +1,2 @@
-{% set notice = {'local': 'Карточка сохранена в нашей системе.', 'queued': 'Предыдущее дело передано на сохранение в СРО. Результат появится в очереди.', 'held': 'Дело отложено. Правки сохранены в задании.'}.get(request.query_params.get('result')) %}
-{% if notice %}<p role="status" class="notice">{{ notice }}</p>{% endif %}
+{% set notice = {'local': 'Карточка сохранена в нашей системе.', 'queued': 'Предыдущее дело передано на сохранение в СРО. Результат появится в очереди.', 'held': 'Дело отложено. Правки сохранены в задании.'}.get(kad_notice.result if kad_notice else none) %}
+{% if notice %}<p role="status" class="notice">{{ notice }} <a href="/tasks/{{ kad_notice.task }}">Открыть предыдущее дело</a></p>{% endif %}

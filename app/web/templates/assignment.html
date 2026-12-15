@@ -13,7 +13,7 @@
     {% if draft.source_role == 'applicant' %}· Заявитель: <strong>{{ draft.values.get('applicant') or "не указан" }}</strong>{% endif %}
     {% if draft.source_task_id %}· <a href="{{ url_for('task_page', task_id=draft.source_task_id) }}">{{ 'Проверить исходное задание КАД' if draft.values.get('_kad_prepared') else 'Задание-источник назначения ' ~ draft.source_task_id }}</a>
     {% if card_source_id and card_source_id != draft.source_task_id %}· <a href="{{ url_for('task_page', task_id=card_source_id) }}">Задание-источник карточки {{ card_source_id }}</a>{% endif %}
-    {% elif card_source_id %}· Карточка подготовлена из задания {{ card_source_id }} (источник назначения не связан)
+    {% elif card_source_id %}· Карточка подготовлена из задания {{ card_source_id }} (источник назначения не связан) · <a href="{{ url_for('task_page', task_id=card_source_id) }}">Открыть источник карточки</a>
     {% else %}· Создано из проверенной карточки{% endif %}</p>
   {% if local_person_window and draft.debtor_card and draft.debtor_card.entity_kind == 'person' and draft.debtor_card.preparation_state == 'reviewed' %}
   {% with sro_preview_url = '/assignments/' ~ draft.id ~ '/sro-person-preview', preview_action = 'Просмотр карточки должника в СРОАрбитре' %}

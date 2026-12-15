@@ -507,10 +507,12 @@ def intake_history_page_route(
         raise HTTPException(status_code=422, detail="Некорректная страница журнала загрузок")
     if request.method == "GET" and request.query_params.get("source") == "kad":
         history = bulk.personal_kad_history_page(
-            db, user.id, page, ready=request.query_params.get("ready") == "1", held=kad_review.held(request, user.id),
+            db, user.id, page, ready=request.query_params.get("ready") == "1",
+            held=kad_review.held(request, user.id), view=request.query_params.get("view"),
         )
         return templates.TemplateResponse(
-            request, "kad_intake_history.html", {"user": user, **history}, headers={"Cache-Control": "private, no-store"},
+            request, "kad_intake_history.html", {"user": user, **history, "kad_notice": kad_review.take_result(request, user.id)},
+            headers={"Cache-Control": "private, no-store"},
         )
     history = bulk.intake_history_page(db, page, filename_query)
     recovery_state = request.query_params.get("recovery", "")
@@ -1196,8 +1198,9 @@ def task_page(
                 and (fields.card_of(task).address.value or "").strip()
             ),
             "submission_card": submission_card,
+            "kad_notice": kad_review.take_result(request, user.id),
             "pipeline": request.query_params.get("pipeline") == "1" and task.status == TaskStatus.needs_review
-                        and bool((task.recognized or {}).get(kad_import.SOURCE_KEY)),
+                        and bulk.can_review_kad(db, user.id, task.id),
             "kad_check": kad_review.report(task) if (task.recognized or {}).get(kad_import.SOURCE_KEY) else None,
             "kad_hint": kad_review.hints(db, user.id, [task]).get(task.id)
                         if (task.recognized or {}).get(kad_import.SOURCE_KEY) else None,

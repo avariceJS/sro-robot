@@ -226,7 +226,17 @@ class KadSourceIdentityPostgreSQLTests(unittest.TestCase):
                                headers=headers)
         self.assertEqual(submit(ids[0], "defer_kad").status_code, 409)
         self.assertEqual(client.get("/kad-review/next").headers["location"], f"/tasks/{ids[1]}?pipeline=1")
+        held_url = "/intake-history?source=kad&view=held&result=held"
+        self.assertNotIn("Правки сохранены", client.get(held_url).text)
         self.assertEqual(submit(ids[1], "defer_kad").headers["location"], "/kad-review/next?result=held")
+        summary = client.get("/kad-review/summary").text
+        self.assertIn('data-stage="review">К сверке <strong>2</strong>', summary)
+        self.assertIn('data-stage="held">Отложены <strong>1</strong>', summary)
+        held_page = client.get(held_url).text
+        self.assertIn("Правки сохранены", held_page)
+        self.assertIn(f"/tasks/{ids[1]}?pipeline=1", held_page)
+        self.assertNotIn(f"/tasks/{ids[2]}?", held_page)
+        self.assertNotIn("Правки сохранены", client.get(held_url).text)
         with session_scope() as db:
             task = db.get(Task, ids[1])
             self.assertEqual(task.values["last_name"], "Синтетический")
@@ -295,6 +305,15 @@ class KadSourceIdentityPostgreSQLTests(unittest.TestCase):
             db.add(draft)
             db.flush()
             card_id, draft_id = card.id, draft.id
+        with session_scope() as db:
+            queue = bulk.personal_kad_history_page(db, owner, 1)
+            acts = {act["task_id"]: act for act in queue["acts"]}
+            self.assertEqual((acts[first]["card_id"], acts[first]["assignment_id"]), (card_id, draft_id))
+            self.assertFalse(bulk.can_review_kad(db, owner, old))
+            self.assertTrue(bulk.can_review_kad(db, owner, latest))
+            self.assertEqual(acts[old]["stage"], "previous")
+            self.assertEqual(acts[old]["group_title"], "Предыдущая версия")
+            self.assertIsNone(acts[latest]["card_id"])
         app.dependency_overrides[current_user] = lambda: SimpleNamespace(id=colleague)
         try:
             client = TestClient(app)
