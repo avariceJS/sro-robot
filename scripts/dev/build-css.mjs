@@ -13,15 +13,15 @@ await mkdir(dirname(output), { recursive: true });
 const iconDirectory = resolve('app/web/static/ui-icons');
 const icons = new Map();
 let extractedIcons = 0;
-const builtCss = result.css.replace(/url\("data:image\/svg\+xml,([^\"]+)"\)/g, (_match, encodedSvg) => {
+const builtCss = result.css.replace(/url\((['"])data:image\/svg\+xml(?:;utf8)?,(.*?)\1\)/gs, (_match, _quote, encodedSvg) => {
   let svg;
   try {
     svg = decodeURIComponent(encodedSvg);
   } catch (error) {
-    throw new Error('Could not decode generated Flowbite SVG data URI', { cause: error });
+    throw new Error('Could not decode generated SVG data URI', { cause: error });
   }
   if (!svg.startsWith('<svg ') || !svg.endsWith('</svg>')) {
-    throw new Error('Generated Flowbite SVG data URI did not contain a complete SVG');
+    throw new Error('Generated SVG data URI did not contain a complete SVG');
   }
   const asset = `${svg}\n`;
   const digest = createHash('sha256').update(asset).digest('hex');
@@ -50,3 +50,24 @@ for (const subset of ['latin', 'cyrillic']) {
   await copyFile(resolve(inter, 'files', name), resolve(dirname(output), name));
 }
 await copyFile(resolve(inter, 'LICENSE'), resolve(dirname(output), 'licenses/inter-OFL.txt'));
+
+const basecoat = resolve('node_modules/basecoat-css');
+await copyFile(resolve(basecoat, 'LICENSE.md'), resolve(dirname(output), 'licenses/basecoat.txt'));
+for (const name of ['basecoat', 'tabs']) {
+  await copyFile(resolve(basecoat, 'dist/js', `${name}.min.js`), resolve(dirname(output), `ui-${name}.js`));
+}
+
+const lucide = resolve('node_modules/lucide-static');
+const lucideNames = [
+  'search', 'clipboard-check', 'upload', 'users-round', 'building-2', 'briefcase-business',
+  'folder', 'history', 'chart-no-axes-column', 'log-out', 'plus', 'file-text', 'arrow-up-right',
+  'chevron-right', 'chevron-down', 'paperclip', 'layers', 'circle-alert',
+];
+const symbols = await Promise.all(lucideNames.map(async name => {
+  const source = await readFile(resolve(lucide, 'icons', `${name}.svg`), 'utf8');
+  const markup = source.match(/<svg\b[^>]*>([\s\S]+)<\/svg>/)?.[1];
+  if (!markup) throw new Error(`Could not read Lucide icon ${name}`);
+  return `<symbol id="${name}" viewBox="0 0 24 24">${markup}</symbol>`;
+}));
+await writeFile(resolve(dirname(output), 'lucide.svg'), `<svg xmlns="http://www.w3.org/2000/svg">\n${symbols.join('\n')}\n</svg>\n`);
+await copyFile(resolve(lucide, 'LICENSE'), resolve(dirname(output), 'licenses/lucide.txt'));

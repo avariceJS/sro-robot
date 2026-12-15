@@ -16,7 +16,7 @@
     <strong>{{ review.item.filename }}</strong>
     <p>Задание №{{ review.task.id }} ожидает проверки. Попытка начата заданием №{{ review.run.parent_task_id }}.</p>
     {% if review.requested_by %}<p>Повтор запросил: {{ review.requested_by.full_name or review.requested_by.login }}.</p>{% endif %}
-    <a class="btn-primary" href="{{ url_for('task_page', task_id=review.task.id).include_query_params(ocr_review_operation=operation.id) }}">Открыть результат на проверку</a>
+    <a class="btn" data-variant="primary" href="{{ url_for('task_page', task_id=review.task.id).include_query_params(ocr_review_operation=operation.id) }}">Открыть результат на проверку</a>
   </li>
   {% endfor %}
 </ol>
@@ -25,9 +25,9 @@
 {% endif %}
 {% if pages > 1 %}
 <nav aria-label="Страницы результатов повторов OCR">
-  {% if page > 1 %}<a class="btn" href="{{ url_for('intake_ocr_retry_reviews_page', operation_id=operation.id).include_query_params(page=page - 1) }}">Предыдущая</a>{% endif %}
+  {% if page > 1 %}<a class="btn" data-variant="outline" href="{{ url_for('intake_ocr_retry_reviews_page', operation_id=operation.id).include_query_params(page=page - 1) }}">Предыдущая</a>{% endif %}
   <span>Страница {{ page }} из {{ pages }}</span>
-  {% if page < pages %}<a class="btn" href="{{ url_for('intake_ocr_retry_reviews_page', operation_id=operation.id).include_query_params(page=page + 1) }}">Следующая</a>{% endif %}
+  {% if page < pages %}<a class="btn" data-variant="outline" href="{{ url_for('intake_ocr_retry_reviews_page', operation_id=operation.id).include_query_params(page=page + 1) }}">Следующая</a>{% endif %}
 </nav>
 {% endif %}
 {% endblock %}

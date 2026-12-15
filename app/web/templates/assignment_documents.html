@@ -13,7 +13,7 @@
     </p>
   </div>
   {% if not missing and reviewed_count == rows|length %}
-  <a class="btn btn-primary" id="court-package-download" href="{{ url_for('download_assignment_package', assignment_id=draft.id) }}">Скачать комплект ZIP</a>
+  <a class="btn" data-variant="primary" id="court-package-download" href="{{ url_for('download_assignment_package', assignment_id=draft.id) }}">Скачать комплект ZIP</a>
   {% endif %}
 </div>
 {% if missing %}
@@ -51,7 +51,7 @@
     {% endfor %}
   </ul>
   {% if forms_ready and not missing %}
-  <a class="btn" href="{{ url_for('download_assignment_package', assignment_id=draft.id).include_query_params(forms_only=1) }}">Скачать три формы СРО в ZIP</a>
+  <a class="btn" data-variant="outline" href="{{ url_for('download_assignment_package', assignment_id=draft.id).include_query_params(forms_only=1) }}">Скачать три формы СРО в ZIP</a>
   {% endif %}
   <p class="muted">Файлы остаются в комплекте. Их можно скачать по одному сразу после загрузки. {% if draft.values.get('workflow_mode') != 'refusal' %}Добавьте подписанное согласие управляющего по делу. {% endif %}После сверки всех файлов можно скачать полный комплект PDF в ZIP.</p>
   <details class="office-disclosure">
@@ -71,7 +71,7 @@
     {% for slot in sro_slots %}
     <p><label><input type="checkbox" name="form" value="{{ slot.kind }}"> {{ slot.label }}</label></p>
     {% endfor %}
-    <button class="btn-primary" type="submit" disabled>Получить выбранные документы</button>
+    <button class="btn" data-variant="primary" type="submit" disabled>Получить выбранные документы</button>
     <p class="muted" data-sro-status role="status"></p>
     <a href="{{ request.url.path }}" data-sro-reload hidden>Обновить комплект</a>
   </form>
@@ -85,14 +85,14 @@
         data-scope="{{ eligibility_scope }}" data-version="{{ files.eligibility.version if 'eligibility' in files else 0 }}">
     <p>{{ draft.values.get('practitioner') }} · «информация о соответствии_1л»</p>
     <p>Укажите выделенные номера экземпляров. Это отдельная нумерация, исходящий номер сюда не подставляется.</p>
-    <label>Первый номер <input type="number" name="first" min="1" max="999999999" required autocomplete="off"></label>
-    <label>Количество экземпляров <input type="number" name="copies" min="1" max="50" value="1" required></label>
-    <button class="btn-primary" type="submit">Сформировать и получить сведения</button>
+    <label>Первый номер <input class="input" type="number" name="first" min="1" max="999999999" required autocomplete="off"></label>
+    <label>Количество экземпляров <input class="input" type="number" name="copies" min="1" max="50" value="1" required></label>
+    <button class="btn" data-variant="primary" type="submit">Сформировать и получить сведения</button>
     <p role="status"></p>
   </form>
   {% endif %}
   <p>Для ручной загрузки в карточке управляющего откройте «СРО» и нажмите «Печать» в строке регистрации. Выберите «информация о соответствии_1л», укажите первый номер и количество экземпляров. Загрузите полученный файл ниже.</p>
-  <a class="btn" target="_blank" rel="noopener" href="{{ url_for('open_eligibility_source', assignment_id=draft.id).include_query_params(scope=eligibility_scope) }}">Открыть карточку управляющего</a>
+  <a class="btn" data-variant="outline" target="_blank" rel="noopener" href="{{ url_for('open_eligibility_source', assignment_id=draft.id).include_query_params(scope=eligibility_scope) }}">Открыть карточку управляющего</a>
 </section>
 {% endif %}
 {% if upload_slots %}
@@ -105,7 +105,7 @@
       <input id="court-package-files" type="file" accept=".docx,.pdf" multiple required>
     </p>
     <div class="court-package-upload__files" data-file-choices></div>
-    <button class="btn-primary" type="submit" disabled>Загрузить выбранные файлы</button>
+    <button class="btn" data-variant="primary" type="submit" disabled>Загрузить выбранные файлы</button>
     <p class="muted" data-upload-status role="status"></p>
     <a href="{{ request.url.path }}" data-upload-reload hidden>Обновить комплект</a>
   </form>

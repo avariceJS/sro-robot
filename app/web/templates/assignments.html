@@ -5,8 +5,8 @@
 <section class="page-heading app-page-heading">
   <h1>Назначения <span class="result-count">Всего {{ total }}</span></h1>
   <div class="actions">
-    <a class="btn btn-primary" href="{{ url_for('new_assignment_page') }}">{{ icon('plus') }}Создать из карточки должника</a>
-    <a class="btn" href="{{ url_for('assignment_workday_page') }}">{{ icon('file') }}Документы за день</a>
+    <a class="btn" data-variant="primary" href="{{ url_for('new_assignment_page') }}">{{ icon('plus') }}Создать из карточки должника</a>
+    <a class="btn" data-variant="outline" href="{{ url_for('assignment_workday_page') }}">{{ icon('file') }}Документы за день</a>
   </div>
 </section>
 {% if saved_assignment %}
@@ -21,14 +21,14 @@
 <div class="panel app-worklist assignment-worklist">
   <form method="get" action="{{ url_for('assignments_page') }}" class="filters app-filters">
     <div>
-      <label>Поиск назначения <input type="search" name="q" value="{{ query }}" maxlength="{{ search_max_length }}" placeholder="По исходящему номеру, делу, должнику, управляющему, ИНН или ОГРН/ОГРНИП"></label>
+      <label>Поиск назначения <input class="input" type="search" name="q" value="{{ query }}" maxlength="{{ search_max_length }}" placeholder="По исходящему номеру, делу, должнику, управляющему, ИНН или ОГРН/ОГРНИП"></label>
     </div>
-    <label>Статус <select name="status"><option value="">Все</option>{% for value, label in statuses.items() %}<option value="{{ value }}" {% if selected_status == value %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
-    <button type="submit">Найти</button>
+    <label>Статус <select class="select" name="status"><option value="">Все</option>{% for value, label in statuses.items() %}<option value="{{ value }}" {% if selected_status == value %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
+    <button class="btn" data-variant="primary" type="submit">Найти</button>
     {% if query or selected_status or exact_outgoing %}<a href="{{ url_for('assignments_page') }}">Сбросить</a>{% endif %}
     <label class="outgoing-lookup"><input type="checkbox" name="exact_outgoing" value="1"{% if exact_outgoing %} checked{% endif %}> Точный исходящий номер</label>
   </form>
-{% if drafts %}<div class="table-wrap app-table-wrap"><table role="table" data-sortable>
+{% if drafts %}<div class="table-container app-table-wrap"><table class="table" role="table" data-sortable>
   <thead role="rowgroup">
     <tr role="row">
       <th scope="col" role="columnheader" data-sort="name">Должник / заявитель</th>
@@ -63,9 +63,9 @@
     {% endfor %}
   </tbody></table></div>{% else %}<p class="empty-state app-empty-state">{% if query or selected_status or exact_outgoing %}Назначения не найдены.{% else %}Назначений пока нет. Для нового назначения выберите подтверждённую карточку должника.<a href="/intake-history?source=kad&amp;view=review">Перейти к сверке дел →</a>{% endif %}</p>{% endif %}
   {% if pages > 1 %}<nav class="pagination" aria-label="Страницы назначений">
-    {% if previous_url %}<a class="btn" rel="prev" href="{{ previous_url }}">← Предыдущие</a>{% endif %}
+    {% if previous_url %}<a class="btn" data-variant="outline" rel="prev" href="{{ previous_url }}">← Предыдущие</a>{% endif %}
     <span aria-current="page">Страница {{ page }} из {{ pages }}</span>
-    {% if next_url %}<a class="btn" rel="next" href="{{ next_url }}">Следующие →</a>{% endif %}
+    {% if next_url %}<a class="btn" data-variant="outline" rel="next" href="{{ next_url }}">Следующие →</a>{% endif %}
   </nav>{% endif %}
 </div>
 {% endblock %}

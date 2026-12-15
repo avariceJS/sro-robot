@@ -14,7 +14,7 @@
 <section class="panel" aria-label="Результаты успешных повторов OCR">
   <h2>Результаты повторов ожидают проверки: {{ retry_review_count }}</h2>
   <p>В список входят только связанные дочерние задания, которые сейчас ждут проверки сотрудника.</p>
-  <a class="btn-primary" href="{{ url_for('intake_ocr_retry_reviews_page', operation_id=operation.id) }}">Проверить результаты повторов</a>
+  <a class="btn" data-variant="primary" href="{{ url_for('intake_ocr_retry_reviews_page', operation_id=operation.id) }}">Проверить результаты повторов</a>
 </section>
 {% endif %}
 <div class="panel receipt-list">
@@ -25,7 +25,7 @@
   {% if receipt.item.received_by %}<p>Принял: {{ receipt.item.received_by.full_name or receipt.item.received_by.login }}.</p>{% endif %}
   {% if receipt.root %}
   <p>Исходное задание №{{ receipt.root.id }} · {{ receipt.root_status_ru }}.</p>
-  <a class="btn" href="{{ url_for('intake_ocr_attempt_chain_page', operation_id=operation.id, item_id=receipt.item.id) }}">Открыть цепочку попыток OCR</a>
+  <a class="btn" data-variant="outline" href="{{ url_for('intake_ocr_attempt_chain_page', operation_id=operation.id, item_id=receipt.item.id) }}">Открыть цепочку попыток OCR</a>
   {% else %}
   <p>Задание по этому поступлению ещё не создано.</p>
   {% endif %}

@@ -8,8 +8,8 @@
 <section class="panel">
   <header class="app-page-heading">
     <div><h1>{{ record.title }}</h1><p class="muted">{{ 'Карточка' if record.kind == 'card' else 'Назначение' }} №{{ record.id }} · Сохранено {{ received_time(record.saved_at) }}</p></div>
-    {% if record.kind == 'card' %}<a class="btn btn-primary" href="/debtors/{{ record.source_id }}">Карточка и назначения</a>
-    {% else %}<a class="btn" href="/assignments/{{ record.source_id }}">Открыть назначение</a>{% endif %}
+    {% if record.kind == 'card' %}<a class="btn" data-variant="primary" href="/debtors/{{ record.source_id }}">Карточка и назначения</a>
+    {% else %}<a class="btn" data-variant="outline" href="/assignments/{{ record.source_id }}">Открыть назначение</a>{% endif %}
   </header>
   <dl class="practice-values">
     {% set labels = card_labels if record.kind == 'card' else dict({'case_number':'Номер дела','debtor':'Должник'}, **assignment_labels) %}
@@ -21,7 +21,7 @@
   </dl>
 </section>
 {% else %}
-<header class="app-page-heading"><h1>Тестовый СРОАрбитр</h1><a href="/debtors/intake" class="btn">Добавить дела</a></header>
+<header class="app-page-heading"><h1>Тестовый СРОАрбитр</h1><a href="/debtors/intake" class="btn" data-variant="outline">Добавить дела</a></header>
 <section class="panel">
 {% for row in rows[:50] %}
   <div class="practice-row">

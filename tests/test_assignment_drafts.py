@@ -1181,7 +1181,7 @@ class AssignmentDraftRouteTests(unittest.TestCase):
                 self.assertEqual(response.status_code, 200)
                 header, main = response.text.split('<main id="main-content"', 1)
                 self.assertEqual(header.count('href="/debtors/intake"'), 1)
-                self.assertIn('>Поиск в КАД</a>', header)
+                self.assertIn('aria-label="Поиск в КАД"', header)
                 self.assertNotIn("Найти дело в КАД", main)
                 self.assertNotIn("#kad-search", main)
                 self.assertNotIn("← Назначения", main)
@@ -1206,7 +1206,7 @@ class AssignmentDraftRouteTests(unittest.TestCase):
             self.assertIn('upload-batch.js?v=', response.text)
             self.assertNotIn("mixed-batches.js", response.text)
             navigation = response.text.split('aria-label="Разделы"')[1].split('</nav>')[0]
-            self.assertNotIn("Папки дел", navigation)
+            self.assertIn('href="/case-packages"', navigation)
             self.assertNotIn("Документы и распознавание", navigation)
 
     def test_manual_card_form_stays_focused_on_three_explicit_actions(self):

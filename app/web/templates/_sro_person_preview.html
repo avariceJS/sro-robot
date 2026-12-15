@@ -1,4 +1,4 @@
 <div data-sro-person-preview="{{ sro_preview_url }}"{% if sro_preview_auto|default("") %} data-sro-person-autostart="{{ sro_preview_auto }}"{% endif %}>
-  <button type="button" class="btn-secondary" disabled>{{ "Открыть бланк СРОАрбитра" if can_request_blank else preview_action|default("Просмотр карточки в СРОАрбитре") }}</button>
+  <button type="button" class="btn" data-variant="outline" disabled>{{ "Открыть бланк СРОАрбитра" if can_request_blank else preview_action|default("Просмотр карточки в СРОАрбитре") }}</button>
   <span class="muted" role="status">Обновите помощник Chrome.</span>
 </div>

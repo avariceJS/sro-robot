@@ -5,7 +5,7 @@
 <header class="app-page-heading">
   <div><h1>История загрузок</h1><p class="muted">Файлы с компьютера и партии документов всех сотрудников</p></div>
   <div class="actions"><a href="{{ url_for('intake_history_page').include_query_params(source='kad') }}">Мои поступления из КАД</a>
-    <a class="btn btn-primary" href="/debtors/intake?registry=mixed#document-upload">{{ icon('mixed') }}Загрузить документы</a></div>
+    <a class="btn" data-variant="primary" href="/debtors/intake?registry=mixed#document-upload">{{ icon('mixed') }}Загрузить документы</a></div>
 </header>
 <form method="post" action="{{ url_for('intake_history_page') }}" class="panel filters app-filters search-only">
   <label for="intake-filename-search">Найти загрузку по имени файла
@@ -13,7 +13,7 @@
       value="{{ filename_query }}" autocomplete="off" placeholder="Часть исходного имени">
   </label>
   <input type="hidden" name="page" value="1">
-  <button type="submit" class="btn-primary">Найти</button>
+  <button type="submit" class="btn" data-variant="primary">Найти</button>
   {% if filename_query %}<a href="{{ url_for('intake_history_page') }}">Сбросить</a>{% endif %}
 </form>
 {% if recovery_state == "queued" %}
@@ -28,7 +28,7 @@
 <div class="panel" role="status">В этой загрузке нет заданий, которые сейчас можно безопасно вернуть в очередь. Текущие задания не изменены.</div>
 {% endif %}
 {% if operations %}
-<div class="table-wrap history-list"><table role="table">
+<div class="table-container history-list"><table class="table" role="table">
   <thead role="rowgroup"><tr role="row"><th role="columnheader">Принята</th><th role="columnheader">Сотрудник</th><th role="columnheader">Файлы</th><th role="columnheader">Задания и состояние</th><th role="columnheader"></th></tr></thead>
   <tbody role="rowgroup">
     {% for operation in operations %}
@@ -51,13 +51,13 @@
         {% if operation.status_counts %}<ul>{% for status in operation.status_counts %}<li>{{ status.label }}: {{ status.count }}</li>{% endfor %}</ul>{% endif %}
       </td>
       <td role="cell">
-        <a class="btn btn-primary" href="{{ url_for('tasks_page').include_query_params(intake=operation.operation_id) }}">Открыть задания</a>
+        <a class="btn" data-variant="primary" href="{{ url_for('tasks_page').include_query_params(intake=operation.operation_id) }}">Открыть задания</a>
         {% if operation.failed_count %}
-        <a class="btn" href="{{ url_for('intake_ocr_attempts_page', operation_id=operation.operation_id) }}">Ошибки и попытки OCR ({{ operation.failed_count }})</a>
+        <a class="btn" data-variant="outline" href="{{ url_for('intake_ocr_attempts_page', operation_id=operation.operation_id) }}">Ошибки и попытки OCR ({{ operation.failed_count }})</a>
         {% endif %}
         {% if operation.recoverable_count %}
         <form method="post" action="{{ url_for('recover_intake_operation', operation_id=operation.operation_id) }}">
-          <button class="btn-secondary" type="submit">Восстановить доставку OCR ({{ operation.recoverable_count }})</button>
+          <button class="btn" data-variant="outline" type="submit">Восстановить доставку OCR ({{ operation.recoverable_count }})</button>
         </form>
         <small class="muted">Только задания со статусом «принят». Файлы и задания не создаются повторно.</small>
         {% endif %}

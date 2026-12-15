@@ -13,7 +13,7 @@
     <p>Сравнение с непосредственно предыдущей сохранённой версией {{ previous_revision.revision }}.</p>
   {% endif %}
   {% if changes %}
-  <div class="table-wrap"><table>
+  <div class="table-container"><table class="table">
     <thead><tr><th>Поле</th>{% if not initial %}<th>Было</th>{% endif %}<th>{% if initial %}Значение при создании{% else %}Стало{% endif %}</th></tr></thead>
     <tbody>{% for label, old_value, new_value in changes %}
       <tr><th scope="row">{{ label }}</th>{% if not initial %}<td class="revision-value">{% if old_value %}{{ old_value }}{% else %}<em>пусто</em>{% endif %}</td>{% endif %}
