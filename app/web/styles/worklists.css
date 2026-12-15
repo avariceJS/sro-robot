@@ -47,6 +47,7 @@ tbody tr:hover,tbody tr:focus-within { background: var(--muted); }
 .common-upload-drop { cursor: auto; min-height: 146px; padding: clamp(18px, 3.2vw, 40px); gap: 18px; }
 .common-upload-drop .icon { width: 28px; height: 28px; color: var(--office-accent); }
 .common-upload-drop strong { display: block; font-size: 17px; }
+.common-upload-paste { display: block; font-size: 13px; margin-top: 4px; }
 .common-upload-choices,.common-upload-submit,.drop-zone { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .common-upload-choices { margin-left: auto; }
 .common-upload-submit { margin-top: 16px; }

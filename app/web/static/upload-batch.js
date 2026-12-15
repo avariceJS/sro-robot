@@ -644,6 +644,16 @@
   const acceptanceProgress = form.querySelector("#upload-acceptance-progress");
   const folderInput = form.querySelector("#document-folder");
   let readingFolder = false;
+  function onFilePaste(handleFiles) {
+    document.addEventListener("paste", (event) => {
+      if (event.defaultPrevented || event.target.isContentEditable ||
+          event.target.closest?.("input:not([type=file]), textarea, select, [role=textbox]")) return;
+      const files = clipboardFiles(event.clipboardData);
+      if (!files.length) return;
+      event.preventDefault();
+      handleFiles(files);
+    });
+  }
   if (!form.dataset.inlineRegistry && dropZone && typeof dropZone.addEventListener === "function"
     && typeof fileInput.addEventListener === "function") {
     const renderSelection = () => {
@@ -729,6 +739,15 @@
         renderSelection();
       }
     });
+    if (commonSubmit && typeof root.DataTransfer === "function") {
+      onFilePaste((files) => {
+        if (busy || readingFolder) return;
+        const transfer = new root.DataTransfer();
+        files.forEach((file) => transfer.items.add(file));
+        fileInput.files = transfer.files;
+        fileInput.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+    }
   }
   let generatedBaseKey = form.querySelector('input[name="idempotency_key"]').value;
   const newRunInput = form.querySelector('input[name="new_processing_run"]');
@@ -1515,14 +1534,7 @@
       dropZone.classList.remove("dragover");
       addFiles(Array.from(event.dataTransfer.files));
     });
-    document.addEventListener("paste", (event) => {
-      if (event.defaultPrevented || event.target.isContentEditable ||
-          event.target.closest?.("input:not([type=file]), textarea, select, [role=textbox]")) return;
-      const files = clipboardFiles(event.clipboardData);
-      if (!files.length) return;
-      event.preventDefault();
-      addFiles(files);
-    });
+    onFilePaste(addFiles);
   }
 
   form.addEventListener("submit", async (event) => {

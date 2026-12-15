@@ -11240,6 +11240,11 @@ tbody tr:hover,tbody tr:focus-within {
   display: block;
   font-size: 17px;
 }
+.common-upload-paste {
+  display: block;
+  font-size: 13px;
+  margin-top: 4px;
+}
 .common-upload-choices,.common-upload-submit,.drop-zone {
   display: flex;
   flex-wrap: wrap;
