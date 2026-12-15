@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% set error_titles = {403: 'Доступ ограничен', 404: 'Страница не найдена', 409: 'Рабочий контекст изменился'} %}
+{% set error_messages = {
+  403: 'В этой учётной записи или рабочем режиме действие недоступно.',
+  404: 'Проверьте ссылку или откройте нужное дело из очереди.',
+  409: 'Откройте актуальную версию дела из рабочего раздела.'
+} %}
+{% block title %}{{ error_titles[status] }} — СРО-робот{% endblock %}
+{% block content %}
+<section class="empty decision" aria-labelledby="office-error-title">
+  <header>
+    <figure>{{ icon('circle-alert') }}</figure>
+    <h1 id="office-error-title">{{ error_titles[status] }}</h1>
+    <p>{{ error_messages[status] }}</p>
+  </header>
+  <footer>
+    <a class="btn" data-variant="primary" href="{{ url_for('tasks_page') }}">Открыть поиск в КАД</a>
+  </footer>
+</section>
+{% endblock %}

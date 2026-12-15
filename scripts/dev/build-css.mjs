@@ -61,7 +61,7 @@ const lucide = resolve('node_modules/lucide-static');
 const lucideNames = [
   'search', 'clipboard-check', 'upload', 'users-round', 'building-2', 'briefcase-business',
   'folder', 'history', 'chart-no-axes-column', 'log-out', 'plus', 'file-text', 'arrow-up-right',
-  'chevron-right', 'chevron-down', 'paperclip', 'layers', 'circle-alert',
+  'chevron-right', 'chevron-down', 'circle-alert',
 ];
 const symbols = await Promise.all(lucideNames.map(async name => {
   const source = await readFile(resolve(lucide, 'icons', `${name}.svg`), 'utf8');

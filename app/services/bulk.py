@@ -448,7 +448,18 @@ def _kad_totals(db, work):
 
 
 def kad_overview(db, user_id, held):
-    return _kad_totals(db, _kad_work(user_id, held))
+    work = _kad_work(user_id, held)
+    totals = _kad_totals(db, work)
+    recent = []
+    if totals["all"]:
+        case_number = func.coalesce(Task.recognized[kad_import.SOURCE_KEY]["caseNumber"].astext, Task.case_number)
+        recent = db.execute(
+            select(work.c.task_id, work.c.stage, case_number.label("case_number"))
+            .join(Task, Task.id == work.c.task_id)
+            .order_by(work.c.received_at.desc(), work.c.task_id.desc())
+            .limit(4)
+        ).all()
+    return {"totals": totals, "recent": recent, "stages": KAD_STAGES}
 
 
 def personal_kad_stage(db, user_id, task_id):

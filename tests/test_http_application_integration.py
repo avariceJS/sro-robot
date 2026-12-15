@@ -500,6 +500,20 @@ def _api_routes(routes):
 
 
 class HTTPApplicationIntegrationTests(unittest.TestCase):
+    def test_browser_document_error_keeps_http_status_and_api_error_shape(self):
+        path = "/missing-synthetic-office-page"
+        navigation = self.client.get(path, headers={
+            "Accept": "text/html", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "document",
+        })
+        self.assertEqual(navigation.status_code, 404)
+        self.assertIn("Страница не найдена", navigation.text)
+        self.assertIn("frame-ancestors", navigation.headers["content-security-policy"])
+        self.assertIn("Sec-Fetch-Dest", navigation.headers["vary"])
+
+        api_response = self.client.get(path, headers={"Accept": "application/json"})
+        self.assertEqual(api_response.status_code, 404)
+        self.assertEqual(api_response.json(), {"detail": "Not Found"})
+
     def setUp(self) -> None:
         self.user = User(
             id=73,

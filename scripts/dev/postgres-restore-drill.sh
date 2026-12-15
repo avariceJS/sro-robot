@@ -442,6 +442,12 @@ SRO_DRILL_REDIS_CONTAINER_NAME="$redis_container_name" \
   "$python_bin" scripts/dev/case_packages_browser_e2e.py \
     --output "$upload_dir/case_packages_browser_result.json" \
     --log "$upload_dir/case_packages_uvicorn.log"
+# Personal KAD closure records are forward-only. Keep tests that create them
+# out of the restore seed used later for the legacy-schema adoption drill.
+DATABASE_URL="$case_packages_url" APP_DEBUG=1 SRO_UPLOAD_DIR="$upload_dir" \
+SRO_TEST_POSTGRES=1 SRO_DISPOSABLE_DRILL=1 SRO_CASE_PACKAGE_TEST_DATABASE=1 \
+SRO_DRILL_CONTAINER_NAME="$container_name" \
+  "$python_bin" -m unittest tests.test_kad_source_identity -v
 docker rm -fv "$redis_container_name" >/dev/null
 docker exec "$container_name" dropdb -U postgres case_packages_target
 
@@ -455,7 +461,6 @@ SRO_TEST_POSTGRES=1 SRO_DISPOSABLE_DRILL=1 SRO_DRILL_CONTAINER_NAME="$container_
     tests.test_schema_preflight_timeout_postgres \
     tests.test_db_session_timeouts_postgres \
     tests.test_bulk_processing_postgres \
-    tests.test_kad_source_identity \
     tests.test_training_postgres \
     -v
 

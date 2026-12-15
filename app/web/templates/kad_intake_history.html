@@ -10,7 +10,7 @@
 <p id="poll-warning" class="notice danger" role="status" hidden>Не удалось обновить очередь. Проверьте подключение.</p>
 {% include "_kad_notice.html" %}
 <section id="kad-receipts" hx-get="/intake-history?source=kad&amp;page={{ page }}&amp;view={{ view }}"
-         hx-trigger="every 8s" hx-select="#kad-receipts" hx-swap="outerHTML"
+         hx-trigger="every 8s" hx-select="#kad-receipts" hx-swap="outerHTML" data-poll-preserve-focus
          class="panel app-worklist kad-receipts" aria-label="Принятые акты КАД">
   <nav class="kad-tabs" aria-label="Этап обработки">
     {% for key,title in [('all','Все')] + stages.items()|list %}

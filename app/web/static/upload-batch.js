@@ -640,6 +640,7 @@
   const status = document.querySelector("#document-upload-status");
   const dropZone = document.querySelector("#document-drop-zone");
   const selection = document.querySelector("#drop-selection");
+  const commonSubmit = form.querySelector("#common-upload-submit");
   const acceptanceProgress = form.querySelector("#upload-acceptance-progress");
   const folderInput = form.querySelector("#document-folder");
   let readingFolder = false;
@@ -649,7 +650,9 @@
       if (acceptanceProgress) acceptanceProgress.hidden = true;
       const count = (fileInput.files || []).length;
       if (selection) selection.textContent = count ? `Выбрано файлов: ${count}` : "";
+      if (commonSubmit) commonSubmit.hidden = !count;
     };
+    renderSelection();
     fileInput.addEventListener("change", () => {
       if (folderInput) status.textContent = "";
       renderSelection();
@@ -661,7 +664,7 @@
       button.disabled = true;
       fileInput.disabled = true;
       folderInput.disabled = true;
-      selection.textContent = "";
+      renderSelection();
       status.textContent = "Читаю папку…";
       try {
         const { files, skipped } = await readFiles();
@@ -1005,6 +1008,7 @@
         container.setAttribute("aria-label", "Партии загрузки");
         const table = document.createElement("table");
         table.className = "table";
+        table.setAttribute("role", "table");
         const header = table.createTHead().insertRow();
         for (const title of ["Партия", "Добавлено", "Файлы", "Приём файлов", "Действия"]) {
           const column = document.createElement("th");
@@ -1043,6 +1047,7 @@
         workLink.textContent = recent ? "Открыть партию" : "Открыть принятые задания";
         if (tableBody) {
           const row = tableBody.insertRow();
+          row.setAttribute("role", "row");
           const label = batch.id.slice(0, 8);
           const files = acceptedFilesInBatch(batch);
           const time = new Date(batch.created_at);

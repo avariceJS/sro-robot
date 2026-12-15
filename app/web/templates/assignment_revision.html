@@ -13,11 +13,11 @@
     <p>Сравнение с непосредственно предыдущей сохранённой версией {{ previous_revision.revision }}.</p>
   {% endif %}
   {% if changes %}
-  <div class="table-container"><table class="table">
-    <thead><tr><th>Поле</th>{% if not initial %}<th>Было</th>{% endif %}<th>{% if initial %}Значение при создании{% else %}Стало{% endif %}</th></tr></thead>
-    <tbody>{% for label, old_value, new_value in changes %}
-      <tr><th scope="row">{{ label }}</th>{% if not initial %}<td class="revision-value">{% if old_value %}{{ old_value }}{% else %}<em>пусто</em>{% endif %}</td>{% endif %}
-        <td class="revision-value">{% if new_value %}{{ new_value }}{% else %}<em>пусто</em>{% endif %}</td></tr>
+  <div class="table-container"><table class="table revision-table" role="table">
+    <thead role="rowgroup"><tr role="row"><th scope="col" role="columnheader">Поле</th>{% if not initial %}<th scope="col" role="columnheader">Было</th>{% endif %}<th scope="col" role="columnheader">{% if initial %}Значение при создании{% else %}Стало{% endif %}</th></tr></thead>
+    <tbody role="rowgroup">{% for label, old_value, new_value in changes %}
+      <tr role="row"><th scope="row" role="rowheader">{{ label }}</th>{% if not initial %}<td class="revision-value" role="cell" data-label="Было">{% if old_value %}{{ old_value }}{% else %}<em>пусто</em>{% endif %}</td>{% endif %}
+        <td class="revision-value" role="cell" data-label="{{ 'Значение' if initial else 'Стало' }}">{% if new_value %}{{ new_value }}{% else %}<em>пусто</em>{% endif %}</td></tr>
     {% endfor %}</tbody>
   </table></div>
   {% else %}

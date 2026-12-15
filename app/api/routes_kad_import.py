@@ -80,8 +80,8 @@ def queue_excel(request: Request, employee: int = Form(...), token: str = Form(.
 
 @router.get("/kad-review/summary")
 def review_summary(request: Request, user: User = Depends(current_user), db: Session = Depends(get_session)):
-    totals = bulk.kad_overview(db, user.id, kad_review.held(request, user.id))
-    return templates.TemplateResponse(request, "_kad_summary.html", {"totals": totals, "stages": bulk.KAD_STAGES},
+    overview = bulk.kad_overview(db, user.id, kad_review.held(request, user.id))
+    return templates.TemplateResponse(request, "_kad_summary.html", overview,
                                       headers={"Cache-Control": "private, no-store"})
 
 

@@ -9,8 +9,6 @@
   <script src="{{ url_for('static', path='/htmx.min.js') }}"></script>
   <script src="{{ url_for('static', path='staff-controls.js') }}?v={{ review_asset_versions['staff-controls.js'] }}" defer></script>
   {% if mode_switch %}<script src="{{ url_for('static', path='workspace-mode.js') }}?v={{ review_asset_versions['workspace-mode.js'] }}" defer></script>{% endif %}
-  <script src="{{ url_for('static', path='ui-basecoat.js') }}?v={{ review_asset_versions.get('ui-basecoat.js', '') }}" defer></script>
-  <script src="{{ url_for('static', path='ui-tabs.js') }}?v={{ review_asset_versions.get('ui-tabs.js', '') }}" defer></script>
   {% block extra_head %}{% endblock %}
   <link rel="stylesheet" href="{{ url_for('static', path='app.css') }}?v={{ review_asset_versions['app.css'] }}">
   {% block head %}{% endblock %}
