@@ -108,7 +108,7 @@ def publish(feed, key):
         digest = sha256(data).hexdigest()
         signature = (feed / (filename + ".sig")).read_bytes().hex()
         command = f"publish {filename} {digest} {signature}"
-        receipt = subprocess.run([*ssh, command], input=data, timeout=300)
+        receipt = subprocess.run([*ssh, command], input=data, timeout=900 if filename == name else 300)
         with urlopen(BASE + filename, timeout=90) as response:
             if response.geturl() != BASE + filename or sha256(response.read(len(data) + 1)).hexdigest() != digest:
                 raise RuntimeError(f"Delivery not confirmed for {filename}, SSH status {receipt.returncode}")
