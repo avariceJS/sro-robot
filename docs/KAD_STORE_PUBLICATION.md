@@ -9,6 +9,15 @@ replacement hosts and verify **Установить помощник КАД** on
 KAD search page after activation. Store publication, production configuration and a Windows
 pilot are separate outcomes.
 
+The 0.3.12 candidate adds read-only `webRequest` access for Chrome and Edge.
+Before publishing, update the permission justification and public privacy
+notice. Search observation is filtered to the KAD SearchInstances endpoint.
+The worker matches the top frame, tab, document and request before admitting
+recovery. It uses response status and Retry-After, without reading search
+bodies. Extension-local storage retains only backoff timing and a repeated
+denial flag for this feature. A single retry validates the original employee
+and docket using the Office list validator. See `docs/KAD_HELPER_ADMIN.md`.
+
 The Chrome and Edge packages are built from `store_archive("chrome")` and
 `store_archive("edge")` in `app/kad_helper_package.py`. Each pins the service to
 `https://sro-office.ru` and the source to `https://kad.arbitr.ru`; the builder
@@ -61,7 +70,7 @@ to SROArbitr.
 
 | Store package | Declared permissions | Host access |
 | --- | --- | --- |
-| Chrome / Edge | `storage`, `debugger` | `https://kad.arbitr.ru/*`, `https://sro-office.ru/*` |
+| Chrome / Edge | `storage`, `debugger`, `webRequest` | `https://kad.arbitr.ru/*`, `https://sro-office.ru/*` |
 | Firefox | `storage`; optional `webRequest`, `webRequestBlocking`, `webRequestFilterResponse` | `https://kad.arbitr.ru/*`, `https://sro-office.ru/*` |
 
 There is no `cookies`, `tabs`, or `nativeMessaging` permission. Chrome 121+ does

@@ -74,13 +74,18 @@ globalThis.SroKadQueue = function (panel, employee, bridge) {
     start.disabled = busy;
     start.textContent = !saved ? 'Проверить список' : saved.transferring ? 'Проверить приём PDF'
       : !items.length ? 'Восстановить список' : !next ? 'Вернуться к отложенным'
-      : accepted || saved.deferred?.length ? 'Продолжить поиск' : 'Начать поиск';
+      : accepted || saved.retryAt || saved.deferred?.length ? 'Продолжить поиск' : 'Начать поиск';
     pause.hidden = !pauseRun;
     pause.disabled = stopping;
     if (items.length) {
       const held = items.filter(item => !item.task_url && saved.deferred?.includes(item.requestId)).length;
+      const hold = saved.retryAt && !complete
+        ? ' · КАД ограничил поиск (429). Список сохранён. ' +
+          (pauseRun && !stopping ? 'Продолжу автоматически после ' : 'Можно продолжить после ') +
+          new Date(saved.retryAt).toLocaleString('ru-RU') + (pauseRun && !stopping ? '. Оставьте вкладку открытой.' : '.')
+        : limited && !complete ? ' · Поиск по одному делу' : '';
       message('Принято PDF · ' + accepted + ' из ' + items.length + (held ? ' · Отложено ' + held : '') +
-        (stages.size ? ' · В работе ' + stages.size : '') + (limited ? ' · КАД отвечает с задержкой, новые дела по одному' : ''));
+        (stages.size ? ' · В работе ' + stages.size : '') + hold);
     }
     list.replaceChildren();
     for (const item of items) {
@@ -161,7 +166,7 @@ globalThis.SroKadQueue = function (panel, employee, bridge) {
   async function processRows(reserved) {
     const width = bridge.width || 1;
     const running = new Map(), attempted = new Set();
-    let failure, wake, appending, nextStart = 0;
+    let failure, wake, appending, nextStart = 0, resumed = false;
     const recovery = Object.keys(transfers());
     pauseRun = () => { stopping = true; wake?.(); };
     function stop(error) {
@@ -177,6 +182,13 @@ globalThis.SroKadQueue = function (panel, employee, bridge) {
       stages.set(id, value);
       render();
     }
+    function wait(delay) {
+      let timer;
+      return new Promise(resolve => {
+        wake = resolve;
+        if (delay !== undefined) timer = setTimeout(resolve, delay);
+      }).finally(() => clearTimeout(timer));
+    }
     async function run(row, lane) {
       const id = row.requestId;
       try {
@@ -189,6 +201,13 @@ globalThis.SroKadQueue = function (panel, employee, bridge) {
             stage: label => stage(id, label),
             slow() { if (!limited) { limited = true; render(); } },
           } : null);
+        if (result?.retryAt && !Object.hasOwn(transfers(), id)) {
+          limited = true;
+          attempted.delete(id);
+          write({...saved, retryAt: Math.max(saved.retryAt || 0, result.retryAt)});
+          if (resumed || result.persistent || saved.retryAt - Date.now() > 900000) stopping = true;
+          return;
+        }
         await refresh();
         const receipt = items.find(item => item.requestId === id)?.task_url;
         if ((result?.deferred || result?.rowError) && !receipt && !Object.hasOwn(transfers(), id)) {
@@ -230,7 +249,25 @@ globalThis.SroKadQueue = function (panel, employee, bridge) {
       };
     }
     try {
+      if (saved.retryAt) render();
       while (true) {
+        if (!stopping && saved.retryAt) {
+          limited = true;
+          const delay = saved.retryAt - Date.now();
+          if (delay > 900000) { stopping = true; continue; }
+          if (running.size || appending) { await wait(); continue; }
+          if (delay > 0) { await wait(delay); continue; }
+          // Reconcile after the wait, before admitting even the first probe.
+          await refresh();
+          if (stopping) break;
+          if (Object.keys(transfers()).some(id => !recovery.includes(id)))
+            throw new Error('Проверьте приём PDF перед продолжением.');
+          const {retryAt, ...plan} = saved;
+          write(plan);
+          resumed = true;
+          render();
+          continue;
+        }
         const free = Array.from({length: width}, (_, lane) => lane)
           .filter(lane => !running.has(lane));
         const lane = free.find(n => reserved[n] && pick(n)) ?? free.find(n => pick(n));
@@ -245,12 +282,7 @@ globalThis.SroKadQueue = function (panel, employee, bridge) {
           continue;
         }
         if (!running.size && !appending && !admit) break;
-        let timer;
-        await new Promise(resolve => {
-          wake = resolve;
-          if (admit) timer = setTimeout(resolve, delay);
-        });
-        clearTimeout(timer);
+        await wait(admit ? delay : undefined);
       }
     } finally {
       pauseRun = null;

@@ -26,13 +26,16 @@
     return url.origin;
   }
   async function get(key) { return (await api.storage.session.get(key))[key]; }
-  async function cleanup(serviceTab, binding, {keepTab = false, taskUrl} = {}) {
+  async function cleanup(serviceTab, binding, {keepTab = false, taskUrl, cooldown = false} = {}) {
     const id = binding.tabId;
     controllers.get(id)?.abort();
     const active = acquisitions.get(id);
     const job = await globalThis.SroKadWithLock(id, async () => {
       // Selection may have committed while the Office tab was closing.
       const current = await get(kadKey(id));
+      if (cooldown && (binding.importStarted || binding.terminalReason || current?.requestId !== binding.requestId ||
+          current.phase !== 'stopped' || current.flowControl !== 'cooldown' || !current.pause))
+        throw new Error('invalid_transition');
       buffers.delete(id);
       controllers.delete(id);
       acquisitions.delete(id);
@@ -94,6 +97,8 @@
     if (message.type === 'bridge-resume') return binding ? {requestId: binding.requestId, importStarted: !!binding.importStarted} : {requestId: null};
     if (message.type === 'bridge-start') {
       if (binding) throw new Error('service_busy');
+      const pause = await globalThis.SroKadSearchPause?.();
+      if (pause) return {phase: 'cooldown', ...pause};
       const pdfPermissions = nativePdfPermissions();
       if (!pdfPermissions) throw new Error('native_pdf_unavailable');
       if (!await api.permissions.contains({permissions: pdfPermissions})) throw new Error('native_pdf_permission');
@@ -148,7 +153,7 @@
     }
     if (message.type === 'bridge-finish') {
       // The service has an acknowledged task, or explicitly stopped after error.
-      await cleanup(sender.tab.id, binding, {taskUrl: message.taskUrl});
+      await cleanup(sender.tab.id, binding, {taskUrl: message.taskUrl, cooldown: message.cooldown === true});
       return {ok: true};
     }
     if (message.type === 'bridge-select') {
@@ -183,6 +188,8 @@
       }
     }
     if (job.flowControl) status.flowControl = job.flowControl;
+    if (job.flowControl === 'cooldown' && job.phase === 'stopped' && !binding.importStarted)
+      Object.assign(status, job.pause);
     const active = acquisitions.get(binding.tabId);
     if (!status.flowControl && (job.gatewayResume || active?.retry ||
         (job.phase === 'searching' && job.searchClaimedAt && Date.now() - job.searchClaimedAt >= 15000)))
@@ -198,6 +205,10 @@
       status.notice = 'КАД загружается дольше обычного. Номер дела ещё не отправлен.';
     if (job.phase === 'searching' && !job.searchClaimedAt && Date.now() - job.startedAt >= 8000)
       status.notice = 'Жду форму поиска КАД. Номер дела ещё не отправлен.';
+    if (job.phase === 'searching' && !job.searchClaimedAt && job.pacing) {
+      status.notice = 'Жду очереди отправки в КАД…';
+      status.pacing = true;
+    }
     if (job.phase === 'searching' && job.searchClaimedAt)
       status.notice = Date.now() - job.searchClaimedAt >= 15000
         ? 'КАД отвечает дольше обычного. Жду результат первого запроса…'

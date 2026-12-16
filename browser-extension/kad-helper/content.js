@@ -31,6 +31,7 @@
     ambiguous_document_date: 'На указанную дату найдено несколько PDF. Нужен выбор сотрудника.',
     'challenge': 'КАД требует проверку доступа. Помощник остановлен.',
     'rate-limited': 'КАД ограничил запросы. Помощник остановлен без повтора.',
+    'search-limit': 'КАД временно ограничил поиск (429). Состояние поиска видно в СРО Робот.',
     'gateway-unavailable': 'КАД временно недоступен. Повторная загрузка не помогла, поиск остановлен.',
     'gateway-after-submit': 'КАД показал ошибку сервера после команды «Найти». Поиск не повторялся.',
     'wasm-error': 'Ошибка загрузки модуля КАД. Поиск не завершён.',
@@ -112,7 +113,7 @@
     if (abort.signal.aborted) throw Object.assign(new Error('Передача отменена.'), {code: 'aborted'});
     if (!documentIsCurrent(candidate, automatic)) throw Object.assign(new Error('document_changed'), {code: 'document_changed'});
     if (job.bridge) {
-      show('Передаю PDF на локальное распознавание…');
+      show('Передаю PDF в СРО Робот на распознавание…');
       // Confirm the revalidated choice before the native PDF handoff navigates
       // this content script away. The background owns acquisition and receipt.
       onReadyToAcquire?.();
@@ -130,7 +131,7 @@
       return;
     }
     if (job.bridge) {
-      show(`В текущей раскрытой хронологии дела ${job.caseNumber} видимых PDF: ${candidates.length}. Полнота списка страниц не подтверждена; проверьте заголовок и дату в сервисе и явно выберите документ для локальной проверки.`);
+      show(`В текущей раскрытой хронологии дела ${job.caseNumber} видимых PDF: ${candidates.length}. Полнота списка страниц не подтверждена; проверьте заголовок и дату в сервисе и явно выберите документ для проверки в СРО Робот.`);
       return;
     }
     show(`В раскрытой хронологии видно PDF: ${candidates.length}. Полнота списка не подтверждена. Проверьте заголовок и дату и выберите документ для просмотра.`);
@@ -184,6 +185,10 @@
     return true;
   });
   async function stopWithError(error) {
+    if (error?.code === 'search-limit') {
+      const state = A.inspectPage(document).state;
+      if (state !== 'ok') error = {code: state};
+    }
     show(messages[error?.code] || (error?.code ? error.message : null) || 'Помощник остановлен: страница или состояние запуска изменились. Проверьте КАД и запустите новый поиск из сервиса.');
     choices.replaceChildren();
     if (error?.code === 'timeout') {
@@ -245,7 +250,16 @@
     show(`Ищу дело ${job.caseNumber}…`);
     const result = await A.runSearch(document, job.caseNumber, {
       signal: abort.signal, timeoutMs: 45000, resultTimeoutMs: 75000, sleep,
-      beforeSubmit: () => send('claim-search'),
+      beforeSubmit: async () => {
+        const deadline = Date.now() + 90000;
+        while (!abort.signal.aborted) {
+          if (Date.now() >= deadline) throw Object.assign(new Error(), {code: 'search-busy'});
+          const claim = await send('claim-search');
+          if (!claim.waitMs) return;
+          show('Соблюдаю интервал между поисками. Номер ещё не отправлен.');
+          await new Promise(resolve => setTimeout(resolve, claim.waitMs));
+        }
+      },
       onProgress: stage => show({
         ready: 'Ожидаю загрузку страницы КАД…',
         input: 'Ожидаю поле номера дела…',

@@ -14,7 +14,7 @@ const NON_UUID_PDF = `https://kad.arbitr.ru/Kad/PdfDocument/${CARD_ID}/document-
 const OTHER_CARD_PDF = `https://kad.arbitr.ru/Kad/PdfDocument/${OTHER_CARD_ID}/12345678-1234-1234-1234-123456789012/decision.pdf`;
 const ROOT = new URL('../browser-extension/kad-helper/', import.meta.url);
 
-async function harness({browserOnly = false, withImportScripts = true, nativeCapture = null} = {}) {
+async function harness({network, browserOnly = false, withImportScripts = true, nativeCapture = null} = {}) {
   const stored = new Map();
   const tabs = new Map();
   let listener;
@@ -28,8 +28,17 @@ async function harness({browserOnly = false, withImportScripts = true, nativeCap
     runtime: {
       id: 'synthetic-extension-id',
       getURL: name => 'chrome-extension://synthetic-extension-id/' + name,
-      getBrowserInfo: async () => ({name: 'Firefox'}),
+      ...(!network ? {getBrowserInfo: async () => ({name: 'Firefox'})} : {}),
       onMessage: { addListener(fn) { listener = fn; } },
+    },
+    debugger: network && {attach() {}},
+    webRequest: network && {
+      onBeforeRequest: {addListener(fn) { network.request = fn; }},
+      onResponseStarted: {addListener(fn, filter, extra) {
+        assert.equal(filter.urls.join(), 'https://kad.arbitr.ru/Kad/SearchInstances*');
+        assert.equal(extra.join(), 'responseHeaders');
+        network.response = fn;
+      }},
     },
     permissions: {contains: async () => true},
     storage: { session: {
@@ -303,12 +312,12 @@ test('Chrome reports person preview support only on local office record pages', 
 
 test('extension manifest declares compatible dual MV3 background formats and the Chrome debugger permission', async () => {
   const manifest = JSON.parse(await readFile(new URL('manifest.json', ROOT), 'utf8'));
-  assert.equal(manifest.version, '0.3.11');
+  assert.equal(manifest.version, '0.3.12');
   assert.equal(manifest.minimum_chrome_version, '121');
   assert.equal(manifest.browser_specific_settings.gecko.strict_min_version, '128');
   assert.deepEqual(manifest.background.scripts, ['protocol.js', 'native-pdf.js', 'bridge.js', 'person-preview.js', 'background.js']);
   assert.equal(manifest.background.service_worker, 'background.js');
-  assert.deepEqual(manifest.permissions, ['storage', 'debugger']);
+  assert.deepEqual(manifest.permissions, ['storage', 'debugger', 'webRequest']);
   assert.deepEqual(manifest.host_permissions, [
     'https://kad.arbitr.ru/*',
     'http://localhost/*',
@@ -747,4 +756,80 @@ test('short background ticks require the active run and exact page and preserve 
   const stopped = await h.send({type: 'stop', requestId: RUN, reason: 'search-filter'});
   assert.match(stopped.job.reason, /Кнопка «Найти» не нажималась/);
   assert.ok((await h.send({type: 'tick', requestId: RUN}, h.sender(1, {url: CARD}))).error);
+});
+
+test('only an owned, unambiguous SearchInstances POST can authorize a cooldown', async () => {
+  for (const scenario of ['seconds', 'date', 'missing', 'ambiguous', 'late', 'challenge', 'unrelated', 'persistent']) {
+    const network = {};
+    const h = await harness({network});
+    const service = h.sender(44, {url: 'http://localhost:8000/'});
+    const office = (type, extra) => h.send({type, requestId: RUN, caseNumber: CASE, ...extra}, service);
+    assert.equal((await office('bridge-start')).phase, 'searching');
+    const id = h.stored.get('service:44').tabId;
+    const kad = h.sender(id, {documentId: 'owned'});
+    const send = (type, reason) => h.send({type, requestId: RUN, caseNumber: CASE, reason}, kad);
+    await send('begin');
+    if (scenario === 'persistent') h.stored.set('kadSearchBackoff', {until: Date.now() - 10});
+    await send('claim-search');
+    const event = {tabId: id, frameId: 0, documentId: 'owned', requestId: 'a', method: 'POST',
+      initiator: 'https://kad.arbitr.ru', url: 'https://kad.arbitr.ru/Kad/SearchInstances'};
+    const now = Date.now();
+    const value = scenario === 'date' ? new Date(now + 121000).toUTCString() : '120';
+    const denial = {...event, statusCode: 429, responseHeaders: scenario === 'missing' ? [] : [{name: 'ReTry-After', value}]};
+    await network.request(event);
+    if (scenario === 'unrelated') {
+      for (const extra of [{tabId: 2}, {frameId: 3}, {method: 'GET'}, {documentId: 'other'},
+        {url: event.url + 'Extra'}, {initiator: 'https://example.test'}]) await network.response({...denial, ...extra});
+      assert.equal(h.stored.has('kadSearchBackoff'), false);
+      assert.equal((await send('tick')).ok, true);
+      assert.ok((await office('bridge-finish', {cooldown: true})).error);
+      continue;
+    }
+    if (scenario === 'ambiguous' || scenario === 'challenge') await network.request({...event, requestId: 'b'});
+    await network.response(scenario === 'challenge' ? {...denial, statusCode: 403} : denial);
+    if (scenario === 'late') await network.request({...event, requestId: 'b'});
+    const reason = (await send('tick')).code;
+    await send('stop', reason);
+    if (['challenge', 'ambiguous', 'late'].includes(scenario)) {
+      assert.equal(reason, scenario === 'challenge' ? 'challenge' : 'rate-limited');
+      await send('stop', 'aborted');
+      assert.equal((await office('bridge-status')).flowControl, 'stop');
+      continue;
+    }
+    const status = await office('bridge-status');
+    assert.equal(status.flowControl, 'cooldown');
+    assert.equal(status.persistent, scenario === 'persistent');
+    assert.ok(status.retryAt >= now + (scenario === 'missing' ? 60000 : scenario === 'persistent' ? 300000 : 120000));
+    assert.equal((await office('bridge-finish', {cooldown: true})).ok, true);
+    assert.equal((await office('bridge-start')).phase, 'cooldown');
+    assert.equal(h.tabs.size, 0);
+    h.stored.delete('kadSearchPace');
+    h.stored.set('kadSearchBackoff', {until: Date.now() - 1});
+    const probes = await Promise.all([h.context.SroKadSearchPause(true), h.context.SroKadSearchPause(true)]);
+    assert.equal(probes.filter(p => p.claimedAt).length, 1);
+    assert.equal(probes.filter(p => p.retryAt).length, 1);
+  }
+});
+
+test('two loaded tabs cannot submit together and only a healthy response shortens the interval', async () => {
+  const network = {};
+  const h = await harness({network});
+  const claim = async tab => {
+    const service = h.sender(tab, {url: 'http://localhost:8000/'});
+    await h.send({type: 'bridge-start', requestId: RUN, caseNumber: CASE}, service);
+    const id = h.stored.get('service:' + tab).tabId;
+    const kad = h.sender(id, {documentId: 'doc' + id});
+    await h.send({type: 'begin', requestId: RUN, caseNumber: CASE}, kad);
+    return {id, result: await h.send({type: 'claim-search', requestId: RUN}, kad)};
+  };
+  const both = await Promise.all([claim(41), claim(42)]);
+  assert.equal(both.filter(item => item.result.waitMs).length, 1);
+  const {id} = both.find(item => item.result.job?.searchClaimedAt);
+  const pace = () => h.stored.get('kadSearchPace');
+  assert.equal(pace().nextAt - pace().claimedAt, 15000);
+  const event = {tabId: id, frameId: 0, documentId: 'doc' + id, requestId: 'posted', method: 'POST',
+    initiator: 'https://kad.arbitr.ru', url: 'https://kad.arbitr.ru/Kad/SearchInstances'};
+  await network.request(event);
+  await network.response({...event, statusCode: 200});
+  assert.equal(pace().nextAt - pace().claimedAt, 5000);
 });

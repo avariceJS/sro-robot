@@ -91,7 +91,8 @@ def store_archive(browser: str) -> bytes:
                 manifest["background"].pop("scripts", None)
             else:
                 manifest.pop("minimum_chrome_version", None)
-                manifest["permissions"] = [permission for permission in manifest["permissions"] if permission != "debugger"]
+                manifest["permissions"] = [permission for permission in manifest["permissions"] if permission not in {"debugger", "webRequest"}]
+                manifest["optional_permissions"].insert(0, "webRequest")
                 manifest["background"].pop("service_worker", None)
             return (json.dumps(manifest, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
         if filename == "background.js":

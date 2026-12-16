@@ -405,6 +405,10 @@
         save();
       }
       restoreSearchQuery(existing);
+      if (pending?.waiting && !pending.importStarted && !existing.requestId) {
+        pending = null;
+        save();
+      }
       const reprocessControl = form.elements.kad_reprocess;
       if (reprocessControl && pending) {
         reprocessControl.checked = pending.reprocess === true;
@@ -442,6 +446,44 @@
         if (!busy && status.dataset.state === 'permission') initialized = checkConnection();
       });
     }
+    async function waitForSearch(retryAt, caseNumber, actDate, manual) {
+      pending.waiting = true;
+      save();
+      const cancel = document.createElement('button');
+      cancel.type = 'button';
+      cancel.textContent = 'Отменить повтор';
+      let cancelled = false, wake;
+      cancel.addEventListener('click', () => { cancelled = true; wake?.(); });
+      choices.replaceChildren(cancel);
+      const check = () => {
+        if (cancelled) throw new Error('Автоматический повтор отменён.');
+        if (form.elements.case_number.value !== caseNumber || (form.elements.act_date?.value || null) !== actDate ||
+            form.elements.kad_manual_pick?.checked !== manual || form.dataset.kadEmployee !== employee ||
+            form.dataset.kadBridge !== 'ready')
+          throw new Error('Параметры изменились. Проверьте дело и начните поиск заново.');
+      };
+      while (Date.now() < retryAt) {
+        let timer;
+        await new Promise(resolve => { wake = resolve; timer = setTimeout(resolve, retryAt - Date.now()); });
+        clearTimeout(timer);
+        check();
+      }
+      check();
+      // The Office session may have changed in another tab during the pause.
+      const validation = await fetch('/kad-helper/queue', {
+        method: 'POST', credentials: 'same-origin', redirect: 'error', cache: 'no-store',
+        signal: AbortSignal.timeout(15000), body: new URLSearchParams({employee, dockets: caseNumber}),
+      });
+      if (!validation.ok || (await validation.json()).items?.[0]?.caseNumber !== protocol.normalizeCase(caseNumber))
+        throw new Error('Не удалось подтвердить учётную запись и дело. Обновите страницу.');
+      check();
+      const known = await receipt(keyFor(pending.requestId));
+      check();
+      choices.replaceChildren();
+      delete pending.waiting;
+      save();
+      return known;
+    }
     async function search(row = null, beforeTransfer = null, deferChoices = false) {
       if (busy) return;
       busy = true;
@@ -449,6 +491,7 @@
       delete status.dataset.quiet;
       const caseNumber = row?.caseNumber || form.elements.case_number.value;
       const actDate = row ? row.actDate || null : form.elements.act_date?.value || null;
+      const manual = form.elements.kad_manual_pick?.checked;
       const verifyPrintedDate = !!actDate && dateCheckRetry?.caseNumber === caseNumber &&
         dateCheckRetry.actDate === actDate;
       let offerPrintedDate = false;
@@ -471,6 +514,12 @@
             return;
           }
         }
+        const startSearch = () => send('bridge-start', pending.requestId, {
+          caseNumber, actDate, ...(verifyPrintedDate ? {verifyPrintedDate} : {}),
+          ...(!actDate && employee && !pending.reprocess && !form.elements.kad_manual_pick?.checked && form.dataset.kadInspectSingle === '1'
+            ? {inspectSingle: true} : {}),
+        });
+        let admission;
         if (pending) {
           const known = await receipt(keyFor(pending.requestId));
           if (known) { await complete(known); return; }
@@ -485,21 +534,44 @@
           };
           if (form.elements.kad_reprocess) form.elements.kad_reprocess.disabled = true;
           save();
-          await send('bridge-start', pending.requestId, {
-            caseNumber, actDate, ...(verifyPrintedDate ? {verifyPrintedDate} : {}),
-            ...(!actDate && employee && !pending.reprocess && !form.elements.kad_manual_pick?.checked && form.dataset.kadInspectSingle === '1'
-              ? {inspectSingle: true} : {}),
-          });
+          admission = await startSearch();
         }
-        const searchStarted = Date.now();
-        let result;
+        let searchStarted = Date.now();
+        let result, retried = false;
         while (Date.now() - (selectedAt ?? searchStarted) < 5 * 60 * 1000) {
           if (pending.cancelRequested) break;
           if (candidateError) throw candidateError;
-          result = await send('bridge-status', pending.requestId);
+          const gated = admission?.phase === 'cooldown';
+          result = gated ? admission : await send('bridge-status', pending.requestId);
           if (pending.cancelRequested) break;
           if (candidateError) throw candidateError;
           if (result.phase === 'ready') break;
+          if (result.pacing && progress?.blocked()) {
+            pending.cancelRequested = true;
+            save();
+            break;
+          }
+          if (gated || (result.phase === 'stopped' && result.flowControl === 'cooldown')) {
+            if (pending.importStarted || selectedAt || !Number.isSafeInteger(result.retryAt))
+              throw new Error('Проверьте приём документа перед продолжением.');
+            if (!gated) await send('bridge-finish', pending.requestId, {cooldown: true});
+            if (row) {
+              completedRow = {retryAt: result.retryAt, persistent: result.persistent};
+              pending = null;
+              save();
+              return;
+            }
+            const until = new Date(result.retryAt).toLocaleString('ru-RU');
+            if (retried || result.persistent || result.retryAt - Date.now() > 900000 || !admission || !employee)
+              throw new Error('КАД ограничил поиск (429). Повторите после ' + until + '. Номер дела сохранён в форме.');
+            retried = true;
+            status.textContent = 'КАД ограничил поиск (429). Попробую снова после ' + until + '. Оставьте вкладку открытой.';
+            const known = await waitForSearch(result.retryAt, caseNumber, actDate, manual);
+            if (known) { await complete(known); return; }
+            admission = await startSearch();
+            searchStarted = Date.now();
+            continue;
+          }
           if (result.flowControl === 'slow') progress?.slow();
           if (result.flowControl === 'stop') progress?.stop(new Error(result.reason));
           if (result.phase === 'stopped') {
@@ -554,6 +626,8 @@
             if (progress) dismiss();
           }
           status.textContent = result.notice || ({prepared: 'Открываю КАД…', searching: 'Ищу дело в КАД…', card: 'Открываю хронологию дела…', acquiring: 'Выбор принят. Получаю PDF…'})[result.phase] || 'Ожидаю документ…';
+          if (result.phase === 'searching' || result.phase === 'prepared' || result.phase === 'card')
+            progress?.stage(status.textContent);
           await pause(1000);
         }
         if (pending.cancelRequested) {

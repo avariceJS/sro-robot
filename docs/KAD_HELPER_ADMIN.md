@@ -128,6 +128,32 @@ docket and requested date for comparison in review. It does not create an
 automatic KAD receipt. Access barriers stop the list, and uncertain imports
 must be reconciled before the helper offers a manual repeat.
 
+### Search backoff (0.3.12, Chrome and Edge)
+
+Chrome and Edge space actual Find claims across tabs in a profile. Start
+immediately on an idle profile. Leave 15 seconds between claims while a
+response is outstanding, shortening to five after a confirmed HTTP 200.
+Keep the longer interval for ten minutes after a rate limit. Preparing
+another tab and reviewing an existing choice can overlap this wait.
+
+A 429 from the ordinary search POST can leave the initial prompt unchanged.
+The worker observes the owned request through read-only webRequest events.
+It pauses new searches across the profile for at least 60 seconds and honors
+longer Retry-After seconds or dates. The Office tab displays the deadline.
+Leave it open for one automatic attempt. Staff can cancel or pause. After
+reload, explicitly resume the saved list. The first claim after the deadline
+reserves a 75-second probe window. A successful response clears the hold.
+The list continues serially after checking the employee and receipts.
+
+A second denial of the probe pauses for at least five minutes and requires
+manual continuation. A delay over 15 minutes also requires manual resumption.
+These defaults are local policy. Never switch profiles to evade a restriction.
+Ambiguous denials, access challenges, unknown results and PDF failures do
+not authorize automatic Find retries. Never retry an import from this path.
+Offline check: `.venv/bin/python scripts/dev/kad_search_limit_browser_e2e.py`.
+It runs the packaged worker against routed fixtures with a real 61-second
+Retry-After and stops at document choice.
+
 ### Parallel lists (0.3.11)
 
 Each list holds one employee-scoped Web Lock. Its dispatcher reserves up to

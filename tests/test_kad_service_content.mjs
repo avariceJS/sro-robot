@@ -765,7 +765,7 @@ test('lost PDF buffer requires explicit recovery with the same key and refuses d
   assert.equal(saved.fingerprint.length, 64);
   assert.equal(h.requests.filter(r => r.url === '/kad-helper/import').length, 1);
   for (const [changed, consent] of [[false, false], [true, true], [false, true]]) {
-    const next = queueFixture(saved);
+    const next = queueFixture({...saved, retryAt: Date.now() - 1});
     next.consent = consent;
     const retried = await harness({queue: next, employee: '7', resumed: {requestId: RUN, importStarted: true},
       initialPending: {queue: true, employee: '7', requestId: RUN, importStarted: true},
@@ -957,4 +957,60 @@ test('a slow gateway reduces concurrency and a challenge stops new admissions', 
   await completed;
   assert.equal(starts, 2);
   assert.equal(queue.control('state').textContent, 'challenge');
+});
+
+test('single search retries only a confirmed 429 with the same key and a fresh employee check', async () => {
+  for (const mode of ['retry', 'changed', 'cancel', 'persistent', 'receipt', 'session']) {
+    const queue = queueFixture();
+    if (mode === 'session') queue.response = () => ({ok: false, status: 409});
+    const denial = {phase: 'stopped', flowControl: 'cooldown', retryAt: Date.now() + (mode === 'cancel' ? 60000 : 25),
+      persistent: mode === 'persistent'};
+    const h = await harness({employee: '7', queue, bridgeStatus: [denial, denial],
+      receiptQueue: mode === 'receipt' ? [{ok: true, json: async () => ({task_url: '/tasks/14'})}] : []});
+    const done = h.submit();
+    await new Promise(resolve => setImmediate(resolve));
+    if (mode === 'changed') h.form.elements.case_number.value = 'А55-1/2099';
+    if (mode === 'cancel') h.choices.children[0].listeners.click();
+    await done;
+    assert.deepEqual(h.messages.filter(m => m.type === 'bridge-start').map(m => m.requestId),
+      mode === 'retry' ? [RUN, RUN] : [RUN], mode);
+    assert.equal(h.requests.some(r => r.url === '/kad-helper/import'), false);
+    assert.equal(h.session.has(STORAGE_KEY), false);
+    if (mode === 'receipt') assert.deepEqual(h.location.assigned, ['/tasks/14']);
+    if (mode === 'retry' || mode === 'persistent') assert.match(h.status.textContent, /429/);
+    if (mode === 'cancel') assert.match(h.status.textContent, /отменён/);
+  }
+});
+
+test('batch 429 holds new work, checks receipts before retry, and respects pause and a second denial', async () => {
+  for (const mode of ['resume', 'pause', 'receipt', 'persistent', 'repeat']) {
+    const seen = [];
+    const queue = await parallelList(2, async row => {
+      seen.push(row.requestId);
+      if (seen.length === 1 || mode === 'repeat')
+        return {retryAt: Date.now() + (mode === 'pause' ? 60000 : 40), persistent: mode === 'persistent'};
+      return row.task_url = '/tasks/' + seen.length;
+    });
+    const done = queue.click('start');
+    await new Promise(resolve => setImmediate(resolve));
+    assert.match(queue.control('state').textContent, /429/);
+    assert.ok(JSON.parse(queue.data.get('sro-kad-queue-v1:7')).retryAt);
+    if (mode === 'pause') {
+      queue.click('pause');
+      await done;
+      const resumed = queue.click('start');
+      await new Promise(resolve => setImmediate(resolve));
+      assert.equal(queue.control('pause').hidden, false);
+      queue.click('pause');
+      await resumed;
+    }
+    if (mode === 'receipt') queue.items[0].task_url = '/tasks/12';
+    await done;
+    const second = queue.items[1].requestId;
+    assert.deepEqual(seen, mode === 'resume' ? [RUN, RUN, second] : mode === 'receipt' ? [RUN, second]
+      : mode === 'repeat' ? [RUN, RUN] : [RUN], mode);
+    assert.equal(queue.control('start').disabled, false);
+    if (['resume', 'receipt'].includes(mode)) assert.match(queue.control('state').textContent, /2 из 2/);
+    else assert.match(queue.control('state').textContent, /Можно продолжить/);
+  }
 });

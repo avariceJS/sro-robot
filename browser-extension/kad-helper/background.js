@@ -18,7 +18,92 @@ function withLock(id, action) {
   return pending;
 }
 globalThis.SroKadWithLock = withLock;
+// Only a browser-confirmed denial of this document's own Find may be retried.
+// Retain a deadline across worker restarts, never the request or response body.
+const searchGate = 'kadSearchBackoff';
+const gateStore = extensionApi.storage.local || extensionApi.storage.session;
+const searchPace = 'kadSearchPace';
+async function gate() {
+  return (await gateStore.get(searchGate))[searchGate] || {};
+}
+globalThis.SroKadSearchPause = (claim = false) => withLock(searchGate, async () => {
+  const {until, persistent, probeUntil = 0} = await gate();
+  const now = Date.now();
+  if (until && Math.max(until, probeUntil) > now) return {retryAt: Math.max(until, probeUntil), persistent};
+  if (!claim) return null;
+  // Pace the actual Find claims, even if several tabs finish loading together.
+  // Keep the first search alone until its response or the slow-search threshold.
+  if (!extensionApi.webRequest?.onResponseStarted || extensionApi.runtime.getBrowserInfo) return {claimedAt: now};
+  const pace = (await extensionApi.storage.session.get(searchPace))[searchPace] || {};
+  if (pace.nextAt > now) return {waitMs: Math.min(1000, pace.nextAt - now)};
+  const next = {claimedAt: now, nextAt: now + 15000, slowUntil: pace.slowUntil || 0};
+  if (until && now < until + 600000) next.slowUntil = now + 600000;
+  await extensionApi.storage.session.set({[searchPace]: next});
+  // Only one tab can probe after a pause. A lost tab cannot lock out the profile.
+  if (until && now < until + 600000)
+    await gateStore.set({[searchGate]: {until, persistent, probeUntil: now + 75000}});
+  return {claimedAt: now};
+});
+function retryDeadline(headers, now) {
+  const value = headers?.find(h => h.name.toLowerCase() === 'retry-after')?.value?.trim();
+  if (!value) return 0;
+  const time = /^\d+$/.test(value) ? now + Number(value) * 1000 : Date.parse(value);
+  return Number.isNaN(time) ? 0 : Math.min(time, 8640000000000000);
+}
+if (extensionApi.webRequest?.onResponseStarted && !extensionApi.runtime.getBrowserInfo) {
+  const filter = {urls: ['https://kad.arbitr.ru/Kad/SearchInstances*'], types: ['xmlhttprequest']};
+  const observe = (event, response) => {
+    const {tabId, frameId, documentId, method, requestId, url, initiator} = event;
+    if (frameId !== 0 || !documentId || tabId < 0 || method !== 'POST' ||
+        initiator !== 'https://kad.arbitr.ru' || new URL(url).pathname !== '/Kad/SearchInstances') return;
+    return withLock(tabId, async () => {
+      const key = keyFor(tabId);
+      const job = (await extensionApi.storage.session.get(key))[key];
+      if (job?.phase !== 'searching' || !job.searchClaimedAt || job.searchDocument !== documentId ||
+          !job.bridge) return;
+      if (!response) {
+        const change = job.searchRequest ? {ambiguousSearch: true} : {searchRequest: requestId};
+        if (job.searchDenied === 'search-limit') change.searchDenied = 'rate-limited';
+        await extensionApi.storage.session.set({[key]: {...job, ...change}});
+        return;
+      }
+      if (event.statusCode === 401 || event.statusCode === 403) {
+        await extensionApi.storage.session.set({[key]: {...job, searchDenied: 'challenge'}});
+        return;
+      }
+      const exact = job.searchRequest === requestId && !job.ambiguousSearch;
+      if (event.statusCode !== 429) {
+        if (exact && event.statusCode === 200) await withLock(searchGate, async () => {
+          const pace = (await extensionApi.storage.session.get(searchPace))[searchPace];
+          if (pace?.claimedAt === job.searchClaimedAt && pace.slowUntil <= Date.now())
+            await extensionApi.storage.session.set({[searchPace]: {...pace, nextAt: pace.claimedAt + 5000}});
+          const current = await gate();
+          if (current.probeUntil && job.searchClaimedAt >= current.until)
+            await gateStore.remove(searchGate);
+        });
+        return;
+      }
+      const pause = await withLock(searchGate, async () => {
+        const previous = await gate();
+        const now = Date.now();
+        // Simultaneous rejections belong to the same wave, not to the probe.
+        const persistent = !!previous.until && now < previous.until + 600000 &&
+          (previous.persistent || job.searchClaimedAt >= previous.until);
+        const until = Math.max(previous.until || 0, retryDeadline(event.responseHeaders, now),
+          now + (persistent ? 300000 : 60000));
+        await gateStore.set({[searchGate]: {until, persistent}});
+        return {retryAt: until, persistent};
+      });
+      const searchDenied = job.searchDenied === 'challenge' ? 'challenge' : exact ? 'search-limit' : 'rate-limited';
+      await extensionApi.storage.session.set({[key]: {...job, searchDenied, pause}});
+    });
+  };
+  extensionApi.webRequest.onBeforeRequest.addListener(event => observe(event, false), filter);
+  extensionApi.webRequest.onResponseStarted.addListener(event => observe(event, true), filter, ['responseHeaders']);
+}
 const stopReasons = {
+  'search-busy': 'КАД занят другими поисками. Номер не отправлен. Продолжите поиск позже.',
+  'search-limit': 'КАД временно ограничил поиск дел (429).',
   'manual-search': 'Поиск продолжен вручную во вкладке КАД. Помощник остановлен.',
   challenge: 'КАД требует проверку доступа. Автоматический повтор запрещён.',
   'rate-limited': 'КАД ограничил запросы (429). Автоматический повтор запрещён.',
@@ -117,6 +202,7 @@ async function handle(message, sender) {
   } else {
     if (!job || message.requestId !== job.requestId) throw new Error('expired_job');
     if (message.type === 'tick') {
+      if (job.searchDenied) throw new Error(job.searchDenied);
       if (!['searching', 'card'].includes(job.phase) ||
           (job.phase === 'searching' ? url.pathname !== '/' || !!url.search : P.cardURL(url.href) !== job.cardUrl))
         throw new Error('invalid_tick');
@@ -127,8 +213,18 @@ async function handle(message, sender) {
     } else if (message.type === 'claim-search') {
       if (job.phase !== 'searching' || job.searchClaimedAt || job.gatewayResume ||
           !onGatewayPage(job.phase, url)) throw new Error('invalid_transition');
-      job = {...job, searchClaimedAt: Date.now()};
+      const pause = await globalThis.SroKadSearchPause(true);
+      if (pause.waitMs) {
+        if (!job.pacing) await extensionApi.storage.session.set({[key]: {...job, pacing: true}});
+        return pause;
+      }
+      if (pause.retryAt) {
+        await extensionApi.storage.session.set({[key]: {...job, searchDenied: 'search-limit', pause}});
+        throw new Error('search-limit');
+      }
+      job = {...job, searchClaimedAt: pause.claimedAt, searchDocument: sender.documentId};
     } else if (message.type === 'card') {
+      if (job.searchDenied) throw new Error(job.searchDenied);
       if (job.phase !== 'searching' || url.pathname !== '/') throw new Error('invalid_transition');
       job = {...job, phase: 'card', cardUrl: P.cardURL(message.cardUrl), gatewayReloads: 0, gatewayResume: false};
     } else if (message.type === 'gateway-reload') {
@@ -148,13 +244,17 @@ async function handle(message, sender) {
       job = {...job, gatewayResume: false};
     } else if (message.type === 'stop') {
       if (SroKadBridge.importStarted(sender.tab.id, message.requestId)) throw new Error('import_started');
+      if (job.flowControl === 'stop') return {job};
+      if (job.searchDenied === 'challenge' || job.searchDenied === 'rate-limited')
+        message = {...message, reason: job.searchDenied};
       // The card transition may already be recorded while its sender is still
       // on the search page. A manual takeover there owns the tab.
       const manual = message.reason === 'manual-search' && ['searching', 'card'].includes(job.phase) &&
         url.pathname === '/' && !url.search;
       const keepTab = manual || (job.phase === 'card' && ['documents-timeout', 'card-chronology'].includes(message.reason))
         || (job.phase === 'searching' && message.reason === 'timeout' && !!job.searchClaimedAt);
-      const flowControl = ['challenge', 'rate-limited'].includes(message.reason) ? 'stop'
+      const flowControl = message.reason === 'search-limit' && job.searchDenied === 'search-limit' && job.phase === 'searching'
+        ? 'cooldown' : ['challenge', 'rate-limited', 'search-limit'].includes(message.reason) ? 'stop'
         : message.reason?.startsWith('gateway-') ? 'slow' : 'row';
       job = {...job, phase: 'stopped', gatewayResume: false, keepTab, flowControl, reason: stopReasons[message.reason] || 'КАД не подтвердил документ или запуск остановлен. Откройте обычный режим расширения для проверки.'};
     } else if (message.type === 'candidates') {
