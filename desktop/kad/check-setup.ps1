@@ -38,7 +38,7 @@ try {
 if ((Get-FileHash $app).Hash -ne $original -or
     (Get-ItemPropertyValue $uninstall DisplayVersion) -cne '0.0.1') { throw 'Changed busy installation' }
 
-$shell = New-Object -ComObject WScript.Shell
+$shell = New-Object -ComObject Shell.Application
 foreach ($pass in 1, 2) {
     Invoke-Installer $Package $options
     if ((Get-ItemPropertyValue $uninstall DisplayVersion) -cne $Version) { throw 'Wrong version' }
@@ -48,8 +48,13 @@ foreach ($pass in 1, 2) {
         }
     }
     foreach ($link in $links) {
-        if (!(Test-Path -LiteralPath $link) -or $shell.CreateShortcut($link).TargetPath -ne $app) {
-            throw 'Invalid user shortcut'
+        if (!(Test-Path -LiteralPath $link -PathType Leaf)) { throw "Missing user shortcut: $link" }
+        # Inspect the existing Unicode shell item without creating a WSH shortcut.
+        $folder = $shell.NameSpace([IO.Path]::GetDirectoryName($link))
+        $item = $folder.ParseName([IO.Path]::GetFileName($link))
+        $target = $item.GetLink.Path
+        if (!$item.IsLink -or $target -ne $app) {
+            throw "Incorrect shortcut: $link points to '$target', expected '$app'"
         }
     }
     if ((Get-Item $scheme).GetValue('URL Protocol') -cne '' -or
@@ -57,6 +62,12 @@ foreach ($pass in 1, 2) {
         throw 'Invalid activation registration'
     }
 }
+# A second launch during replacement must exit before opening any Office window.
+$null = New-Item -ItemType File -Path $flag
+try {
+    $probe = Start-Process -FilePath $app -PassThru
+    if (!$probe.WaitForExit(10000) -or $probe.ExitCode -ne 0) { throw 'Activation during update' }
+} finally { Remove-Item -LiteralPath $flag }
 Invoke-Installer $previous $options 7
 if ((Get-ItemPropertyValue $uninstall DisplayVersion) -cne $Version) { throw 'Allowed downgrade' }
 $remove = Join-Path $dir 'unins000.exe'
