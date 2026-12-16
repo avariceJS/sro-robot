@@ -1,4 +1,6 @@
 """Authenticated local workspace selector and local-only receipt viewer."""
+from typing import Annotated
+
 from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request
 from fastapi.responses import RedirectResponse
 from sqlalchemy.orm import Session
@@ -8,14 +10,20 @@ from ..db.base import get_session
 from ..db.models import User
 from ..services import assignments, training_registry
 from ..web.templates import templates
-from .deps import current_user
+from .deps import current_user, require_form_employee
 from .params import MAX_DATABASE_ID
 
 router = APIRouter()
 
 
 @router.post("/workspace-mode")
-def switch_workspace(request: Request, mode: str = Form(), user: User = Depends(current_user)):
+def switch_workspace(
+    request: Request,
+    mode: str = Form(),
+    user: User = Depends(current_user),
+    employee: Annotated[str | None, Form()] = None,
+):
+    require_form_employee(employee, user.id)
     if mode not in ("test", "office") or (mode == "test" and not training.enabled()):
         raise HTTPException(403, "Режим TEST недоступен.")
     response = RedirectResponse("/debtors/intake", status_code=303, headers={"Cache-Control": "no-store"})

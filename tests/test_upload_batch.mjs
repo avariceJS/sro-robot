@@ -32,12 +32,18 @@ function webCrypto() {
 test("100 percent transmitted bytes are not accepted until the server receipt", async () => {
   const batch = {id: "d".repeat(32), file_count: 1, files_per_chunk: 2, chunks: [{index: 0, accepted: false}]};
   const progress = [], accepted = [];
-  const xhr = {upload: {}, open(_method, url) { this.responseURL = url; }, setRequestHeader() {}, send() {}};
+  const xhr = {
+    upload: {},
+    open(_method, url) { this.responseURL = url; },
+    setRequestHeader() {},
+    send(body) { this.fields = body.values; },
+  };
   const pending = uploadTransportChunks({
-    endpoint: "http://127.0.0.1/upload", batch, files: corpus(1),
+    endpoint: "http://127.0.0.1/upload", employee: "17", batch, files: corpus(1),
     formDataFactory: () => new FakeFormData(), xhrFactory: () => xhr,
     onUploadProgress: (event) => progress.push(event), onProgress: (count) => accepted.push(count),
   });
+  assert.deepEqual(xhr.fields[0].slice(0, 2), ["employee", "17"]);
   xhr.upload.onprogress({loaded: 1200, total: 1200, lengthComputable: true});
   assert.equal(progress.at(-1).loaded, 1200);
   assert.equal(progress.at(-1).acceptedFiles, 0);

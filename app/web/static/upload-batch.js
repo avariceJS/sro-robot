@@ -154,17 +154,22 @@
   }
 
   async function registerTransportBatch(options) {
+    const headers = { Accept: "application/json", "Content-Type": "application/json" };
+    if (options.employee) headers["X-Office-Employee"] = options.employee;
     const response = await options.fetchImpl(options.endpoint, {
       method: "POST",
       credentials: "same-origin",
-      headers: { Accept: "application/json", "Content-Type": "application/json" },
+      headers,
       body: JSON.stringify({
         request_key: options.requestKey,
         files_per_chunk: options.filesPerChunk,
         files: options.files,
       }),
     });
-    if (!response.ok) throw new Error(`Не удалось зарегистрировать план загрузки (HTTP ${response.status}).`);
+    if (!response.ok) {
+      const payload = await response.json().catch(() => null);
+      throw new Error(payload?.detail || `Не удалось зарегистрировать план загрузки (HTTP ${response.status}).`);
+    }
     return response.json();
   }
 
@@ -204,6 +209,7 @@
       const start = chunk.index * options.batch.files_per_chunk;
       const selected = options.files.slice(start, start + options.batch.files_per_chunk);
       const formData = options.formDataFactory();
+      if (options.employee) formData.append("employee", options.employee);
       for (const file of selected) formData.append("files", file, file.name);
       const endpoint = new URL(options.endpoint);
       endpoint.pathname = `${endpoint.pathname.replace(/\/upload\/?$/, "/upload-batches")}/${options.batch.id}/chunks/${chunk.index}`;
@@ -234,6 +240,7 @@
           acceptedFiles: completed,
           failedChunk: chunk.index,
           httpStatus: response.status,
+          ...(response.status === 409 ? { detail: (await response.json().catch(() => null))?.detail } : {}),
         };
       }
       let payload;
@@ -527,6 +534,7 @@
         ? options.idempotencyKeys[index]
         : await chunkIdempotencyKey(options.baseKey, index, options.cryptoApi);
       formData.append("idempotency_key", key);
+      if (options.employee) formData.append("employee", options.employee);
       for (const file of chunks[index]) formData.append("files", file, file.name);
 
       try {
@@ -547,6 +555,7 @@
             totalChunks: chunks.length,
             unknownOutcome: response.status >= 500 || responsePath === "/login",
             httpStatus: response.status,
+            ...(response.status === 409 ? { detail: (await response.json().catch(() => null))?.detail } : {}),
           };
         }
         const payload = await response.json();
@@ -1168,6 +1177,7 @@
       if (!batch) {
         batch = await registerTransportBatch({
           endpoint: `${new URL(form.action).origin}/upload-batches`,
+          employee: form.dataset.employee,
           requestKey,
           filesPerChunk: Math.min(2, filesPerRequest),
           files: descriptors,
@@ -1202,6 +1212,7 @@
     showUploadStatus("Начинаю отправку файлов на сервер.", acceptedFilesInBatch(batch));
     const result = await uploadTransportChunks({
       endpoint: form.action,
+      employee: form.dataset.employee,
       batch,
       files,
       formDataFactory: () => new FormData(),
@@ -1255,9 +1266,9 @@
       }
     } else {
       if (recoveryOptions) recoveryOptions.open = true;
-      status.textContent = result.unknownOutcome
+      status.textContent = result.detail || (result.unknownOutcome
         ? `Загрузка прервалась: принято ${result.acceptedFiles} из ${files.length} файлов. Ответ на часть ${result.failedChunk + 1} не подтверждён. Выберите эту партию, затем нажмите «Загрузить», чтобы продолжить.`
-        : `Часть ${result.failedChunk + 1} не принята (HTTP ${result.httpStatus || "ошибка"}). Ранее принятые части сохранены.`;
+        : `Часть ${result.failedChunk + 1} не принята (HTTP ${result.httpStatus || "ошибка"}). Ранее принятые части сохранены.`);
     }
   }
 
@@ -1488,7 +1499,7 @@
           let result;
           try {
             result = await uploadTransportChunks({
-              endpoint: form.action, batch, files: selection,
+              endpoint: form.action, employee: form.dataset.employee, batch, files: selection,
               formDataFactory: () => new FormData(), fetchImpl: root.fetch.bind(root),
               onProgress: (done, total) => { status.textContent = `Загружено ${done} из ${total}`; },
             });
@@ -1503,7 +1514,7 @@
             visible = unsynced.has(batch.id) || root.localStorage.getItem(batchPrefix + batch.id) !== null;
           } catch (_) {}
           if (visible) showResults(batch.id, result.complete);
-          if (!result.complete) throw new Error("Загрузка не подтверждена. Добавьте те же файлы для продолжения.");
+          if (!result.complete) throw new Error(result.detail || "Загрузка не подтверждена. Добавьте те же файлы для продолжения.");
           status.textContent = "";
         }
       } catch (error) {
@@ -1623,6 +1634,7 @@
     try {
       result = await uploadChunks({
         action: form.action,
+        employee: form.dataset.employee,
         idempotencyKeys: batchKeys.keys,
         files,
         filesPerRequest: Number(form.dataset.filesPerRequest),
@@ -1674,6 +1686,11 @@
 
     button.disabled = false;
     fileInput.disabled = false;
+    if (result.detail) {
+      button.textContent = "Загрузить";
+      status.textContent = result.detail;
+      return;
+    }
     if (!result.unknownOutcome && result.httpStatus >= 400 && result.httpStatus < 500) {
       if (result.acceptedFiles > 0 && batchKeys) {
         const failedIndex = result.failedChunk - 1;

@@ -34,6 +34,10 @@ class ReviewFieldEvidenceTests(unittest.TestCase):
         organization.recognized.pop("legal_name")
         self.assertEqual(summary(organization), "")
 
+    def test_worklist_participant_skips_an_unsupported_stored_scenario(self) -> None:
+        task = SimpleNamespace(scenario="person", recognized={}, values={"last_name": "Тестов"})
+        self.assertEqual(summary(task), "")
+
     @staticmethod
     def person_suggestion(*, variant: int, start: int, confidence: float = 0.8,
                           last_name: str = "Макетов", first_name: str = "Иван",

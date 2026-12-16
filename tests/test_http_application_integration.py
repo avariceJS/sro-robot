@@ -525,6 +525,42 @@ class HTTPApplicationIntegrationTests(unittest.TestCase):
         self.assertEqual(self.session.get_calls, [])
         self.assertEqual(self.session.commit_calls, 0)
 
+    def test_staff_switch_rejects_stale_workspace_and_new_upload(self):
+        cases = [
+            ("/workspace-mode", {"data": {"employee": "12", "mode": "test"}}),
+            ("/upload", {
+                "data": {"employee": "12", "idempotency_key": "a" * 48},
+                "files": {"files": ("synthetic.pdf", b"%PDF-1.6", "application/pdf")},
+            }),
+            ("/upload-batches/" + "a" * 32 + "/reprocess", {
+                "data": {"employee": "12", "request_key": "a" * 48},
+            }),
+        ]
+        with patch.dict(app.dependency_overrides, {current_user: lambda: self.user}):
+            for path, payload in cases:
+                with self.subTest(path=path):
+                    response = self.client.post(path, headers={"Origin": "http://testserver"}, **payload)
+                    self.assertEqual(response.status_code, 409, response.text)
+                    self.assertIn("другой профиль", response.json()["detail"])
+                    self.assertNotIn("set-cookie", response.headers)
+            registration = self.client.post("/upload-batches", json={}, headers={
+                "Origin": "http://testserver", "X-Office-Employee": "12",
+            })
+            self.assertEqual(registration.status_code, 409, registration.text)
+            self.assertIn("другой профиль", registration.json()["detail"])
+        self.assertEqual(self.session.scalar_calls, 0)
+        self.assertEqual(self.session.get_calls, [])
+        self.assertEqual(self.session.commit_calls, 0)
+
+    def test_unknown_stored_scenario_opens_a_conflict_instead_of_a_failed_review(self):
+        with (
+            patch.dict(app.dependency_overrides, {current_user: lambda: self.user}),
+            patch.object(self.session, "get", return_value=SimpleNamespace(scenario="person")),
+        ):
+            response = self.client.get("/tasks/42")
+        self.assertEqual(response.status_code, 409)
+        self.assertIn("Сценарий задания больше не поддерживается", response.json()["detail"])
+
     def test_browser_document_error_keeps_http_status_and_api_error_shape(self):
         path = "/missing-synthetic-office-page"
         navigation = self.client.get(path, headers={

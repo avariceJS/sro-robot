@@ -91,10 +91,11 @@
   <p>Загрузите заново все исходные файлы. Прежние задания и история сохранятся.</p>
   <form id="batch-reprocess-form" data-parent-id="{{ batch.id }}" action="{{ url_for('reprocess_upload_batch', batch_id=batch.id) }}" method="post">
     <input type="hidden" name="request_key" id="batch-reprocess-key" value="">
+    <input type="hidden" name="employee" value="{{ user.id }}">
     <button type="submit" class="btn" data-variant="outline" disabled>Повторить обработку</button>
     <span id="batch-reprocess-status" role="status" aria-live="polite"></span>
   </form>
 </details>
 {% endif %}
-<script src="{{ url_for('static', path='upload-batch-work.js') }}" defer></script>
+<script src="{{ url_for('static', path='upload-batch-work.js') }}?v={{ review_asset_versions['upload-batch-work.js'] }}" defer></script>
 {% endblock %}

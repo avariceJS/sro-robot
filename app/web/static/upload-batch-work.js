@@ -36,7 +36,7 @@
         method: "POST",
         credentials: "same-origin",
         headers: { "Content-Type": "application/x-www-form-urlencoded" },
-        body: new URLSearchParams({ request_key: keyField.value }),
+        body: new URLSearchParams(new FormData(form)),
       });
       if (!response.ok) {
         const data = await response.json().catch(() => ({}));

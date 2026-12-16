@@ -176,6 +176,7 @@
         data-max-file-bytes="{{ upload_max_file_bytes }}"
         data-max-batch-bytes="{{ upload_max_batch_bytes }}">
     <input type="hidden" name="idempotency_key" value="{{ upload_idempotency_key }}">
+    <input type="hidden" name="employee" value="{{ user.id }}">
     {% if mixed_upload %}
     <div class="common-upload-drop" id="document-drop-zone">
       {{ icon('mixed') }}

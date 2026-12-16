@@ -43,10 +43,13 @@ class TrainingTests(unittest.TestCase):
                         for model in (Task, DebtorCardDraft, AssignmentDraft)]
         before = counts()
         def mode(value):
-            r = client.post("/workspace-mode", data={"mode": value})
+            r = client.post("/workspace-mode", data={"mode": value, "employee": staff})
             self.assertEqual(r.status_code, 303, r.text[:200])
         self.assertEqual(client.get("/test-registry").status_code, 404)
         mode("test")
+        wrong_employee = client.post("/workspace-mode", data={"mode": "office", "employee": staff + 1})
+        self.assertEqual(wrong_employee.status_code, 409)
+        self.assertEqual(client.cookies.get(training.COOKIE), "1")
         self.assertIn('aria-checked="true"', client.get("/debtors/intake").text)
         self.assertEqual(client.get("/tasks/1").status_code, 409)
         self.assertEqual(client.post("/kad-helper/queue", data={"employee": staff, "dockets": "А41-12345/2026"}).status_code, 409)

@@ -20,6 +20,8 @@ from starlette.datastructures import UploadFile as StarletteUploadFile
 from sqlalchemy import and_, select
 from sqlalchemy.orm import Session
 
+from sro_robot.scenarios import SCENARIOS
+
 from .. import training
 from ..db.base import get_session
 from ..db.models import (
@@ -962,7 +964,8 @@ async def upload_documents(
     db: Session = Depends(get_session),
 ) -> Response:
     request_id = _server_request_id(request)
-    async with request.form(max_files=settings.upload_max_files + 1, max_fields=1) as form:
+    async with request.form(max_files=settings.upload_max_files + 1, max_fields=2) as form:
+        require_form_employee(form.get("employee"), user.id)
         idempotency_key = str(form.get("idempotency_key", ""))
         if not re.fullmatch(r"[0-9a-f]{48}", idempotency_key):
             raise HTTPException(status_code=422, detail="Обновите страницу перед загрузкой")
@@ -1112,6 +1115,8 @@ def task_page(
     db: Session = Depends(get_session),
 ):
     task = _require_task(db, task_id)
+    if task.scenario not in SCENARIOS:
+        raise HTTPException(409, "Сценарий задания больше не поддерживается. Запустите новое распознавание исходного файла.")
     review_operation_ids = _review_operation_scope(
         db, task, request.query_params.get("intake")
     )

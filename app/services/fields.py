@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING
 from sro_robot.core.address import COMBINED_ADDRESS_LABEL
 from sro_robot.core.models import Field, card_from_fields, confidence_at_least
 from sro_robot.core.validators import digits, normalize_case_number, valid_inn
-from sro_robot.scenarios import Scenario, get_scenario
+from sro_robot.scenarios import SCENARIOS, Scenario, get_scenario
 
 if TYPE_CHECKING:
     from ..db.models import Task
@@ -623,6 +623,8 @@ def alternate_person_inn(task: Task, rows: list[ReviewField]) -> dict | None:
 
 def summary(task: Task) -> str:
     """Return a participant name for the worklist, when one is available."""
+    if task.scenario not in SCENARIOS:
+        return ""
     card = card_of(task)
     fio = getattr(card, "fio", "")
     if fio:

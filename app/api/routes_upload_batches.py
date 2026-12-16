@@ -6,6 +6,7 @@ import logging
 import re
 import secrets
 from pathlib import Path
+from typing import Annotated
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, RedirectResponse
@@ -26,7 +27,7 @@ from ..services import outbox, tasks, upload_transport
 from ..settings import settings
 from ..workers.queues import QueueUnavailable
 from ..web.templates import templates
-from .deps import current_user
+from .deps import current_user, require_form_employee
 from .routes_tasks import SUPPORTED_UPLOAD_SUFFIXES, _queue_unavailable, _server_request_id
 from .routes_mixed_batches import filtered_mixed_batch_state, mixed_batch_state, registry_filter
 
@@ -79,6 +80,7 @@ async def register_upload_batch(
     user: User = Depends(current_user),
     db: Session = Depends(get_session),
 ):
+    require_form_employee(request.headers.get("X-Office-Employee"), user.id)
     if request.headers.get("content-type", "").split(";", 1)[0].strip().lower() != "application/json":
         raise HTTPException(status_code=415, detail="Ожидается JSON манифест партии")
     body = await request.body()
@@ -260,7 +262,9 @@ def reprocess_upload_batch(
     request_key: str = Form(),
     user: User = Depends(current_user),
     db: Session = Depends(get_session),
+    employee: Annotated[str | None, Form()] = None,
 ):
+    require_form_employee(employee, user.id)
     if re.fullmatch(r"[0-9a-f]{32}", batch_id) is None:
         raise HTTPException(status_code=404, detail="Партия загрузки не найдена")
     try:
@@ -304,7 +308,8 @@ async def upload_batch_chunk(
     ):
         raise HTTPException(status_code=409, detail="Текущие лимиты сервера не позволяют принять эту часть; ранее принятые части сохранены")
 
-    async with request.form(max_files=settings.upload_max_files + 1, max_fields=0) as form:
+    async with request.form(max_files=settings.upload_max_files + 1, max_fields=1) as form:
+        require_form_employee(form.get("employee"), user.id)
         uploads = form.getlist("files")
         if not uploads or len(uploads) != len(planned) or any(
             not isinstance(upload, StarletteUploadFile) for upload in uploads

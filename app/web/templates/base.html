@@ -93,9 +93,11 @@
         {% if section_active == 'test' %}{{ icon('chevron-right') }}<span>Тестовый СРОАрбитр</span>{% endif %}
       </div>
       {% set employee = user.full_name or user.login|default('') %}
+      {% set login_employee = request.scope.get('session', {}).get('user_id') if request.scope is defined else none %}
       <div class="app-user-bar">
         {% if mode_switch %}
         <form class="inline" id="workspace-mode" action="/workspace-mode" method="post">
+          {% if login_employee %}<input type="hidden" name="employee" value="{{ login_employee }}">{% endif %}
           <button type="submit" class="mode-switch" role="switch" aria-checked="{{ 'true' if test_mode else 'false' }}"
                   name="mode" value="{{ 'office' if test_mode else 'test' }}"
                   title="{{ 'Вернуться к рабочим данным и настоящему СРОАрбитру' if test_mode else 'Потренироваться в отдельной базе без записи в СРОАрбитр' }}">
@@ -106,7 +108,6 @@
         <span class="staff-avatar" aria-hidden="true">{{ employee[:1]|upper }}</span>
         <span class="employee" title="{{ employee }}">{{ employee }}</span>
         <form class="inline" method="post" action="{{ url_for('logout') }}">
-          {% set login_employee = request.scope.get('session', {}).get('user_id') if request.scope is defined else none %}
           {% if login_employee %}<input type="hidden" name="employee" value="{{ login_employee }}">{% endif %}
           <button class="btn app-logout" data-variant="ghost" data-size="icon" type="submit" title="Выйти">{{ icon("logout") }}<span class="sr-only">Выйти</span></button>
         </form>

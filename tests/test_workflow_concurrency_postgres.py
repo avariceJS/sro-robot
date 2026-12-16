@@ -1720,17 +1720,25 @@ class WorkflowConcurrencyPostgreSQLTests(unittest.TestCase):
                     )
                     self.assertEqual(incomplete_repeat.status_code, 409, incomplete_repeat.text)
 
-                    def send_chunk(index, content, filename, actor_id=None):
+                    def send_chunk(index, content, filename, actor_id=None, rendered_employee=None):
+                        current_employee = actor_id or self.user_id
                         headers = {
                             "Origin": "http://testserver",
                             "Accept": "application/json",
-                            "X-Synthetic-Actor": str(actor_id or self.user_id),
+                            "X-Synthetic-Actor": str(current_employee),
                         }
                         return client.post(
                             f"/upload-batches/{batch_id}/chunks/{index}",
+                            data={"employee": str(rendered_employee or current_employee)},
                             files={"files": (filename, content, "application/pdf")},
                             headers=headers,
                         )
+
+                    stale = send_chunk(0, contents[0], filenames[0], second_user_id, self.user_id)
+                    self.assertEqual(stale.status_code, 409, stale.text)
+                    self.assertIn("другой профиль", stale.json()["detail"])
+                    with session_scope() as db:
+                        self.assertIsNone(db.get(UploadTransportChunkReceipt, (batch_id, 0)))
 
                     with patch.object(
                         routes_upload_batches.outbox,
