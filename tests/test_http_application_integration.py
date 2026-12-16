@@ -1059,14 +1059,7 @@ class HTTPApplicationIntegrationTests(unittest.TestCase):
                     response = self.client.get("/debtors/intake", follow_redirects=False)
                     mixed = self.client.get("/debtors/intake?registry=mixed")
                     with patch.multiple(main.settings, debug=False, public_app_origin="https://sro-office.ru"):
-                        with patch("app.api.routes_tasks.Path") as desktop_path:
-                            desktop_path.return_value.is_file.return_value = True
-                            desktop = self.client.get("/debtors/intake")
-                            desktop_path.return_value.is_file.return_value = False
-                            unavailable = self.client.get("/debtors/intake")
-                            desktop_path.side_effect = lambda name: SimpleNamespace(
-                                is_file=lambda: name.endswith(".appinstaller"))
-                            msix = self.client.get("/debtors/intake")
+                        production = self.client.get("/debtors/intake")
                 with patch.multiple(main.settings, debug=True, kad_chrome_store_url=None, kad_edge_store_url=None, kad_firefox_store_url=None):
                     local = self.client.get("http://127.0.0.1:8000/debtors/intake")
                     unconfigured = self.client.get("/debtors/intake")
@@ -1091,24 +1084,13 @@ class HTTPApplicationIntegrationTests(unittest.TestCase):
         self.assertRegex(response.text, r'id="kad-helper-install"[^>]+\bhidden\b')
         self.assertIn(f'data-kad-store-link href="{store_url}" target="_blank" rel="noopener noreferrer"', response.text)
         self.assertIn('Установить помощник КАД', response.text)
-        self.assertIn('href="srokad://open"', desktop.text)
-        setup = 'href="/kad-desktop/SroKadSetup.exe" download>Установить для Windows'
-        self.assertIn(setup, desktop.text)
-        self.assertLess(desktop.text.index(setup), desktop.text.index('Для администратора'))
-        self.assertNotIn(setup, unavailable.text)
-        self.assertNotIn(setup, local.text)
-        self.assertNotIn(setup, msix.text)
-        self.assertIn('href="/kad-desktop/SroKad.appinstaller"', msix.text)
-        self.assertIn('href="/kad-desktop/SroKad.appinstaller"', desktop.text)
-        self.assertIn('href="/static/SroKad.cer"', desktop.text)
-        self.assertIn('Доверенные лица', desktop.text)
-        import hashlib
-        cert = self.client.get('/static/SroKad.cer')
-        self.assertEqual(cert.status_code, 200)
-        self.assertIn(hashlib.sha1(cert.content).hexdigest().upper(), desktop.text)
-        self.assertIn(store_url, desktop.text)
-        self.assertNotIn('srokad://', unavailable.text)
-        self.assertNotIn('srokad://', local.text)
+        self.assertEqual(production.status_code, 200)
+        self.assertEqual(production.text.count(f'data-kad-store-link href="{store_url}"'), 1)
+        self.assertIn('data-unavailable-message="Для поиска в КАД нужно расширение."', production.text)
+        self.assertNotIn('/kad-helper/download', production.text)
+        for page in (production, local, unconfigured):
+            for retired in ('srokad://', '/kad-desktop/', 'SroKad.cer', 'Установить для Windows'):
+                self.assertNotIn(retired, page.text)
         self.assertNotIn('Настроить помощник', response.text)
         self.assertNotIn('Доступ и обработка документов', response.text)
         self.assertEqual(mixed.status_code, 200)

@@ -1,14 +1,13 @@
 # KAD helper administration
 
-For the standalone Mac development app and Windows MSIX channel see
-[KAD desktop](KAD_DESKTOP.md).
+Employees can install [СРО Робот — помощник КАД](https://chromewebstore.google.com/detail/gidpbdligakmphhjmnkndmhnemlppdhg)
+directly from the Chrome Web Store. Open KAD search in Office and choose
+**Установить помощник КАД** if the extension is missing. Return to Office
+and reload the page if prompted. For production configuration see
+[store publication](KAD_STORE_PUBLICATION.md).
 
-This page is an administrator runbook for distributing the store-approved
-extension to managed Windows Chrome and Edge. It is a target procedure: no
-publisher listing, approved store ID, Windows Chrome/Edge live KAD pilot, or
-enterprise policy deployment has been verified yet. Do not deploy the placeholders
-below. Obtain the final store ID and listing URL from the approved listing and
-authorize the production release separately.
+The optional managed Windows rollout below requires a separate pilot.
+The Edge Add-ons ID and policy deployment remain unverified.
 
 ## Before rollout
 
@@ -46,10 +45,10 @@ configure `ExtensionInstallForcelist` under the managed Chrome policy. One list
 entry is:
 
 ```text
-<APPROVED_CHROME_EXTENSION_ID>;https://clients2.google.com/service/update2/crx
+gidpbdligakmphhjmnkndmhnemlppdhg;https://clients2.google.com/service/update2/crx
 ```
 
-Keep the ID as a placeholder until store approval. Verify that the managed client
+Verify that the managed client
 reports the intended item and update source in `chrome://policy` and the extension
 page. Chrome periodically checks the store for updates; an active extension may
 finish the update after it becomes idle or the browser restarts.

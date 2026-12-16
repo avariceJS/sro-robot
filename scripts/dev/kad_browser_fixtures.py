@@ -1,4 +1,4 @@
-"""Synthetic offline public pages shared by the browser and desktop acceptance runs."""
+"""Synthetic offline public pages for browser acceptance runs."""
 
 KAD_ORIGIN = "https://kad.arbitr.ru"
 CASE = "А41-58/2026"

@@ -3,7 +3,7 @@
 ## State
 
 Production links to the unlisted [Chrome Web Store listing](https://chromewebstore.google.com/detail/gidpbdligakmphhjmnkndmhnemlppdhg),
-which serves version `0.3.0`. The URL is configured in the web-only systemd
+which serves version `0.3.11` as of 2026-12-16. The URL is configured in the web-only systemd
 drop-in `sro-robot-web.service.d/90-kad-helper-store.conf`. Carry that setting to
 replacement hosts and verify **Установить помощник КАД** on the authenticated
 KAD search page after activation. Store publication, production configuration and a Windows
@@ -89,7 +89,7 @@ To configure official listing links, use approved HTTPS URLs:
 ```text
 APP_DEBUG=0
 APP_PUBLIC_ORIGIN=https://sro-office.ru
-KAD_HELPER_CHROME_STORE_URL=<approved Chrome Web Store listing URL>
+KAD_HELPER_CHROME_STORE_URL=https://chromewebstore.google.com/detail/gidpbdligakmphhjmnkndmhnemlppdhg
 KAD_HELPER_EDGE_STORE_URL=<approved Microsoft Edge Add-ons listing URL>
 KAD_HELPER_FIREFOX_STORE_URL=<leave unset until separate Firefox AMO qualification>
 ```

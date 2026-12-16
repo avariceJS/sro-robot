@@ -54,20 +54,9 @@ server {
     client_body_timeout 300s;
     send_timeout 310s;
 
-    # Both desktop update channels work independently of browser login.
-    location ~ "^/kad-desktop/(SroKad\.appinstaller|SroKad-[0-9]+(\.[0-9]+){3}\.msix|setup\.json|SroKadSetup(-[0-9]+(\.[0-9]+){2})?\.exe)$" {
-        root /var/www/sro-office;
-        types {
-            application/appinstaller appinstaller;
-            application/msix msix;
-            application/octet-stream exe;
-            application/json json;
-        }
-        add_header Strict-Transport-Security "max-age=86400" always;
-        add_header Cache-Control "no-cache" always;
-        add_header X-Content-Type-Options nosniff always;
-        try_files $uri =404;
-    }
+    # Retired installer URLs must never reach the login page or serve a stale package.
+    location ^~ /kad-desktop/ { return 410; }
+    location = /static/SroKad.cer { return 410; }
 
     location / {
         proxy_pass http://127.0.0.1:8000;
