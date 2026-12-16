@@ -99,7 +99,7 @@ def publish(feed, key):
     hosts = Path(__file__).with_name("known_hosts").resolve()
     ssh = ["ssh", "-i", str(key), "-o", "IdentitiesOnly=yes", "-o", "BatchMode=yes",
            "-o", "StrictHostKeyChecking=yes", "-o", f"UserKnownHostsFile={hosts}",
-           "-o", "ConnectTimeout=20", "srokad@79.137.194.131"]
+           "-o", "ConnectTimeout=20", "srokad@45.15.160.76"]
     xml = (feed / DESCRIPTOR).read_bytes()
     _, version = identity(xml)
     name = "SroKad-" + ".".join(map(str, version)) + ".msix"

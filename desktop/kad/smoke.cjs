@@ -188,7 +188,12 @@ async function test() {
     }
     await contents.executeJavaScript('document.querySelector("article button:enabled").click()');
     if (mode === 'invalid') {
-      await waitFor(contents, 'document.querySelector("#kad-browser-status")?.textContent.includes("Office не получил PDF")');
+      await waitFor(contents, 'document.querySelector("#kad-browser-status")?.textContent.includes("Распознавание не запущено.")');
+      const recovery = await contents.executeJavaScript(`(() => {
+        const panel = document.querySelector('#kad-candidate-choices .kad-pdf-recovery');
+        return [panel?.querySelector('a')?.href, panel?.querySelector('button:enabled')?.textContent];
+      })()`);
+      assert.deepEqual(recovery, ['https://kad.arbitr.ru' + selected, 'Загрузить скачанный PDF']);
       assert.equal(BrowserWindow.getAllWindows().length, 2);
     } else {
       await waitFor(contents, '!!document.querySelector("#review")');
