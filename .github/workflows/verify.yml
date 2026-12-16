@@ -58,4 +58,7 @@ jobs:
 
       - name: Run local verification suite
         timeout-minutes: 20
+        # The drill pulls public, digest-pinned images. Ignore stale runner logins.
+        env:
+          DOCKER_CONFIG: ${{ runner.temp }}/sro-public-docker
         run: scripts/dev/verify.sh
