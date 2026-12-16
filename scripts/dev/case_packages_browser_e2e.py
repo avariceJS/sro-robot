@@ -1475,8 +1475,8 @@ def main() -> int:
             if page.locator('input[name="ocr_review_operation"][value="' + str(retry_operation_id) + '"]').count() != 2:
                 raise AssertionError("OCR review operation context was lost from the 409 recovery forms")
             page.get_by_role("button", name="Сверить исправления с текущей версией").click()
-            if "Актуальная версия загружена" not in page.locator("body").inner_text():
-                raise AssertionError("Explicit stale-review recovery did not show the saved snapshot")
+            page.wait_for_url(f"**/tasks/{retry_child_id}/review-recovery")
+            expect(page.get_by_text("Актуальная версия загружена.", exact=False)).to_be_visible()
             if page.locator(
                 '#review-form input[name="ocr_review_operation"][value="' + str(retry_operation_id) + '"]'
             ).count() != 1:
