@@ -9,9 +9,15 @@ replacement hosts and verify **Установить помощник КАД** on
 KAD search page after activation. Store publication, production configuration and a Windows
 pilot are separate outcomes.
 
-The 0.3.12 candidate adds read-only `webRequest` access for Chrome and Edge.
-Before publishing, update the permission justification and public privacy
-notice. Search observation is filtered to the KAD SearchInstances endpoint.
+Chrome 0.3.12 from `8e0f1960` was submitted to the same unlisted item on
+2026-12-17 with automatic publication on approval. The dashboard showed
+**Ожидает рассмотрения**. Verify approval and the installed version separately.
+The uploaded ZIP SHA-256 is
+`f151435b52734b147bb287219a4f2f9a40fef9ca5971296e2ce88054794cf85d`.
+The listing text was unchanged. The new read-only `webRequest` justification
+was saved. The updated Office disclosure is in source pending an Office release.
+
+Search observation is filtered to the KAD SearchInstances endpoint.
 The worker matches the top frame, tab, document and request before admitting
 recovery. It uses response status and Retry-After, without reading search
 bodies. Extension-local storage retains only backoff timing and a repeated
