@@ -1116,7 +1116,9 @@ def task_page(
 ):
     task = _require_task(db, task_id)
     if task.scenario not in SCENARIOS:
-        raise HTTPException(409, "Сценарий задания больше не поддерживается. Запустите новое распознавание исходного файла.")
+        return templates.TemplateResponse(request, "error.html", {
+            "user": user, "status": 409, "unsupported_task_id": task_id,
+        }, status_code=409)
     review_operation_ids = _review_operation_scope(
         db, task, request.query_params.get("intake")
     )

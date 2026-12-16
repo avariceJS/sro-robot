@@ -5,15 +5,19 @@
   404: 'Проверьте ссылку или откройте нужное дело из очереди.',
   409: 'Откройте актуальную версию дела из рабочего раздела.'
 } %}
-{% block title %}{{ error_titles[status] }} — СРО-робот{% endblock %}
+{% set error_title = 'Сценарий задания больше не поддерживается' if unsupported_task_id else error_titles[status] %}
+{% block title %}{{ error_title }} — СРО-робот{% endblock %}
 {% block content %}
 <section class="empty decision" aria-labelledby="office-error-title">
   <header>
     <figure>{{ icon('circle-alert') }}</figure>
-    <h1 id="office-error-title">{{ error_titles[status] }}</h1>
-    <p>{{ error_messages[status] }}</p>
+    <h1 id="office-error-title">{{ error_title }}</h1>
+    <p>{{ 'Запустите новое распознавание исходного файла.' if unsupported_task_id else error_messages[status] }}</p>
   </header>
   <footer>
+    {% if unsupported_task_id %}
+      <a class="btn" data-variant="outline" href="{{ url_for('task_document', task_id=unsupported_task_id) }}">Скачать оригинал</a>
+    {% endif %}
     <a class="btn" data-variant="primary" href="{{ url_for('tasks_page') }}">Открыть поиск в КАД</a>
   </footer>
 </section>

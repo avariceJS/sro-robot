@@ -559,7 +559,9 @@ class HTTPApplicationIntegrationTests(unittest.TestCase):
         ):
             response = self.client.get("/tasks/42")
         self.assertEqual(response.status_code, 409)
-        self.assertIn("Сценарий задания больше не поддерживается", response.json()["detail"])
+        self.assertIn("Сценарий задания больше не поддерживается", response.text)
+        self.assertIn('href="http://testserver/tasks/42/document"', response.text)
+        self.assertEqual(response.headers["cache-control"], "no-store")
 
     def test_browser_document_error_keeps_http_status_and_api_error_shape(self):
         path = "/missing-synthetic-office-page"
