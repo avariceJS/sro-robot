@@ -1064,6 +1064,9 @@ class HTTPApplicationIntegrationTests(unittest.TestCase):
                             desktop = self.client.get("/debtors/intake")
                             desktop_path.return_value.is_file.return_value = False
                             unavailable = self.client.get("/debtors/intake")
+                            desktop_path.side_effect = lambda name: SimpleNamespace(
+                                is_file=lambda: name.endswith(".appinstaller"))
+                            msix = self.client.get("/debtors/intake")
                 with patch.multiple(main.settings, debug=True, kad_chrome_store_url=None, kad_edge_store_url=None, kad_firefox_store_url=None):
                     local = self.client.get("http://127.0.0.1:8000/debtors/intake")
                     unconfigured = self.client.get("/debtors/intake")
@@ -1089,6 +1092,13 @@ class HTTPApplicationIntegrationTests(unittest.TestCase):
         self.assertIn(f'data-kad-store-link href="{store_url}" target="_blank" rel="noopener noreferrer"', response.text)
         self.assertIn('Установить помощник КАД', response.text)
         self.assertIn('href="srokad://open"', desktop.text)
+        setup = 'href="/kad-desktop/SroKadSetup.exe" download>Установить для Windows'
+        self.assertIn(setup, desktop.text)
+        self.assertLess(desktop.text.index(setup), desktop.text.index('Для администратора'))
+        self.assertNotIn(setup, unavailable.text)
+        self.assertNotIn(setup, local.text)
+        self.assertNotIn(setup, msix.text)
+        self.assertIn('href="/kad-desktop/SroKad.appinstaller"', msix.text)
         self.assertIn('href="/kad-desktop/SroKad.appinstaller"', desktop.text)
         self.assertIn('href="/static/SroKad.cer"', desktop.text)
         self.assertIn('Доверенные лица', desktop.text)

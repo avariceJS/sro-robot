@@ -1,5 +1,6 @@
 from hashlib import sha256
 from io import BytesIO
+import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -52,6 +53,32 @@ class DesktopFeedTests(unittest.TestCase):
                     receive(directory, signed(DESCRIPTOR, invalid), BytesIO(invalid))
             receive(directory, signed(DESCRIPTOR, xml), BytesIO(xml))
             self.assertTrue((directory / DESCRIPTOR).is_file())
+            setup = "SroKadSetup-0.3.12.exe"
+            command = signed(setup, body)
+            activate = command.replace("publish ", "activate ")
+            with self.assertRaises(ValueError):
+                receive(directory, activate, BytesIO())
+            receive(directory, command, BytesIO(body))
+            latest = directory / "SroKadSetup.exe"
+            self.assertFalse(latest.exists())
+            for bad in [activate.replace("12.exe", "13.exe"),
+                        signed(setup, b"wrong").replace("publish ", "activate ")]:
+                with self.assertRaises(ValueError):
+                    receive(directory, bad, BytesIO())
+            for _ in range(2):
+                receive(directory, activate, BytesIO())
+            self.assertEqual(latest.read_bytes(), body)
+            self.assertEqual(json.loads((directory / "setup.json").read_bytes()), {
+                "version": "0.3.12", "sha256": sha256(body).hexdigest(),
+                "signature": command.split()[-1],
+            })
+            newer = signed("SroKadSetup-0.4.0.exe", b"new")
+            receive(directory, newer, BytesIO(b"new"))
+            receive(directory, newer.replace("publish ", "activate "), BytesIO())
+            with self.assertRaises(ValueError):
+                receive(directory, activate, BytesIO())
+            self.assertEqual(latest.read_bytes(), b"new")
+            self.assertEqual((directory / DESCRIPTOR).read_bytes(), xml)
 
     def test_release_is_monotonic_and_retries_cannot_change_existing_bytes(self):
         with TemporaryDirectory() as root:

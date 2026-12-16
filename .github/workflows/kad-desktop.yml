@@ -15,6 +15,15 @@ on:
         description: Publish a signed Windows update to sro-office.ru
         type: boolean
         default: false
+      format:
+        description: Windows distribution channel
+        type: choice
+        options: [setup, msix]
+        default: setup
+      manual_delivery:
+        description: Stop after signing for delivery from the release workstation
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -43,6 +52,7 @@ jobs:
           node-version: '24'
       - run: npm ci --ignore-scripts
       - run: python build.py
+      - run: node --test updates.test.cjs
       - run: node smoke.cjs
       - run: node --test ../../tests/test_kad_service_bridge.mjs ../../tests/test_kad_native_pdf.mjs ../../tests/test_kad_service_content.mjs
       - run: node package.mjs
@@ -58,11 +68,14 @@ jobs:
       - name: Validate Windows packaging with a disposable signing identity
         if: runner.os == 'Windows'
         run: ./windows.ps1
+      - name: Verify per-user installation, shortcuts, activation and removal
+        if: runner.os == 'Windows'
+        run: ./windows.ps1 -Setup
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: runner.os == 'Windows'
         with:
           name: kad-windows-ci-only
-          path: desktop/kad/out/feed/*.msix
+          path: desktop/kad/out/feed/
           if-no-files-found: error
           retention-days: 7
 
@@ -92,7 +105,7 @@ jobs:
           KAD_PFX_BASE64: ${{ secrets.KAD_PFX_BASE64 }}
           KAD_PFX_PASSWORD: ${{ secrets.KAD_PFX_PASSWORD }}
           KAD_PUBLISHER: ${{ vars.KAD_PUBLISHER }}
-        run: ./windows.ps1 -Release
+        run: ./windows.ps1 -Release -Setup:${{ inputs.format == 'setup' && '$true' || '$false' }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: signed-kad-${{ github.run_id }}-${{ github.run_attempt }}
@@ -100,6 +113,7 @@ jobs:
           if-no-files-found: error
           retention-days: 30
       - name: Publish and read back the signed package before the update descriptor
+        if: ${{ !inputs.manual_delivery }}
         shell: bash
         env:
           KAD_FEED_KEY: ${{ secrets.KAD_FEED_KEY }}

@@ -18,8 +18,10 @@ def build(local: bool) -> None:
     if output.exists():
         shutil.rmtree(output)
     output.mkdir(parents=True)
-    for name in ("main.cjs", "windows.cjs", "adapter.cjs"):
+    for name in ("main.cjs", "windows.cjs", "adapter.cjs", "updates.cjs"):
         shutil.copyfile(HERE / name, output / name)
+
+    shutil.copyfile(HERE.parents[1] / "app/web/static/SroKad.cer", output / "SroKad.cer")
 
     with ZipFile(BytesIO(store_archive("chrome"))) as archive:
         manifest = json.loads(archive.read("manifest.json"))

@@ -85,14 +85,23 @@
   </div>
     <div id="kad-case-work" aria-live="polite" hidden></div>
     <p id="kad-browser-status" data-state="checking"
-       data-unavailable-message="{{ 'Откройте приложение или установите расширение для поиска.' if kad_desktop and kad_store_listings else 'Откройте приложение для поиска в КАД.' if kad_desktop else 'Для поиска в КАД нужна локальная сборка помощника.' if kad_local_download else 'Для поиска в КАД нужно расширение.' if kad_store_listings else 'Помощник не подключён. Установка расширения пока недоступна.' }}"
+       data-unavailable-message="{{ 'Откройте приложение или скачайте его для Windows.' if kad_setup else 'Откройте приложение или установите расширение для поиска.' if kad_desktop and kad_store_listings else 'Откройте приложение для поиска в КАД.' if kad_desktop else 'Для поиска в КАД нужна локальная сборка помощника.' if kad_local_download else 'Для поиска в КАД нужно расширение.' if kad_store_listings else 'Помощник не подключён. Установка расширения пока недоступна.' }}"
        role="status" aria-live="polite" class="kad-search-status">Подключаем помощник КАД…</p>
-    {% if kad_desktop %}
+    {% if kad_setup or kad_desktop %}
     <div id="kad-desktop" class="mt-2">
       <div class="actions">
+        {% if kad_setup %}
+        <a class="btn btn-primary" href="/kad-desktop/SroKadSetup.exe" download>Установить для Windows</a>
+        {% endif %}
         <a class="btn btn-secondary" href="srokad://open">Открыть КАД в приложении</a>
+      </div>
+      {% if kad_setup %}
+      <p class="muted">Откройте скачанный файл и нажмите «Установить». На рабочем столе появится ярлык «СРО Офис — КАД».</p>
+      <p class="muted">Если Windows блокирует запуск, обратитесь к администратору.</p>
+      {% endif %}
+      {% if kad_desktop %}
         <details>
-          <summary>Установить для Windows</summary>
+          <summary>{{ 'Для администратора · установка через MSIX' if kad_setup else 'Установить для Windows' }}</summary>
           <ol>
             <li>При первой установке на этом компьютере попросите администратора
               <a href="/static/SroKad.cer" download>скачать сертификат СРО Офиса</a>.
@@ -106,7 +115,7 @@
               открыть файл и нажать «Установить». Для обновлений нужен установщик приложений Windows.</li>
           </ol>
         </details>
-      </div>
+      {% endif %}
       <p class="muted">Войдите в СРО Офис и введите номера дел в окне приложения.</p>
     </div>
     {% endif %}

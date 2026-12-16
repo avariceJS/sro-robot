@@ -1,5 +1,5 @@
 # Run from desktop/kad on Windows x64 after package.mjs.
-param([switch]$Release)
+param([switch]$Release, [switch]$Setup)
 $ErrorActionPreference = 'Stop'
 $metadata = Get-Content out/app/package.json -Raw | ConvertFrom-Json
 if ($metadata.office -cne 'https://sro-office.ru' -or $metadata.version -notmatch '^\d+\.\d+\.\d+$') {
@@ -35,19 +35,42 @@ try {
         $certificate.GetCertHashString([Security.Cryptography.HashAlgorithmName]::SHA256)) {
         throw 'Signing identity differs from employee certificate'
     }
-    $publisher = [Security.SecurityElement]::Escape($certificate.Subject)
+    $null = New-Item -Type Directory -Force -Path 'out/feed'
     $root = 'out/bin/SRO KAD-win32-x64'
     if (!(Test-Path "$root/SroKad.exe")) { throw 'Missing packaged Windows application' }
-    $null = New-Item -Type Directory -Force -Path "$root/Assets", 'out/feed'
-    Add-Type -AssemblyName System.Drawing
-    $icon = [Drawing.Image]::FromFile((Resolve-Path 'out/app/icon.png'))
-    foreach ($size in 44, 50, 150) {
-        $bitmap = [Drawing.Bitmap]::new($icon, $size, $size)
-        $bitmap.Save((Join-Path $PWD "$root/Assets/$size.png"), [Drawing.Imaging.ImageFormat]::Png)
-        $bitmap.Dispose()
-    }
-    $icon.Dispose()
-    @"
+    $signTool = Join-Path $sdk.DirectoryName 'signtool.exe'
+    $stamp = @()
+    if ($Release) { $stamp = @('/tr', 'http://timestamp.digicert.com', '/td', 'SHA256') }
+
+    if ($Setup) {
+        $package = "out/feed/SroKadSetup-$($metadata.version).exe"
+        $compiler = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+        if (!(Test-Path $compiler)) { $compiler = (Get-Command ISCC.exe).Source }
+        $command = '$q{0}$q sign /sha1 {1} /fd SHA256 {2} $f' -f $signTool, $certificate.Thumbprint, ($stamp -join ' ')
+        if (!$Release) {
+            # Simulate an older installer version with the same disposable app payload.
+            & $compiler /Qp /DOfficeVersion=0.0.1 /Oout\previous "/SOffice=$command" setup.iss
+            if ($LASTEXITCODE) { throw 'Previous setup fixture build failed' }
+        }
+        & $compiler /Qp "/DOfficeVersion=$($metadata.version)" "/SOffice=$command" setup.iss
+        if ($LASTEXITCODE) { throw 'Setup build or signing failed' }
+        $verify = @("$root/SroKad.exe", $package)
+        $deliver = @($package)
+    } else {
+        $file = "SroKad-$version.msix"
+        $package = "out/feed/$file"
+        $candidate = 'out/SroKad.appinstaller'
+        $publisher = [Security.SecurityElement]::Escape($certificate.Subject)
+        $null = New-Item -Type Directory -Force -Path "$root/Assets"
+        Add-Type -AssemblyName System.Drawing
+        $icon = [Drawing.Image]::FromFile((Resolve-Path 'out/app/icon.png'))
+        foreach ($size in 44, 50, 150) {
+            $bitmap = [Drawing.Bitmap]::new($icon, $size, $size)
+            $bitmap.Save((Join-Path $PWD "$root/Assets/$size.png"), [Drawing.Imaging.ImageFormat]::Png)
+            $bitmap.Dispose()
+        }
+        $icon.Dispose()
+        @"
 <Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
  xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
  xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
@@ -66,15 +89,13 @@ try {
  <Capabilities><rescap:Capability Name="runFullTrust" /></Capabilities>
 </Package>
 "@ | Set-Content "$root/AppxManifest.xml" -Encoding utf8
-    $file = "SroKad-$version.msix"
-    $package = "out/feed/$file"
-    & $sdk.FullName pack /d $root /p $package /o
-    if ($LASTEXITCODE) { throw 'MSIX build failed' }
-    $signTool = Join-Path $sdk.DirectoryName 'signtool.exe'
-    $stamp = @()
-    if ($Release) { $stamp = @('/tr', 'http://timestamp.digicert.com', '/td', 'SHA256') }
-    & $signTool sign /sha1 $certificate.Thumbprint /fd SHA256 @stamp $package
-    if ($LASTEXITCODE) { throw 'MSIX signing failed' }
+        & $sdk.FullName pack /d $root /p $package /o
+        if ($LASTEXITCODE) { throw 'MSIX build failed' }
+        & $signTool sign /sha1 $certificate.Thumbprint /fd SHA256 @stamp $package
+        if ($LASTEXITCODE) { throw 'MSIX signing failed' }
+        $verify = @($package)
+        $deliver = @($package, $candidate)
+    }
     # Trust just this signing leaf for the duration of verification on the ephemeral runner.
     $leaf = Join-Path $env:RUNNER_TEMP 'kad-leaf.cer'
     $trusted = "Cert:\LocalMachine\TrustedPeople\$($certificate.Thumbprint)"
@@ -82,26 +103,36 @@ try {
     try {
         $null = Export-Certificate -Cert $certificate -FilePath $leaf
         $null = Import-Certificate -FilePath $leaf -CertStoreLocation Cert:\LocalMachine\TrustedPeople
-        & $signTool verify /pa $package
-        if ($LASTEXITCODE) { throw 'MSIX verification failed' }
+        foreach ($signed in $verify) {
+            & $signTool verify /pa $signed
+            if ($LASTEXITCODE) { throw "Signature verification failed for $signed" }
+            if ($Setup -and (Get-AuthenticodeSignature $signed).SignerCertificate.Thumbprint -ne $certificate.Thumbprint) {
+                throw 'Unexpected setup signer'
+            }
+        }
     } finally {
         if (Test-Path $trusted) { Remove-Item -LiteralPath $trusted }
         Remove-Item -LiteralPath $leaf -ErrorAction SilentlyContinue
     }
-    $descriptor = @"
+    if ($Setup) {
+        if (!$Release) {
+            ./check-setup.ps1 -Package $package -AppRoot $root -Version $metadata.version -Thumbprint $certificate.Thumbprint
+        }
+    } else {
+        $descriptor = @"
 <AppInstaller xmlns="http://schemas.microsoft.com/appx/appinstaller/2018" Version="$version" Uri="$base/SroKad.appinstaller">
  <MainPackage Name="SROOffice.Kad" Publisher="$publisher" Version="$version" ProcessorArchitecture="x64" Uri="$base/$file"/>
  <UpdateSettings><OnLaunch HoursBetweenUpdateChecks="0"/><AutomaticBackgroundTask/></UpdateSettings>
 </AppInstaller>
 "@
-    $candidate = 'out/SroKad.appinstaller'
-    $descriptor | Set-Content $candidate -Encoding utf8
-    python check_msix.py $root $package $candidate
-    if ($LASTEXITCODE) { throw 'MSIX read-back failed' }
-    # Bind both files to the release signer independently of the SSH transport key.
+        $descriptor | Set-Content $candidate -Encoding utf8
+        python check_msix.py $root $package $candidate
+        if ($LASTEXITCODE) { throw 'MSIX read-back failed' }
+    }
+    # Bind the release files to the release signer independently of the SSH transport key.
     $rsa = [Security.Cryptography.X509Certificates.RSACertificateExtensions]::GetRSAPrivateKey($certificate)
     try {
-        foreach ($path in $package, $candidate) {
+        foreach ($path in $deliver) {
             $hash = (Get-FileHash $path -Algorithm SHA256).Hash.ToLowerInvariant()
             $record = [Text.Encoding]::ASCII.GetBytes("SRO-KAD-v1 $([IO.Path]::GetFileName($path)) $hash")
             $algorithm = [Security.Cryptography.HashAlgorithmName]::SHA256
@@ -114,8 +145,10 @@ try {
             }
         }
     } finally { $rsa.Dispose() }
-    if ($Release) { Move-Item $candidate 'out/feed/SroKad.appinstaller' -Force }
-    else { Remove-Item $candidate }
+    if (!$Setup) {
+        if ($Release) { Move-Item $candidate 'out/feed/SroKad.appinstaller' -Force }
+        else { Remove-Item $candidate }
+    }
     Get-FileHash $package -Algorithm SHA256
 } finally {
     Remove-Item -LiteralPath "Cert:\CurrentUser\My\$($certificate.Thumbprint)" -DeleteKey

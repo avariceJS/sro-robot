@@ -1,4 +1,5 @@
 const {app, Menu} = require('electron');
+const updates = require('./updates.cjs');
 const windows = require('./windows.cjs');
 
 app.enableSandbox();
@@ -6,7 +7,7 @@ app.enableSandbox();
 function activate() {
   if (app.isReady()) windows.activate();
 }
-if (!app.requestSingleInstanceLock()) {
+if (updates.installing(app) || !app.requestSingleInstanceLock()) {
   app.quit();
 } else {
   app.on('second-instance', activate);
@@ -22,5 +23,6 @@ if (!app.requestSingleInstanceLock()) {
       {role: 'windowMenu'},
     ]));
     windows.activate();
+    void updates.schedule(app);
   });
 }
