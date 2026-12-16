@@ -7,6 +7,8 @@ from types import SimpleNamespace
 from urllib.parse import urlencode
 from unittest.mock import MagicMock, patch
 
+from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
+
 from sro_robot.platform.authentication import (
     SroLoginError,
     authenticate_sro_credentials,
@@ -23,10 +25,12 @@ class _Locator:
     def count(self) -> int:
         return 1
 
-    def fill(self, value: str) -> None:
+    def fill(self, value: str, *, timeout: int) -> None:
         self.context.filled[self.selector] = value
 
-    def click(self) -> None:
+    def click(self, *, timeout: int) -> None:
+        self.context.click_timeout = timeout
+        self.context.clock += self.context.click_seconds
         route = SimpleNamespace(
             request=SimpleNamespace(
                 url="https://sroarbitr.sro-service.ru/default.aspx",
@@ -37,14 +41,15 @@ class _Locator:
             abort=MagicMock(),
             fetch=MagicMock(return_value=SimpleNamespace(
                 status=self.context.response_status, headers=self.context.response_headers,
-            )),
+            ), side_effect=self.context.response_error),
             fulfill=MagicMock(),
         )
         self.context.route_handler(route)
         self.context.login_route = route
-        self.context.response.value = SimpleNamespace(
-            request=route.request, status=self.context.response_status,
-        )
+        if route.fulfill.called:
+            self.context.response.value = SimpleNamespace(
+                request=route.request, status=self.context.response_status,
+            )
 
     def inner_text(self, timeout: int) -> str:
         return self.context.body
@@ -59,16 +64,20 @@ class _Page:
 
     def goto(self, url: str, **_kwargs):
         self.context.visited_url = url
+        self.context.clock += self.context.navigation_seconds
         return SimpleNamespace(url=url, status=200)
 
     def wait_for_load_state(self, _state=None, **_kwargs) -> None:
         return None
 
-    def expect_response(self, predicate, **_kwargs):
+    def expect_response(self, predicate, *, timeout: int):
+        self.context.response_timeout = timeout
         manager = MagicMock()
         manager.__enter__.return_value = self.context.response
 
         def verify(*_):
+            if not hasattr(self.context.response, "value"):
+                raise PlaywrightTimeoutError("synthetic response did not arrive")
             assert predicate(self.context.response.value)
 
         manager.__exit__.side_effect = verify
@@ -84,6 +93,11 @@ class _Context:
         self.response = SimpleNamespace()
         self.response_status = 200
         self.response_headers = {}
+        self.response_error = None
+        self.clock = 0.0
+        self.navigation_seconds = 0.0
+        self.click_seconds = 0.0
+        self.state_collection_seconds = 0.0
         self.body = "Вы вошли как Synthetic Operator"
 
     def set_default_timeout(self, _timeout: int) -> None:
@@ -99,6 +113,7 @@ class _Context:
         return [{"domain": "sroarbitr.sro-service.ru", "value": "synthetic-cookie"}]
 
     def storage_state(self) -> dict:
+        self.clock += self.state_collection_seconds
         return {"cookies": self.cookies(), "origins": []}
 
     def close(self) -> None:
@@ -160,11 +175,79 @@ class SroAuthenticationTests(unittest.TestCase):
         self.assertNotIn(b"synthetic-password", result.storage_state)
         self.assertEqual(context.filled["#Login1_UserName"], "synthetic-login")
         self.assertEqual(context.filled["#Login1_Password"], "synthetic-password")
-        context.login_route.fetch.assert_called_once_with(max_redirects=0, max_retries=0, timeout=12_000)
+        context.login_route.fetch.assert_called_once_with(max_redirects=0, max_retries=0, timeout=25_000)
+        self.assertGreater(context.response_timeout, 25_000)
+        self.assertLessEqual(context.click_timeout, context.response_timeout)
         context.login_route.continue_.assert_not_called()
         context.login_route.fulfill.assert_called_once()
         self.assertTrue(context.closed)
         browser.close.assert_called_once()
+
+    def test_upstream_timeout_is_reported_at_the_forwarded_postback(self) -> None:
+        context = _Context()
+        context.response_error = PlaywrightTimeoutError("synthetic upstream delay")
+        manager = MagicMock()
+        manager.__enter__.return_value.chromium.launch.return_value.new_context.return_value = context
+        cfg = SimpleNamespace(base_url="https://sroarbitr.sro-service.ru/default.aspx", selectors={})
+
+        with patch("sro_robot.platform.authentication.sync_playwright", return_value=manager):
+            with self.assertRaises(SroLoginError) as error:
+                authenticate_sro_credentials("synthetic-login", "synthetic-password", cfg)
+
+        self.assertEqual((error.exception.reason, error.exception.stage), ("timeout", "await_upstream"))
+        context.login_route.fetch.assert_called_once()
+        context.login_route.fulfill.assert_called_once_with(status=504, body="")
+        self.assertTrue(context.closed)
+
+    def test_opening_the_form_uses_the_same_attempt_budget_as_submission(self) -> None:
+        context = _Context()
+        context.navigation_seconds = 40
+        manager = MagicMock()
+        manager.__enter__.return_value.chromium.launch.return_value.new_context.return_value = context
+        cfg = SimpleNamespace(base_url="https://sroarbitr.sro-service.ru/default.aspx", selectors={})
+
+        with (
+            patch("sro_robot.platform.authentication.sync_playwright", return_value=manager),
+            patch("sro_robot.platform.authentication.monotonic", side_effect=lambda: context.clock),
+        ):
+            authenticate_sro_credentials("synthetic-login", "synthetic-password", cfg)
+
+        self.assertEqual((context.click_timeout, context.response_timeout), (15_000, 15_000))
+        context.login_route.fetch.assert_called_once_with(max_redirects=0, max_retries=0, timeout=13_000)
+
+    def test_expired_attempt_cannot_establish_a_session_after_state_collection(self) -> None:
+        context = _Context()
+        context.state_collection_seconds = 56
+        manager = MagicMock()
+        manager.__enter__.return_value.chromium.launch.return_value.new_context.return_value = context
+        cfg = SimpleNamespace(base_url="https://sroarbitr.sro-service.ru/default.aspx", selectors={})
+
+        with (
+            patch("sro_robot.platform.authentication.sync_playwright", return_value=manager),
+            patch("sro_robot.platform.authentication.monotonic", side_effect=lambda: context.clock),
+        ):
+            with self.assertRaises(SroLoginError) as error:
+                authenticate_sro_credentials("synthetic-login", "synthetic-password", cfg)
+
+        self.assertEqual((error.exception.reason, error.exception.stage), ("timeout", "verify"))
+
+    def test_postback_is_aborted_if_too_little_time_remains_to_get_a_response(self) -> None:
+        context = _Context()
+        context.click_seconds = 54
+        manager = MagicMock()
+        manager.__enter__.return_value.chromium.launch.return_value.new_context.return_value = context
+        cfg = SimpleNamespace(base_url="https://sroarbitr.sro-service.ru/default.aspx", selectors={})
+
+        with (
+            patch("sro_robot.platform.authentication.sync_playwright", return_value=manager),
+            patch("sro_robot.platform.authentication.monotonic", side_effect=lambda: context.clock),
+        ):
+            with self.assertRaises(SroLoginError) as error:
+                authenticate_sro_credentials("synthetic-login", "synthetic-password", cfg)
+
+        self.assertEqual((error.exception.reason, error.exception.stage), ("timeout", "submit"))
+        context.login_route.abort.assert_called_once()
+        context.login_route.fetch.assert_not_called()
 
     def test_non_https_identity_endpoint_is_rejected_before_browser_start(self) -> None:
         cfg = SimpleNamespace(base_url="http://sroarbitr.sro-service.ru/default.aspx")

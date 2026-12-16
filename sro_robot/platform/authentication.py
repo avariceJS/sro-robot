@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
+from time import monotonic
 from urllib.parse import parse_qs, urljoin, urlsplit
 
 from playwright.sync_api import Error as PlaywrightError, TimeoutError as PlaywrightTimeoutError, sync_playwright
@@ -13,7 +14,10 @@ from .client import _is_login_post
 from .pages import COMMON_SELECTORS
 
 MAX_AUTH_TIMEOUT_MS = 45_000
-LOGIN_RESPONSE_TIMEOUT_MS = 12_000
+# Leave time to finish the reservation inside the office's 60-second login window.
+AUTH_ATTEMPT_TIMEOUT_MS = 55_000
+LOGIN_CONTROL_TIMEOUT_MS = 12_000
+LOGIN_RESPONSE_TIMEOUT_MS = 25_000
 AUTH_MARKER = "вы вошли как"
 CHALLENGE_MARKERS = ("captcha", "капча", "код подтверждения", "подтвердите вход")
 LOGIN_CONTROLS = ("login_input", "password_input", "login_button")
@@ -25,7 +29,7 @@ class SroLoginError(RuntimeError):
     def __init__(self, reason: str, stage: str = "verify"):
         if reason not in {"unavailable", "timeout", "rejected", "challenge", "changed"}:
             raise ValueError("Unsupported SRO login failure reason")
-        if stage not in {"launch", "open_login", "submit", "verify"}:
+        if stage not in {"launch", "open_login", "submit", "await_upstream", "apply_response", "verify"}:
             raise ValueError("Unsupported SRO login stage")
         self.reason = reason
         self.stage = stage
@@ -60,14 +64,22 @@ def authenticate_sro_credentials(
     post_failure = None
     browser = context = None
     stage = "launch"
+    deadline = monotonic() + AUTH_ATTEMPT_TIMEOUT_MS / 1_000
+
+    def timeout_ms(limit_ms: int, *, reserve_ms: int = 0) -> int:
+        remaining_ms = int((deadline - monotonic()) * 1_000) - reserve_ms
+        if remaining_ms <= 0:
+            raise PlaywrightTimeoutError("Office login attempt deadline reached")
+        return min(limit_ms, remaining_ms)
+
     try:
         with sync_playwright() as playwright:
-            browser = playwright.chromium.launch(headless=True, timeout=MAX_AUTH_TIMEOUT_MS)
+            browser = playwright.chromium.launch(headless=True, timeout=timeout_ms(MAX_AUTH_TIMEOUT_MS))
             context = browser.new_context(locale="ru-RU", service_workers="block")
-            context.set_default_timeout(LOGIN_RESPONSE_TIMEOUT_MS)
+            context.set_default_timeout(LOGIN_CONTROL_TIMEOUT_MS)
 
             def guard(route) -> None:
-                nonlocal login_request, post_failure
+                nonlocal login_request, post_failure, stage
                 request = route.request
                 target = urlsplit(request.url)
                 if (target.scheme, target.netloc) != (base.scheme, base.netloc):
@@ -77,12 +89,20 @@ def authenticate_sro_credentials(
                     route.continue_()
                     return
                 values = parse_qs(request.post_data or "", keep_blank_values=True)
-                if login_request is not None or not _is_login_post(target.path, values):
+                if stage != "submit" or login_request is not None or not _is_login_post(target.path, values):
+                    route.abort()
+                    return
+                try:
+                    # Keep time to deliver the result before the browser wait ends.
+                    response_timeout = timeout_ms(LOGIN_RESPONSE_TIMEOUT_MS, reserve_ms=2_000)
+                except PlaywrightTimeoutError:
+                    post_failure = "timeout"
                     route.abort()
                     return
                 login_request = request
+                stage = "await_upstream"
                 try:
-                    response = route.fetch(max_redirects=0, max_retries=0, timeout=LOGIN_RESPONSE_TIMEOUT_MS)
+                    response = route.fetch(max_redirects=0, max_retries=0, timeout=response_timeout)
                 except PlaywrightTimeoutError:
                     post_failure = "timeout"
                     route.fulfill(status=504, body="")
@@ -91,6 +111,7 @@ def authenticate_sro_credentials(
                     post_failure = "unavailable"
                     route.fulfill(status=502, body="")
                     return
+                stage = "apply_response"
                 if 300 <= response.status < 400:
                     location = response.headers.get("location", "")
                     try:
@@ -110,7 +131,7 @@ def authenticate_sro_credentials(
             context.route("**/*", guard)
             page = context.new_page()
             stage = "open_login"
-            landing = page.goto(cfg.base_url, wait_until="domcontentloaded", timeout=MAX_AUTH_TIMEOUT_MS)
+            landing = page.goto(cfg.base_url, wait_until="domcontentloaded", timeout=timeout_ms(MAX_AUTH_TIMEOUT_MS))
             if landing is None or landing.status >= 400:
                 raise SroLoginError("unavailable", stage)
             landed = urlsplit(landing.url)
@@ -119,24 +140,28 @@ def authenticate_sro_credentials(
             controls = tuple(page.locator(cfg.selectors.get(key) or COMMON_SELECTORS[key]) for key in LOGIN_CONTROLS)
             username_field, password_field, submit_button = controls
             if not all(control.count() == 1 for control in controls):
-                body_text = page.locator("body").inner_text(timeout=5_000).casefold()
+                body_text = page.locator("body").inner_text(timeout=timeout_ms(5_000)).casefold()
                 reason = "challenge" if any(marker in body_text for marker in CHALLENGE_MARKERS) else "changed"
                 raise SroLoginError(reason, stage)
-            username_field.fill(login)
-            password_field.fill(password)
+            username_field.fill(login, timeout=timeout_ms(LOGIN_CONTROL_TIMEOUT_MS))
+            password_field.fill(password, timeout=timeout_ms(LOGIN_CONTROL_TIMEOUT_MS))
             # Drop our local reference as soon as the browser field has been filled.
             password = ""
             stage = "submit"
-            with page.expect_response(lambda response: response.request == login_request) as posted:
-                submit_button.click()
+            with page.expect_response(
+                lambda response: response.request == login_request,
+                timeout=timeout_ms(AUTH_ATTEMPT_TIMEOUT_MS),
+            ) as posted:
+                # The click may wait for a redirect. Both waits end at the same deadline.
+                submit_button.click(timeout=timeout_ms(AUTH_ATTEMPT_TIMEOUT_MS))
             if post_failure:
                 raise SroLoginError(post_failure, stage)
             if posted.value.status >= 400:
                 raise SroLoginError("unavailable", stage)
 
             stage = "verify"
-            page.wait_for_load_state("domcontentloaded", timeout=20_000)
-            body_text = page.locator("body").inner_text(timeout=5_000).casefold()
+            page.wait_for_load_state("domcontentloaded", timeout=timeout_ms(20_000))
+            body_text = page.locator("body").inner_text(timeout=timeout_ms(5_000)).casefold()
             if any(marker in body_text for marker in CHALLENGE_MARKERS):
                 raise SroLoginError("challenge")
             if AUTH_MARKER not in body_text:
@@ -154,7 +179,10 @@ def authenticate_sro_credentials(
                 # domain is not one this adapter can safely persist and reuse.
                 raise SroLoginError("changed")
             serialized = json.dumps(context.storage_state(), ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-            return SroLoginResult(serialized, login.strip())
+        # State collection and driver shutdown have no public Playwright timeout.
+        # A late result must not establish an office session.
+        timeout_ms(1)
+        return SroLoginResult(serialized, login.strip())
     except SroLoginError:
         raise
     except (PlaywrightTimeoutError, TimeoutError):
