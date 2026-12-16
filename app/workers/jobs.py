@@ -8,7 +8,7 @@ from pathlib import Path
 import time
 
 from sro_robot.config import _read_private_env
-from sro_robot.core.deepseek import DeepSeek, DeepSeekUnavailable, ENGINE
+from sro_robot.core.deepseek import DeepSeek, DeepSeekError, DeepSeekUnavailable, ENGINE
 from sro_robot.documents import get_profile
 from sro_robot.core.ocr import OcrBudget
 from sro_robot.core.native_tesseract import configure_native_tesseract
@@ -20,7 +20,7 @@ from .. import training
 from ..db.base import engine, session_scope
 from ..db.models import Task, TaskStatus, User
 from ..db.schema import require_current_schema_revision
-from ..services.kad_import import KadDocumentMismatch, SOURCE_KEY, check_case
+from ..services.kad_import import SOURCE_KEY, check_case
 from ..services import runner
 from ..services import leases
 from ..services import tasks as task_service
@@ -55,44 +55,44 @@ def _require_current_worker_schema(task_id: int) -> None:
         raise WorkerSchemaUnavailable("Worker database schema is not current") from None
 
 
+def _office_deepseek(budget: OcrBudget) -> DeepSeek:
+    key_path = os.environ.get("DEEPSEEK_API_KEY_FILE")
+    try:
+        key = (_read_private_env(Path(key_path)) or "").strip() if key_path else ""
+    except (ValueError, OSError):
+        key = ""
+    if not key or not key.isascii() or not key.isprintable() or " " in key:
+        raise DeepSeekError("credential_unavailable")
+    return DeepSeek(key, budget)
+
+
 def _recognize_document(profile, path, budget, *, kad_source: dict | None):
     limits = dict(max_pdf_pages=settings.ocr_max_pdf_pages,
                   max_image_pixels=settings.ocr_max_image_pixels,
                   max_tiff_frames=settings.ocr_max_tiff_frames)
     expected_case = kad_source.get("caseNumber") if isinstance(kad_source, dict) else None
-    engine = "local"
+    kad_dates = ()
+    if expected_case:
+        selected = next((item for item in kad_source.get("candidates", [])
+                         if item.get("url") == kad_source.get("selectedUrl")), {})
+        kad_dates = tuple(filter(None, (kad_source.get("actDate"), selected.get("actDate"))))
     try:
-        key_path = os.environ.get("DEEPSEEK_API_KEY_FILE")
-        key = (_read_private_env(Path(key_path)) or "").strip() if key_path else ""
-    except (ValueError, OSError):
-        key = ""
-        logger.warning("DeepSeek credential unavailable; using local recognition")
-    if key:
-        try:
-            if expected_case:
-                selected = next((item for item in kad_source.get("candidates", [])
-                                 if item.get("url") == kad_source.get("selectedUrl")), {})
-                kad_dates = tuple(filter(None, (kad_source.get("actDate"), selected.get("actDate"))))
-            card = DeepSeek(key, budget).parse(path, **limits, expected_kad_case=expected_case,
-                                               kad_dates=kad_dates if expected_case else ())
-            check_case(kad_source, card)
-        except DeepSeekUnavailable as exc:
-            logger.warning("DeepSeek recognition unavailable reason=%s; using local recognition", exc)
-            engine = "local_fallback"
-        except KadDocumentMismatch as exc:
-            if exc.field != "act date caption":
-                raise
-            # A matching model answer alone cannot certify a dated KAD PDF.
-            # Retain the established independent fallback for caption proof.
-            logger.warning("DeepSeek did not verify the KAD caption; using local recognition")
-            engine = "local_fallback"
-        else:
-            card.recognition_engine = ENGINE
-            return card
+        card = _office_deepseek(budget).parse(
+            path, **limits, expected_kad_case=expected_case, kad_dates=kad_dates,
+        )
+    except DeepSeekUnavailable as exc:
+        logger.warning("DeepSeek recognition unavailable reason=%s; using local recognition", exc)
+    except DeepSeekError as exc:
+        logger.error("DeepSeek recognition rejected reason=%s", exc)
+        raise
+    else:
+        check_case(kad_source, card)
+        card.recognition_engine = ENGINE
+        return card
     card = profile.parse(
         path, **limits, budget=budget, appointment_caption=True, expected_kad_case=expected_case,
     )
-    card.recognition_engine = engine
+    card.recognition_engine = "local_fallback"
     return card
 
 

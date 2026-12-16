@@ -268,7 +268,7 @@ include transient HTML for handoff and challenge checks, but only an accepted PD
 and its source provenance are sent to the authenticated office HTTPS service.
 Task source links, chronology and selection reason are retained for reconciliation.
 The helper never calls a model directly or saves SROArbitr records. The
-Office worker can use DeepSeek when configured. Match the privacy notice and
+Office worker uses DeepSeek with a local fallback during outages. Match the privacy notice and
 store disclosures to the deployed worker before enabling external processing.
 Support staff should collect only the extension version, browser version, error
 code, request/task reference, and non-sensitive timestamps. Never request a PDF,

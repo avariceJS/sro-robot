@@ -10,6 +10,7 @@ import io
 import json
 from pathlib import Path
 import re
+import time
 import urllib.error
 import urllib.request
 from uuid import uuid4
@@ -79,8 +80,14 @@ applicant — отдельный заявитель, practitioner — тольк
 без указания номера страницы используй 1."""
 
 
-class DeepSeekUnavailable(RuntimeError):
+class DeepSeekError(RuntimeError):
     """Fixed reason without request content, credentials, or service error text."""
+
+    employee_message = "DeepSeek не смог обработать документ. Проверьте файл и настройки распознавания."
+
+
+class DeepSeekUnavailable(DeepSeekError):
+    """Only transport and temporary service outages permit local recognition."""
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -95,32 +102,48 @@ class DeepSeek:
 
     def _post(self, path: str, body: bytes, content_type: str, timeout: int) -> dict:
         if len(body) > MAX_BODY_BYTES:
-            raise DeepSeekUnavailable("request_limit")
+            raise DeepSeekError("request_limit")
         request = urllib.request.Request(
             API_HOST + path, data=body,
             headers={"Authorization": f"Bearer {self._key}", "Content-Type": content_type},
         )
-        try:
-            # RQ forks on macOS. Avoid SystemConfiguration proxy discovery
-            # in the forked worker and use the fixed HTTPS endpoint directly.
-            with urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect()).open(
-                request, timeout=self._budget.timeout(timeout, "DeepSeek request"),
-            ) as response:
-                raw = response.read(MAX_REPLY_BYTES + 1)
-        except urllib.error.HTTPError as error:
-            status = error.code
-            error.close()
-            raise DeepSeekUnavailable(f"http_{status}") from None
-        except (OSError, HTTPException, ValueError):
-            raise DeepSeekUnavailable("transport") from None
+        # Retry only the interrupted call, never successful earlier pages.
+        # Avoid macOS proxy discovery in the forked RQ worker.
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
+        for attempt in range(2):
+            delay = 1
+            remaining = self._budget.timeout(timeout, "DeepSeek request")
+            try:
+                with opener.open(request, timeout=remaining) as response:
+                    raw = response.read(MAX_REPLY_BYTES + 1)
+                break
+            except urllib.error.HTTPError as error:
+                status = error.code
+                retry_after = error.headers.get("Retry-After") if error.headers else None
+                error.close()
+                reason = f"http_{status}"
+                if status not in (408, 429, 500, 502, 503, 504):
+                    raise DeepSeekError(reason) from None
+                if retry_after:
+                    # Never retry early or hold the worker for a long cooldown.
+                    if not re.fullmatch(r"[0-5]", retry_after):
+                        raise DeepSeekUnavailable(reason) from None
+                    delay = max(1, int(retry_after))
+            except (OSError, HTTPException):
+                reason = "transport"
+            except ValueError:
+                raise DeepSeekError("invalid_request") from None
+            if attempt or self._budget.timeout(timeout + delay, "DeepSeek retry") < timeout + delay:
+                raise DeepSeekUnavailable(reason)
+            time.sleep(delay)
         if len(raw) > MAX_REPLY_BYTES:
-            raise DeepSeekUnavailable("response_limit")
+            raise DeepSeekError("response_limit")
         try:
             payload = json.loads(raw)
         except (ValueError, RecursionError):
-            raise DeepSeekUnavailable("invalid_response") from None
+            raise DeepSeekError("invalid_response") from None
         if not isinstance(payload, dict):
-            raise DeepSeekUnavailable("invalid_response")
+            raise DeepSeekError("invalid_response")
         return payload
 
     def _extract(self, content: list[dict]) -> dict:
@@ -146,7 +169,7 @@ class DeepSeek:
                        for attr in ("value", "quote")):
                     raise ValueError
         except (KeyError, IndexError, TypeError, ValueError, RecursionError):
-            raise DeepSeekUnavailable("invalid_extraction") from None
+            raise DeepSeekError("invalid_extraction") from None
         return fields
 
     def _read_pages(self, data: bytes, *, filename: str, mime: str, page_count: int) -> list[str]:
@@ -167,7 +190,7 @@ class DeepSeek:
             return [re.sub(r"<｜box｜>.*?<｜/box｜>|<｜/?ref｜>", "", p["text"], flags=re.S).strip()
                     for p in pages]
         except (KeyError, TypeError, ValueError, AttributeError):
-            raise DeepSeekUnavailable("incomplete_ocr") from None
+            raise DeepSeekError("incomplete_ocr") from None
 
     def parse(self, path: Path, *, max_pdf_pages: int, max_image_pixels: int, max_tiff_frames: int,
               expected_kad_case: str | None = None, kad_dates: tuple[str, ...] = ()) -> DebtorCard | EntityDebtorCard:
@@ -188,7 +211,7 @@ class DeepSeek:
             if scans:
                 ocr._check_pdf_page_pixel_limits(sizes, scans, 300, max_image_pixels)
                 if path.stat().st_size >= MAX_BODY_BYTES:
-                    raise DeepSeekUnavailable("request_limit")
+                    raise DeepSeekError("request_limit")
                 pages = self._read_pages(path.read_bytes(), filename="document.pdf",
                                          mime="application/pdf", page_count=count)
                 for page in native:
@@ -196,7 +219,7 @@ class DeepSeek:
             else:
                 pages = embedded
             if sum(map(len, pages)) > MAX_TEXT_CHARS:
-                raise DeepSeekUnavailable("text_limit")
+                raise DeepSeekError("text_limit")
             content = [{"type": "text", "text": "\n\n".join(
                 f"=== Страница {i} ===\n{page}" for i, page in enumerate(pages, 1)
             )}]
@@ -210,7 +233,7 @@ class DeepSeek:
                 part = _image_part(_image_bytes(image))
                 size += len(part["image_url"]["url"])
                 if size >= MAX_BODY_BYTES:
-                    raise DeepSeekUnavailable("request_limit")
+                    raise DeepSeekError("request_limit")
                 content.append(part)
             # Explicit page labels bind quoted evidence in multi-frame TIFF files.
             extracted = self._extract([
@@ -228,14 +251,14 @@ class DeepSeek:
                 try:
                     pages = self._read_pages(data, filename="document.jpg",
                                              mime="image/jpeg", page_count=1)
-                except DeepSeekUnavailable:
+                except (DeepSeekError, ocr.OcrProcessingTimeout):
                     pass
 
         card = _to_card(extracted, pages)
         reading = card.raw_text
         if not any(getattr(card, name).value for name in
                    ("case_number", "doc_date", "last_name" if isinstance(card, DebtorCard) else "entity_kind")):
-            raise DeepSeekUnavailable("empty_extraction")
+            raise DeepSeekError("empty_extraction")
 
         if 1 in native:
             _bind_native_caption(card, reading, native, expected_kad_case)
@@ -269,7 +292,7 @@ class DeepSeek:
                 "действующую фамилию, полный адрес с продолжениями, ИНН, номер дела и дату акта."
             )}])
             other = _to_card(second, pages)
-        except (DeepSeekUnavailable, ocr.OcrProcessingTimeout):
+        except (DeepSeekError, ocr.OcrProcessingTimeout):
             return
         differences = [
             name for name in person_checks.CHECKED

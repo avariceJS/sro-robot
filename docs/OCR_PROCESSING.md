@@ -1,7 +1,7 @@
 # Office recognition and local OCR fallback
 
-The office OCR worker uses DeepSeek Flash first when it can read
-`DEEPSEEK_API_KEY_FILE`. Supply a service-owned mode-0600 file containing only
+The office OCR worker requires DeepSeek Flash. Set `DEEPSEEK_API_KEY_FILE`
+to a service-owned mode-0400 or mode-0600 regular file containing only
 the API key. The local launcher defaults to `.local-run/deepseek-api-key`.
 The fixed destination is `https://api.deepseek.com`. Documents use inline
 requests without the Files API. PDFs with usable text send that text. Image
@@ -22,18 +22,29 @@ The current review screens show the proposed fields and supporting excerpts.
 Only matched source text receives offsets. Native PDF spans retain Poppler
 geometry. Model-reported photo quotes have no verified boxes. For a dated KAD
 selection, a matching case number and date still require existing caption
-proof. If DeepSeek cannot establish that proof, use the local fallback.
-Dates or case numbers contradicted by the response still fail the KAD check.
+proof. Missing caption proof, conflicting dates and mismatched case numbers
+fail the KAD check without replacing the reading.
 Model assertions carry no locally verified debtor-role marker and cannot
 automatically prepare a debtor card. Appointment suggestions require agreement
 with the existing operative-clause checks.
 
-Remove the key configuration to run locally. Transport or provider failures,
-unusable responses and bounded-input failures at the provider use the existing
-Tesseract/parser path. The OCR result records the engine under
-`_recognition_engine`. Private research and expert reviewer tools continue
-using their own local recognition path. Install the existing Tesseract and
-Poppler packages to retain the fallback.
+Only connection failures and temporary HTTP errors (408, 429, 500, 502,
+503, 504) allow local recognition. Retry the affected call once when the
+remaining budget allows a full attempt and the requested cooldown fits
+within five seconds. Missing or unsafe credentials, authentication, payment,
+input limits and invalid or empty results fail visibly. Empty individual
+fields stay with the cloud reading for review. The stored
+`_recognition_engine` is `deepseek-flash` or `local_fallback`. Older tasks
+may contain `local`. Private research and expert reviewer tools remain local.
+
+On the Office host, keep the key outside release directories in
+`/etc/sro-robot-ocr/deepseek-api-key`. Use a root-owned directory with
+service group traversal only and a service-owned private file. The OCR
+template drop-in `20-deepseek.conf` sets the path and checks readability
+and nonzero size before startup. Preserve this configuration on replacement
+hosts. Reconcile the queue before restarting OCR. Verify the running worker
+has the path and check a synthetic PDF with local parsing forbidden.
+Health endpoints alone do not prove the engine used for a task.
 
 ## Local reading and recovery
 

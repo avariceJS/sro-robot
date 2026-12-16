@@ -41,6 +41,7 @@ from tests.postgres_safety import assert_disposable_postgres
 class PostgreSQLTaskLeaseTests(unittest.TestCase):
     def setUp(self) -> None:
         assert_disposable_postgres()
+        self.enterContext(patch.object(jobs, "_office_deepseek", side_effect=jobs.DeepSeekUnavailable("transport")))
         with engine.connect() as connection:
             self.assertEqual(MigrationContext.configure(connection).get_current_revision(), EXPECTED_SCHEMA_REVISION)
         self.storage_directory = tempfile.TemporaryDirectory(prefix="sro-ocr-reference-")

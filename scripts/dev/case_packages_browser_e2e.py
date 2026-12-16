@@ -15,6 +15,7 @@ import socket
 import subprocess
 import sys
 import time
+from unittest.mock import patch
 from urllib.error import URLError
 from urllib.parse import parse_qs, urlencode, urljoin, urlsplit
 from urllib.request import urlopen
@@ -60,6 +61,7 @@ from app.services import outbox
 from app.services import upload_transport
 from app.services import leases, tasks
 from app.settings import settings
+from app.workers import jobs
 from app.workers.queues import ocr_queue
 from scripts.dev.bulk_benchmark import make_signed_cookie
 from scripts.dev.lease_claim_load_safety import verify_disposable_redis
@@ -845,6 +847,12 @@ def write_synthetic_multipage_tiff(path: Path) -> None:
         act.close()
 
 
+def run_offline_worker(worker: Worker) -> None:
+    # Exercise real local OCR in the forked worker without using live credentials.
+    with patch.object(jobs, "_office_deepseek", side_effect=jobs.DeepSeekUnavailable("transport")):
+        worker.work(burst=True, with_scheduler=False, logging_level="WARNING")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
@@ -943,12 +951,13 @@ def main() -> int:
                 name="synthetic-multipage-tiff-browser-worker",
                 connection=ocr_queue.connection,
             )
-            tiff_worker.work(burst=True, with_scheduler=False, logging_level="WARNING")
+            run_offline_worker(tiff_worker)
             with SessionLocal() as db:
                 tiff_task = db.get(Task, tiff_task_id)
                 tiff_values = dict(tiff_task.recognized or {})
                 tiff_status = tiff_task.status
             if (tiff_status != TaskStatus.needs_review
+                    or tiff_values.get("_recognition_engine") != "local_fallback"
                     or (tiff_values.get("case_number") or {}).get("value") != "А41-61776/2026"
                     or (tiff_values.get("case_number") or {}).get("source_page") != 3
                     or (tiff_values.get("fio_raw") or {}).get("value") != "Иванов Иван Иванович"
@@ -1323,7 +1332,7 @@ def main() -> int:
                 name="synthetic-ocr-retry-browser-worker",
                 connection=ocr_queue.connection,
             )
-            worker.work(burst=True, with_scheduler=False, logging_level="WARNING")
+            run_offline_worker(worker)
             with SessionLocal() as db:
                 completed_retry_child = db.get(Task, retry_child_id)
                 parent_after_ocr = db.get(Task, retry_parent_id)
@@ -1412,7 +1421,7 @@ def main() -> int:
                 name="synthetic-ocr-retry-browser-worker-two",
                 connection=ocr_queue.connection,
             )
-            worker.work(burst=True, with_scheduler=False, logging_level="WARNING")
+            run_offline_worker(worker)
             with SessionLocal() as db:
                 second_retry_run = db.scalar(
                     select(OcrRetryRun).where(OcrRetryRun.parent_task_id == retry_parent_2_id)

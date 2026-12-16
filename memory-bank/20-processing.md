@@ -17,7 +17,10 @@ as a fallback. Reprocessing preserves history and reviews conflicting outcomes.
 
 ## Reader and extraction
 
-Useful PDF text bypasses OCR. Page-count/pixel/deadline bounds apply before reading;
+Office extraction starts with DeepSeek. Only provider unavailability
+permits the local fallback. See [routing](../docs/OCR_PROCESSING.md).
+
+In the local fallback, useful PDF text bypasses OCR. Page-count/pixel/deadline bounds apply before reading;
 scanned/mixed pages use bounded raster batches. TIFF frames are read one at a time.
 Photos/scanned pages use one primary Tesseract reading and defect-driven recovery;
 source transforms and independent page slots remain intact. Fewer readings must

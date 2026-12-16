@@ -36,6 +36,7 @@ class RecognizeJobTests(unittest.TestCase):
             with (
                 patch.object(jobs, "session_scope", side_effect=lambda: session_scope()),
                 patch.object(jobs, "_require_current_worker_schema"),
+                patch.object(jobs, "_office_deepseek", side_effect=jobs.DeepSeekUnavailable("transport")),
                 patch.object(jobs, "get_profile", return_value=profile),
                 patch.object(jobs.task_service, "validate_stored_document_file", side_effect=lambda *a: order.append("integrity")),
                 patch.object(jobs, "configure_native_tesseract", side_effect=lambda: order.append("native")),
@@ -77,6 +78,7 @@ class RecognizeJobTests(unittest.TestCase):
             with (
                 patch.object(jobs, "session_scope", side_effect=lambda: session_scope()),
                 patch.object(jobs, "_require_current_worker_schema"),
+                patch.object(jobs, "_office_deepseek", side_effect=jobs.DeepSeekUnavailable("transport")),
                 patch.object(jobs, "get_profile", return_value=profile),
                 patch.object(jobs.task_service, "validate_stored_document_file"),
                 patch.object(jobs, "OcrBudget", return_value=SimpleNamespace()),

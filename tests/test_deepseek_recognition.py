@@ -1,6 +1,8 @@
 """Cloud worker routing and evidence trust boundaries using synthetic data."""
 
+from io import BytesIO
 import json
+from urllib.error import HTTPError
 from pathlib import Path
 import tempfile
 import unittest
@@ -115,16 +117,33 @@ class DeepSeekRecognitionTests(unittest.TestCase):
         self.assertTrue(card.inn.warning)
         self.assertFalse(card.form_inn)
 
-    def test_partial_or_empty_model_response_requires_fallback(self):
+    def test_partial_or_empty_model_response_is_invalid(self):
         for content in (" ", json.dumps({"fields": {"case_number": {"value": "incomplete"}}})):
             with (
                 self.subTest(content=content),
                 patch.object(self.remote, "_post", return_value={
                     "choices": [{"finish_reason": "stop", "message": {"content": content}}],
                 }),
-                self.assertRaisesRegex(deepseek.DeepSeekUnavailable, "invalid_extraction"),
+                self.assertRaisesRegex(deepseek.DeepSeekError, "invalid_extraction") as failure,
             ):
                 self.remote._extract([])
+            self.assertNotIsInstance(failure.exception, deepseek.DeepSeekUnavailable)
+
+    def test_transport_retry_recovers_and_honors_service_cooldown(self):
+        with patch("urllib.request.build_opener") as opener, patch.object(deepseek.time, "sleep") as sleep:
+            send = opener.return_value.open
+            reply = Mock()
+            reply.__enter__ = Mock(return_value=BytesIO(b'{"ok":true}'))
+            reply.__exit__ = Mock(return_value=False)
+            send.side_effect = [TimeoutError(), reply]
+            self.assertTrue(self.remote._post("/test", b"{}", "application/json", 45)["ok"])
+            self.assertEqual(send.call_count, 2)
+            sleep.assert_called_once_with(1)
+            send.reset_mock()
+            send.side_effect = HTTPError("https://example.invalid", 429, "", {"Retry-After": "120"}, None)
+            with self.assertRaisesRegex(deepseek.DeepSeekUnavailable, "http_429"):
+                self.remote._post("/test", b"{}", "application/json", 45)
+            send.assert_called_once()
 
     def test_scanned_pdf_uses_cloud_ocr_without_native_caption_privilege(self):
         with tempfile.TemporaryDirectory() as parent:
@@ -166,7 +185,46 @@ class WorkerEngineTests(unittest.TestCase):
         self.assertEqual(card.recognition_engine, "local_fallback")
         profile.parse.assert_called_once()
 
-    def test_only_unproven_caption_can_use_local_kad_fallback(self):
+    def test_missing_or_unreadable_credentials_do_not_activate_local_parser(self):
+        for path, error in (("", None), ("/synthetic", None), ("/synthetic", PermissionError())):
+            profile = Mock()
+            with (
+                self.subTest(path=path, error=error),
+                patch.dict("os.environ", {"DEEPSEEK_API_KEY_FILE": path}),
+                patch.object(jobs, "_read_private_env", return_value="", side_effect=error),
+                self.assertLogs(jobs.logger, level="ERROR"),
+                self.assertRaisesRegex(deepseek.DeepSeekError, "credential_unavailable"),
+            ):
+                jobs._recognize_document(profile, "fake.pdf", ocr.OcrBudget(), kad_source=None)
+            profile.parse.assert_not_called()
+
+    def test_only_persistent_outage_activates_local_parser(self):
+        for status in (400, 401, 402, 403, 413, 422, 429, 503):
+            profile = Mock()
+            with (
+                self.subTest(status=status),
+                patch.dict("os.environ", {"DEEPSEEK_API_KEY_FILE": "/synthetic/key"}),
+                patch.object(jobs, "_read_private_env", return_value="synthetic-key"),
+                patch.object(ocr, "_pdf_page_metadata", return_value=(1, [])),
+                patch.object(ocr, "pdf_text_layer", return_value=TEXT + "\f"),
+                patch("urllib.request.build_opener") as opener,
+                patch.object(deepseek.time, "sleep"),
+                self.assertLogs(jobs.logger, level="WARNING"),
+            ):
+                send = opener.return_value.open
+                send.side_effect = HTTPError("https://example.invalid", status, "", {}, None)
+                if status in (429, 503):
+                    card = jobs._recognize_document(profile, "fake.pdf", ocr.OcrBudget(), kad_source=None)
+                    self.assertEqual(card.recognition_engine, "local_fallback")
+                    self.assertEqual(send.call_count, 2)
+                    profile.parse.assert_called_once()
+                else:
+                    with self.assertRaisesRegex(deepseek.DeepSeekError, f"http_{status}"):
+                        jobs._recognize_document(profile, "fake.pdf", ocr.OcrBudget(), kad_source=None)
+                    send.assert_called_once()
+                    profile.parse.assert_not_called()
+
+    def test_unproven_or_conflicting_caption_never_uses_local_parser(self):
         source = source_payload(
             actDate="2026-02-10", selectionReason=kad_import.PDF_DATE_CHECK,
             candidates=[{"url": PDF_URL, "label": "Synthetic act", "actDate": "2026-02-12"}],
@@ -182,10 +240,10 @@ class WorkerEngineTests(unittest.TestCase):
             patch.object(jobs, "DeepSeek") as provider,
         ):
             provider.return_value.parse.return_value = cloud_card
-            with self.assertLogs(jobs.logger, level="WARNING"):
-                result = jobs._recognize_document(profile, "fake.pdf", ocr.OcrBudget(), kad_source=source)
-            self.assertEqual(result.recognition_engine, "local_fallback")
-            profile.parse.reset_mock()
+            with self.assertRaises(kad_import.KadDocumentMismatch) as mismatch:
+                jobs._recognize_document(profile, "fake.pdf", ocr.OcrBudget(), kad_source=source)
+            self.assertEqual(mismatch.exception.field, "act date caption")
+            profile.parse.assert_not_called()
             cloud_card.doc_date.value = "11.02.2026"
             with self.assertRaises(kad_import.KadDocumentMismatch):
                 jobs._recognize_document(profile, "fake.pdf", ocr.OcrBudget(), kad_source=source)
