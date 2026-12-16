@@ -65,7 +65,7 @@ def _row_snapshot(batch_snapshot: str, row: dict, task: Task | None) -> str:
 def mixed_batch_state(db: Session, batch_id: str, user_id: int) -> dict:
     """Read exact receipt membership; no work is started by this read path."""
     batch = _require_batch(db, batch_id)
-    grouped = mixed_intake.batch_registry_groups(db, batch.id)
+    grouped, tasks_by_id = mixed_intake.load_batch_registry(db, batch.id)
     snapshot = _batch_snapshot(db, batch)
     display_task_ids = {
         row.get("display_task_id") or row["task_id"]
@@ -76,10 +76,14 @@ def mixed_batch_state(db: Session, batch_id: str, user_id: int) -> dict:
         draft.source_task_id: draft
         for draft in db.scalars(select(AssignmentDraft).where(AssignmentDraft.source_task_id.in_(display_task_ids)))
     } if display_task_ids else {}
+    intents_by_index = {
+        intent.file_index: intent
+        for intent in db.scalars(select(MixedBatchPrepareIntent).where(MixedBatchPrepareIntent.batch_id == batch.id))
+    }
     for registry, rows in grouped["groups"].items():
         for row in rows:
             row["registry"] = registry
-            task = db.get(Task, row["task_id"]) if row["task_id"] is not None else None
+            task = tasks_by_id.get(row["task_id"])
             # Retry children may supply newer OCR for display, but the exact
             # receipt task remains the only action target and row-token input.
             original_row = {
@@ -89,13 +93,13 @@ def mixed_batch_state(db: Session, batch_id: str, user_id: int) -> dict:
             }
             row["row_token"] = _row_snapshot(snapshot, original_row, task)
             display_task_id = row.get("display_task_id") or row["task_id"]
-            display_task = db.get(Task, display_task_id) if display_task_id is not None else None
+            display_task = tasks_by_id.get(display_task_id)
             row["status"] = display_task.status.value if display_task is not None else None
             row["task_url"] = f"/tasks/{display_task.id}?registry={registry}" if display_task is not None else None
             row["source_url"] = f"/tasks/{display_task.id}/document" if display_task is not None else None
             row["source_preview_url"] = (
                 f"/tasks/{display_task.id}/document/preview"
-                if display_task is not None and display_task.document is not None else None
+                if display_task is not None and display_task.document_id is not None else None
             )
             row["preview_url"] = row["task_url"]
             row["screenshots"] = [
@@ -107,7 +111,7 @@ def mixed_batch_state(db: Session, batch_id: str, user_id: int) -> dict:
                 f"{field.title}: {field.value[:512]}"
                 for field in review_rows if field.value
             )
-            intent = db.get(MixedBatchPrepareIntent, (batch.id, row["file_index"]))
+            intent = intents_by_index.get(row["file_index"])
             row["prepare_status"] = intent.status if intent is not None else "not_requested"
             owned_add_state = getattr(task, "owned_add_state", None) if task is not None else None
             if owned_add_state not in {"not_started", "started", "bound", "unknown"}:

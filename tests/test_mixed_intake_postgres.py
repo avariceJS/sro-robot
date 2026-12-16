@@ -132,11 +132,12 @@ class MixedIntakePostgresTests(unittest.TestCase):
                 [row["task_id"] for rows in grouped["groups"].values() for row in rows],
             )
 
-        assignment_queries = []
+        lookups = []
 
         def capture(_conn, _cursor, statement, _parameters, _context, _executemany):
-            if "FROM assignment_draft" in statement:
-                assignment_queries.append(statement)
+            for table in ("assignment_draft", "mixed_batch_prepare_intent", "task", "document"):
+                if f"FROM {table} " in statement or f"FROM {table}\n" in statement:
+                    lookups.append(table)
 
         event.listen(engine, "before_cursor_execute", capture)
         try:
@@ -145,7 +146,7 @@ class MixedIntakePostgresTests(unittest.TestCase):
         finally:
             event.remove(engine, "before_cursor_execute", capture)
         self.assertEqual(state["total"], 3)
-        self.assertEqual(len(assignment_queries), 1)
+        self.assertCountEqual(lookups, ["assignment_draft", "mixed_batch_prepare_intent"])
 
 
 if __name__ == "__main__":

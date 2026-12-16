@@ -138,7 +138,7 @@ class MixedBatchRouteTests(unittest.TestCase):
             "reason": "explicit_person_debtor",
         }]}, "total": 1, "counts": {"persons": 1}}
         with (patch.object(routes_mixed_batches, "_require_batch", return_value=SimpleNamespace(id=BATCH_ID)),
-              patch.object(routes_mixed_batches.mixed_intake, "batch_registry_groups", return_value=grouped),
+              patch.object(routes_mixed_batches.mixed_intake, "load_batch_registry", return_value=(grouped, {100: task})),
               patch.object(routes_mixed_batches, "_batch_snapshot", return_value="f" * 64),
               patch.object(routes_mixed_batches.tasks, "_owned_binding_matches", return_value=True),
               patch.object(routes_mixed_batches.tasks, "_owned_principal_matches", return_value=True),
@@ -152,7 +152,7 @@ class MixedBatchRouteTests(unittest.TestCase):
         self.assertEqual(row["preview_token"], routes_mixed_batches.tasks.preview_token(task))
         self.assertTrue(row["role_review_required"])
         with (patch.object(routes_mixed_batches, "_require_batch", return_value=SimpleNamespace(id=BATCH_ID)),
-              patch.object(routes_mixed_batches.mixed_intake, "batch_registry_groups", return_value=grouped),
+              patch.object(routes_mixed_batches.mixed_intake, "load_batch_registry", return_value=(grouped, {100: task})),
               patch.object(routes_mixed_batches, "_batch_snapshot", return_value="f" * 64),
               patch.object(routes_mixed_batches.tasks, "_owned_binding_matches", return_value=True),
               patch.object(routes_mixed_batches.tasks, "_owned_principal_matches", return_value=False),
@@ -162,7 +162,7 @@ class MixedBatchRouteTests(unittest.TestCase):
         self.assertFalse(other_principal["groups"]["persons"][0]["can_save"])
         task.preview_refresh_state = "requested"
         with (patch.object(routes_mixed_batches, "_require_batch", return_value=SimpleNamespace(id=BATCH_ID)),
-              patch.object(routes_mixed_batches.mixed_intake, "batch_registry_groups", return_value=grouped),
+              patch.object(routes_mixed_batches.mixed_intake, "load_batch_registry", return_value=(grouped, {100: task})),
               patch.object(routes_mixed_batches, "_batch_snapshot", return_value="f" * 64),
               patch.object(routes_mixed_batches.tasks, "_owned_binding_matches", return_value=True),
               patch.object(routes_mixed_batches.tasks, "_owned_principal_matches", return_value=True),
@@ -189,7 +189,7 @@ class MixedBatchRouteTests(unittest.TestCase):
             "reason": "review_person_candidate",
         }]}, "total": 1, "counts": {"persons": 1}}
         with (patch.object(routes_mixed_batches, "_require_batch", return_value=SimpleNamespace(id=BATCH_ID)),
-              patch.object(routes_mixed_batches.mixed_intake, "batch_registry_groups", return_value=grouped),
+              patch.object(routes_mixed_batches.mixed_intake, "load_batch_registry", return_value=(grouped, {100: task})),
               patch.object(routes_mixed_batches, "_batch_snapshot", return_value="f" * 64),
               patch.object(routes_mixed_batches.tasks, "_owned_binding_matches", return_value=True),
               patch.object(routes_mixed_batches.tasks, "_owned_principal_matches", return_value=True),
@@ -267,7 +267,7 @@ class MixedBatchRouteTests(unittest.TestCase):
             "reason": "review_person_candidate",
         }]}, "total": 1, "counts": {"persons": 1}}
         with (patch.object(routes_mixed_batches, "_require_batch", return_value=SimpleNamespace(id=BATCH_ID)),
-              patch.object(routes_mixed_batches.mixed_intake, "batch_registry_groups", return_value=grouped),
+              patch.object(routes_mixed_batches.mixed_intake, "load_batch_registry", return_value=(grouped, {100: task})),
               patch.object(routes_mixed_batches, "_batch_snapshot", return_value="f" * 64),
               patch.object(routes_mixed_batches.tasks, "mixed_preview_eligibility",
                            return_value={"eligible": True, "reason": "review_person_candidate"}),
@@ -292,14 +292,14 @@ class MixedBatchRouteTests(unittest.TestCase):
             debtor_card_id=None, values={"practitioner": ""},
         )
         self.db.get.side_effect = lambda model, key: task if model is Task else None
-        self.db.scalars.return_value = [assignment]
+        self.db.scalars.side_effect = [[assignment], []]
         grouped = {"batch_id": BATCH_ID, "groups": {"assignments": [{
             "file_index": 0, "filename": "synthetic.jpg", "task_id": 100,
             "status": "needs_review", "subject_kind": "person",
             "reason": "explicit_applicant",
         }]}, "total": 1, "counts": {"assignments": 1}}
         with (patch.object(routes_mixed_batches, "_require_batch", return_value=SimpleNamespace(id=BATCH_ID)),
-              patch.object(routes_mixed_batches.mixed_intake, "batch_registry_groups", return_value=grouped),
+              patch.object(routes_mixed_batches.mixed_intake, "load_batch_registry", return_value=(grouped, {100: task})),
               patch.object(routes_mixed_batches, "_batch_snapshot", return_value="f" * 64),
               patch.object(routes_mixed_batches.fields, "review_fields", return_value=[])):
             row = routes_mixed_batches.mixed_batch_state(self.db, BATCH_ID, 7)["groups"]["assignments"][0]
@@ -339,7 +339,7 @@ class MixedBatchRouteTests(unittest.TestCase):
             "reason": "explicit_person_debtor",
         }]}, "total": 1, "counts": {"persons": 1}}
         with (patch.object(routes_mixed_batches, "_require_batch", return_value=SimpleNamespace(id=BATCH_ID)),
-              patch.object(routes_mixed_batches.mixed_intake, "batch_registry_groups", return_value=grouped),
+              patch.object(routes_mixed_batches.mixed_intake, "load_batch_registry", return_value=(grouped, {100: task})),
               patch.object(routes_mixed_batches, "_batch_snapshot", return_value="f" * 64),
               patch.object(routes_mixed_batches.fields, "review_fields", return_value=[]),
               patch.object(routes_mixed_batches.tasks, "mixed_preview_eligibility") as eligibility):
@@ -587,7 +587,7 @@ class MixedBatchRouteTests(unittest.TestCase):
             "subject_kind": "person", "reason": "review_person_candidate",
         }]}, "total": 1, "counts": {"persons": 1}}
         with (patch.object(routes_mixed_batches, "_require_batch", return_value=SimpleNamespace(id=BATCH_ID)),
-              patch.object(routes_mixed_batches.mixed_intake, "batch_registry_groups", return_value=grouped),
+              patch.object(routes_mixed_batches.mixed_intake, "load_batch_registry", return_value=(grouped, {100: original, 200: child})),
               patch.object(routes_mixed_batches, "_batch_snapshot", return_value="f" * 64),
               patch.object(routes_mixed_batches, "_row_snapshot", return_value="r" * 64) as row_snapshot,
               patch.object(routes_mixed_batches.fields, "review_fields",

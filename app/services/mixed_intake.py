@@ -172,9 +172,17 @@ def _batch_tasks(db: Session, batch_id: str, *, status_only: bool = False):
     return rows, display_tasks
 
 
-def batch_registry_groups(db: Session, batch_id: str) -> dict:
+def load_batch_registry(db: Session, batch_id: str) -> tuple[dict, dict[int, Task]]:
     rows, display_tasks = _batch_tasks(db, batch_id)
-    return {"batch_id": batch_id, **group_planned_rows(rows, display_tasks)}
+    grouped = {"batch_id": batch_id, **group_planned_rows(rows, display_tasks)}
+    by_id = {task.id: task for _, _, task in rows if task is not None}
+    by_id.update((task.id, task) for task in display_tasks.values())
+    return grouped, by_id
+
+
+def batch_registry_groups(db: Session, batch_id: str) -> dict:
+    grouped, _ = load_batch_registry(db, batch_id)
+    return grouped
 
 
 def batch_recognition_status(db: Session, batch_id: str) -> list[dict]:
