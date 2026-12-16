@@ -1,5 +1,6 @@
 {% set test_mode = training_active is defined and training_active() %}
-{% set mode_switch = training_enabled is defined and user and training_enabled() %}
+{% set login_employee = request.scope.get('session', {}).get('user_id') if request.scope is defined else none %}
+{% set mode_switch = training_enabled is defined and user and training_enabled(login_employee) %}
 <!DOCTYPE html>
 <html lang="ru" class="dark">
 <head>
@@ -93,7 +94,6 @@
         {% if section_active == 'test' %}{{ icon('chevron-right') }}<span>Тестовый СРОАрбитр</span>{% endif %}
       </div>
       {% set employee = user.full_name or user.login|default('') %}
-      {% set login_employee = request.scope.get('session', {}).get('user_id') if request.scope is defined else none %}
       <div class="app-user-bar">
         {% if mode_switch %}
         <form class="inline" id="workspace-mode" action="/workspace-mode" method="post">

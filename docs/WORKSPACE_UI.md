@@ -1,13 +1,35 @@
 # Staff workspace
 
-## Local TEST workspace
+## TEST workspace
+
+Production is opt-in for one Office account. Web and OCR use the same
+`SRO_TRAINING_EMPLOYEE_ID` and `SRO_TRAINING_PASSWORD_FILE` from private
+systemd drop-ins. The signed Office login, current active employee and
+session-bound selector must agree. Display names grant no access.
+Login and logout clear the selector. Keep debug disabled.
+
+Provision a fresh loopback database under the name derived by
+`app.training.database_url()` from the Office database and employee ID.
+Run Office migrations there with a separate owner, then call
+`scripts.dev.setup_training.initialize_records` on that database only.
+The dedicated `sro_practice` login must have no Office database access or
+DDL privileges. Grant runtime DML, read-only schema revision access,
+sequence usage and select, and only select/insert on practice receipts.
+Keep the password service-owned and private. Use a private sibling
+directory (0700), writable for web and OCR, with the binary
+`.enabled` marker from `database_key()`. Check both service configurations
+and the schema before enabling access. Reconcile all practice OCR jobs
+before switching targets or upgrading the practice schema. Production
+backups and migrations do not cover the separate practice database.
+
+### Development setup
 
 On the development Mac, run `SRO_ROBOT_ENV_FILE="$PWD/.local-run/local.env" .venv/bin/python scripts/dev/setup_training.py`
 with the local stack running. Repeat after schema changes. The command provisions
 a new loopback PostgreSQL database with Office migrations, independent data and a
 practice receipt table. It reserves IDs above one billion for practice employees,
 tasks, cards, operations and assignments. The local Office database must use
-the lower range. The switch is available only on a provisioned debug instance.
+the lower range. This setup command is restricted to debug instances.
 
 The **TEST** switch changes workspaces across tabs for the same browser origin.
 Wait for active acquisition to stop before switching. Office sign-in still checks

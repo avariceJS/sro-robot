@@ -8,7 +8,8 @@ import unittest
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
+from sqlalchemy.engine import make_url
 
 from app import training
 from app.db.base import SessionLocal
@@ -30,8 +31,77 @@ class TrainingTests(unittest.TestCase):
         assert_disposable_postgres()
         with TemporaryDirectory() as folder, patch.object(settings, "upload_dir", Path(folder) / "office"):
             provision()
+            self.addCleanup(training._engine.cache_clear)
             self.addCleanup(training._engine().dispose)
             self.exercise()
+
+    def test_production_access_is_bound_to_one_employee_and_session(self):
+        assert_disposable_postgres()
+        cookie, staff = create_staff_cookie()
+        other_cookie, other = create_staff_cookie()  # Same display name.
+        folder = Path(self.enterContext(TemporaryDirectory()))
+        password = folder / "test-password"
+        password.write_text("synthetic")
+        password.chmod(0o600)
+        self.enterContext(patch.object(settings, "upload_dir", folder / "office"))
+        self.enterContext(patch.dict(os.environ, SRO_TRAINING_EMPLOYEE_ID=str(staff),
+                                    SRO_TRAINING_PASSWORD_FILE=str(password)))
+        with patch.object(settings, "debug", False):
+            url = training.database_url()
+            self.assertEqual(url.username, "sro_practice")
+            self.assertFalse(training.enabled())
+            with patch.dict(os.environ, SRO_TRAINING_EMPLOYEE_ID=str(other)):
+                self.assertNotEqual(training.database_url().database, url.database)
+            with patch.dict(os.environ, SRO_TRAINING_EMPLOYEE_ID=""):
+                self.assertFalse(training.permits(staff))
+        admin = make_url(settings.database_url).set(database=url.database)
+        with patch.object(training, "database_url", return_value=admin):
+            provision()
+            with training._engine().begin() as conn:
+                conn.exec_driver_sql("CREATE ROLE sro_practice LOGIN")
+                conn.exec_driver_sql("GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO sro_practice")
+                conn.exec_driver_sql("REVOKE INSERT, UPDATE, DELETE ON alembic_version FROM sro_practice")
+                conn.exec_driver_sql("REVOKE UPDATE, DELETE ON training_record FROM sro_practice")
+                conn.exec_driver_sql("GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO sro_practice")
+            training._engine().dispose()
+            training._engine.cache_clear()
+        self.enterContext(patch.object(settings, "debug", False))
+        self.addCleanup(training._engine.cache_clear)
+        self.addCleanup(training._engine().dispose)
+
+        def browser(session):
+            client = TestClient(app, base_url="https://testserver", follow_redirects=False,
+                                headers={"Origin": "https://testserver"})
+            client.cookies.set("session", session, domain="testserver.local")
+            return client
+
+        owner = browser(cookie)
+        denied = browser(other_cookie)
+        self.assertIn('id="workspace-mode"', owner.get("/debtors/intake").text)
+        self.assertNotIn('id="workspace-mode"', denied.get("/debtors/intake").text)
+        self.assertEqual(denied.post("/workspace-mode", data={"mode": "test", "employee": other}).status_code, 403)
+        switch = owner.post("/workspace-mode", data={"mode": "test", "employee": staff})
+        self.assertEqual(switch.status_code, 303)
+        mode = owner.cookies.get(training.COOKIE)
+        self.assertTrue(mode and mode != "1")
+        self.assertNotEqual(mode, training.mode_cookie({"user_id": staff, "session_token": secrets.token_urlsafe(32)}))
+        self.assertIn("Secure", switch.headers["set-cookie"])
+        self.assertIn('aria-checked="true"', owner.get("/debtors/intake").text)
+        self.assertEqual(owner.get("/test-registry").status_code, 200)
+        for value in ("1", mode):
+            denied.cookies.set(training.COOKIE, value)
+            with patch.object(training, "session", side_effect=AssertionError("foreign test access")):
+                self.assertEqual(denied.get("/test-registry").status_code, 403)
+                self.assertEqual(denied.post("/kad-helper/queue").status_code, 403)
+        with training.session() as db:
+            self.assertEqual(db.scalar(text("select current_user")), "sro_practice")
+            self.assertEqual(db.scalars(text('select id from "user"')).all(), [staff + training.OFFSET])
+            self.assertIsNone(db.scalar(select(LoginSession)))
+        self.assertEqual(owner.post("/logout").status_code, 303)
+        self.assertNotIn(training.COOKIE, owner.cookies)
+        stale = browser(cookie)
+        stale.cookies.set(training.COOKIE, mode)
+        self.assertEqual(stale.get("/test-registry").status_code, 303)
 
     def exercise(self):
         cookie, staff = create_staff_cookie()

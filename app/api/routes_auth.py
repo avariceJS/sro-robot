@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 
 from sro_robot.platform.authentication import SroLoginError, authenticate_sro_credentials
 
+from .. import training
 from ..db.base import get_session
 from ..observability import request_id_from_scope
 from ..services import auth, tasks
@@ -238,7 +239,10 @@ def login_submit(
     request.session.clear()
     request.session[SESSION_USER_KEY] = user.id
     request.session[SESSION_TOKEN_KEY] = session_token
-    return RedirectResponse("/", status_code=303)
+    response = RedirectResponse("/", status_code=303)
+    if training.COOKIE in request.cookies:
+        response.delete_cookie(training.COOKIE)
+    return response
 
 
 @router.post("/logout", name="logout")
@@ -272,4 +276,7 @@ def logout(
             db.commit()
     finally:
         request.session.clear()
-    return RedirectResponse(request.url_for("login_page"), status_code=303)
+    response = RedirectResponse(request.url_for("login_page"), status_code=303)
+    if training.COOKIE in request.cookies:
+        response.delete_cookie(training.COOKIE)
+    return response

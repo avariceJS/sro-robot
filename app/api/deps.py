@@ -25,7 +25,7 @@ def require_form_employee(employee: object, user_id: int) -> None:
 
 
 def current_user(request: Request, db: Session = Depends(get_session)) -> User:
-    if training.enabled():
+    if training.active() or training.available(request.session.get(SESSION_USER_KEY)):
         for key in ("task_id", "debtor_id", "assignment_id", "operation_id"):
             value = request.path_params.get(key)
             if (value and str(value).isdecimal()

@@ -11,7 +11,7 @@ from .. import training
 
 _TEMPLATES_DIR = Path(__file__).resolve().parent / "templates"
 templates = Jinja2Templates(directory=str(_TEMPLATES_DIR))
-templates.env.globals.update(training_active=training.active, training_enabled=training.enabled)
+templates.env.globals.update(training_active=training.active, training_enabled=training.available)
 # Immutable release contents give each changed asset a new browser cache key.
 templates.env.globals["review_asset_versions"] = {
     name: sha256((_TEMPLATES_DIR.parent / "static" / name).read_bytes()).hexdigest()[:16]

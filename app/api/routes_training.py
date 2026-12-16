@@ -1,4 +1,4 @@
-"""Authenticated local workspace selector and local-only receipt viewer."""
+"""Authenticated workspace selector and local-only receipt viewer."""
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request
@@ -9,6 +9,7 @@ from .. import training
 from ..db.base import get_session
 from ..db.models import User
 from ..services import assignments, training_registry
+from ..settings import settings
 from ..web.templates import templates
 from .deps import current_user, require_form_employee
 from .params import MAX_DATABASE_ID
@@ -24,13 +25,16 @@ def switch_workspace(
     employee: Annotated[str | None, Form()] = None,
 ):
     require_form_employee(employee, user.id)
-    if mode not in ("test", "office") or (mode == "test" and not training.enabled()):
+    if mode not in ("test", "office") or (mode == "test" and not training.available(user.id)):
         raise HTTPException(403, "Режим TEST недоступен.")
     response = RedirectResponse("/debtors/intake", status_code=303, headers={"Cache-Control": "no-store"})
     if mode == "test":
+        cookie = training.mode_cookie(request.session)
+        if not cookie:
+            raise HTTPException(403, "Режим TEST недоступен.")
         with training.session() as db:
             training.employee(db, user)
-        response.set_cookie(training.COOKIE, "1", httponly=True, samesite="lax")
+        response.set_cookie(training.COOKIE, cookie, secure=not settings.debug, httponly=True, samesite="lax")
     else:
         response.delete_cookie(training.COOKIE)
     for key in ("kad_feedback", "local_review_result"):
