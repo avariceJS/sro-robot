@@ -132,7 +132,7 @@
 {% endif %}
 {% if ocr_retry_context.incoming_run %}
 <div class="panel" role="status">
-  <p>Это отдельная попытка локального OCR для исходного поступления <strong>{{ ocr_retry_context.source_item.filename }}</strong>. Новая загрузка не создавалась.</p>
+  <p>Это отдельная попытка распознавания исходного документа <strong>{{ ocr_retry_context.source_item.filename }}</strong>. Новая загрузка не создавалась.</p>
   {% if ocr_retry_context.source_item.received_by %}<p>Первоначально принял: {{ ocr_retry_context.source_item.received_by.full_name or ocr_retry_context.source_item.received_by.login }}.</p>{% endif %}
   {% if ocr_retry_context.incoming_requested_by %}<p>Эту попытку инициировал: {{ ocr_retry_context.incoming_requested_by.full_name or ocr_retry_context.incoming_requested_by.login }}.</p>{% endif %}
   <a href="{{ url_for('task_page', task_id=ocr_retry_context.incoming_run.parent_task_id) }}">Открыть предыдущее задание с ошибкой</a>
@@ -218,10 +218,10 @@
   {% else %}
   <p>Документ не обработан. Остальные документы партии продолжают обрабатываться.</p>
   {% if ocr_retry_context.eligible %}
-  <p>Можно явно повторить только локальный OCR на проверенном оригинале поступления <strong>{{ ocr_retry_context.source_item.filename }}</strong>. Будет создано новое связанное задание без переноса распознанных значений, подтверждений или действий СРО; поля потребуется проверить заново.</p>
+  <p>При повторе сервер отправит в DeepSeek текст или исходный документ <strong>{{ ocr_retry_context.source_item.filename }}</strong>. В новое связанное задание не переносятся распознанные значения, подтверждения и действия СРО. Поля потребуется проверить заново.</p>
   <form method="post" action="{{ url_for('task_retry_ocr', task_id=task.id).include_query_params(**({'registry': request.query_params.get('registry')} if request.query_params.get('registry') else {})) }}">
     <input type="hidden" name="failure_history_id" value="{{ ocr_retry_context.failure_history_id }}">
-    <button class="btn" data-variant="primary" type="submit">Повторить локальный OCR с исходного документа</button>
+    <button class="btn" data-variant="primary" type="submit">Повторить распознавание исходного документа</button>
   </form>
   {% else %}
   <p>Для этого задания система не подтвердила безопасную повторную попытку OCR. Если нужен разбор исправленного файла, начните новую загрузку; исходная ошибка останется в истории.</p>

@@ -34,10 +34,11 @@ Do not add private profiles, credentials, office documents, or local test data.
 Store listing text must describe the actual workflow. The helper opens
 a temporary background KAD tab in the office window and shows visible titles
 and dates. On an opted-in undated search, a single visible PDF can be sent
-for local inspection. Multiple documents, manual selection, reprocessing and
+for staff inspection. Multiple documents, manual selection, reprocessing and
 dated searches require an employee choice. Visible history may be incomplete.
 Neither a title nor a date alone establishes the right act. Employee review
-follows the office-hosted OCR and parser.
+follows extraction. The office server sends text or the full PDF for OCR
+to DeepSeek and uses local recognition only during outages.
 
 The extension does not access browser cookies or passwords or read storage
 belonging to KAD. Before transfer, the office tab may keep the normalized

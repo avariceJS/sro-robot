@@ -204,7 +204,7 @@ def main() -> int:
         failed_task_id = next(row.id for row in rows if row.status.value == "failed")
         page.goto(f"{base}/tasks/{failed_task_id}", wait_until="domcontentloaded")
         recovery_form = page.locator(f'form[action$="/tasks/{failed_task_id}/retry-ocr"]')
-        recovery_form.get_by_role("button", name="Повторить локальный OCR с исходного документа").wait_for()
+        recovery_form.get_by_role("button", name="Повторить распознавание исходного документа").wait_for()
         if not recovery_form.locator('input[name="failure_history_id"]').input_value().isdigit():
             raise AssertionError("Failed OCR page did not bind the retry to its recorded failure")
         large_image_task_id = next(

@@ -17,7 +17,7 @@
     {% if attempt.requested_by %}<span> · повтор запросил {{ attempt.requested_by.full_name or attempt.requested_by.login }}</span>{% endif %}
     <p><a href="{{ url_for('task_page', task_id=attempt.task.id) }}">Открыть задание и сверить источник</a></p>
     {% if attempt.retry_context and attempt.retry_context.eligible %}
-    <p>Подтверждена отдельная ошибка локального OCR на оригинале этого поступления. Повтор создаст связанное задание; исходная ошибка и история останутся сохранены.</p>
+    <p>При повторе сервер отправит в DeepSeek текст или исходный документ. Система создаст связанное задание и сохранит исходную ошибку и историю.</p>
     <form method="post" action="{{ url_for('task_retry_ocr', task_id=attempt.task.id) }}">
       <input type="hidden" name="failure_history_id" value="{{ attempt.retry_context.failure_history_id }}">
       <button class="btn" data-variant="primary" type="submit">Повторить OCR для задания №{{ attempt.task.id }}</button>
