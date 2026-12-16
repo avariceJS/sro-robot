@@ -9,6 +9,7 @@ const IDEMPOTENCY_KEY = 'aaaaaaaabbbbccccddddeeeeeeeeeeee0000000000000000';
 const STORAGE_KEY = 'sro-kad-pending-v1';
 const ROOT = new URL('../browser-extension/kad-helper/', import.meta.url);
 const SOURCE = {requestId: RUN, caseNumber: CASE, cardUrl: `https://kad.arbitr.ru/Card/11111111-2222-3333-4444-555555555555`};
+const SELECTED_PDF = 'https://kad.arbitr.ru/Kad/PdfDocument/11111111-2222-3333-4444-555555555555/77777777-8888-9999-aaaa-bbbbbbbbbbbb/order.pdf';
 const BODY = Buffer.from('%PDF-1.7 synthetic fixture').toString('base64');
 
 class SyntheticFormData {
@@ -29,6 +30,20 @@ class SyntheticElement {
   addEventListener(type, listener) { this.listeners[type] = listener; }
   querySelectorAll(selector) { return selector === 'button' ? this.children.flatMap(node => node.tagName === 'button' ? [node] : node.children.filter(child => child.tagName === 'button')) : []; }
 }
+
+test('a PDF redirect error gives staff direct access to the selected act and upload, without importing', async () => {
+  const recovery = {cardUrl: SOURCE.cardUrl, selectedUrl: SELECTED_PDF, label: 'Synthetic court order', actDate: '2024-02-29'};
+  const h = await harness({bridgeStatus: {
+    phase: 'stopped', reason: 'Synthetic unverified redirect', pdfFailed: true, flowControl: 'row', recovery,
+  }});
+  await h.submit();
+  const actions = h.choices.children[0]?.children[1];
+  assert.ok(actions, 'the selected act remains actionable');
+  assert.equal(actions.children.find(node => node.tagName === 'a').href, SELECTED_PDF);
+  assert.ok(actions.children.some(node => node.tagName === 'button' && node.textContent === 'Загрузить скачанный PDF'));
+  assert.equal(h.messages.filter(message => message.type === 'bridge-start').length, 1);
+  assert.equal(h.requests.some(request => request.url === '/kad-helper/import'), false);
+});
 
 async function harness({initialPending = null, resumed = null, receiptQueue = [], importQueue = [],
   bridgeStatus = null, capabilities = null, disconnect = false, probeReplies = {},
@@ -868,7 +883,7 @@ test('dated list requires the exact requested date before PDF transfer', async (
   assert.equal(JSON.parse(queue.data.get('sro-kad-queue-v1:7')).transferring, undefined);
 });
 
-async function parallelList(size, handler) {
+async function parallelList(size, handler, recoveryActions) {
   const queue = queueFixture();
   for (let i = 1; i < size; i++) queue.items.push({
     caseNumber: 'А9-' + i + '/2099', requestId: String(i) + RUN.slice(1),
@@ -881,6 +896,7 @@ async function parallelList(size, handler) {
   vm.runInContext(await readFile(new URL('queue.js', ROOT), 'utf8'), context);
   context.SroKadQueue(queue.panel, '7', {
     width: 3, async enter() {}, leave() {}, async reconcile() { return []; },
+    recoveryActions,
     run(row, mark, _defer, observer) {
       return handler(queue.items.find(item => item.requestId === row.requestId), mark, observer);
     },
@@ -892,12 +908,18 @@ async function parallelList(size, handler) {
 
 test('overlapping transfers retain the correct unknown fingerprint on sibling rejection and success', async () => {
   const releases = [];
+  const recovery = {selectedUrl: SELECTED_PDF};
   const queue = await parallelList(3, async (row, mark, {lane}) => {
     const release = mark('hash-' + lane);
     await new Promise(resolve => { releases[lane] = resolve; });
-    if (lane === 0) { release(); return {rowError: 'rejected'}; }
+    if (lane === 0) { release(); return {rowError: 'rejected', recovery}; }
     if (lane === 1) return row.task_url = '/tasks/91';
     throw Error('lost receipt');
+  }, (source, caseNumber) => {
+    const link = new SyntheticElement('a');
+    link.href = source.selectedUrl;
+    link.textContent = caseNumber;
+    return link;
   });
   const completed = queue.click('start');
   const state = () => JSON.parse(queue.data.get('sro-kad-queue-v1:7'));
@@ -911,6 +933,9 @@ test('overlapping transfers retain the correct unknown fingerprint on sibling re
   assert.equal(state().fingerprint, 'hash-2');
   assert.equal(state().additional, undefined);
   assert.deepEqual(state().deferred, [RUN]);
+  const failedRow = queue.control('results').children[0].children[1];
+  assert.equal(failedRow.children[0].href, SELECTED_PDF);
+  assert.equal(failedRow.children[0].textContent, CASE);
   assert.equal(queue.control('results').children[1].children[1].href, '/tasks/91?pipeline=1');
 });
 

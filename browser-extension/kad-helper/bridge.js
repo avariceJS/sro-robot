@@ -174,7 +174,14 @@
         ...(job.actDate ? {actDate: job.actDate} : {})}};
     }
     const status = {phase: (job.selectedUrl || P.inspectSingle(job)) && job.phase === 'documents' ? 'acquiring' : job.phase, reason: job.reason};
-    if (job.pdfFailed) status.pdfFailed = true;
+    if (job.pdfFailed) {
+      status.pdfFailed = true;
+      const selected = job.candidates?.find(candidate => candidate.url === job.selectedUrl);
+      if (selected && !binding.importStarted && job.flowControl !== 'stop') {
+        status.recovery = {cardUrl: job.cardUrl, selectedUrl: selected.url, label: selected.label,
+          actDate: job.actDate || selected.actDate || null};
+      }
+    }
     if (job.flowControl) status.flowControl = job.flowControl;
     const active = acquisitions.get(binding.tabId);
     if (!status.flowControl && (job.gatewayResume || active?.retry ||

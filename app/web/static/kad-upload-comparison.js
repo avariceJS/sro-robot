@@ -46,6 +46,15 @@
       const date = actDate(search.elements.act_date.value);
       request = docket || date ? { docket, date, employee: fallback.dataset.employee } : null;
     });
+    window.addEventListener("sro:kad-manual-upload", (event) => {
+      let context;
+      try { context = JSON.parse(event.detail); } catch { return; }
+      if (context?.employee !== fallback.dataset.employee || typeof context.docket !== "string"
+          || typeof context.date !== "string") return;
+      const docket = caseNumber(context.docket);
+      const date = actDate(context.date);
+      if (docket) request = { docket, date, employee: context.employee };
+    });
     upload.addEventListener("submit", () => {
       if (input.files.length !== 1 || !/\.pdf$/i.test(input.files[0].name)) request = null;
     }, true);

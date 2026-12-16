@@ -54,6 +54,46 @@
   let parallel = false;
   const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 
+  function recoveryActions(recovery, caseNumber) {
+    let actUrl, cardUrl, docket, date;
+    try {
+      cardUrl = protocol.cardURL(recovery.cardUrl);
+      actUrl = protocol.documentURL(recovery.selectedUrl, cardUrl);
+      docket = protocol.normalizeCase(caseNumber);
+      date = protocol.actDate(recovery.actDate);
+    } catch { return null; }
+    const upload = document.querySelector('#kad-manual-upload');
+    const panel = document.createElement('div');
+    panel.className = 'kad-pdf-recovery';
+    const description = document.createElement('p');
+    description.textContent = `Скачайте акт в КАД и загрузите PDF для распознавания. ${docket}${date ? ' · ' + date.split('-').reverse().join('.') : ''}${recovery.label ? ' · ' + recovery.label : ''}`;
+    const actions = document.createElement('div');
+    actions.className = 'kad-queue-actions';
+    panel.append(description, actions);
+    for (const [url, label] of [[actUrl, 'Открыть выбранный акт в КАД'], [cardUrl, 'Открыть карточку дела']]) {
+      const link = document.createElement('a');
+      link.href = url;
+      link.textContent = label;
+      link.className = 'btn-secondary';
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      actions.append(link);
+    }
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'btn-secondary';
+    button.textContent = 'Загрузить скачанный PDF';
+    button.addEventListener('click', () => {
+      if (upload && !upload.parentElement.open) upload.click();
+      window.dispatchEvent(new CustomEvent('sro:kad-manual-upload', {
+        detail: JSON.stringify({employee, docket, date: date || ''}),
+      }));
+      document.querySelector('#document-files')?.click();
+    });
+    actions.append(button);
+    return panel;
+  }
+
   // Keep the current decision stable when a different tab finishes loading.
   function present() {
     const next = waiting.values().next().value;
@@ -465,6 +505,7 @@
           if (result.phase === 'stopped') {
             const error = new Error(result.reason || 'КАД не подтвердил документ. Поиск остановлен.');
             error.pdfFailed = result.pdfFailed;
+            if (result.pdfFailed) error.recovery = result.recovery;
             error.rowOnly = result.flowControl === 'row' || result.flowControl === 'slow';
             throw error;
           }
@@ -609,9 +650,16 @@
           if (!posted) releaseFirstTransfer?.();
           await send('bridge-finish', pending.requestId).catch(() => {});
           pending = null; save();
-          if (error.rowOnly) completedRow = {rowError: status.textContent};
+          const recovery = error.recovery;
+          if (error.pdfFailed) status.textContent += recovery
+            ? ' Распознавание не запущено.'
+            : ' Если файл уже скачан, выберите «Загрузить PDF с компьютера».';
+          if (error.rowOnly) completedRow = {rowError: status.textContent, recovery};
+          if (!row && recovery) {
+            const actions = recoveryActions(recovery, caseNumber);
+            if (actions) choices.append(actions);
+          }
           if (manualSearch) manualSearch.hidden = error.pdfFailed === true;
-          if (error.pdfFailed) status.textContent += ' Office не получил PDF. Если он открылся в КАД, сохраните его и выберите «Загрузить PDF с компьютера».';
           if (!queueBusy && form.elements.kad_reprocess) form.elements.kad_reprocess.disabled = false;
         }
       } finally {
@@ -721,6 +769,7 @@
         submitButton.disabled = form.dataset.kadBridge !== 'ready';
       },
       get width() { return parallel ? lanes.length : 1; },
+      recoveryActions,
       async reconcile(items, mode) {
         for (const slot of lanes.slice(0, this.width)) await slot.reconcile(items, mode);
         return lanes.map(slot => slot.pending?.requestId);

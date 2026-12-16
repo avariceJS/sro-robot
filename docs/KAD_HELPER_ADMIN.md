@@ -122,6 +122,13 @@ directly to its document review. The uploaded file keeps its manual intake
 receipt and staff verify the docket and date against the PDF. If transfer may
 already have started, reconcile the KAD receipt before uploading that file.
 
+A failed capture of a selected act offers its original KAD link, the case
+card, and **Загрузить скачанный PDF** next to the failure. In a list these
+actions belong to the failed row. The manual upload retains the employee's
+docket and requested date for comparison in review. It does not create an
+automatic KAD receipt. Access barriers stop the list, and uncertain imports
+must be reconciled before the helper offers a manual repeat.
+
 ### Parallel lists (0.3.11)
 
 Each list holds one employee-scoped Web Lock. Its dispatcher reserves up to

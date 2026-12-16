@@ -87,7 +87,8 @@ globalThis.SroKadQueue = function (panel, employee, bridge) {
       const row = document.createElement('li');
       const number = document.createElement('span');
       number.textContent = item.caseNumber + (item.actDate ? ' | ' + item.actDate.split('-').reverse().join('.') : '');
-      const result = document.createElement(item.task_url ? 'a' : 'span');
+      const error = errors.get(item.requestId);
+      const result = document.createElement(item.task_url ? 'a' : error?.recovery ? 'div' : 'span');
       if (item.task_url) {
         result.href = item.task_url + '?pipeline=1';
         result.textContent = 'Открыть задание';
@@ -98,7 +99,11 @@ globalThis.SroKadQueue = function (panel, employee, bridge) {
         result.textContent = stages.get(item.requestId);
       } else {
         result.textContent = Object.hasOwn(transfers(), item.requestId) ? 'Приём не подтверждён'
-          : errors.get(item.requestId) || (saved.deferred?.includes(item.requestId) ? 'Отложено' : 'В очереди');
+          : error?.message || (saved.deferred?.includes(item.requestId) ? 'Отложено' : 'В очереди');
+        if (error?.recovery && !Object.hasOwn(transfers(), item.requestId)) {
+          const actions = bridge.recoveryActions(error.recovery, item.caseNumber);
+          if (actions) result.append(actions);
+        }
         if (!busy && !saved.transferring && item === next && items.length - accepted > 1) {
           const defer = document.createElement('button');
           defer.textContent = 'Отложить';
@@ -187,14 +192,14 @@ globalThis.SroKadQueue = function (panel, employee, bridge) {
         await refresh();
         const receipt = items.find(item => item.requestId === id)?.task_url;
         if ((result?.deferred || result?.rowError) && !receipt && !Object.hasOwn(transfers(), id)) {
-          if (result.rowError) errors.set(id, result.rowError);
+          if (result.rowError) errors.set(id, {message: result.rowError, recovery: result.recovery});
           defer(id);
         } else if (!receipt || receipt !== result) {
           throw new Error(Object.hasOwn(transfers(), id) ? 'Приём не подтверждён. Проверьте квитанцию перед продолжением.'
             : 'Поиск приостановлен. Проверьте результат текущего дела.');
         }
       } catch (error) {
-        errors.set(id, error.message);
+        errors.set(id, {message: error.message});
         stop(error);
       } finally {
         stages.delete(id);

@@ -55,7 +55,7 @@ const stopReasons = {
   pdf_timeout: 'Истекло время получения PDF. Повтор автоматически не выполнялся.',
   pdf_http: 'КАД не выдал полный PDF. Распознавание не запущено.',
   pdf_post_redirect: 'Выдача PDF перенаправлена на другой запрос. Передача остановлена.',
-  pdf_redirect: 'КАД перенаправил PDF на неподтверждённый адрес.',
+  pdf_redirect: 'Помощник не смог подтвердить, что КАД открывает выбранный акт.',
   pdf_navigation_mismatch: 'Вкладка перешла на другой адрес во время получения PDF. Передача остановлена.',
   pdf_handoff_mismatch: 'Последовательность выдачи PDF изменилась. Передача остановлена без повтора.',
   pdf_handoff_too_large: 'Промежуточная страница PDF превышает допустимый размер.',
@@ -165,13 +165,10 @@ async function handle(message, sender) {
         throw new Error('invalid_candidates');
       }
       if (!Array.isArray(message.candidates) || !message.candidates.length || message.candidates.length > 100) throw new Error('invalid_candidates');
-      const cardId = new URL(job.cardUrl).pathname.split('/')[2].toLowerCase();
       const candidates = message.candidates.map(item => {
-        const pdf = P.kadURL(item.url);
-        const documentId = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
-        if (!new RegExp(`^/Kad/PdfDocument/${cardId}/${documentId}/[^/]+\\.pdf$`, 'i').test(pdf.pathname) || pdf.search || pdf.hash) throw new Error('invalid_pdf');
+        const pdf = P.documentURL(item.url, job.cardUrl);
         if (typeof item.label !== 'string' || !item.label.trim() || item.label.length > 2000) throw new Error('invalid_label');
-        return {url: pdf.href, label: item.label, ...(P.actDate(item.actDate) ? {actDate: item.actDate} : {})};
+        return {url: pdf, label: item.label, ...(P.actDate(item.actDate) ? {actDate: item.actDate} : {})};
       });
       if (new Set(candidates.map(item => item.url)).size !== candidates.length) throw new Error('duplicate_candidates');
       job = {...job, phase: 'documents', candidates, candidateInventoryComplete: false,
@@ -193,7 +190,7 @@ async function handle(message, sender) {
         const reason = code === 'pdf_http' && Number.isInteger(error.httpStatus)
           ? `КАД не выдал полный PDF (HTTP ${error.httpStatus}). Распознавание не запущено.`
           : stopReasons[code];
-        const flowControl = code === 'pdf_html_challenge' || [403, 429].includes(error.httpStatus) ? 'stop'
+        const flowControl = ['challenge', 'rate-limited', 'pdf_html_challenge'].includes(code) || [401, 403, 429].includes(error.httpStatus) ? 'stop'
           : ['pdf_http', 'pdf_timeout', 'pdf_network'].includes(code) ? 'slow' : 'row';
         job = {...job, phase: 'stopped', reason, pdfFailed: true, flowControl};
         await extensionApi.storage.session.set({[key]: job});

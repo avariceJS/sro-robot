@@ -271,6 +271,9 @@ def main() -> int:
     app_statuses: list[int] = []
     fixture_counts = {"search": 0, "card": 0, "pdf": 0}
     pdf_gateway_failures = 0
+    redirect_failure = False
+    rejected_redirects = 0
+    kad_import_attempts = 0
     gateway_loads = 0
     gateway_unavailable = False
     console_errors: list[str] = []
@@ -310,7 +313,7 @@ def main() -> int:
 
     def make_interceptor(pdf_bytes: bytes):
         def intercept(route) -> None:
-            nonlocal gateway_loads, pdf_gateway_failures
+            nonlocal gateway_loads, pdf_gateway_failures, rejected_redirects, kad_import_attempts
             request = route.request
             parsed = urlsplit(request.url)
             if parsed.scheme in {"http", "https"} and parsed.hostname == "sro-office.ru":
@@ -323,6 +326,8 @@ def main() -> int:
                 headers["x-forwarded-proto"] = "https"
                 headers["x-forwarded-host"] = "sro-office.ru"
                 body = request.post_data_buffer
+                if parsed.path == "/kad-helper/import" and request.method == "POST":
+                    kad_import_attempts += 1
                 if (parsed.path == "/kad-helper/import" and request.method == "POST"
                         and f'name="employee"\r\n\r\n{staff_user_id}\r\n'.encode() not in (body or b"")):
                     unexpected_requests.append("office:missing import employee")
@@ -363,6 +368,13 @@ def main() -> int:
                     fixture_counts["card"] += 1
                     route.fulfill(status=200, content_type="text/html; charset=utf-8", body=card_fixture())
                 elif parsed.path == SELECTED_PDF_PATH:
+                    if redirect_failure and not parsed.query:
+                        rejected_redirects += 1
+                        route.fulfill(status=302, headers={"Location": f"{KAD_ORIGIN}{SELECTED_PDF_PATH}?unexpected=1"})
+                        return
+                    if redirect_failure and parsed.query == "unexpected=1":
+                        route.fulfill(status=200, content_type="application/pdf", body=pdf_bytes)
+                        return
                     if not pdf_gateway_failures:
                         pdf_gateway_failures += 1
                         route.fulfill(status=503, content_type="text/html", body="<h1>503 Service Unavailable</h1>")
@@ -1160,6 +1172,36 @@ def main() -> int:
                 results["manual_fallback_replacement"] = "retained rejected evidence and released tentative INN; matching replacement reached assignment"
                 gateway_unavailable = False
 
+            redirect_failure = True
+            before_kad_import = kad_import_attempts
+            prod_page.goto(OFFICE_ORIGIN + "/debtors/intake", wait_until="domcontentloaded")
+            expand_single_search(prod_page)
+            wait_for_status(prod_page, "Помощник подключён и совместим")
+            case_input.fill(CASE)
+            date_input.fill(ACT_DATE)
+            submit.click()
+            selected_row.get_by_role("button", name="Выбрать этот PDF для распознавания").click(timeout=30000)
+            wait_for_status(prod_page, "Распознавание не запущено", timeout_ms=15000)
+            recovery = prod_page.locator(".kad-pdf-recovery")
+            expect(recovery.get_by_role("link", name="Открыть выбранный акт в КАД")).to_have_attribute(
+                "href", KAD_ORIGIN + SELECTED_PDF_PATH)
+            expect(recovery.get_by_role("link", name="Открыть карточку дела")).to_have_attribute(
+                "href", KAD_ORIGIN + f"/Card/{CARD_ID}")
+            prod_page.set_viewport_size({"width": 390, "height": 844})
+            assert_no_overflow(prod_page, 390)
+            case_input.fill("А41-59/2026")  # The fallback stays bound to the selected act.
+            with prod_page.expect_file_chooser() as picker:
+                recovery.get_by_role("button", name="Загрузить скачанный PDF").click()
+            picker.value.set_files({"name": "synthetic-redirect-act.pdf", "mimeType": "application/pdf", "buffer": pdf})
+            prod_page.locator('#document-upload-form button[type="submit"]').click()
+            prod_page.locator("#document-upload-status").get_by_role("link", name="Открыть документ", exact=True).wait_for()
+            context = prod_page.evaluate("JSON.parse(sessionStorage.getItem('sro-kad-upload-comparison-v1'))")
+            if not context or context["docket"] != CASE or context["date"] != ACT_DATE:
+                raise AssertionError("Manual fallback did not retain the selected act context")
+            if rejected_redirects != 1 or kad_import_attempts != before_kad_import:
+                raise AssertionError("An unverified redirect retried automatically or started an import")
+            results["unverified_redirect_recovery"] = "no import or retry; exact act link and attributed manual upload"
+
             # Test the real update-required UI with the production artifact's
             # source unchanged apart from a deliberately stale manifest version.
             legacy_user_data = profile_root / "legacy"
@@ -1186,7 +1228,7 @@ def main() -> int:
             if unexpected_requests:
                 raise AssertionError(f"Unexpected external or fixture requests: {unexpected_requests[:12]}")
             expected_counts = (
-                {"search": 3, "card": 3, "pdf": 2} if args.wait_for_ocr else {"search": 1, "card": 1, "pdf": 1}
+                {"search": 4, "card": 4, "pdf": 2} if args.wait_for_ocr else {"search": 2, "card": 2, "pdf": 1}
             )
             if pdf_gateway_failures != 1 or fixture_counts != expected_counts:
                 raise AssertionError(f"Synthetic KAD fixture sequence was not exact: {fixture_counts}")

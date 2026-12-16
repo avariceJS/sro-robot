@@ -27,6 +27,13 @@
     if (!new RegExp(`^/Card/${UUID}$`, 'i').test(url.pathname) || url.search || url.hash) throw new Error('invalid_card');
     return url.href;
   }
+  function documentURL(value, card) {
+    const url = kadURL(value);
+    const cardId = new URL(cardURL(card)).pathname.split('/')[2];
+    if (!new RegExp(`^/Kad/PdfDocument/${cardId}/${UUID}/[^/]+\\.pdf$`, 'i').test(url.pathname) ||
+        url.search || url.hash) throw new Error('invalid_pdf');
+    return url.href;
+  }
   function requestId(value) {
     if (typeof value !== 'string' || !new RegExp(`^${UUID}$`, 'i').test(value)) throw new Error('invalid_request');
     return value;
@@ -72,5 +79,5 @@
     if (date) params.set('act_date', date);
     return 'https://kad.arbitr.ru/#' + params;
   }
-  globalThis.SroKadProtocol = {accessMarker, normalizeCase, kadURL, cardURL, requestId, actDate, automaticDocument, inspectSingle, documentSelection, launchURL};
+  globalThis.SroKadProtocol = {accessMarker, normalizeCase, kadURL, cardURL, documentURL, requestId, actDate, automaticDocument, inspectSingle, documentSelection, launchURL};
 })();

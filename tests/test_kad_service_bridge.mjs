@@ -348,6 +348,26 @@ test('status reports the current KAD phase and returns only the ready job source
   assert.equal((await h.bridge.receive({type: 'bridge-status', requestId: RUN}, serviceSender())).phase, 'stopped', 'ready without in-memory bytes stops');
 });
 
+test('only a stopped untransferred act offers a manual recovery link', async () => {
+  const h = await harness();
+  const binding = await started(h);
+  const jobKey = `kad:${binding.tabId}`;
+  const job = {...eligibleJob({...binding, serviceTab: 1}), phase: 'stopped', pdfFailed: true, flowControl: 'row'};
+  const status = () => h.bridge.receive({type: 'bridge-status', requestId: RUN}, serviceSender());
+  h.stored.set(jobKey, job);
+  const {recovery, body} = await status();
+  assert.equal(recovery.cardUrl, CARD);
+  assert.equal(recovery.selectedUrl, PDF_URL);
+  assert.equal(recovery.label, 'Synthetic.pdf');
+  assert.equal(body, undefined);
+
+  h.stored.set(jobKey, {...job, flowControl: 'stop'});
+  assert.equal((await status()).recovery, undefined);
+  h.stored.set(jobKey, job);
+  h.stored.set('service:1', {...binding, importStarted: true});
+  assert.equal((await status()).recovery, undefined);
+});
+
 test('service can request an employee-selected visible candidate and status reports the candidate inventory', async () => {
   const h = await harness();
   const binding = await started(h);
