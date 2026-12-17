@@ -57,6 +57,7 @@
     request = new AbortController();
     const signal = request.signal;
     const { documentFrame, loadedPage } = image.dataset;
+    const snapshot = document.querySelector('input[name="review_token"]')?.value;
     words = [];
     layer.replaceChildren();
     layer.hidden = true;
@@ -64,12 +65,17 @@
     if (!documentFrame || !loadedPage || loadedPage === "0") return;
     const url = new URL(viewer.dataset.previewUrl, window.location.href);
     url.searchParams.set("page", loadedPage);
+    let recovered = {};
+    const pending = window.setTimeout(() => {
+      if (!signal.aborted) report("Загружаем текст страницы и ищем источники полей…");
+    }, 750);
     try {
       let response;
       for (let attempt = 0; attempt < 8; attempt += 1) {
         response = await fetch(url, {
           credentials: "same-origin", cache: "no-store",
-          headers: { Accept: "application/json", "X-Document-Frame": documentFrame },
+          headers: { Accept: "application/json", "X-Document-Frame": documentFrame,
+            ...(snapshot ? { "X-Review-Token": snapshot } : {}) },
           signal: AbortSignal.any([signal, AbortSignal.timeout(45000)]),
         });
         if (response.status !== 503 || attempt === 7) break;
@@ -82,12 +88,21 @@
         return;
       }
       if (!response.ok) throw new Error("Page text unavailable");
-      const { lines, rotation } = await response.json();
+      const { lines, rotation, marks = {} } = await response.json();
       if (signal.aborted) return;
+      report("");
       showLines(lines, rotation);
+      if (snapshot === document.querySelector('input[name="review_token"]')?.value) {
+        recovered = marks;
+      }
       if (layer.hidden) report("На этой странице не удалось распознать текст для копирования.");
     } catch {
       if (!signal.aborted) report("Текст страницы временно недоступен. Обновите просмотр, чтобы повторить.");
+    } finally {
+      window.clearTimeout(pending);
+      if (!signal.aborted) image.dispatchEvent(new CustomEvent("source-marks", {
+        detail: { page: Number(loadedPage), frame: documentFrame, marks: recovered },
+      }));
     }
   }
 

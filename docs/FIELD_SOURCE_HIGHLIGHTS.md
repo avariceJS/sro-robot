@@ -2,13 +2,12 @@
 
 ## Current behavior
 
-Review fields can point to OCR word locations when the selected value has an
-exact source span and the stored recognition result includes geometry. The
+Review fields start with the word locations stored for each selected source span. The
 coordinates use one-based pages and fractional positions in the oriented source
-page. The pointer locates text; it does not establish identity, debtor role,
-correctness, or confidence. Review-only suggestions keep their own source spans.
+page. The pointer locates text. Identity, debtor role, correctness and confidence
+remain separate review decisions. Review-only suggestions keep their own source spans.
 
-The review page supports source marks for PDF, JPEG, PNG, HEIC, BMP and WebP previews.
+The review page supports source marks for PDF, JPEG, PNG, HEIC, BMP, WebP and TIFF previews.
 PDF locations come from the text layer and from word positions recorded in
 the same OCR invocation for scanned pages, including identifier recovery.
 Office photo review retains Tesseract TSV or Vision word ranges from the
@@ -19,9 +18,6 @@ text equality or by a variant number shared by two supplemental routines.
 The preview reports its own normalized spread boundary in `X-Photo-Split`.
 The viewer projects words wholly on one side onto that page and skips
 gutter crossings. A missing split on a two-page preview suppresses the marks.
-Files previously processed without coordinates need a new OCR run to show
-those locations. Unmatched text and
-unsupported formats such as TIFF have no inferred source mark.
 The original document remains the authority for review.
 
 On the task review screen, staff can drag across the text printed on the
@@ -33,11 +29,28 @@ This also works on older tasks and on failed tasks whose originals still have
 a preview. Selection is tied to the loaded raster, including split photos
 and rotation. It does not update the OCR task, its fields or the source file.
 
+For older or repeated quotes, the same page text request can recover marks.
+The review snapshot and raster digest must both match. Only the displayed page
+is searched, starting with page one. Each field retains its earliest confirmed
+occurrence across loaded pages. Names use the complete identity and quoted
+inflections, with separate marks for each component. Bound the address and
+identifiers to the same person or company and reject conflicting identities.
+Look up act details in the first-page caption. A repeated quote can still carry
+a review warning even when its location is clear enough to show.
+
+For a populated field without a known location, **Указать на странице** lets
+the reviewer drag a rectangle on the page even when text selection failed.
+The temporary underline follows the page through zoom and rotation. Remove it
+with **Убрать отметку**. Editing the value or reloading the review discards it.
+Neither recovered nor manual locations change recognition, saved provenance,
+or approval. See `tests/test_review_highlights.py` and the Chromium interaction
+in `tests/test_review_candidate_template.py`.
+
 Marks are open underlines that follow OCR word baselines, grouped by printed
 line. In the side-by-side layout each visible mapped source connects from
 its final underline to the field label as soon as the page loads. At widths
 up to 960 px the stacked layout keeps the underlines without connectors.
-The address-type selector has no separate pointer. Hovering a
+An explicit matching address-type label can have its own pointer. Hovering a
 connector, field, or label emphasizes the corresponding source and field
 label. A different hovered or focused field takes precedence over a prior pin.
 Clicking a connector or label pins that emphasis for the current page. A focused connector
@@ -85,5 +98,6 @@ prefill. A fresh run is required to recover a missing debtor biography.
   support.
 
 Implementation lives in `sro_robot/core/source_locations.py`,
-`sro_robot/core/ocr.py`, `app/web/templates/review.html`, and
+`sro_robot/core/ocr.py`, `app/services/review_highlights.py`,
+`app/web/templates/review.html`, `app/web/static/document-text.js` and
 `app/web/static/field-source.js`.

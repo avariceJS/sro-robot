@@ -260,6 +260,24 @@ class DocumentArtifactTests(unittest.TestCase):
             db.commit.assert_not_called()
             self.assertEqual(path.read_bytes(), content)
 
+    def test_recovered_marks_require_the_same_review_and_raster(self):
+        image = self.png_bytes((120, 120))
+        task = SimpleNamespace(document=SimpleNamespace(stored_path="photo.png", content_hash="test"),
+                               recognized={"case_number": {"value": "А99-123/2099"}})
+        lines = [[dict(text="А99-123/2099", x=.1, y=.1, width=.2, height=.1)]]
+        db = MagicMock()
+        with (
+            patch("app.api.routes_tasks._require_task", return_value=task),
+            patch("app.api.routes_tasks.read_document", return_value=(image, "image/png", ".png")),
+            patch("app.api.routes_tasks.tasks.review_token", return_value="current"),
+            patch("app.api.routes_tasks.selectable_page_lines", return_value=(lines, 0)),
+        ):
+            frame = task_document_preview(91, None, db, page=1, raster=True).headers["x-document-frame"]
+            for token in ("current", "old", None):
+                result = task_document_preview(91, None, db, page=1, raster=True, frame=frame, review_snapshot=token)
+                self.assertEqual("case_number" in json.loads(result.body).get("marks", {}), token == "current")
+        db.commit.assert_not_called()
+
     def test_jpeg_and_png_previews_are_inline_and_sandboxed(self) -> None:
         for suffix, mime in ((".jpg", "image/jpeg"), (".jpeg", "image/jpeg"), (".png", "image/png")):
             with self.subTest(suffix=suffix), tempfile.TemporaryDirectory() as directory:

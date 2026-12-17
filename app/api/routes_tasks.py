@@ -58,6 +58,7 @@ from ..services.tiff_preview import (
 )
 from ..services.fields import scenario_of
 from ..services.page_text import PAGE_TEXT_SLOTS, selectable_page_lines
+from ..services.review_highlights import page_highlights
 from ..services import assignments, kad_review, person_submission, sro_person_preview, training_registry
 from ..services.assignments import ENTITY_CARD_FIELDS, PREPARATION_KEY, reviewed_debtor_match
 from ..observability import request_id_from_scope
@@ -730,7 +731,7 @@ def _document_text_frame(
 
 def _raster_page_response(
     preview: bytes, mime: str, page: int, count: int, frame: str | None,
-    *, headers: dict[str, str], pdf: bytes | None = None,
+    *, headers: dict[str, str], pdf: bytes | None = None, recognized: dict | None = None,
 ) -> Response:
     digest = hashlib.sha256(preview).hexdigest()
     headers = {
@@ -748,8 +749,9 @@ def _raster_page_response(
         raise HTTPException(status_code=504, detail="Распознавание страницы заняло слишком много времени.") from None
     except (OSError, ValueError, RuntimeError):
         raise HTTPException(status_code=422, detail="Текст страницы недоступен.") from None
+    marks = page_highlights(lines, recognized or {}, page)
     return JSONResponse(
-        {"lines": lines, "rotation": rotation},
+        {"lines": lines, "rotation": rotation, **({"marks": marks} if marks else {})},
         headers={"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"},
     )
 
@@ -762,6 +764,7 @@ def task_document_preview(
     page: int = Query(1, ge=1, le=MAX_CONFIGURED_TIFF_FRAMES),
     raster: bool = Query(False),
     frame: Annotated[str | None, Depends(_document_text_frame)] = None,
+    review_snapshot: Annotated[str | None, Header(alias="X-Review-Token")] = None,
 ) -> Response:
     """Render supported source documents inline after private hash verification."""
     task = _require_task(db, task_id)
@@ -786,6 +789,10 @@ def task_document_preview(
                 detail="Предпросмотр TIFF недоступен из-за формата или размера. Скачайте оригинал.",
             ) from None
         raise HTTPException(status_code=404, detail="Исходный документ недоступен") from None
+    # The same page pixels can survive a new recognition or employee edit.
+    recognized = None
+    if frame and review_snapshot and review_snapshot == tasks.review_token(task):
+        recognized = task.recognized
     # Text requests already hold their own slot. They must leave the image
     # slot available when the employee switches pages during recognition.
     if suffix in OFFICE_PHOTO_FORMATS and (raster is True or suffix in {".bmp", ".webp"}):
@@ -806,7 +813,7 @@ def task_document_preview(
         finally:
             if frame is None:
                 TIFF_PREVIEW_SLOTS.release()
-        return _raster_page_response(preview, mime, page, count, frame, headers={
+        return _raster_page_response(preview, mime, page, count, frame, recognized=recognized, headers={
             "Content-Security-Policy": "default-src 'none'; sandbox",
             "X-Photo-Spread": "1" if count == 2 else "0",
             **({"X-Photo-Split": str(split)} if split is not None else {}),
@@ -830,7 +837,7 @@ def task_document_preview(
             if frame is None:
                 TIFF_PREVIEW_SLOTS.release()
         return _raster_page_response(
-            preview, "image/png", page, page_count, frame, pdf=content,
+            preview, "image/png", page, page_count, frame, pdf=content, recognized=recognized,
             headers={"Content-Disposition": 'inline; filename="source-document-page.png"'},
         )
     if suffix.casefold() in {".tif", ".tiff"}:
@@ -870,7 +877,7 @@ def task_document_preview(
             if frame is None:
                 TIFF_PREVIEW_SLOTS.release()
         return _raster_page_response(
-            preview, "image/png", page, page_count, frame,
+            preview, "image/png", page, page_count, frame, recognized=recognized,
             headers={
                 "Content-Disposition": 'inline; filename="source-document-page.png"',
                 "Content-Security-Policy": "default-src 'none'; sandbox",

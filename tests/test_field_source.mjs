@@ -49,7 +49,7 @@ function harness({ field = "inn", boxes = [{ page: 1, x: .1, y: .2, width: .3, h
   const label = { style: {}, addEventListener(n, fn) { this.listeners ||= {}; this.listeners[n] = fn; }, getBoundingClientRect() { return { left: 700, top: 90, width: 70, height: 22 }; } };
   const marker = { textContent: "1", hidden: false, dataset: { fieldSourceMarker: field, sourceValue: "123", sourceBoxes: JSON.stringify(boxes) }, style: {},
     addEventListener(n, fn) { this.listeners ||= {}; this.listeners[n] = fn; },
-    parentElement: { querySelector(sel) { return sel === "label" ? label : sel === "[data-field-source-jump]" ? jump : notice; } },
+    parentElement: { querySelector(sel) { return sel === "label" ? label : sel === "[data-field-source-jump]" ? jump : sel === "[data-field-source-notice]" ? notice : null; } },
     closest() { return null; }, getBoundingClientRect() { return { left: 700, top: 90, width: 22, height: 22 }; } };
   const input = { id: field, value: "123", addEventListener(n, fn) { this.listeners ||= {}; this.listeners[n] = fn; }, getBoundingClientRect() { return { left: 650, top: 90, width: 300, height: 30 }; } };
   const toggle = { attributes: { "aria-checked": "true" }, listeners: {}, setAttribute(k, v) { this.attributes[k] = v; }, addEventListener(n, fn) { this.listeners[n] = fn; } };
@@ -57,7 +57,7 @@ function harness({ field = "inn", boxes = [{ page: 1, x: .1, y: .2, width: .3, h
     if (sel === "[data-source-toggle]") return toggle;
     return sel === "[data-source-text-layer]" && selectable ? {} : null;
   }, getElementById(id) { return id === "source-image" ? image : id === field ? input : null; },
-    querySelectorAll(sel) { return sel === "[data-field-source-marker]" ? [marker] : []; },
+    querySelectorAll(sel) { return sel === "[data-field-source-marker], [data-field-source-pending]" ? [marker] : []; },
     createElementNS(_ns, tag) { return new SvgElement(tag); }, };
   return { jump, toggle, image, imgListeners, stage, workspace, marker, label, input, notice, pageViewer, screenOffset, windowEvents: {}, source: readFile(new URL("../app/web/static/field-source.js", import.meta.url), "utf8"), document, listeners };
 }
@@ -348,4 +348,35 @@ test("photo spreads use the decoded split for labels, both pages and gutter excl
       assert.ok(Math.abs((expectedX * 1000 - firstX) * .54 - 1) < 1e-8);
     }
   }
+});
+
+test("late, repeated and stale recovery responses cannot duplicate or move the first confirmed mark", async () => {
+  const h = harness({ boxes: [], pageJump: true, selectable: true });
+  h.image.dataset.documentFrame = "one";
+  vm.runInNewContext(await h.source, { document: h.document });
+  function receive(page, frame, value = "123") {
+    const boxes = [{ page, x: .1, y: .2, width: .3, height: .04 }];
+    h.imgListeners["source-marks"]({ detail: { page, frame, marks: { inn: { boxes, value } } } });
+  }
+  const visible = () => h.workspace.children.at(-1).querySelectorAll(".source-pointer-hit").length;
+  receive(1, "other");
+  receive(2, "one");
+  receive(1, "one", "321");
+  assert.equal(visible(), 0);
+  receive(1, "one");
+  receive(1, "one");
+  assert.equal(visible(), 1);
+  h.input.value = "edited"; h.input.listeners.input();
+  receive(1, "one");
+  assert.equal(visible(), 0);
+  h.input.value = "123"; h.input.listeners.input();
+  assert.equal(visible(), 1);
+  Object.assign(h.image.dataset, { documentFrame: "two", loadedPage: "2" });
+  h.imgListeners["source-pagechange"]();
+  receive(2, "two");
+  assert.equal(visible(), 0);
+  assert.equal(h.jump.textContent, "Стр. 1");
+  Object.assign(h.image.dataset, { documentFrame: "changed", loadedPage: "1" });
+  h.imgListeners["source-pagechange"]();
+  assert.equal(visible(), 0);
 });

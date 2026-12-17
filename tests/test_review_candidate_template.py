@@ -14,6 +14,71 @@ from app.web.templates import templates
 
 
 class ReviewCandidateTemplateTests(unittest.TestCase):
+    def test_recovery_and_manual_annotation_in_the_review_viewer(self):
+        from io import BytesIO
+        from PIL import Image
+        from app.services.review_highlights import page_highlights
+
+        root = Path(__file__).parents[1] / "app/web/static"
+        data = {"last_name": "Иванов", "first_name": "Иван", "middle_name": "Иванович", "address": "Макет"}
+        card = {k: {"value": v} for k, v in data.items()}
+        text = "Должник Иванов Иван Иванович. Должник Иванов Иван Иванович."
+        lines = [[dict(text=w, x=i / 10, y=.25, width=.09, height=.03) for i, w in enumerate(text.split())]]
+        markup = templates.env.get_template("review.html").render(
+            task=SimpleNamespace(id=1, status=TaskStatus.needs_review, scenario="person_card",
+                                 document=True, recognized=card, browser_decision=""),
+            fields=[dict(attr=k, title=k, value=v, required=False, source_boxes=[]) for k, v in data.items()],
+            TaskStatus=TaskStatus, document_preview_kind=".pdf", review_token="current",
+            request=SimpleNamespace(query_params={}, url=URL("/tasks/1")),
+            url_for=lambda *_args, **_kwargs: URL("/synthetic"),
+            ocr_retry_context=SimpleNamespace(incoming_run=None, outgoing_run=None),
+        )
+        png = BytesIO()
+        Image.new("RGB", (500, 500), "white").save(png, "PNG")
+
+        def respond(route):
+            if route.request.url.endswith("/review"):
+                route.fulfill(content_type="text/html", body=markup)
+            elif "raster=1" not in route.request.url:
+                route.abort()
+            elif route.request.headers.get("x-document-frame"):
+                self.assertEqual(route.request.headers["x-review-token"], "current")
+                route.fulfill(json={"lines": lines, "rotation": 0, "marks": page_highlights(lines, card, 1)})
+            else:
+                route.fulfill(content_type="image/png", body=png.getvalue(),
+                              headers={"X-Document-Frame": "a" * 64, "X-Document-Page-Count": "1"})
+
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch()
+            page = browser.new_page(offline=True, viewport={"width": 1500, "height": 950})
+            page.set_default_timeout(4000)
+            errors = []
+            page.on("pageerror", lambda exc: errors.append(str(exc)))
+            page.route("**/*", respond)
+            page.goto("http://127.0.0.1/review")
+            page.add_style_tag(path=root / "app.css")
+            for script in ("field-source.js", "document-text.js", "staff-controls.js"):
+                page.add_script_tag(path=root / script)
+            arrows = page.locator(".source-pointer-hit")
+            arrows.nth(2).wait_for(state="attached")
+            self.assertEqual(arrows.count(), 3)
+            place = page.locator('[data-review-key="address"] [data-source-place]')
+            place.click()
+            box = page.locator("#source-image").bounding_box()
+            page.mouse.move(box["x"] + 30, box["y"] + 150)
+            page.mouse.down()
+            page.mouse.move(box["x"] + 130, box["y"] + 175)
+            page.mouse.up()
+            self.assertEqual(arrows.count(), 4)
+            self.assertEqual(page.locator("#address").input_value(), data["address"])
+            self.assertEqual(place.inner_text(), "Убрать отметку")
+            place.click()
+            self.assertEqual(arrows.count(), 3)
+            page.locator("#last_name").fill("Изменено")
+            self.assertEqual(arrows.count(), 2)
+            self.assertFalse(errors)
+            browser.close()
+
     def test_staff_polling_waits_for_a_visible_tab(self):
         root = Path(__file__).parents[1] / "app/web/static"
         requests = []
