@@ -287,6 +287,12 @@ def approval_matches(db: Session, task: Task) -> bool:
 def _review_values(task: Task, values: dict[str, str]) -> dict[str, str]:
     # Preserve the snapshot of old approvals. New submissions never set this field.
     result = {key: (value or "").strip() for key, value in values.items() if key != "snils"}
+    if getattr(task, "scenario", None) == "person_card" and "address" in result:
+        from .fields import person_address_note
+        if person_address_note(task, result["address"], result.get("address_kind")):
+            result["address"] = result["address_kind"] = ""
+        else:
+            result["address_kind"] = "registration"
     if "snils" in (task.values or {}):
         result["snils"] = task.values["snils"]
     return result

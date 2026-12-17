@@ -14,7 +14,7 @@ from sro_robot.core.deepseek import DeepSeek, DeepSeekError, DeepSeekUnavailable
 from sro_robot.documents import get_profile
 from sro_robot.core.ocr import OcrBudget
 from sro_robot.core.models import DebtorCard
-from sro_robot.core.person_attributes import person_address_kind
+from sro_robot.core.person_attributes import keep_registration
 from sro_robot.core.native_tesseract import configure_native_tesseract
 from sro_robot.platform import SroClient
 from sro_robot.platform.errors import SroError
@@ -97,7 +97,7 @@ def _recognize_document(profile, path, budget, *, kad_source: dict | None):
         path, **limits, budget=budget, appointment_caption=True, expected_kad_case=expected_case,
     )
     if isinstance(card, DebtorCard):
-        card.address_kind = person_address_kind(card.address, card.address_kind)
+        keep_registration(card, card.address.source_excerpt)
     card.recognition_engine = "local_fallback"
     return card
 

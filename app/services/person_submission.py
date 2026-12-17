@@ -21,7 +21,7 @@ from ..settings import settings
 from . import assignments, auth, sro_person_preview, tasks
 from .artifacts import read_screenshot
 from .browser_gate import DbReviewGate, POLL_S
-from .fields import card_of, scenario_of
+from .fields import card_of, person_address_note, scenario_of
 from .sro_account_lock import sro_account_lease
 
 logger = logging.getLogger(__name__)
@@ -89,9 +89,25 @@ def address_only_save_allowed(task) -> bool:
     return os.environ.get("SRO_ADDRESS_ONLY_SAVE_TASK_ID") == str(task.id)
 
 
+def _correction_has_evidence(task, card) -> bool:
+    source = ((getattr(task, "recognized", None) or {}).get("address") or {})
+    return bool(source.get("value") == card.address.value and card.address.value
+                and not person_address_note(task, card.address.value, "registration"))
+
+
+def _allowed_address(task, card) -> bool:
+    dest = getattr(task, "preview_destination", None) or {}
+    if dest.get("resume") and dest.get("prior_address_attempt"):
+        return dest.get("address_kind") == "registration" and _correction_has_evidence(task, card)
+    return not card.address.value or (
+        card.address_kind.value == "registration"
+        and not person_address_note(task, card.address.value, card.address_kind.value)
+    )
+
+
 def prepare_address_on_create(task, card) -> bool:
     return bool(address_only_save_allowed(task) and native_address_preview_allowed(task)
-                and (card.address.value or "").strip() and card.address_kind.value)
+                and (card.address.value or "").strip() and _allowed_address(task, card))
 
 
 def can_save_address_only(task, user) -> bool:
@@ -102,7 +118,7 @@ def can_save_address_only(task, user) -> bool:
         return False
     card = card_of(task)
     scenario = scenario_of(task)
-    return bool((card.address.value or "").strip() and not scenario.submission_blockers(card))
+    return bool((card.address.value or "").strip() and _allowed_address(task, card) and not scenario.submission_blockers(card))
 
 
 def _registration_empty_review(task, user) -> bool:
@@ -118,7 +134,7 @@ def _registration_empty_review(task, user) -> bool:
             and str(task.screenshots[0]).endswith("_person_general_review.png")):
         return False
     card = card_of(task)
-    return bool(card.address_kind.value == "actual" and (card.address.value or "").strip()
+    return bool(card.address_kind.value == "actual" and _correction_has_evidence(task, card)
                 and not scenario_of(task).submission_blockers(card))
 
 
@@ -308,11 +324,13 @@ def admit(db, task, user, mode: str, review_token: str, *, prepare_address: bool
     card = card_of(task)
     if address_kind:
         if (not (card.address.value or "").strip() or card.address_kind.value
-                or address_kind not in {"registration", "postal", "actual"}):
+                or address_kind != "registration"):
             raise ValueError("Проверьте тип адреса в карточке")
         tasks.save_values(db, task, {**(task.values or {}), "address_kind": address_kind}, user.id)
         tasks.approve(db, task, user.id)
         card = card_of(task)
+    if not _allowed_address(task, card):
+        raise ValueError("Откройте сверку заново. В СРО Арбитр передаём только адрес регистрации.")
     missing = scenario.validate(card) + scenario.submission_blockers(card)
     if missing:
         raise ValueError("Проверьте поля для СРОАрбитра. " + ", ".join(missing))
@@ -384,6 +402,8 @@ def matches(db, task, actor, nonce, session_id) -> bool:
             and dest.get("principal") == tasks._sro_principal_digest(actor.sro_login)
             and dest.get("session_id") == session_id and tasks.approval_matches(db, task)):
         return False
+    if not dest.get("resume") and not _allowed_address(task, card_of(task)):
+        return False
     if dest["mode"] == "direct" and (time.time() >= dest.get("expires", 0) or not _direct_approved(db, task, actor)):
         return False
     debtor = assignments.person_window_bound_card(db, task, lock=True)
@@ -433,7 +453,7 @@ def retry_direct(db, task, user, nonce, review_token, reconciled):
         raise ValueError("Войдите заново для подключения к СРОАрбитру.")
     card = card_of(task)
     scenario = scenario_of(task)
-    if scenario.validate(card) or scenario.submission_blockers(card):
+    if not _allowed_address(task, card) or scenario.validate(card) or scenario.submission_blockers(card):
         raise ValueError("Проверьте поля для СРОАрбитра.")
     debtor = assignments.person_window_bound_card(db, task)
     task.error = ""
@@ -502,6 +522,8 @@ class SubmissionGate(DbReviewGate):
     def claim_address_save(self, url: str) -> None:
         with session_scope() as db:
             task = self._address_write_task(db, url, "requested")
+            if not _allowed_address(task, card_of(task)):
+                raise tasks.InvalidTaskTransition("Registration evidence is required for address Save")
             if time.time() >= task.preview_destination["expires"]:
                 raise tasks.InvalidTaskTransition("SRO address-only Save authorization expired")
             task.preview_destination = {
@@ -590,6 +612,7 @@ class SubmissionGate(DbReviewGate):
                     if task.browser_decision == "close":
                         return "close"
                     if (task.preview_destination.get("form") != url or not self._current(db, task)
+                            or not _allowed_address(task, card_of(task))
                             or not tasks.consume_preview_save(db, task, self.user_id, token)):
                         raise tasks.InvalidTaskTransition("Person save was not authorized")
                 # The durable save_started marker must precede even a child postback.

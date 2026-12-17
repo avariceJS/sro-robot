@@ -15,21 +15,25 @@ from sro_robot.core.models import Field
 
 
 class ReviewFieldEvidenceTests(unittest.TestCase):
-    def test_person_address_type_is_proposed_only_for_editable_work(self):
+    def test_only_explicit_registration_is_shown_on_editable_person_tasks(self):
         address = "г. Учебный, д. 12"
         task = SimpleNamespace(scenario="person_card", status=TaskStatus.needs_review, values={},
                                recognized={"address": {"value": address, "source_excerpt": "Адрес: " + address},
-                                           "address_kind": {"value": "actual", "source": "debtor_role:v1"}})
+                                           "address_kind": {"value": "registration"}})
+
         def shown():
-            return next(row for row in review_fields(task) if row.attr == "address_kind")
-        self.assertEqual(shown().value, "registration")
-        self.assertTrue(shown().warning)
+            return {row.attr: row for row in review_fields(task)}
+
+        self.assertEqual(shown()["address"].value, "")
+        self.assertEqual(shown()["address_kind"].value, "")
+        self.assertTrue(shown()["address"].omission_note)
         self.assertEqual(task.values, {})
-        task.values = {"address_kind": "postal"}
-        self.assertEqual(shown().value, "postal")
+        task.recognized["address"]["source_excerpt"] = "Адрес регистрации: " + address
+        self.assertEqual(shown()["address"].value, address)
+        task.recognized["address"]["source_excerpt"] = "Место жительства: " + address
+        self.assertIn("Фактический адрес", shown()["address"].omission_note)
         task.status = TaskStatus.awaiting_preview
-        task.values = {}
-        self.assertEqual(shown().value, "actual")
+        self.assertEqual(shown()["address"].value, address)
 
     def test_worklist_participant_uses_names_without_repeating_other_document_fields(self) -> None:
         person = SimpleNamespace(
@@ -329,9 +333,10 @@ class ReviewFieldEvidenceTests(unittest.TestCase):
         proposal = disposition_review_requisites(task, rows)
         self.assertEqual(proposal["page"], 2)
         self.assertNotIn("snils", proposal["expected"])
+        self.assertNotIn("address_kind", proposal["expected"])
         self.assertEqual(proposal["updates"], {
             "inn": "990000000041",
-            "address": "г. Учебный, ул. Тестовая, д. 7", "address_kind": "registration",
+            "address": "г. Учебный, ул. Тестовая, д. 7",
         })
         approved = {**proposal["expected"], **proposal["updates"]}
         task.values = approved

@@ -32,9 +32,9 @@ an unchanged usable text-layer page. Unknown/OCR origins remain held. See `../do
 Person/entity parsing requires context and exposes uncertainty. ID checksums do
 not establish ownership. Morphological normalization may be uncertain; original
 readings and source spans must remain reviewable. Date/case references can belong
-to earlier acts. Do not infer an apartment, digits or role. For personal
-addresses, residence is actual and an unqualified address defaults to
-registration for review. Preserve explicit postal labels and employee edits.
+to earlier acts. Do not infer an apartment, digits or role. Only use an explicitly
+labelled debtor registration for a person. Omit residence, postal and
+unqualified addresses, including addresses from older suggestions.
 Missing extraction does not establish source absence.
 
 Act-date suggestions prefer source order only within the bounded act caption,

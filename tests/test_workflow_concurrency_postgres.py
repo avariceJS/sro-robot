@@ -2691,13 +2691,18 @@ class WorkflowConcurrencyPostgreSQLTests(unittest.TestCase):
                     task.scenario = "person_card"
                     if outcome in ("card", "residence"):
                         task.recognized = {"address": {"value": "г. Тестовый, ул. Примерная, д. 1",
-                                           "source_excerpt": "место жительства: г. Тестовый,\nул. Примерная, д. 1"}}
+                                           "source_excerpt": ("место жительства" if outcome == "residence" else "адрес регистрации")
+                                           + ": г. Тестовый,\nул. Примерная, д. 1"}}
                     db.flush()
                     tasks.save_values(db, task, {
                         "last_name": "Тестов", "first_name": "Иван", "middle_name": "Петрович",
                         "inn": inn, "case_number": "А40-12345/2026", "doc_date": "14.10.2026",
                         "address": "г. Тестовый, ул. Примерная, д. 1", "address_kind": "" if outcome in ("card", "residence") else "registration",
                     }, self.user_id)
+                    if outcome == "residence":
+                        # Approval and unedited card persisted by the old version.
+                        task.values = {**task.values, "address": task.recognized["address"]["value"], "address_kind": "actual"}
+                        db.flush()
                     if not direct or outcome == "residence":
                         tasks.approve(db, task, self.user_id)
                     if outcome in ("card", "residence"):
@@ -2722,20 +2727,24 @@ class WorkflowConcurrencyPostgreSQLTests(unittest.TestCase):
                         post = {**db.get(Task, task_id).values, "review_token": token, "save_to_sro": "1"}
                     if outcome == "residence":
                         page = http.get(path).text
-                        self.assertIn('value="actual" selected', page)
-                        self.assertNotIn(">Не определён</option>", page)
-                        post["address_kind"] = "actual"
+                        self.assertIn("Фактический адрес в СРО Арбитр не передаём", page)
+                        self.assertIn("Фактический адрес в СРО Арбитр не передаём", http.get(card_path).text)
+                        with session_scope() as db:
+                            self.assertEqual(db.get(DebtorCardDraft, debtor.id).version, 1)
+                            self.assertEqual(db.get(Task, task_id).values["address_kind"], "actual")
+                        self.assertNotIn('value="actual"', page)
+                        self.assertIn('id="address" value=""', page)
+                        post.update(address="", address_kind="registration")
                     target = path + "/approve-internal-card"
                     self.assertEqual(http.post(target, data={**post, "save_and_exit": "1"}).status_code, 409)
                     response = http.post(target, data=post)
                     self.assertEqual(http.post(target, data=post).status_code, 409)
                 elif outcome == "card":
                     self.assertIn('value="sro_save"', http.get(card_path).text)
-                    self.assertIn('value="actual" selected', http.get(card_path).text)
-                    self.assertIn('value="actual" selected', http.get(path).text)
-                    # A different explicit employee choice still wins, including after Close.
+                    self.assertNotIn('value="actual"', http.get(card_path).text)
+                    self.assertNotIn('value="postal"', http.get(path).text)
                     self.assertEqual(http.post(card_path, data={**post, "action": "close"}).status_code, 303)
-                    self.assertIn('value="registration" selected', http.get(card_path).text)
+                    self.assertIn('name="sro_address_kind" value="registration"', http.get(card_path).text)
                     with session_scope() as db:
                         post["version"] = str(db.get(DebtorCardDraft, debtor.id).version)
                     response = http.post(card_path, data={**post, "source_review_token": token})
@@ -2747,9 +2756,12 @@ class WorkflowConcurrencyPostgreSQLTests(unittest.TestCase):
                     with session_scope() as db:
                         current = db.get(Task, task_id)
                         internal = assignments.person_window_bound_card(db, current)
-                        expected = "actual" if outcome == "residence" else "registration"
+                        expected = "" if outcome == "residence" else "registration"
+                        if outcome == "residence":
+                            self.assertFalse(current.values["address"])
+                            self.assertFalse(internal.values["address"]["value"])
                         self.assertEqual(current.values["address_kind"], expected)
-                        self.assertEqual(internal.values["address_kind"]["value"], expected)
+                        self.assertEqual(internal.values["address_kind"]["value"] or "", expected)
                 nonce = enqueue.call_args.args[2]
                 delivery = path + "/submit-person/redeliver"
                 self.assertEqual(http.post(delivery, data={"nonce": nonce}).status_code, 303)
@@ -2982,9 +2994,12 @@ class WorkflowConcurrencyPostgreSQLTests(unittest.TestCase):
                     else:
                         self.assertEqual((task.browser_decision, task.record_url), ("saved", url))
                         self.assertEqual(adapter.events.count("operator_save"), 1)
-                        child.assert_called_once_with(adapter, "г. Тестовый, ул. Примерная, д. 1",
-                                                      "actual" if outcome == "residence" else "registration")
-                        readback.assert_called_once()
+                        if outcome == "residence":
+                            child.assert_not_called()
+                            readback.assert_not_called()
+                        else:
+                            child.assert_called_once_with(adapter, "г. Тестовый, ул. Примерная, д. 1", "registration")
+                            readback.assert_called_once()
                 if outcome in ("existing", "close"):
                     with session_scope() as db:
                         task = db.get(Task, task_id)

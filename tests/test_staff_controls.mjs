@@ -65,6 +65,27 @@ test("failed source image preview gives staff a safe original-download fallback"
   assert.match(image.replacement.textContent, /Скачайте оригинал выше/);
 });
 
+test("registration omission note follows the employee correction", async () => {
+  const input = new EventTarget();
+  input.value = "";
+  const form = { elements: { namedItem: name => name === "address" ? input : null } };
+  const note = { closest: selector => selector === "form" ? form : null };
+  const document = {
+    addEventListener() {},
+    getElementById() { return null; },
+    querySelectorAll: selector => selector === "[data-address-omission]" ? [note] : [],
+  };
+  const source = await readFile(new URL("../app/web/static/staff-controls.js", import.meta.url), "utf8");
+  vm.runInNewContext(source, { document, window: { addEventListener() {} } });
+  assert.equal(note.hidden, false);
+  input.value = "г. Примерск, д. 1";
+  input.dispatchEvent(new Event("input"));
+  assert.equal(note.hidden, true);
+  input.value = "  ";
+  input.dispatchEvent(new Event("input"));
+  assert.equal(note.hidden, false);
+});
+
 test("assignment edit warns before leaving changed values, but allows restore and submit", async () => {
   const documentListeners = {};
   const windowListeners = {};
@@ -91,6 +112,7 @@ test("assignment edit warns before leaving changed values, but allows restore an
       if (selector === "time[data-local-time]") return [];
       if (selector === "table[data-sortable]") return [];
       if (selector === "[data-tiff-preview]") return [];
+      if (selector === "[data-address-omission]") return [];
       if (selector === "form[data-unsaved-guard]") return [form];
       if (selector === "form[data-unsaved-submit-target]") return [];
       assert.fail(`Unexpected selector ${selector}`);
@@ -157,6 +179,7 @@ test("explicit review recovery submit protects proposals without a false leave w
       if (selector === "time[data-local-time]") return [];
       if (selector === "table[data-sortable]") return [];
       if (selector === "[data-tiff-preview]") return [];
+      if (selector === "[data-address-omission]") return [];
       if (selector === "form[data-unsaved-guard]") return [guardedForm];
       if (selector === "form[data-unsaved-submit-target]") return [recoveryForm];
       assert.fail(`Unexpected selector ${selector}`);
@@ -202,6 +225,7 @@ test("server-returned unsaved values still warn before leaving the form", async 
       if (selector === "time[data-local-time]") return [];
       if (selector === "table[data-sortable]") return [];
       if (selector === "[data-tiff-preview]") return [];
+      if (selector === "[data-address-omission]") return [];
       if (selector === "form[data-unsaved-guard]") return [form];
       if (selector === "form[data-unsaved-submit-target]") return [];
       assert.fail(`Unexpected selector ${selector}`);

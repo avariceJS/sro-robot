@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING
 
 from sro_robot.core.address import COMBINED_ADDRESS_LABEL
 from sro_robot.core.models import Field, card_from_fields, confidence_at_least
-from sro_robot.core.person_attributes import person_address_kind
+from sro_robot.core.person_attributes import NO_REGISTRATION, POSTAL_ONLY, RESIDENCE_ONLY, registration_note
 from sro_robot.core.validators import digits, normalize_case_number, valid_inn
 from sro_robot.scenarios import SCENARIOS, Scenario, get_scenario
 
@@ -42,6 +42,7 @@ class ReviewField:
     source_page: int | None = None
     source_boxes: list[dict] = field(default_factory=list)
     source_value: str = ""
+    omission_note: str = ""
 
     @property
     def uncertain(self) -> bool:
@@ -89,7 +90,7 @@ def source_snils(task: Task | None) -> str:
 def review_suggestions(task: Task) -> list[dict]:
     """Repair the old compound-label suggestion using its saved source excerpt."""
     suggestions = []
-    for item in (task.recognized or {}).get("_review_suggestions_v1") or []:
+    for item in (getattr(task, "recognized", None) or {}).get("_review_suggestions_v1") or []:
         if not isinstance(item, dict):
             continue
         fields = item.get("fields") or {}
@@ -422,22 +423,42 @@ def review_fields_with_occurrence(task: Task) -> tuple[list[ReviewField], tuple[
     return rows, selected_occurrence_ref
 
 
+def person_address_note(task, value, kind, excerpt="") -> str:
+    """Check prior OCR evidence too, including submissions from stale browser tabs."""
+    recognized = getattr(task, "recognized", None) or {}
+    original = recognized.get("address") or {}
+    if not value:
+        reason = (registration_note(original["value"], original.get("source_excerpt"))
+                  if original.get("value") else original.get("warning"))
+        return reason if reason in (RESIDENCE_ONLY, POSTAL_ONLY) else NO_REGISTRATION
+    if _address_comparison_key(original.get("value") or "") == _address_comparison_key(value):
+        return registration_note(original["value"], original.get("source_excerpt"))
+    if excerpt:
+        return registration_note(value, excerpt)
+    for candidate in review_suggestions(task):
+        evidence = (candidate.get("fields") or {}).get("address") or {}
+        if _address_comparison_key(evidence.get("value") or "") == _address_comparison_key(value):
+            return registration_note(evidence["value"], evidence.get("source_excerpt"))
+    # A new employee correction is entered in the registration-only control.
+    return "" if kind == "registration" else NO_REGISTRATION
+
+
 def office_review_with_occurrence(task: Task) -> tuple[list[ReviewField], tuple[int, dict] | None]:
     rows, occurrence = review_fields_with_occurrence(task)
-    # Older approvals and review-only candidates can lack a kind. Only prefill
-    # the editable controls. Never change approval snapshots or worker input here.
     if task.scenario == "person_card" and getattr(task, "status", None) in ("needs_review", "approved"):
         controls = {row.attr: row for row in rows}
         address, kind = controls.get("address"), controls.get("address_kind")
-        if address and address.value.strip() and kind and not (task.values or {}).get("address_kind"):
-            current = card_of(task)
-            original = current.address_kind if current.address.value == address.value else Field()
-            suggestion = person_address_kind(Field(address.value, source_excerpt=address.source_excerpt), original)
-            if not kind.value or suggestion.value != kind.value:
-                kind.value = suggestion.value
-                kind.confidence = suggestion.confidence
-                kind.warning = suggestion.warning or ""
-                kind.evidence_status = "uncertain" if kind.warning else "recognized"
+        if address and kind:
+            address.title = "Адрес регистрации"
+            note = person_address_note(task, address.value, kind.value, address.source_excerpt)
+            if note:
+                address.value = address.source_value = address.source_excerpt = ""
+                address.source_page = address.source_variant = address.source_start = address.source_end = None
+                address.source_boxes = []
+                address.omission_note = note
+                address.warning = ""
+                address.evidence_status = "omitted"
+            kind.value = "" if note else "registration"
     return [row for row in rows if row.attr != "snils"], occurrence
 
 
@@ -510,7 +531,7 @@ def partial_address_hint(task: Task, rows: list[ReviewField], occurrence: tuple[
     if occurrence is None:
         return None
     shown = {row.attr: row.value for row in rows}
-    if shown.get("address"):
+    if shown.get("address") or any(row.omission_note for row in rows):
         return None
     if not matches_source_case(task, shown.get("case_number") or ""):
         return None
@@ -568,7 +589,7 @@ def _matching_disposition(task: Task, shown: dict[str, str]) -> dict | None:
 
 def disposition_review_requisites(task: Task, rows: list[ReviewField]) -> dict | None:
     """Offer an explicit office copy from one PDF occurrence for the person shown."""
-    requisites = ("inn", "address", "address_kind")
+    requisites = ("inn", "address")
     by_attr = {row.attr: row for row in rows}
     shown = {attr: row.value for attr, row in by_attr.items() if attr != "snils"}
     candidate = _matching_disposition(task, shown)
@@ -582,14 +603,15 @@ def disposition_review_requisites(task: Task, rows: list[ReviewField]) -> dict |
         attr: source[attr]["value"] for attr in requisites
         if attr in copyable and not shown[attr] and attr not in (task.values or {})
     }
-    if "address" not in updates:
-        updates.pop("address_kind", None)
+    if "address" in updates and registration_note(updates["address"], source["address"].get("source_excerpt")):
+        updates.pop("address")
+    shown.pop("address_kind", None)
     if not updates:
         return None
     return {
         "expected": shown,
         "updates": updates,
-        "labels": {attr: by_attr[attr].title for attr in updates if attr != "address_kind"},
+        "labels": {attr: by_attr[attr].title for attr in updates},
         "page": (candidate.get("role_location") or {}).get("source_page"),
     }
 

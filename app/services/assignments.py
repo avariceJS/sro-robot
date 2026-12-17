@@ -40,7 +40,7 @@ from ..db.models import (
     TaskStatus,
 )
 from . import kad_import
-from .fields import card_of, scenario_of, source_snils
+from .fields import card_of, person_address_note, scenario_of, source_snils
 from . import tasks as task_service
 
 ASSIGNMENT_FIELDS: tuple[tuple[str, str], ...] = (
@@ -644,11 +644,23 @@ def create_debtor_card_from_task(
             field.value = _validated_registry_id(entity_kind, field_name, field.value or "") or None
     if existing_source is not None and existing_source.preparation_state == "reviewed":
         current = card_to_fields(card)
-        if any(
-            str((existing_source.values.get(name) or {}).get("value") or "").strip()
+        changed = {
+            name for name in ENTITY_CARD_FIELDS[entity_kind]
+            if str((existing_source.values.get(name) or {}).get("value") or "").strip()
             != str((current.get(name) or {}).get("value") or "").strip()
-            for name in ENTITY_CARD_FIELDS[entity_kind]
-        ) or getattr(existing_source, "entity_kind", "person") != entity_kind:
+        }
+        if getattr(existing_source, "entity_kind", "person") != entity_kind:
+            raise DraftConflict("Тип должника изменился. Откройте карточку")
+        if (changed == {"address"} and entity_kind == "person" and not saved_durable
+                and existing_source.version == 1 and not card.address.value and (task.values or {}).get("address") == ""):
+            # Only reconcile the unchanged, source-bound address of a first
+            # revision after explicit review. Never erase later staff edits.
+            old = (existing_source.values.get("address") or {}).get("value")
+            if (old and old == ((task.recognized or {}).get("address") or {}).get("value")
+                    and person_address_note(task, old, "registration")):
+                values = {key: (current.get(key) or {}).get("value") or "" for key in DEBTOR_CARD_FIELDS}
+                return update_debtor_card(db, existing_source.id, user_id, 1, {**values, "address_kind": ""})
+        if changed:
             raise DraftConflict("Карточка уже проверена с другими данными. Откройте её и проверьте исправления")
         return existing_source
     raw_inn_value = str(card.inn.value or "").strip()

@@ -171,6 +171,10 @@ class SroPreviewWorkerTests(unittest.TestCase):
                     person_submission.resume(db, task, user, "current", correct_registration=True)
             dest["empty_address_review"] = "fresh"
             self.assertFalse(person_submission.can_save_address_only(task, user))
+            self.assertFalse(person_submission.can_correct_registration(task, user))
+            task.recognized = {"address": {"value": "Примерск", "source_excerpt": "Место жительства: Примерск"}}
+            self.assertFalse(person_submission.can_correct_registration(task, user))
+            task.recognized["address"]["source_excerpt"] = "Адрес регистрации: Примерск"
             self.assertTrue(person_submission.can_correct_registration(task, user))
             for key, wrong in (("address_receipt", {"row_count": "1"}), ("mode", "auto"),
                                ("prior_address_attempt", {"result": "unconfirmed"})):

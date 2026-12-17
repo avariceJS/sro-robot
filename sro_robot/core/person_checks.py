@@ -52,13 +52,14 @@ def issues(card: DebtorCard, expected_case: str | None) -> list[str]:
     scoped = [_scoped_address(section) for section in direct]
     addresses = {normalized(value) for value, _, _ in scoped if value}
     kinds = {kind for _, kind, _ in scoped if kind}
-    if (not address or card.address.warning or addresses != {address}
-            or any(warning for _, _, warning in scoped)
-            or not re.search(r"\b(?:дом|д|вл|владение)\.?\s*\d", address)
-            or not any(address in section for section in sections)):
-        problems.append("address")
-    if not card.address_kind.value or card.address_kind.warning or kinds != {card.address_kind.value}:
-        problems.append("kind")
+    if address or "registration" in kinds or card.address.source != "registration_omitted":
+        if (not address or card.address.warning or addresses != {address}
+                or any(warning for _, _, warning in scoped)
+                or not re.search(r"\b(?:дом|д|вл|владение)\.?\s*\d", address)
+                or not any(address in section for section in sections)):
+            problems.append("address")
+        if not card.address_kind.value or card.address_kind.warning or kinds != {card.address_kind.value}:
+            problems.append("kind")
     case = card.case_number.value
     if not case or card.case_number.warning or (expected_case and case != expected_case) or not _locate_case_number(first, case):
         problems.append("case")

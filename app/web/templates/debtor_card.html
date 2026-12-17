@@ -62,15 +62,15 @@
       {% elif name == 'case_number' %}<h2 class="office-form-heading">Дело и судебный акт</h2>{% endif %}
 
       {% set value = form_values.get(name, card.values.get(name, {}).get("value") or "") %}
+      {% if name == 'address' and address_note %}{% set value = '' %}{% endif %}
       {% set max_length = 64 if name == "case_number" else 512 if name in ("last_name", "first_name", "middle_name", "legal_name", "debtor_name") else 2000 %}
-      <p><label>{{ labels[name] }}<br>
+      <p><label>{{ 'Адрес регистрации' if name == 'address' and card.entity_kind == 'person' and not card_progress.record_url else labels[name] }}<br>
         {% if name == "address_kind" %}<select class="select" name="{{ name }}"><option value="">Не установлен</option><option value="registration" {% if value == "registration" %}selected{% endif %}>Регистрационный</option><option value="postal" {% if value == "postal" %}selected{% endif %}>Почтовый</option><option value="actual" {% if value == "actual" %}selected{% endif %}>Фактический</option></select>
         {% elif name in ("address", "case_number", "court") %}<textarea class="textarea" name="{{ name }}" rows="2" maxlength="{{ max_length }}">{{ value }}</textarea>
         {% else %}<input class="input" type="text" name="{{ name }}" maxlength="{{ max_length }}" value="{{ value }}">{% endif %}
-      </label>{% set field_warning = (card.values.get(name) or {}).get("warning") %}{% if field_warning and field_warning not in ('Сверьте значение с оригиналом', 'Кандидат OCR; проверьте по оригиналу перед подтверждением.') %}<span class="muted" role="note">Предупреждение распознавания: {{ field_warning }}. Сверьте поле с исходным документом.</span>{% endif %}</p>
+      </label>{% set field_warning = (card.values.get(name) or {}).get("warning") %}{% if name == 'address' and address_note %}<small class="muted" role="note" data-address-omission>{{ address_note }}</small>{% elif field_warning and field_warning not in ('Сверьте значение с оригиналом', 'Кандидат OCR; проверьте по оригиналу перед подтверждением.') %}<span class="muted" role="note">Предупреждение распознавания: {{ field_warning }}. Сверьте поле с исходным документом.</span>{% endif %}</p>
       {% if name == 'address' and direct_sro_review %}
-        {% set kind = form_values.get('address_kind') or (card.values.get('address_kind') or {}).get('value') or sro_address_kind %}
-        {% include '_sro_address_kind.html' %}
+        <input type="hidden" name="sro_address_kind" value="registration">
       {% endif %}
     {% endfor %}
     <div class="form-actions">

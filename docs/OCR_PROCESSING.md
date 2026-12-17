@@ -18,15 +18,14 @@ field names under `_review_check_v1`. Agreement cannot clear source warnings.
 Only a staff decision approves a task. Older and fallback results without
 this evidence require review. See `tests/test_kad_conveyor.py`.
 
-For a person with a nonempty address, DeepSeek proposes a type for that
-same address. A residence label such as «место жительства» means actual.
-Explicit registration takes priority over an alternative residence when
-selecting the debtor address. A correspondence address stays postal. The
-Office default for an unqualified address is registration, with a review
-notice. It is an office convention, not proof of registration. Keep staff
-choices and never use a different participant's address label. Editable
-older tasks receive a proposal without modifying their stored approval.
-See `tests/test_deepseek_recognition.py` and `test_person_submission`.
+For a person, Office only transfers a debtor address explicitly marked as
+registration in the act. A bare address, residence, birthplace or postal
+address is insufficient. Verify the label against the same occurrence of the
+address even when the model claims registration. An omitted address has no
+type and needs no Contacts save. Review explains the omission and accepts
+employee corrections in the registration field. Raw OCR and historical
+records retain their original semantics. See the synthetic cases in
+`tests/test_deepseek_recognition.py` and `test_person_submission`.
 
 The current review screens show the proposed fields and supporting excerpts.
 Only matched source text receives offsets. Native PDF spans retain Poppler

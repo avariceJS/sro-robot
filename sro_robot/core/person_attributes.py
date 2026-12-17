@@ -53,53 +53,64 @@ _LABEL = re.compile(
     re.I,
 )
 
-# Only a label directly adjoining the selected person's complete address is relevant.
-_ADDRESS_PREFIX = re.compile(
-    rf"\b(?:(?P<registration>{REGISTRATION_LABEL}|адрес регистрации \(проживания\)|"
-    r"зарегистрирован\w* по адресу|по месту регистрации|адрес прописки|прописан\w* по адресу|"
-    r"(?:адрес )?регистраци\w* по месту жительства|адрес регистрации и проживания)|"
-    r"(?P<postal>почтовый адрес|адрес для (?:направления )?(?:почтовой )?корреспонденции)|"
-    r"(?P<actual>(?:мест[оауе]|адрес(?:у|а)?) (?:фактического )?(?:жительства|проживания)|"
-    r"фактический адрес|прожива\w*(?: по адресу)?)|(?P<generic>адрес))\s*[:–—-]?\s*$",
-    re.I,
+# An address without an explicit registration label is never a registration.
+_REGISTRATION = re.compile(
+    rf"\b(?:{REGISTRATION_LABEL}|(?:адрес |место )(?:постоянной )?регистрации"
+    r"(?: (?:\(проживания\)|и проживания|по месту жительства|должника))?|"
+    r"(?:адрес |место )прописки|прописка|регистрация(?: по месту жительства)?(?: по адресу)?|"
+    r"(?:зарегистрирован(?:а|ный|ная|ного|ной)?|прописан(?:а|ный|ная|ного|ной)?)"
+    r"(?: по месту жительства| и прожива(?:ет|ющая|ющий))?(?: по адресу)?|по месту регистрации)"
+    r"\s*[:–—-]?\s*$", re.I,
 )
-DEFAULT_KIND_WARNING = "Тип адреса не уточнён. По умолчанию выбран адрес регистрации."
+_PARTY = re.compile(
+    r"\b(?:(?P<other>(?:кредитор|заявител|представител|управляющ|взыскател|судь|истец)\w*)"
+    r"|должник(?:а|у|ом|е)?|банкрот(?:а|у|ом|е)?)\b"
+)
+NO_REGISTRATION = "Адрес регистрации не подтверждён. Карточку можно сохранить без адреса."
+RESIDENCE_ONLY = "Указано место проживания. Фактический адрес в СРО Арбитр не передаём."
+POSTAL_ONLY = "Почтовый адрес в СРО Арбитр не передаём. Адрес регистрации не подтверждён."
 
 
-def _address_prefix(excerpt: str | None, value: str) -> str | None:
-    prefix, found, tail = " ".join((excerpt or "").split()).casefold().partition(value)
-    if not found or value in tail or re.match(r"[\w/⁄∕‐‑–—−-]|[.]\d", tail):
-        return None
-    return prefix
+def registration_note(value: str | None, excerpt: str | None) -> str:
+    """Return an omission reason unless this exact address follows a registration label."""
+    address = " ".join((value or "").split()).casefold()
+    prefix = " ".join((excerpt or "").split()).casefold()
+    if address:
+        prefix, found, tail = prefix.partition(address)
+        if not found or address in tail or re.match(r"[\w/⁄∕‐‑–—−-]|[.]\d", tail):
+            return NO_REGISTRATION
+        label = _REGISTRATION.search(prefix)
+        if label:
+            context = prefix[:label.start()]
+            foreign = False
+            for role in _PARTY.finditer(context):
+                if role[0] in ("должника", "банкрота") and foreign:
+                    # "Представитель должника" is still a representative.
+                    clause = re.split(r"[,.;]", context[:role.start()])[-1]
+                    if _PARTY.search(clause):
+                        continue
+                foreign = bool(role["other"])
+            if not foreign and not re.search(
+                r"\b(?:не|ранее|бывш\w*|предыдущ\w*|последн\w*|снят\w* с|отсутствует)[\s,:–—-]*$", context,
+            ):
+                return ""
+    if re.search(r"\b(?:прожива\w*|жительства|фактическ\w*)(?: по адресу| адрес)?\s*[:–—-]?\s*$", prefix):
+        return RESIDENCE_ONLY
+    if re.search(r"\b(?:почтовый адрес|корреспонденции)\s*[:–—-]?\s*$", prefix):
+        return POSTAL_ONLY
+    return NO_REGISTRATION
 
 
-def person_address_kind(address: Field, kind: Field) -> Field:
-    """Classify only the supplied debtor address, never another address on the page."""
-    value = " ".join((address.value or "").split()).casefold()
-    if not value:
-        return kind
-    prefix = _address_prefix(address.source_excerpt, value)
-    label = _ADDRESS_PREFIX.search(prefix or "")
-    kind_prefix = _address_prefix(kind.source_excerpt, value)
-    if not label and kind.source == "deepseek-flash":
-        label = _ADDRESS_PREFIX.search(kind_prefix or "")
-    if label and label.lastgroup != "generic":
-        if kind.value == label.lastgroup:
-            return kind
-        return Field(label.lastgroup, 0.8, source="address_label",
-                     source_excerpt=label[0].strip(), source_page=address.source_page)
-    if not label and kind.source == "address_label":
-        return kind
-    if not label and kind.value == "registration":
-        return kind
-    if not label and kind_prefix is not None and kind.source == "deepseek-flash":
-        # The model can also recognize less common residence wording, but
-        # only in evidence adjoining the complete selected address.
-        if kind.value == "actual" and re.search(r"(?:жительств|прожива|фактическ)[^,;:.]{0,32}[:—-]?\s*$", kind_prefix):
-            return kind
-        if kind.value == "postal" and re.search(r"(?:почтов|корреспонденц)[^,;:.]{0,32}[:—-]?\s*$", kind_prefix):
-            return kind
-    return Field("registration", 0.55, source="address_default", warning=DEFAULT_KIND_WARNING)
+def keep_registration(card, excerpt: str | None) -> None:
+    """Apply the Office policy before preparing any person card or review suggestions."""
+    note = registration_note(card.address.value, excerpt)
+    if note:
+        card.address = Field(source="registration_omitted", warning=note)
+        card.address_kind = Field()
+    else:
+        card.address.source_excerpt = excerpt
+        if card.address_kind.value != "registration":
+            card.address_kind = Field("registration", 0.8, source="address_label")
 
 
 _CITY = re.compile(r"\b(?:г\.|город|пос\.|поселок|посёлок|с\.|село|дер\.|деревня)\s*[А-ЯЁа-яё][^,;\n()]{1,55}", re.I)

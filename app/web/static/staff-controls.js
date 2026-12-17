@@ -321,19 +321,20 @@
     showApplicableFields();
   }
 
+  for (const note of document.querySelectorAll("[data-address-omission]")) {
+    const input = note.closest("form").elements.namedItem("address");
+    const showOmission = () => { note.hidden = Boolean(input.value.trim()); };
+    input.addEventListener("input", showOmission);
+    showOmission();
+  }
+
   if (review) {
     const rows = Array.from(review.querySelectorAll("[data-review-key]"), row => {
       const field = document.getElementById(row.dataset.reviewKey);
       return {row, field, initial: field.value};
     });
-    const addressKind = review.elements.namedItem("address_kind");
     const updateAttention = () => {
       const address = review.elements.namedItem("address")?.value.trim();
-      if (!debtorKind && addressKind && !addressKind.disabled) {
-        const empty = addressKind.querySelector('option[value=""]');
-        if (empty) empty.disabled = Boolean(address);
-        if (address && !addressKind.value) addressKind.value = "registration";
-      }
       for (const {row, field, initial} of rows) {
         const missing = !field.value.trim() && (row.hasAttribute("data-review-important")
           || (field.name === "address_kind" && address));

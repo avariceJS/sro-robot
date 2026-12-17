@@ -28,7 +28,7 @@ from .extract import (
     normalize_document_case_number,
 )
 from .models import DebtorCard, Field
-from .person_attributes import person_address_kind
+from .person_attributes import keep_registration
 from .source_locations import SourceLocationCollector
 
 ENGINE = "deepseek-flash"
@@ -63,15 +63,15 @@ entity_kind: person, sole_proprietor, legal_entity или null.
 Адрес выпиши полностью с индексом, населённым пунктом, домом, корпусом,
 строением, квартирой или офисом и продолжениями строк. address_kind:
 registration, actual, postal или null. Если есть явно обозначенный адрес
-регистрации должника, выбери его. Для физлица при наличии адреса обязательно
-заполни address_kind для этого же адреса. «Место жительства», «место проживания»,
-«проживает по адресу» и другие указания на проживание означают actual.
-«Зарегистрирован по адресу», «прописка», «регистрация по месту жительства»
-означают registration. Просто «адрес» без уточнений тоже означает registration
-по правилу офиса, поставь uncertain: true. Явно почтовый адрес или адрес для
-корреспонденции должника означает postal. Место рождения адресом не является.
-В quote поля address_kind включи подпись и полный адрес. Для address процитируй
-сам адрес. Не переноси тип с другого адреса или с другого участника.
+регистрации должника, выбери его. Для физлица бери ТОЛЬКО явно указанный
+адрес регистрации должника («адрес регистрации», «зарегистрирована по адресу»,
+«прописан по адресу»), даже если он идёт после другого адреса. Верни registration.
+В quote поля address_kind включи дословную подпись и полный адрес, в quote
+поля address — сам адрес. Не переноси подпись с другого адреса или участника.
+«Адрес» без уточнения, место жительства, проживание, почтовый адрес и место
+рождения не подтверждают регистрацию. Если регистрация должника не указана,
+верни null для address.value и address_kind.value. В address_kind.quote
+можно вернуть только дословную подпись пропущенного адреса, без его значения.
 case_number — номер текущего дела. doc_type — вид текущего акта коротко
 (например «определение», «решение», «судебный приказ»).
 doc_date — дата акта ДД.ММ.ГГГГ. Явная дата изготовления полного текста
@@ -298,7 +298,7 @@ class DeepSeek:
             # A fresh request sees the same source but no first-pass proposals.
             second = self._extract([*content, {"type": "text", "text": (
                 "Независимо перечитай акт и верни тот же JSON по инструкции. Проверь роль должника, "
-                "действующую фамилию, полный адрес с продолжениями и его тип, ИНН, номер дела и дату акта."
+                "действующую фамилию, только явно указанный адрес регистрации должника, ИНН, номер дела и дату акта."
             )}])
             other = _to_card(second, pages)
         except (DeepSeekError, ocr.OcrProcessingTimeout):
@@ -430,14 +430,27 @@ def _to_card(extracted: dict, pages: list[str]) -> DebtorCard | EntityDebtorCard
     for name in names:
         setattr(card, name, _field(name, extracted[name], text, kind=kind))
     if isinstance(card, DebtorCard):
-        address = card.address
-        if text and address.value and address.source_start is None:
-            # Do not use an unverified model quotation as a source label.
-            address = Field(address.value)
-            span = _quote_span(text, address.value, None)
-            if span:
-                _set_field_location(address, text, 0, *span)
-        card.address_kind = person_address_kind(address, card.address_kind)
+        address, label = card.address, card.address_kind
+        excerpt = address.source_excerpt
+        if not address.value:
+            quote = extracted["address_kind"].get("quote") or ""
+            excerpt = quote if len(quote) <= 100 and (not text or _quote_span(text, quote, None)) else None
+        elif not text:
+            excerpt = label.source_excerpt or excerpt
+        else:
+            # Bind the label to the same occurrence. The longer quote can
+            # disambiguate a repeated address but cannot override a known page.
+            start, end = address.source_start, address.source_end
+            if start is None:
+                if label.source_start is not None and label.source_page == extracted["address"].get("page"):
+                    start, end = label.source_start, label.source_end
+                else:
+                    start, end = _quote_span(text, address.value, None) or (None, None)
+            excerpt = None
+            if start is not None:
+                left = text[max(0, start - 180):start].rsplit("\f", 1)[-1]
+                excerpt = left + text[start:end] + text[end:end + 50].split("\f", 1)[0]
+        keep_registration(card, excerpt)
     return card
 
 

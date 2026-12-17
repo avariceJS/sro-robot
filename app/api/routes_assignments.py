@@ -1177,12 +1177,11 @@ def _render_debtor_card_page(
     )
     source_card = (fields.card_of(source_task) if card_entity_kind == "person" and source_task_approved
                    and source_task.scenario == "person_card" else None)
-    suggested_kind = None
-    if direct_sro_review and source_card:
+    address_note = ""
+    if direct_sro_review and source_card and form_values is None:
         address = (card.values.get("address") or {}).get("value") or ""
-        if address and address.strip() == (source_card.address.value or "").strip():
-            suggested_kind = (source_card.address_kind.value
-                              or fields.person_address_kind(source_card.address, source_card.address_kind).value)
+        kind = (card.values.get("address_kind") or {}).get("value") or source_card.address_kind.value
+        address_note = fields.person_address_note(source_task, address, kind)
     sro_source_matches_card = False
     if source_card is not None and card.preparation_state == "reviewed":
         source_values = {
@@ -1245,7 +1244,7 @@ def _render_debtor_card_page(
             ),
             "source_task_approved": source_task_approved,
             "direct_sro_review": direct_sro_review,
-            "sro_address_kind": suggested_kind,
+            "address_note": address_note,
             "source_review_token": tasks.review_token(source_task) if source_task is not None else "",
             "card_progress": assignments.debtor_card_progress(card, source_task),
             "sro_source_matches_card": sro_source_matches_card,
@@ -1293,7 +1292,9 @@ async def save_debtor_card(
     field_names = assignments.ENTITY_CARD_FIELDS.get(card.entity_kind, ()) if card is not None else ()
     values = {name: str(form.get(name, "") or "") for name in field_names}
     if card and card.entity_kind == "person" and form.get("sro_address_kind"):
-        values["address_kind"] = str(form["sro_address_kind"]) if values.get("address", "").strip() else ""
+        if form["sro_address_kind"] != "registration":
+            raise HTTPException(409, "Обновите карточку. Для физлица нужен только адрес регистрации.")
+        values["address_kind"] = "registration" if values.get("address", "").strip() else ""
     action = str(form.get("action", "confirm"))
     if (action == "test_save" and not training.active()) or (training.active() and action in {"sro_save", "sro_review", "preview"}):
         raise HTTPException(409, "Режим изменился. Откройте карточку заново.")
@@ -1400,10 +1401,8 @@ def _perform_person_card_action(request, db, user, card, version, values, action
         tasks.assert_review_token(db, source_task, str(form.get("source_review_token", "")))
     except ValueError as exc:
         raise assignments.DraftConflict("Исходное задание изменилось. Проверьте актуальные данные") from exc
-    if action == "sro_review" and values.get("address", "").strip() and not values.get("address_kind"):
-        kind = fields.card_of(source_task).address_kind.value
-        if kind:
-            values["address_kind"] = str(kind)
+    if values.get("address") and fields.person_address_note(source_task, values["address"], values.get("address_kind")):
+        values["address"] = values["address_kind"] = ""
     updated = assignments.update_debtor_card(db, card.id, user.id, version, values, confirm=True)
     assignments.sync_card_to_approved_task(db, updated, source_task, user.id, request_id_from_scope(request.scope))
     if action == "sro_review":

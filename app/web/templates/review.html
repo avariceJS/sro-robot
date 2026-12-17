@@ -661,14 +661,17 @@
           'Номер дела расходится между страницами или вариантами OCR': 'Сверьте номер дела в заголовке первой страницы.'
         } %}
         {% for f in fields %}
+        {% if task.scenario == 'person_card' and form_editable and f.attr == 'address_kind' %}
+          <input type="hidden" name="address_kind" id="address_kind" value="registration">
+        {% else %}
         {% set notice = review_notices.get(f.warning, '') %}
         {% set ambiguous_date = f.attr == 'doc_date' and f.warning == 'Дата судебного акта неоднозначна; проверьте заголовок' %}
-        {% if f.attr == 'address_kind' and f.warning == 'Тип адреса не уточнён. По умолчанию выбран адрес регистрации.' %}
-          {% set notice = f.warning %}
+        {% if f.omission_note %}
+          {% set notice = f.omission_note %}
         {% elif f.attr == 'address' and f.warning in ('Граница адреса должника не установлена', 'Не установлена явная роль должника-физлица') %}
           {% set notice = 'Сверьте полный адрес в строках с данными должника.' %}
         {% elif f.attr == 'address_kind' and f.warning == 'Не установлена явная роль должника-физлица' and not f.value %}
-          {% set notice = 'Сверьте тип адреса в данных должника. Ищите отметку о регистрации или проживании.' %}
+          {% set notice = 'Проверьте, указана ли регистрация должника.' %}
         {% elif not ambiguous_date and not notice and f.warning and not f.value and (f.required or f.warning != 'поле не найдено') %}
           {% set notice = 'Проверьте реквизит в оригинале.' %}
         {% endif %}
@@ -676,8 +679,8 @@
         {% set company_field = task.scenario == 'entity_review' and f.attr in entity_card_fields.legal_entity %}
         {% set proprietor_field = task.scenario == 'entity_review' and f.attr in entity_card_fields.sole_proprietor %}
         <div class="review-field" data-review-key="{{ f.attr }}"
-             {% if f.required or f.attr in ('inn', 'address') %}data-review-important{% endif %}
-             {% if notice or ambiguous_date or f.evidence_status == 'uncertain' or (f.attr == 'inn' and alternate_inn) %}data-review-uncertain{% endif %}
+             {% if f.required or (f.attr in ('inn', 'address') and not f.omission_note) %}data-review-important{% endif %}
+             {% if (notice and not f.omission_note) or ambiguous_date or f.evidence_status == 'uncertain' or (f.attr == 'inn' and alternate_inn) %}data-review-uncertain{% endif %}
              {% if company_field != proprietor_field and not warning_id and not f.source_boxes and not f.required and not f.choices %}data-review-field-kind="{{ 'legal_entity' if company_field else 'sole_proprietor' }}"{% endif %}>
           <div class="review-field-label">
             <label for="{{ f.attr }}">{{ f.title }}{% if f.required %} *{% endif %}</label>
@@ -695,7 +698,7 @@
             {% if f.choices %}
             <select class="select" name="{{ f.attr }}" id="{{ f.attr }}"{% if warning_id %} aria-describedby="{{ warning_id }}"{% endif %} {% if f.required and not preview_refresh_editable %}required{% endif %} {% if not form_editable %}disabled{% endif %}>
               {% if f.attr == "entity_kind" %}<option value="" {% if not f.value %}selected{% endif %}>Выберите тип должника после сверки</option>{% endif %}
-              {% if f.attr == "address_kind" and (task.scenario != "person_card" or not form_editable or not f.value) %}<option value="" {% if not f.value %}selected{% endif %}>Не определён</option>{% endif %}
+              {% if f.attr == "address_kind" %}<option value="" {% if not f.value %}selected{% endif %}>Не определён</option>{% endif %}
               {% for value, label in f.choices %}
               <option value="{{ value }}" {% if f.value == value %}selected{% endif %}>{{ label }}</option>
               {% endfor %}
@@ -710,7 +713,7 @@
               {% endif %}
             </small>
             {% endif %}
-            {% if warning_id %}<small id="{{ warning_id }}" class="muted" role="note">{{ notice }}</small>{% endif %}
+            {% if warning_id %}<small id="{{ warning_id }}" class="muted" role="note"{% if f.omission_note %} data-address-omission{% endif %}>{{ notice }}</small>{% endif %}
             {% if f.attr == 'inn' and alternate_inn %}
             <div class="field-warning">
               <label for="inn-alternate-source">Найден в документе: {{ alternate_inn.value }}</label>
@@ -724,6 +727,7 @@
             {% endif %}
           </div>
         </div>
+        {% endif %}
         {% endfor %}
     </div>
     {% if (alternate_inn and form_editable) or (disposition_review and review_editable) %}<script src="{{ url_for('static', path='review-suggestions.js') }}" defer></script>{% endif %}
