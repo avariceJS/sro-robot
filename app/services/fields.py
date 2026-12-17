@@ -429,8 +429,7 @@ def office_review_with_occurrence(task: Task) -> tuple[list[ReviewField], tuple[
     if task.scenario == "person_card" and getattr(task, "status", None) in ("needs_review", "approved"):
         controls = {row.attr: row for row in rows}
         address, kind = controls.get("address"), controls.get("address_kind")
-        supplied_kind = (task.values or {}).get("address_kind")
-        if address and address.value.strip() and kind and not supplied_kind:
+        if address and address.value.strip() and kind and not (task.values or {}).get("address_kind"):
             current = card_of(task)
             original = current.address_kind if current.address.value == address.value else Field()
             suggestion = person_address_kind(Field(address.value, source_excerpt=address.source_excerpt), original)
