@@ -385,6 +385,9 @@ class KadSourceIdentityPostgreSQLTests(unittest.TestCase):
                 self.assertTrue(tasks.claim_unleased_task(db, task))
                 card = DebtorCard()
                 card.last_name = Field("СинтетическийДолжник")
+                # One employee correction to an explicitly labelled address.
+                card.address = Field("г. Учебный, д. 1", source_excerpt="Адрес регистрации: г. Учебный, д. 1")
+                card.address_kind = Field("registration")
                 task.recognized = {**task.recognized, **card_to_fields(card)}
                 tasks.transition_task_status(task, TaskStatus.needs_review)
                 db.flush()
@@ -392,6 +395,8 @@ class KadSourceIdentityPostgreSQLTests(unittest.TestCase):
                 if task_id == second:
                     values["address"] = "Закрытый тестовый реквизит"
                 tasks.save_values(db, task, values, owner)
+                self.assertEqual(task.values["address"], values["address"])
+                self.assertEqual(task.values["address_kind"], "registration")
                 tasks.approve(db, task, owner)
                 tasks.approve(db, task, owner)
             debtor = DebtorCardDraft(display_name="Private synthetic", source_task_id=one,
