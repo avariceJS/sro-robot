@@ -663,7 +663,9 @@
         {% for f in fields %}
         {% set notice = review_notices.get(f.warning, '') %}
         {% set ambiguous_date = f.attr == 'doc_date' and f.warning == 'Дата судебного акта неоднозначна; проверьте заголовок' %}
-        {% if f.attr == 'address' and f.warning in ('Граница адреса должника не установлена', 'Не установлена явная роль должника-физлица') %}
+        {% if f.attr == 'address_kind' and f.warning == 'Тип адреса не уточнён. По умолчанию выбран адрес регистрации.' %}
+          {% set notice = f.warning %}
+        {% elif f.attr == 'address' and f.warning in ('Граница адреса должника не установлена', 'Не установлена явная роль должника-физлица') %}
           {% set notice = 'Сверьте полный адрес в строках с данными должника.' %}
         {% elif f.attr == 'address_kind' and f.warning == 'Не установлена явная роль должника-физлица' and not f.value %}
           {% set notice = 'Сверьте тип адреса в данных должника. Ищите отметку о регистрации или проживании.' %}
@@ -693,7 +695,7 @@
             {% if f.choices %}
             <select class="select" name="{{ f.attr }}" id="{{ f.attr }}"{% if warning_id %} aria-describedby="{{ warning_id }}"{% endif %} {% if f.required and not preview_refresh_editable %}required{% endif %} {% if not form_editable %}disabled{% endif %}>
               {% if f.attr == "entity_kind" %}<option value="" {% if not f.value %}selected{% endif %}>Выберите тип должника после сверки</option>{% endif %}
-              {% if f.attr == "address_kind" %}<option value="" {% if not f.value %}selected{% endif %}>Не определён</option>{% endif %}
+              {% if f.attr == "address_kind" and (task.scenario != "person_card" or not form_editable or not f.value) %}<option value="" {% if not f.value %}selected{% endif %}>Не определён</option>{% endif %}
               {% for value, label in f.choices %}
               <option value="{{ value }}" {% if f.value == value %}selected{% endif %}>{{ label }}</option>
               {% endfor %}

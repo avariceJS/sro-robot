@@ -322,7 +322,9 @@ def admit(db, task, user, mode: str, review_token: str, *, prepare_address: bool
     if not external:
         raise ValueError("Войдите заново для подключения к СРОАрбитру.")
     debtor = assignments.create_debtor_card_from_task(db, task.id, user.id)
-    if address_kind:
+    # A previous internal save may predate the address type shown at review.
+    if card.address.value and card.address_kind.value:
+        address_kind = card.address_kind.value
         stored_kind = (debtor.values.get("address_kind") or {}).get("value")
         if stored_kind and stored_kind != address_kind:
             raise assignments.DraftConflict("Тип адреса изменился. Откройте карточку должника")

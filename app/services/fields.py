@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING
 
 from sro_robot.core.address import COMBINED_ADDRESS_LABEL
 from sro_robot.core.models import Field, card_from_fields, confidence_at_least
+from sro_robot.core.person_attributes import person_address_kind
 from sro_robot.core.validators import digits, normalize_case_number, valid_inn
 from sro_robot.scenarios import SCENARIOS, Scenario, get_scenario
 
@@ -423,6 +424,21 @@ def review_fields_with_occurrence(task: Task) -> tuple[list[ReviewField], tuple[
 
 def office_review_with_occurrence(task: Task) -> tuple[list[ReviewField], tuple[int, dict] | None]:
     rows, occurrence = review_fields_with_occurrence(task)
+    # Older approvals and review-only candidates can lack a kind. Only prefill
+    # the editable controls. Never change approval snapshots or worker input here.
+    if task.scenario == "person_card" and getattr(task, "status", None) in ("needs_review", "approved"):
+        controls = {row.attr: row for row in rows}
+        address, kind = controls.get("address"), controls.get("address_kind")
+        supplied_kind = (task.values or {}).get("address_kind")
+        if address and address.value.strip() and kind and not supplied_kind:
+            current = card_of(task)
+            original = current.address_kind if current.address.value == address.value else Field()
+            suggestion = person_address_kind(Field(address.value, source_excerpt=address.source_excerpt), original)
+            if not kind.value or suggestion.value != kind.value:
+                kind.value = suggestion.value
+                kind.confidence = suggestion.confidence
+                kind.warning = suggestion.warning or ""
+                kind.evidence_status = "uncertain" if kind.warning else "recognized"
     return [row for row in rows if row.attr != "snils"], occurrence
 
 

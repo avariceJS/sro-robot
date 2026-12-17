@@ -69,7 +69,7 @@
         {% else %}<input class="input" type="text" name="{{ name }}" maxlength="{{ max_length }}" value="{{ value }}">{% endif %}
       </label>{% set field_warning = (card.values.get(name) or {}).get("warning") %}{% if field_warning and field_warning not in ('Сверьте значение с оригиналом', 'Кандидат OCR; проверьте по оригиналу перед подтверждением.') %}<span class="muted" role="note">Предупреждение распознавания: {{ field_warning }}. Сверьте поле с исходным документом.</span>{% endif %}</p>
       {% if name == 'address' and direct_sro_review %}
-        {% set kind = form_values.get('address_kind') or sro_address_kind or (card.values.get('address_kind') or {}).get('value') %}
+        {% set kind = form_values.get('address_kind') or (card.values.get('address_kind') or {}).get('value') or sro_address_kind %}
         {% include '_sro_address_kind.html' %}
       {% endif %}
     {% endfor %}

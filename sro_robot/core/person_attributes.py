@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from datetime import date
 
 from . import validators
+from .models import Field
 from .address import COMBINED_ADDRESS_LABEL, UNIT_NUMBER_PATTERN, closes_personal_data_parenthesis
 
 
@@ -51,6 +52,56 @@ _LABEL = re.compile(
     r"прожива\w*\s*(?:по\s+адресу)?|фактическ\w*\s+адрес)\s*[:—-]\s*",
     re.I,
 )
+
+# Only a label directly adjoining the selected person's complete address is relevant.
+_ADDRESS_PREFIX = re.compile(
+    rf"\b(?:(?P<registration>{REGISTRATION_LABEL}|адрес регистрации \(проживания\)|"
+    r"зарегистрирован\w* по адресу|по месту регистрации|адрес прописки|прописан\w* по адресу|"
+    r"(?:адрес )?регистраци\w* по месту жительства|адрес регистрации и проживания)|"
+    r"(?P<postal>почтовый адрес|адрес для (?:направления )?(?:почтовой )?корреспонденции)|"
+    r"(?P<actual>(?:мест[оауе]|адрес(?:у|а)?) (?:фактического )?(?:жительства|проживания)|"
+    r"фактический адрес|прожива\w*(?: по адресу)?)|(?P<generic>адрес))\s*[:–—-]?\s*$",
+    re.I,
+)
+DEFAULT_KIND_WARNING = "Тип адреса не уточнён. По умолчанию выбран адрес регистрации."
+
+
+def _address_prefix(excerpt: str | None, value: str) -> str | None:
+    prefix, found, tail = " ".join((excerpt or "").split()).casefold().partition(value)
+    if not found or value in tail or re.match(r"[\w/⁄∕‐‑–—−-]|[.]\d", tail):
+        return None
+    return prefix
+
+
+def person_address_kind(address: Field, kind: Field) -> Field:
+    """Classify only the supplied debtor address, never another address on the page."""
+    value = " ".join((address.value or "").split()).casefold()
+    if not value:
+        return kind
+    prefix = _address_prefix(address.source_excerpt, value)
+    label = _ADDRESS_PREFIX.search(prefix or "")
+    kind_prefix = _address_prefix(kind.source_excerpt, value)
+    if not label and kind.source == "deepseek-flash":
+        label = _ADDRESS_PREFIX.search(kind_prefix or "")
+    if label and label.lastgroup != "generic":
+        if kind.value == label.lastgroup:
+            return kind
+        return Field(label.lastgroup, 0.8, source="address_label",
+                     source_excerpt=label[0].strip(), source_page=address.source_page)
+    if not label and kind.source == "address_label":
+        return kind
+    if not label and kind.value == "registration":
+        return kind
+    if not label and kind_prefix is not None and kind.source == "deepseek-flash":
+        # The model can also recognize less common residence wording, but
+        # only in evidence adjoining the complete selected address.
+        if kind.value == "actual" and re.search(r"(?:жительств|прожива|фактическ)[^,;:.]{0,32}[:—-]?\s*$", kind_prefix):
+            return kind
+        if kind.value == "postal" and re.search(r"(?:почтов|корреспонденц)[^,;:.]{0,32}[:—-]?\s*$", kind_prefix):
+            return kind
+    return Field("registration", 0.55, source="address_default", warning=DEFAULT_KIND_WARNING)
+
+
 _CITY = re.compile(r"\b(?:г\.|город|пос\.|поселок|посёлок|с\.|село|дер\.|деревня)\s*[А-ЯЁа-яё][^,;\n()]{1,55}", re.I)
 _STREET = re.compile(r"\b(?:ул\.|улица|проспект|пр\.|пер\.|переулок|ш\.|шоссе|наб\.|набережная)\s*[А-ЯЁа-яё0-9][^,;\n()]{1,65}", re.I)
 _HOUSE = re.compile(r"\b(?:д\.|дом|домовладение)\s*№?\s*\d+[а-яёa-z]?(?:[/\-]\d+[а-яёa-z]?)?\b", re.I)

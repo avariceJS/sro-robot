@@ -15,6 +15,22 @@ from sro_robot.core.models import Field
 
 
 class ReviewFieldEvidenceTests(unittest.TestCase):
+    def test_person_address_type_is_proposed_only_for_editable_work(self):
+        address = "г. Учебный, д. 12"
+        task = SimpleNamespace(scenario="person_card", status=TaskStatus.needs_review, values={},
+                               recognized={"address": {"value": address, "source_excerpt": "Адрес: " + address},
+                                           "address_kind": {"value": "actual", "source": "debtor_role:v1"}})
+        def shown():
+            return next(row for row in review_fields(task) if row.attr == "address_kind")
+        self.assertEqual(shown().value, "registration")
+        self.assertTrue(shown().warning)
+        self.assertEqual(task.values, {})
+        task.values = {"address_kind": "postal"}
+        self.assertEqual(shown().value, "postal")
+        task.status = TaskStatus.awaiting_preview
+        task.values = {}
+        self.assertEqual(shown().value, "actual")
+
     def test_worklist_participant_uses_names_without_repeating_other_document_fields(self) -> None:
         person = SimpleNamespace(
             scenario="person_card",

@@ -2678,8 +2678,9 @@ class WorkflowConcurrencyPostgreSQLTests(unittest.TestCase):
             for outcome, inn in (("card", "990000061012"), ("manual", "990000061196"),
                                  ("existing", "990000061260"), ("close", "990000061333"),
                                  ("resume", "990000061407"), ("direct", "990000061580"),
-                                 ("unknown", "990000061654"), ("drift", "990000061728")):
-                direct = outcome in ("direct", "unknown", "drift")
+                                 ("residence", "990000061809"), ("unknown", "990000061654"),
+                                 ("drift", "990000061728")):
+                direct = outcome in ("direct", "residence", "unknown", "drift")
                 child.reset_mock()
                 readback.reset_mock()
                 task_id = self.create_task_with_status(TaskStatus.needs_review)
@@ -2688,15 +2689,18 @@ class WorkflowConcurrencyPostgreSQLTests(unittest.TestCase):
                 with session_scope() as db:
                     task = db.get(Task, task_id)
                     task.scenario = "person_card"
+                    if outcome in ("card", "residence"):
+                        task.recognized = {"address": {"value": "г. Тестовый, ул. Примерная, д. 1",
+                                           "source_excerpt": "место жительства: г. Тестовый,\nул. Примерная, д. 1"}}
                     db.flush()
                     tasks.save_values(db, task, {
                         "last_name": "Тестов", "first_name": "Иван", "middle_name": "Петрович",
                         "inn": inn, "case_number": "А40-12345/2026", "doc_date": "14.10.2026",
-                        "address": "г. Тестовый, ул. Примерная, д. 1", "address_kind": "" if outcome == "card" else "registration",
+                        "address": "г. Тестовый, ул. Примерная, д. 1", "address_kind": "" if outcome in ("card", "residence") else "registration",
                     }, self.user_id)
-                    if not direct:
+                    if not direct or outcome == "residence":
                         tasks.approve(db, task, self.user_id)
-                    if outcome == "card":
+                    if outcome in ("card", "residence"):
                         debtor = assignments.create_debtor_card_from_task(db, task_id, self.user_id)
                         card_path = f"/debtors/{debtor.id}"
                         post = {key: (debtor.values.get(key) or {}).get("value") or ""
@@ -2716,17 +2720,36 @@ class WorkflowConcurrencyPostgreSQLTests(unittest.TestCase):
                 if direct:
                     with session_scope() as db:
                         post = {**db.get(Task, task_id).values, "review_token": token, "save_to_sro": "1"}
+                    if outcome == "residence":
+                        page = http.get(path).text
+                        self.assertIn('value="actual" selected', page)
+                        self.assertNotIn(">Не определён</option>", page)
+                        post["address_kind"] = "actual"
                     target = path + "/approve-internal-card"
                     self.assertEqual(http.post(target, data={**post, "save_and_exit": "1"}).status_code, 409)
                     response = http.post(target, data=post)
                     self.assertEqual(http.post(target, data=post).status_code, 409)
                 elif outcome == "card":
                     self.assertIn('value="sro_save"', http.get(card_path).text)
+                    self.assertIn('value="actual" selected', http.get(card_path).text)
+                    self.assertIn('value="actual" selected', http.get(path).text)
+                    # A different explicit employee choice still wins, including after Close.
+                    self.assertEqual(http.post(card_path, data={**post, "action": "close"}).status_code, 303)
+                    self.assertIn('value="registration" selected', http.get(card_path).text)
+                    with session_scope() as db:
+                        post["version"] = str(db.get(DebtorCardDraft, debtor.id).version)
                     response = http.post(card_path, data={**post, "source_review_token": token})
                 else:
                     response = http.post(path + "/submit-person", data=data)
                 self.assertEqual(response.status_code, 303, response.text)
                 self.assertEqual(http.post(path + "/submit-person", data=data).status_code, 409)
+                if outcome in ("card", "residence"):
+                    with session_scope() as db:
+                        current = db.get(Task, task_id)
+                        internal = assignments.person_window_bound_card(db, current)
+                        expected = "actual" if outcome == "residence" else "registration"
+                        self.assertEqual(current.values["address_kind"], expected)
+                        self.assertEqual(internal.values["address_kind"]["value"], expected)
                 nonce = enqueue.call_args.args[2]
                 delivery = path + "/submit-person/redeliver"
                 self.assertEqual(http.post(delivery, data={"nonce": nonce}).status_code, 303)
@@ -2959,7 +2982,8 @@ class WorkflowConcurrencyPostgreSQLTests(unittest.TestCase):
                     else:
                         self.assertEqual((task.browser_decision, task.record_url), ("saved", url))
                         self.assertEqual(adapter.events.count("operator_save"), 1)
-                        child.assert_called_once_with(adapter, "г. Тестовый, ул. Примерная, д. 1", "registration")
+                        child.assert_called_once_with(adapter, "г. Тестовый, ул. Примерная, д. 1",
+                                                      "actual" if outcome == "residence" else "registration")
                         readback.assert_called_once()
                 if outcome in ("existing", "close"):
                     with session_scope() as db:

@@ -45,6 +45,56 @@ class DeepSeekRecognitionTests(unittest.TestCase):
             inn=("990000000041", "ИНН 990000000041"),
         )
 
+    def test_address_kind_follows_only_the_selected_address(self):
+        address = "г. Примерный, ул. Садовая, д. 17"
+        for label, expected in (
+            ("место жительства", "actual"), ("проживает по адресу", "actual"),
+            ("адрес фактического проживания", "actual"), ("место проживания", "actual"),
+            ("зарегистрирована по адресу", "registration"), ("адрес регистрации", "registration"),
+            ("место жительства по регистрации", "registration"),
+            ("регистрация по месту жительства", "registration"),
+            ("почтовый адрес", "postal"), ("адрес для корреспонденции", "postal"),
+            ("адрес", "registration"),
+        ):
+            with self.subTest(label=label):
+                page = (TEXT + "Кредитор, адрес регистрации: г. Иной, д. 2.\n"
+                        "Должник, место рождения: г. Примерный, " + label + ":\n"
+                        + address.replace(" ул.", "\nул.") + ". Почтовый адрес суда: г. Судебный.")
+                for model_kind in (None, "actual" if expected != "actual" else "registration"):
+                    data = fields(address=(address, address), address_kind=(model_kind, address))
+                    card = deepseek._to_card(data, [page])
+                    self.assertEqual(card.address_kind.value, expected)
+                    self.assertEqual(card.address.value, address)
+                    self.assertEqual(bool(card.address_kind.warning), label == "адрес")
+
+    def test_missing_kind_is_defaulted_only_for_a_present_person_address(self):
+        address = "г. Примерный, ул. Центральная, д. 5"
+        page = TEXT + "Место жительства кредитора: г. Иной. Должник, " + address
+        for kind in (None, "invalid"):
+            data = fields(address=(address, address), address_kind=(kind, None))
+            card = deepseek._to_card(data, [page])
+            self.assertEqual(card.address_kind.value, "registration")
+            self.assertTrue(card.address_kind.warning)
+            self.assertEqual(card.address_kind.source, "address_default")
+        self.assertFalse(deepseek._to_card(fields(), [page]).address_kind.value)
+        company = fields(entity_kind=("legal_entity", "ООО"), address=(address, address))
+        self.assertFalse(deepseek._to_card(company, [page]).address_kind.value)
+        no_quote = fields(address=(address, "Адрес регистрации: " + address))
+        card = deepseek._to_card(no_quote, [TEXT + "Место жительства: " + address])
+        self.assertEqual(card.address_kind.value, "actual")
+        self.assertTrue(card.address.warning)
+
+    def test_prefix_of_a_different_address_cannot_supply_a_label(self):
+        address = "г. Примерный, ул. Садовая, д. 1"
+        for suffix in ("0", "/2", "-Б", "А"):
+            for kind, label in ((None, "Проживает"), ("actual", "Место жительства"), ("postal", "Почтовый адрес")):
+                quote = label + ": " + address + suffix
+                data = fields(address=(address, address), address_kind=(kind, quote))
+                card = deepseek._to_card(data, [TEXT + quote])
+                self.assertEqual(card.address_kind.source, "address_default")
+        photo = fields(address=(address, address), address_kind=("actual", "Проживает по адресу: " + address))
+        self.assertEqual(deepseek._to_card(photo, []).address_kind.value, "actual")
+
     def test_native_pdf_is_sent_as_text_and_proves_caption(self):
         source = source_payload(
             actDate="2026-02-10", selectionReason=kad_import.PDF_DATE_CHECK,

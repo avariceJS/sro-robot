@@ -18,6 +18,16 @@ field names under `_review_check_v1`. Agreement cannot clear source warnings.
 Only a staff decision approves a task. Older and fallback results without
 this evidence require review. See `tests/test_kad_conveyor.py`.
 
+For a person with a nonempty address, DeepSeek proposes a type for that
+same address. A residence label such as «место жительства» means actual.
+Explicit registration takes priority over an alternative residence when
+selecting the debtor address. A correspondence address stays postal. The
+Office default for an unqualified address is registration, with a review
+notice. It is an office convention, not proof of registration. Keep staff
+choices and never use a different participant's address label. Editable
+older tasks receive a proposal without modifying their stored approval.
+See `tests/test_deepseek_recognition.py` and `test_person_submission`.
+
 The current review screens show the proposed fields and supporting excerpts.
 Only matched source text receives offsets. Native PDF spans retain Poppler
 geometry. Model-reported photo quotes have no verified boxes. For a dated KAD
@@ -156,8 +166,8 @@ two readings agree on the case, the named person and the value. Conflicting
 identifiers hold the supplemental identity. When both left-page readings show
 filing and identifier labels but leave the person form empty, a higher-resolution
 crop of the filing header is read with two OCR passes and subjected to the same
-case, participant and field checks. An untyped address can be shown
-without selecting its type. Two matching corporate bankruptcy captions can
+case, participant and field checks. Raw evidence may lack a type. The editable
+Office form applies the person address convention above. Two matching corporate bankruptcy captions can
 select the organization form and retain the literal legal-form wording even
 when the full name is illegible. Reported acts and party requests do not
 establish the current debtor. Biographical details from a request to declare a
