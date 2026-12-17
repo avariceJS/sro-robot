@@ -419,6 +419,24 @@ def _field(key: str, data: dict, text: str, *, kind: str) -> Field:
     return field
 
 
+def _omitted_address_label(card: DebtorCard) -> str | None:
+    """Explain a missing quote only from a label adjoining the verified debtor INN."""
+    inn = card.inn
+    if not inn.value or inn.warning or inn.source_start is None:
+        return None
+    # DeepSeek can leave both the value and quote null. No address value is
+    # reconstructed. Never search across parties, prose or page boundaries.
+    context = card.raw_text[inn.source_start:inn.source_end + 100].split("\f", 1)[0]
+    match = re.search(
+        r"(?<!\d)" + r"\s*".join(inn.value) + r"(?!\d)[\s,;.]*"
+        r"(?:СНИЛС[\s:№-]*(?:\d[\s\-‐–—]*){11}[\s,;.]+)?"
+        r"(?P<label>место\s+(?:жительства|проживания)|адрес\s+проживания|"
+        r"фактический\s+адрес|проживает\s+по\s+адресу|почтовый\s+адрес|"
+        r"адрес\s+для\s+корреспонденции)\s*[:–—-]", context, re.I,
+    )
+    return match["label"] if match else None
+
+
 def _to_card(extracted: dict, pages: list[str]) -> DebtorCard | EntityDebtorCard:
     proposed_kind = extracted["entity_kind"].get("value")
     kind = proposed_kind if proposed_kind in ("person", "legal_entity", "sole_proprietor") else ""
@@ -434,7 +452,10 @@ def _to_card(extracted: dict, pages: list[str]) -> DebtorCard | EntityDebtorCard
         excerpt = address.source_excerpt
         if not address.value:
             quote = extracted["address_kind"].get("quote") or ""
-            excerpt = quote if len(quote) <= 100 and (not text or _quote_span(text, quote, None)) else None
+            if quote.strip() and len(quote) <= 100 and (not text or _quote_span(text, quote, None)):
+                excerpt = quote
+            else:
+                excerpt = _omitted_address_label(card)
         elif not text:
             excerpt = label.source_excerpt or excerpt
         else:

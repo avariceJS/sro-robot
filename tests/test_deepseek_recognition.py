@@ -57,6 +57,20 @@ class DeepSeekRecognitionTests(unittest.TestCase):
                 card = deepseek._to_card(fields(address=(address, address)), [page])
                 self.assertEqual((card.address.value, card.address_kind.value), (address, "registration"))
 
+    def test_omission_explanation_uses_verified_identity_when_both_quotes_are_null(self):
+        for gap in (", ", ", СНИЛС 112-233-445 95,\n"):
+            page = "Должник, ИНН 990000000041" + gap + "место жительства: г. Учебный, д. 2"
+            card = deepseek._to_card(self.fields, [page])
+            self.assertIn("Фактический адрес", card.address.warning)
+            self.assertFalse(card.address.value or card.address_kind.value)
+        quoted = {**self.fields, "address_kind": {"value": None, "quote": "Почтовый адрес"}}
+        card = deepseek._to_card(quoted, [page + ". Почтовый адрес: г. Учебный, д. 4"])
+        self.assertIn("Почтовый адрес", card.address.warning)
+        for gap in (", Кредитор, ", "\f", ", представитель должника, "):
+            page = "Должник, ИНН 990000000041" + gap + "место жительства: г. Учебный, д. 2"
+            card = deepseek._to_card(self.fields, page.split("\f"))
+            self.assertNotIn("Фактический адрес", card.address.warning)
+
     def test_registration_in_reasoning_does_not_inherit_caption_role(self):
         address = "г. Учебный, д. 5"
         caption = "Арбитражный суд в составе судьи Примерова А.А.\nУСТАНОВИЛ:\n"
