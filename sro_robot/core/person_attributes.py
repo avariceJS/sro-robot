@@ -81,7 +81,9 @@ def registration_note(value: str | None, excerpt: str | None) -> str:
             return NO_REGISTRATION
         label = _REGISTRATION.search(prefix)
         if label:
-            context = prefix[:label.start()]
+            # A judge or applicant in the caption does not own the debtor
+            # biography that opens a different section of the act.
+            context = re.split(r"\b(?:установил|определил|решил|постановил)[ао]?\s*:", prefix[:label.start()])[-1]
             foreign = False
             for role in _PARTY.finditer(context):
                 if role[0] in ("должника", "банкрота") and foreign:

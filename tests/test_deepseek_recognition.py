@@ -57,6 +57,17 @@ class DeepSeekRecognitionTests(unittest.TestCase):
                 card = deepseek._to_card(fields(address=(address, address)), [page])
                 self.assertEqual((card.address.value, card.address_kind.value), (address, "registration"))
 
+    def test_registration_in_reasoning_does_not_inherit_caption_role(self):
+        address = "г. Учебный, д. 5"
+        caption = "Арбитражный суд в составе судьи Примерова А.А.\nУСТАНОВИЛ:\n"
+        biography = ("Макетова Анна Ивановна (место рождения: г. Учебный, "
+                     "зарегистрирована по адресу: " + address + ")")
+        data = fields(address=(address, address), address_kind=("registration", "зарегистрирована по адресу: " + address))
+        person = deepseek._to_card(data, [caption + biography])
+        self.assertEqual((person.address.value, person.address_kind.value), (address, "registration"))
+        creditor = deepseek._to_card(data, [caption + "Представитель кредитора " + biography])
+        self.assertFalse(creditor.address.value)
+
     def test_generic_and_residence_labels_cannot_be_promoted_by_model(self):
         address = "г. Примерный, ул. Садовая, д. 1"
         for label in ("Адрес", "Место жительства", "место рождения", "Фактический адрес",
