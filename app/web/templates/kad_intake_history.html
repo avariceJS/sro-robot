@@ -3,7 +3,7 @@
 {% block title %}Очередь сверки КАД — СРО-робот{% endblock %}
 {% block content %}
 <header class="app-page-heading">
-  <div><h1>Очередь сверки КАД</h1><p class="muted">Мои поступления из КАД · по одному заданию на каждый принятый акт</p></div>
+  <h1>Очередь сверки КАД</h1>
   <div class="actions"><a class="quiet-link" href="/intake-history">{{ icon('history') }}История загрузок</a>
     <a class="btn" data-variant="outline" href="/debtors/intake">{{ icon('plus') }}Добавить дела</a></div>
 </header>
@@ -14,7 +14,7 @@
          class="panel app-worklist kad-receipts" aria-label="Принятые акты КАД">
   <nav class="kad-tabs" aria-label="Этап обработки">
     {% for key,title in [('all','Все')] + stages.items()|list %}
-    {% if totals[key] or key in ('all','review','held','processing','finished','problem',view) %}
+    {% if totals[key] or key in ('all',view) %}
     <a href="?source=kad&amp;view={{ key }}" data-stage="{{ key }}"{% if view == key %} aria-current="page"{% endif %}>{{ title }} <span>{{ totals[key] }}</span></a>
     {% endif %}{% endfor %}
   </nav>
@@ -24,12 +24,11 @@
     {% endif %}
     {% if totals.review and view in ('all','review') %}
     <a href="/kad-review/next" class="btn" data-variant="primary">Начать сверку →</a>
-    <span class="muted">Сначала самые ранние поступления</span>
     {% elif view == 'held' %}<span>Откройте дело, чтобы продолжить с сохранёнными правками.</span>
     {% elif view == 'problem' %}<span>Откройте задание и проверьте причину перед повтором.</span>
     {% elif totals.processing and view in ('processing','all') %}<span>Идёт обработка. Очередь обновляется автоматически.</span>
     {% elif totals.held and view in ('all','review') %}<a href="?source=kad&amp;view=held">Перейти к отложенным →</a>
-    {% else %}<span class="muted">Очередь обновляется автоматически</span>{% endif %}
+    {% endif %}
     {% if acts %}<a class="kad-export-page" href="/kad-review/results.xlsx?page={{ page }}&amp;view={{ view }}">{{ icon('file') }}Скачать страницу в Excel</a>{% endif %}
   </div>
   {% if acts %}
@@ -56,8 +55,13 @@
         <td role="cell">
           <strong data-group="{{ act.stage if act.stage in ('previous', 'closed') else act.group }}">{{ act.group_title if act.review or act.stage in ('previous', 'closed') else act.status }}</strong>
           {% if act.failure %}<small>{{ act.failure }}</small>{% endif %}
-          {% if act.review and act.reasons %}<small>{{ act.reasons|join(' · ') }}</small>{% endif %}
-          {% if act.review and act.second %}<small>{{ act.second }}</small>{% endif %}
+          {% if act.review and act.lookup == 'ambiguous' %}<small class="field-warning">Возможен дубль в СРО.</small>{% endif %}
+          {% if act.review and act.reasons %}
+          <details class="queue-reasons" id="reasons-{{ act.task_id }}"><summary>Что сверить ({{ act.reasons|length }})</summary>
+            {% for reason in act.reasons %}<small>{{ reason }}</small>{% endfor %}
+          </details>
+          {% endif %}
+          {% if act.review and act.second and not act.second_matches %}<small>{{ act.second }}</small>{% endif %}
           {% if act.lookup == 'unavailable' %}<small>СРО не ответил. Проверим перед записью.</small>{% endif %}
         </td>
         <td role="cell"><div class="kad-destinations">

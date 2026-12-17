@@ -2733,7 +2733,7 @@ class WorkflowConcurrencyPostgreSQLTests(unittest.TestCase):
                             self.assertEqual(db.get(DebtorCardDraft, debtor.id).version, 1)
                             self.assertEqual(db.get(Task, task_id).values["address_kind"], "actual")
                         self.assertNotIn('value="actual"', page)
-                        self.assertIn('id="address" value=""', page)
+                        self.assertRegex(page, r'<textarea [^>]*name="address" id="address"[^>]*></textarea>')
                         post.update(address="", address_kind="registration")
                     target = path + "/approve-internal-card"
                     self.assertEqual(http.post(target, data={**post, "save_and_exit": "1"}).status_code, 409)

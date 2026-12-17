@@ -14,7 +14,7 @@
     {% if draft.source_task_id %}· <a href="{{ url_for('task_page', task_id=draft.source_task_id) }}">{{ 'Проверить исходное задание КАД' if draft.values.get('_kad_prepared') else 'Задание-источник назначения ' ~ draft.source_task_id }}</a>
     {% if card_source_id and card_source_id != draft.source_task_id %}· <a href="{{ url_for('task_page', task_id=card_source_id) }}">Задание-источник карточки {{ card_source_id }}</a>{% endif %}
     {% elif card_source_id %}· Карточка подготовлена из задания {{ card_source_id }} (источник назначения не связан) · <a href="{{ url_for('task_page', task_id=card_source_id) }}">Открыть источник карточки</a>
-    {% else %}· Создано из проверенной карточки{% endif %}</p>
+    {% endif %}</p>
   {% if local_person_window and draft.debtor_card and draft.debtor_card.entity_kind == 'person' and draft.debtor_card.preparation_state == 'reviewed' %}
   {% with sro_preview_url = '/assignments/' ~ draft.id ~ '/sro-person-preview', preview_action = 'Просмотр карточки должника в СРОАрбитре' %}
     {% include '_sro_person_preview.html' %}
@@ -142,7 +142,7 @@
     <div id="assignment-court-picker" class="office-form-wide" {% if court_lookup_url %}data-options-url="{{ court_lookup_url }}"{% endif %}>
       <label for="assignment-court">Арбитражный суд</label>
       <input class="input" id="assignment-court" type="search" name="arbitration_court" maxlength="2000" value="{{ form_values.get('arbitration_court', draft.values.get('arbitration_court', '')) }}" autocomplete="off">
-      {% if court_lookup_url %}<button type="button" id="assignment-court-search">Найти суд по делу и дате акта</button>{% endif %}
+      {% if court_lookup_url %}<button type="button" id="assignment-court-search" title="По номеру дела и дате акта">Найти суд</button>{% endif %}
       <p id="assignment-court-status" class="muted" role="status" aria-live="polite"></p>
       {% if court_lookup_url %}<p id="assignment-court-option" hidden><button type="button" id="assignment-court-apply">Подставить найденный суд</button></p>{% endif %}
     </div>

@@ -3,7 +3,7 @@
 {% block title %}История загрузок — СРО-робот{% endblock %}
 {% block content %}
 <header class="app-page-heading">
-  <div><h1>История загрузок</h1><p class="muted">Файлы с компьютера и партии документов всех сотрудников</p></div>
+  <div><h1>История загрузок</h1><p class="muted">Загрузки всех сотрудников</p></div>
   <div class="actions"><a href="{{ url_for('intake_history_page').include_query_params(source='kad') }}">Мои поступления из КАД</a>
     <a class="btn" data-variant="primary" href="/debtors/intake?registry=mixed#document-upload">{{ icon('mixed') }}Загрузить документы</a></div>
 </header>

@@ -610,12 +610,12 @@
     {% if review_editable and kad_source %}
     {% if kad_check %}
     {% if kad_check.reasons %}
-    <div class="kad-review-tips">
-      <strong>{{ 'Что сверить в новом документе' if next_act else 'Что сверить в этом документе' }}</strong>
+    <details class="kad-review-tips">
+      <summary>{{ 'Что сверить в новом документе' if next_act else 'Что сверить' }} ({{ kad_check.reasons|length }}){% if kad_check.focus %} · {{ kad_check.focus|join(', ') }}{% endif %}</summary>
       <ul>{% for reason in kad_check.reasons %}<li>{{ reason }}</li>{% endfor %}</ul>
-    </div>
+    </details>
     {% endif %}
-    {% if kad_check.second %}<p>{{ kad_check.second }}{% for f in fields if f.attr in kad_check.differences %} · {{ f.title }}{% endfor %}</p>{% endif %}
+    {% if kad_check.second and not kad_check.second_matches %}<p>{{ kad_check.second }}{% for f in fields if f.attr in kad_check.differences %} · {{ f.title }}{% endfor %}</p>{% endif %}
     {% endif %}
     {% if kad_hint == 'ambiguous' %}<p class="field-warning">Возможен дубль. Проверьте личность должника в СРО.</p>
     {% elif kad_hint == 'unavailable' %}<p>СРО не ответил. Перед записью повторим поиск дублей.</p>
@@ -649,7 +649,7 @@
           <div class="review-field-label">
             <label for="review-issuing-court">Суд в акте</label>
             <span class="field-source-marker" data-field-source-marker="review-issuing-court" data-field-source-title="Суд в акте" data-source-boxes="{{ issuing_court.source_boxes|default([], true)|tojson|forceescape }}" data-source-value="{{ issuing_court.value|forceescape }}" aria-hidden="true"></span>
-            <button type="button" class="primary-link" data-source-place hidden>Указать на странице</button>
+            <button type="button" class="primary-link" data-source-place hidden>{{ icon('scan') }}<span>Указать на странице</span></button>
             <small class="field-source-notice" data-field-source-notice="review-issuing-court" role="status" hidden></small>
           </div>
           <div><input id="review-issuing-court" type="text" value="{{ issuing_court.value }}" readonly></div>
@@ -690,7 +690,7 @@
                   data-field-source-title="{{ f.title|forceescape }}" data-source-boxes="{{ boxes|tojson|forceescape }}"
                   data-source-value="{{ f.source_value|default(f.value, true)|forceescape }}" aria-hidden="true"></span>
             <button type="button" class="primary-link" data-field-source-jump hidden></button>
-            <button type="button" class="primary-link" data-source-place hidden>Указать на странице</button>
+            <button type="button" class="primary-link" data-source-place hidden>{{ icon('scan') }}<span>Указать на странице</span></button>
             <small class="field-source-notice" data-field-source-notice="{{ f.attr }}" role="status" aria-live="polite" hidden></small>
             {% endif %}
           </div>
@@ -703,6 +703,8 @@
               <option value="{{ value }}" {% if f.value == value %}selected{% endif %}>{{ label }}</option>
               {% endfor %}
             </select>
+            {% elif f.attr == 'address' %}
+            <textarea class="textarea" rows="2" name="address" id="address"{% if warning_id %} aria-describedby="{{ warning_id }}"{% endif %}{% if not form_editable %} disabled{% endif %}>{{ f.value }}</textarea>
             {% else %}
             <input class="input" type="text" name="{{ f.attr }}" id="{{ f.attr }}" value="{{ f.value }}"{% if warning_id %} aria-describedby="{{ warning_id }}"{% endif %} {% if f.attr == "case_number" %}maxlength="64" {% endif %}{% if not form_editable %}disabled{% endif %}>
             {% endif %}
@@ -745,7 +747,6 @@
     {% if not (pipeline and debtor_review and unlinked) %}<button type="submit" formaction="{{ review_action }}" formmethod="post" class="btn" data-variant="{{ variant }}">{{ "Подтвердить только карточку" if debtor_review else "Подтвердить" }}</button>{% endif %}
     {%- endmacro %}
     {% set direct_actions = direct_save_available and not open_sro_form_available and unlinked %}
-    {% if pipeline and debtor_review %}<p class="muted">Сохраните карточку или отложите дело, чтобы перейти к следующему.</p>{% endif %}
     <div class="actions review-submit">
       {% if direct_actions or (open_sro_form_available and not matching_debtor) or (pipeline and debtor_review and unlinked) %}
       <button type="submit" formaction="{{ local_action }}" formmethod="post" class="btn" data-variant="outline" name="save_and_exit" value="1">{{ 'Сохранить у нас' if pipeline else 'Сохранить на нашем сайте' if open_sro_form_available else 'Сохранить в нашей системе' }}</button>
@@ -753,7 +754,7 @@
       {% if direct_actions %}
       <button type="submit" formaction="{{ advance_action }}" formmethod="post" class="btn" data-variant="primary" name="{{ 'save_to_test' if test_mode else 'save_to_sro' }}" value="1">{{ 'Сохранить в СРО' if pipeline else 'Сохранить в СРОАрбитре' }}</button>
       {% if test_mode %}<p class="muted">Карточка сохранится в тестовой базе и тестовом СРОАрбитре.</p>
-      {% else %}<p class="muted">При сохранении в СРОАрбитре робот проверит дубли и запишет данные без дополнительного подтверждения. Копия останется в нашей системе.</p>{% endif %}
+      {% else %}<p class="muted">После проверки дублей робот сохранит карточку в СРО без дополнительного подтверждения. Копия останется у нас.</p>{% endif %}
       {% if can_prepare_assignment %}
       <details class="office-disclosure"><summary>Назначение по этому акту</summary>
       {% if assignment_needs_act_check %}<p>Сверьте основание для назначения с резолютивной частью PDF.</p>{% endif %}
@@ -787,7 +788,7 @@
       {% endif %}
       {% endif %}
       {% if pipeline and debtor_review %}
-      <button type="submit" formaction="{{ advance_action }}" formmethod="post" formnovalidate name="defer_kad" value="1" class="btn" data-variant="outline">Отложить</button>
+      <button type="submit" formaction="{{ advance_action }}" formmethod="post" formnovalidate name="defer_kad" value="1" title="Отложить и перейти к следующему делу" class="btn" data-variant="ghost">Отложить</button>
       {% endif %}
     </div>
     {% elif preview_refresh_editable %}

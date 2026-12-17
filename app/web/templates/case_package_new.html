@@ -3,7 +3,6 @@
 {% block content %}
 <div class="panel decision">
   <h1>Создать папку дела</h1>
-  <p>Документы и назначения добавляются вручную.</p>
   {% if error %}<p class="field-warning" role="alert">{{ error }}</p>{% endif %}
   <form method="post" action="{{ url_for('create_case_package') }}" class="form-grid">
     <input type="hidden" name="employee" value="{{ user.id }}">

@@ -2,14 +2,14 @@
 {% block title %}Вход — СРО-робот{% endblock %}
 {% block content %}
 <div class="card login-panel">
-  <header>{{ brand() }}<h1>Вход в систему</h1></header>
+  <header>{{ brand() }}<h1>Вход через СРОАрбитр</h1></header>
   <section>
   {% if error %}
   <div class="alert" data-variant="destructive" role="alert">{{ icon('circle-alert') }}<section><p>{{ error }}</p></section></div>
   {% endif %}
   <form method="post" action="{{ url_for('login_submit') }}">
     <div class="field">
-      <label for="login">Логин СРОАрбитр</label>
+      <label for="login">Логин</label>
       <input class="input"
         type="text"
         id="login"
@@ -22,7 +22,7 @@
       >
     </div>
     <div class="field">
-      <label for="password">Пароль СРОАрбитр</label>
+      <label for="password">Пароль</label>
       <input class="input" type="password" id="password" name="password" required autocomplete="current-password">
     </div>
     <button type="submit" class="btn" data-variant="primary">Войти</button>

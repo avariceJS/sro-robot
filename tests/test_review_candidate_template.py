@@ -63,6 +63,7 @@ class ReviewCandidateTemplateTests(unittest.TestCase):
             arrows.nth(2).wait_for(state="attached")
             self.assertEqual(arrows.count(), 3)
             place = page.locator('[data-review-key="address"] [data-source-place]')
+            self.assertEqual(place.get_attribute("aria-label"), "Указать на странице · address")
             place.click()
             box = page.locator("#source-image").bounding_box()
             page.mouse.move(box["x"] + 30, box["y"] + 150)
@@ -77,6 +78,30 @@ class ReviewCandidateTemplateTests(unittest.TestCase):
             page.locator("#last_name").fill("Изменено")
             self.assertEqual(arrows.count(), 2)
             self.assertFalse(errors)
+            browser.close()
+
+    def test_queue_refresh_keeps_open_review_reasons_on_the_same_task(self):
+        root = Path(__file__).parents[1] / "app/web/static"
+        section = """
+            <section id="kad-receipts" data-poll-preserve-focus hx-get="/update"
+                     hx-trigger="refresh" hx-select="#kad-receipts" hx-swap="outerHTML">
+              <details id="reasons-7" class="queue-reasons"><summary>Check</summary>Old</details>
+            </section>"""
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch()
+            page = browser.new_page(offline=True, service_workers="block")
+            page.set_default_timeout(4000)
+            page.route("**/*", lambda route: route.fulfill(content_type="text/html", body=(
+                section.replace("Old", "Updated") if route.request.url.endswith("/update") else section
+            )))
+            page.goto("http://office.test/queue")
+            page.add_script_tag(path=root / "staff-controls.js")
+            page.add_script_tag(path=root / "htmx.min.js")
+            summary = page.locator("#reasons-7 summary")
+            summary.click()
+            page.locator("#kad-receipts").dispatch_event("refresh")
+            page.locator("#reasons-7[open]").filter(has_text="Updated").wait_for()
+            self.assertTrue(summary.evaluate("element => document.activeElement === element"))
             browser.close()
 
     def test_staff_polling_waits_for_a_visible_tab(self):
@@ -363,22 +388,18 @@ class ReviewCandidateTemplateTests(unittest.TestCase):
                 self.assertNotIn("private diagnostic", rendered)
 
     def test_partial_address_from_selected_candidate_is_displayed_without_prefill(self) -> None:
-        template_text = (Path(__file__).parents[1] / "app/web/templates/review.html").read_text()
-        template = Environment(loader=DictLoader({
-            "base.html": "{% block content %}{% endblock %}",
-            "review.html": template_text,
-        }), autoescape=True).get_template("review.html")
+        template = templates.env.get_template("review.html")
         context = dict(
             task=SimpleNamespace(id=1, status=TaskStatus.approved, scenario="person_card", document=None),
             fields=[{"attr": "address", "title": "Адрес", "value": ""}],
             partial_address="г. Учебный, Учебная область <пример>",
-            TaskStatus=TaskStatus, request=SimpleNamespace(query_params={}),
+            TaskStatus=TaskStatus, request=SimpleNamespace(query_params={}, url=URL("/tasks/1")),
             url_for=lambda *_args, **_kwargs: URL("/synthetic"),
             ocr_retry_context=SimpleNamespace(incoming_run=None, outgoing_run=None),
         )
         rendered = template.render(**context)
         self.assertIn("Фрагмент адреса в акте. г. Учебный, Учебная область &lt;пример&gt;", rendered)
-        self.assertIn('name="address" id="address" value=""', rendered)
+        self.assertRegex(rendered, r'<textarea [^>]*name="address" id="address"[^>]*></textarea>')
         self.assertNotIn('data-review-suggestion-copy="address"', rendered)
         pdf = template.render(**context, document_preview_kind=".pdf", partial_address_page=2)
         self.assertIn('data-review-source-page="2" href="/synthetic#page=2"', pdf)

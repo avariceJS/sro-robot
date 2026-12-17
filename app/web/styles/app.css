@@ -106,7 +106,7 @@
   .office-fields label, .review-field-label { @apply font-medium text-foreground; }
   .office-fields > p > label, .office-fields section > label, .office-fields .office-form-wide > label { @apply block; }
   .office-fields input:not([type="hidden"]), .office-fields select, .office-fields textarea,
-  .review-fields input:not([type="hidden"]), .review-fields select {
+  .review-fields input:not([type="hidden"]), .review-fields textarea, .review-fields select {
     @apply rounded-md border-input px-2.5 py-2 focus:border-sro-brand focus:ring-2 focus:ring-blue-100;
   }
   .office-fields button:not([type="submit"]) { @apply my-1 text-sm; }
@@ -143,16 +143,25 @@
 
   .review-workspace { column-gap: clamp(16px,2.4vw,36px); }
   .review-workspace:not(:has(.review-source)) { grid-template-columns: minmax(0,1fr); }
-  .review-fields > h2 { margin-bottom: 16px; }
-  .review-field [data-field-source-jump] { margin-top: .35rem; }
-  .review-workspace .review-source { background: var(--surface); border: 0; padding: 1rem; border-radius: 10px; margin: 0; }
+  .review-fields > h2 { margin-bottom: 12px; }
+  .review-field-label button:is([data-source-place],[data-field-source-jump]) {
+    min-height: 26px; padding: 2px 6px; border: 0; background: transparent;
+    color: var(--office-accent); font-size: 13px; font-weight: 540; box-shadow: none;
+  }
+  .review-field-label button:is([data-source-place],[data-field-source-jump]):hover { text-decoration: underline; }
+  .review-field-label .place-icon span { @apply sr-only; }
+  .review-field-label [data-source-place]:not(.place-icon) .icon { display: none; }
+  .review-field-label button.place-icon { padding: 3px 5px; color: var(--office-muted); }
+  .review-field-label button.place-icon:is(:hover,:focus-visible) { color: var(--primary); background: var(--muted); }
+  .review-field-label button[data-source-place]:not([hidden]) + .field-source-notice { font-size: 12px; margin: 0; }
+  .review-workspace .review-source { background: var(--surface); border: 0; padding: 0; border-radius: 10px; margin: 0; }
   .review-source .image-tools { align-items: center; gap: .35rem; }
   .review-source .image-tools button { min-width: 2.45rem; height: 2.45rem; padding: 0 .65rem; border-radius: 7px; }
   .review-source [data-image-rotate] { font-size: 1.35rem; }
   .review-source [data-page-count="1"] .tiff-page-tools { display: none; }
   .review-source .image-preview-viewport { background: var(--sidebar); border: 0; height: clamp(28rem, calc(100vh - 16rem), 60rem); }
   .review-source .source-image-stage { box-shadow: 0 2px 6px #16394e18; }
-  .review-field.needs-attention :is(input:not([type=hidden]),select):not(:focus) {
+  .review-field.needs-attention :is(input:not([type=hidden]),textarea,select):not(:focus) {
     border-color: var(--warning); background-color: var(--warn-bg);
   }
   .review-field .field-warning, .review-field small[role=note] { font-size: .925rem; }
@@ -162,13 +171,10 @@
   @media (max-width: 640px) {
     .review-fields .review-field { grid-template-columns: minmax(0,1fr); gap: .35rem; }
     .review-fields .review-field-label { padding: 0; }
-    .review-workspace .review-source { padding: .7rem; }
   }
   @media (max-width: 520px) {
     .form-actions > :is(button, .btn), #review-form > .actions > button { @apply w-full text-center; }
     .review-source .section-heading { @apply gap-1; }
-    .review-source .tiff-page-tools { @apply grid grid-cols-2; }
-    .review-source .tiff-page-tools [data-tiff-page-label] { @apply col-span-full row-start-1; }
     .review-source .tiff-page-tools button { @apply px-1 text-sm; }
   }
   .review-field { @apply grid grid-cols-[minmax(0,1fr)_minmax(0,2fr)] items-start gap-3 border-b border-border py-1.5; overflow-wrap: anywhere; }
@@ -295,7 +301,7 @@
   #kad-case-work span { flex: 1 1 16rem; }
   #kad-case-work a { font-weight: 550; }
   .kad-search-status[data-quiet] { @apply sr-only; }
-  .kad-search-tools, .intake-links { @apply flex flex-wrap items-baseline gap-x-5 gap-y-2 text-muted-foreground; }
+  .kad-search-tools { @apply flex flex-wrap items-baseline gap-x-5 gap-y-2 text-muted-foreground; }
   .kad-search-tools { @apply mt-4; }
   .kad-search-tools details label { @apply mt-2 flex items-center gap-2; }
   .kad-search-tools summary, .office-disclosure summary { @apply cursor-pointer font-medium; }
@@ -371,6 +377,7 @@
 .office-record .missing-field-list { background: var(--warn-bg); border-radius: 8px; padding: 10px 14px; color: var(--warning); margin-bottom: 14px; }
 .office-fields .office-form-heading { font-size: 18px; border-color: var(--border); padding-block: 4px 10px; }
 .office-fields :is(input,textarea,select) { font-size: 15px; }
+.office-fields [data-entity-kind-select],.app-filters select.select { display: block; width: 100%; min-width: 0; }
 .office-fields textarea { min-height: 46px; }
 #debtor-edit-form > p:has(textarea[name=address]):not(:has(+ p select[name=address_kind])) { grid-column: 1/-1; }
 #assignment-edit-form section[aria-labelledby=assignment-debtor-heading] { grid-column: 1/-1; }
@@ -384,8 +391,22 @@
 #task-status.badge { padding: 0; }
 #task-status.badge::before { display: none; }
 .review-header .review-header-meta { font-size: 14px; }
-.review-fields .review-field { padding-block: 8px; }
-.review-field :is(input,select) { margin-top: 0; }
+.review-fields .review-field { padding-block: 6px; }
+.kad-review-tips { margin-bottom: 8px; }
+.kad-review-tips summary { line-height: 1.5; }
+.kad-review-tips summary::marker { color: currentColor; }
+.review-source .tiff-page-tools { justify-content: center; gap: 12px; font-size: 14px; }
+.review-source .tiff-page-tools button { width: 36px; padding: 0; }
+@media (min-width: 961px) {
+  .review-source .section-heading:has(+ .tiff-preview) { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+  .review-source .image-tools,.review-source .tiff-page-tools { margin-top: 0; }
+  #review-form > .review-submit { gap: 8px; margin-top: 12px; }
+  #review-form > .review-submit > button { padding-inline: 10px; }
+}
+#review-form > .review-submit > p { margin: 0; font-size: 13px; }
+
+.review-field :is(input,textarea,select) { margin-top: 0; }
+.review-field textarea { width: 100%; min-height: 3.75rem; field-sizing: content; resize: vertical; font-size: 14px; }
 .office-fields .form-actions,#review-form > .actions { background: var(--surface); }
 @media (min-width: 961px) and (min-height: 740px) {
   .office-fields .form-actions:not(:has(details[open])) {

@@ -37,9 +37,24 @@
   if (document.getElementById("kad-receipts") || document.getElementById("kad-personal-summary")) {
     document.addEventListener("htmx:beforeSwap", event => {
       const target = event.detail.target;
-      if (target?.matches("[data-poll-preserve-focus]") && target.contains(document.activeElement)) {
+      if (!target?.matches("[data-poll-preserve-focus]")) return;
+      const focused = document.activeElement;
+      const summary = focused?.closest("details.queue-reasons > summary");
+      if (target.contains(focused) && !summary) {
         event.preventDefault();
+        return;
       }
+      if (!event.detail.shouldSwap) return;
+      const open = Array.from(target.querySelectorAll("details.queue-reasons[open]"), row => row.id);
+      if (!open.length && !summary) return;
+      const focusedId = summary?.parentElement.id;
+      document.addEventListener("htmx:afterSwap", () => {
+        for (const id of open) {
+          const row = document.getElementById(id);
+          if (row) row.open = true;
+        }
+        if (focusedId) document.getElementById(focusedId)?.querySelector("summary")?.focus({ preventScroll: true });
+      }, { once: true });
     });
   }
   if (pollWarning) {
@@ -311,7 +326,7 @@
     const optionalRows = review.querySelectorAll("[data-review-field-kind]");
     const showApplicableFields = () => {
       for (const row of optionalRows) {
-        const input = row.querySelector("input");
+        const input = row.querySelector("input,textarea");
         row.hidden = Boolean(debtorKind.value && debtorKind.value !== row.dataset.reviewFieldKind
           && !input.value.trim() && document.activeElement !== input);
       }

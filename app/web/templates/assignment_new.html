@@ -11,11 +11,11 @@
     {% if appointment_source_values.get('hearing_date') %}<span>Следующее заседание {{ appointment_source_values.get('hearing_date') }}</span>{% endif %}
     {% if filing_actor_for_review %}<span>В заявлении указано ФИО: {{ filing_actor_for_review }}. Сверьте по акту, является ли этот человек должником.</span>{% endif %}</div>
   {% elif cards %}
-  <p class="muted">Из карточки переносятся подтверждённые номер дела и суд. Арбитражный управляющий выбирается отдельно.</p>
+  <p class="muted">Номер дела и суд возьмём из карточки. Арбитражный управляющий выбирается отдельно.</p>
   {% endif %}
   <form method="get" action="{{ url_for('new_assignment_page') }}" class="filters app-filters search-only">
     {% if source_task_id|default(none) %}<input type="hidden" name="task_id" value="{{ source_task_id }}">{% endif %}
-    <label>Карточка должника<input class="input" type="search" name="q" value="{{ query }}" maxlength="120" placeholder="ФИО, наименование, ИНН, ОГРН/ОГРНИП, КПП или дело" autofocus></label>
+    <label>Карточка должника<input class="input" type="search" title="По ФИО, наименованию, номеру дела, ИНН, ОГРН/ОГРНИП или КПП" name="q" value="{{ query }}" maxlength="120" placeholder="ФИО, название, ИНН или дело" autofocus></label>
     <button class="btn" data-variant="primary" type="submit">Найти карточку</button>
     {% if query %}<a href="{{ url_for('new_assignment_page').include_query_params(task_id=source_task_id, q='') if source_task_id|default(none) else url_for('new_assignment_page') }}">Показать все карточки</a>{% endif %}
   </form>

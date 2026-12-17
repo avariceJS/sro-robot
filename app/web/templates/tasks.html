@@ -30,8 +30,7 @@
   {% if local_review_result == 'duplicate' %}
   <p role="status" class="field-warning">Карточка уже есть. Правки сохранены в задании.</p>
   {% endif %}
-  <div class="kad-intake-grid">
-  <div class="kad-entry">
+  <div class="kad-entry panel">
   <div class="tabs kad-search-tabs">
     <nav role="tablist" aria-label="Режим поиска" aria-orientation="horizontal" data-variant="line">
       {{ tab('kad-single', 'Одно дело', true) }}
@@ -101,6 +100,7 @@
     <p id="kad-manual-search" hidden><a href="https://kad.arbitr.ru/" target="_blank" rel="noopener noreferrer">Открыть КАД вручную</a></p>
     <div id="kad-receipt-recovery" class="mt-2" hidden><button type="button" class="btn-secondary">Проверить приём PDF</button></div>
     <p id="kad-new-search-tab" hidden><a href="{{ url_for('tasks_page').include_query_params(**({'registry': registry} if registry in ('persons', 'organizations', 'assignments') else {})) }}" target="_blank" rel="noopener">Открыть поиск в новой вкладке</a></p>
+    <p class="kad-background-note">Оставьте вкладку открытой до получения PDF.</p>
   <div id="kad-candidate-choices" aria-live="polite"></div>
   <details id="kad-queue" hidden>
     <summary>Список в этом браузере <span id="kad-list-summary"></span></summary>
@@ -121,13 +121,6 @@
       <button type="button" class="btn-secondary" id="kad-export" hidden>Результаты списка в Excel</button>
     </div>
   </details>
-  </div>
-  <aside class="kad-overview card" aria-label="Мои дела из КАД">
-    <section id="kad-personal-summary" hx-get="/kad-review/summary" hx-trigger="load, every 8s" hx-swap="innerHTML" data-poll-preserve-focus>
-      <a href="/intake-history?source=kad" target="_blank" rel="noopener">Открыть очередь сверки ↗</a>
-    </section>
-    <p class="kad-background-note">{{ icon('history') }}<span>До приёма PDF оставьте эту вкладку открытой. Сверка откроется в соседней вкладке.</span></p>
-  </aside>
   </div>
   <script src="{{ url_for('static', path='kad-helper-launch.js') }}?v={{ review_asset_versions['kad-helper-launch.js'] }}" defer></script>
   <script src="{{ url_for('static', path='kad-pipeline.js') }}?v={{ review_asset_versions['kad-pipeline.js'] }}" defer></script>
@@ -184,8 +177,8 @@
     {% endif %}
     {% endif %}
     <details id="upload-options" class="my-3 text-sm text-muted-foreground">
-      <summary class="cursor-pointer">Параметры загрузки<span class="upload-reprocess-active"> · Повторное OCR включено</span></summary>
-      <p class="mt-2"><label class="inline-option"><input type="checkbox" class="input" name="new_processing_run"> Создать новые задания OCR для тех же файлов</label><br>
+      <summary class="cursor-pointer">Параметры загрузки<span class="upload-reprocess-active"> · Повторное распознавание включено</span></summary>
+      <p class="mt-2"><label class="inline-option"><input type="checkbox" class="input" name="new_processing_run"> Распознать эти файлы заново</label><br>
       <small>Сначала проверьте результат предыдущей загрузки.</small></p>
     </details>
     {% if not mixed_upload %}
@@ -221,25 +214,25 @@
 </div>
 {% else %}
 </details>
+  <aside class="kad-overview" aria-label="Мои дела из КАД">
+    <section id="kad-personal-summary" hx-get="/kad-review/summary" hx-trigger="load, every 8s" hx-swap="innerHTML" data-poll-preserve-focus>
+      <a href="/intake-history?source=kad" target="_blank" rel="noopener">Открыть очередь сверки ↗</a>
+    </section>
+  </aside>
 </div>
 {% endif %}
 {% endif %}
 {% if not mixed_upload %}
 <section class="panel app-worklist intake-worklist" aria-labelledby="intake-title">
   {% if not operation_ids %}
-  <div class="section-heading">
-    <h2 id="intake-title">Документы</h2>
-    <div class="intake-links">
-      <a href="{{ url_for('intake_history_page') }}">{{ icon('history') }}История загрузок</a>
-    </div>
-  </div>
+  <a class="quiet-link journal-history" href="{{ url_for('intake_history_page') }}">{{ icon('history') }}История загрузок</a>
   {% endif %}
   {% if rejected_task_id %}
   <p class="worklist-note" role="status">Задание №{{ rejected_task_id }} отклонено.{% if rejected_task_url %} <a href="{{ rejected_task_url }}">Открыть задание</a>{% endif %}</p>
   {% endif %}
   {% if not operation_ids %}
   <details class="office-journal"{% if status_filter or rejected_task_id or request.query_params.get('registry') or page > 1 or previous_url %} open{% endif %}>
-    <summary>Журнал всех заданий<span class="muted">Все сотрудники и источники</span></summary>
+    <summary id="intake-title">Журнал всех заданий</summary>
   {% endif %}
     {% include "task_rows.html" %}
   {% if not operation_ids %}</details>{% endif %}

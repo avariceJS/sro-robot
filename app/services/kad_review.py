@@ -45,6 +45,13 @@ def held(request, user_id):
     return previous.get("tasks", []) if previous.get("employee") == user_id else []
 
 
+_REVIEW_FOCUS = {
+    "name": "ФИО", "role": "роль должника не подтверждена", "inn": "ИНН", "address": "адрес",
+    "kind": "тип адреса", "case": "номер дела", "date": "дата акта", "source": "оригинал",
+    "changed": "правки", "conflict": "расхождения",
+}
+
+
 def report(task):
     evidence = (task.recognized or {}).get("_review_check_v1") or {}
     reasons = list(evidence.get("issues", [])) if evidence else ["source"]
@@ -54,6 +61,8 @@ def report(task):
         reasons.append("changed")
     return {
         "reasons": [LABELS[key] for key in reasons if key in LABELS],
+        "focus": [_REVIEW_FOCUS[key] for key in reasons if key in _REVIEW_FOCUS],
+        "second_matches": evidence.get("second") == "same",
         "second": {"same": "Повторный разбор совпал", "different": "Есть расхождения",
                    "unavailable": "Повторный разбор недоступен"}.get(evidence.get("second"), ""),
         "differences": evidence.get("differences", []),

@@ -1,7 +1,6 @@
 {% extends "base.html" %}
 {% block title %}Папки дел — СРО-робот{% endblock %}
 {% block content %}
-<p><a href="{{ url_for('tasks_page') }}#intake-title">← Документы</a></p>
 <div class="page-heading app-page-heading"><h1>Папки дел</h1><a class="btn" data-variant="primary" href="{{ url_for('new_case_package_page') }}">Создать папку</a></div>
 {% if notice %}<p role="status">Папка создана.</p>{% endif %}
 <div class="panel app-worklist">

@@ -146,10 +146,14 @@
       if (item.place) {
         item.place.hidden = !enabled || unavailable || !loadedPage || !item.input.value || (searching && !placed && !item.stale)
           || (!placed && !item.stale && !!item.sourcePage && placing !== item);
-        item.place.textContent = placing === item ? "Отмена" : placed ? "Убрать отметку" : "Указать на странице";
+        const action = placing === item ? "Отмена" : placed ? "Убрать отметку" : "Указать на странице";
+        item.place.querySelector("span").textContent = action;
+        item.place.classList.toggle("place-icon", placing !== item && !placed);
+        item.place.title = placing === item || placed ? action : "Источник не найден. Укажите его на странице.";
+        item.place.setAttribute("aria-label", action + " · " + item.marker.dataset.fieldSourceTitle);
         if (!unavailable) report(item, item.place.hidden ? "" : placing === item
           ? "Обведите нужный фрагмент на документе." : placed ? "Ручная отметка до закрытия страницы."
-            : item.stale ? "Значение изменено вручную. Источник для него не размечен." : "Источник не найден на странице.");
+            : item.stale ? "Значение изменено вручную. Источник для него не размечен." : "");
       }
       if (item.jump) {
         const page = enabled && !unavailable && !item.stale && item.sourcePage;

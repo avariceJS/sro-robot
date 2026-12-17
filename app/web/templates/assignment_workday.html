@@ -12,6 +12,7 @@
   <label>Дата протокола <input class="input" type="date" name="day" required value="{{ day.isoformat() }}"></label>
   <button type="submit">Открыть день</button>
 </form>
+{% if entries or protocols %}
 <section class="panel">
   <h2>Протоколы</h2>
   {% for protocol in protocols %}
@@ -23,6 +24,7 @@
   </div>
   {% else %}<p>На эту дату нет назначений с номером протокола.</p>{% endfor %}
 </section>
+{% endif %}
 <section class="panel">
   <h2>Документы назначений</h2>
   {% if entries %}
@@ -47,6 +49,6 @@
     {% endfor %}</tbody>
   </table>
   </div>
-  {% else %}<p>Назначения появятся здесь после сохранения с этой датой протокола.</p>{% endif %}
+  {% else %}<p class="app-empty-state">На эту дату назначений нет.</p>{% endif %}
 </section>
 {% endblock %}

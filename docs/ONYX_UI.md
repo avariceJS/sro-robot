@@ -4,6 +4,22 @@ Onyx uses server-rendered Jinja templates, HTMX and the existing Office actions.
 The scope is the staff site. The separate expert reviewer, external KAD pages,
 SROArbitr and generated court documents have independent presentation layers.
 
+## Staff workspace
+
+The sidebar owns navigation and account controls. At 741–1199 px it
+collapses to a labeled rail. Smaller screens use the keyboard-accessible
+section menu. KAD search keeps its personal queue separate from the shared
+journal. Keep empty stages out of the filters unless selected, and preserve
+open review reasons by task ID when HTMX replaces the queue. Cancelling the
+entire swap for an open disclosure would leave other statuses stale.
+
+Review shows the affected fields before the detailed checklist. Keep
+role uncertainty, duplicate risk, missing registration and external write
+consequences visible. The first submit control still saves locally when
+both local and direct actions are available. The registration textarea
+retains the original form key and source link. Verify with
+`tests.test_review_candidate_template` and the PostgreSQL submission tests.
+
 ## Screen inventory
 
 Mark an area as implemented after its page composition and meaningful states

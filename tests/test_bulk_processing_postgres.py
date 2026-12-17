@@ -1369,7 +1369,7 @@ class BulkProcessingPostgresTests(unittest.TestCase):
                 self.assertIn('name="case_number" id="case_number" value="А99-12345/2099"', page_response.text)
                 self.assertIn('name="court" id="court" value="Арбитражный суд Москвы"', page_response.text)
                 self.assertIn(f'name="inn" id="inn" value="{company_inn}"', page_response.text)
-                self.assertIn('name="address" id="address" value="101000, г. Примерск, ул. Тестовая, д. 1"', page_response.text)
+                self.assertRegex(page_response.text, r'<textarea [^>]*name="address" id="address"[^>]*>101000, г\. Примерск, ул\. Тестовая, д\. 1</textarea>')
                 self.assertIn('<option value="registration" selected>Регистрационный</option>', page_response.text)
                 self.assertNotIn("Заполнить форму СРО и показать скриншоты", page_response.text)
                 values["review_token"] = token
@@ -1505,7 +1505,7 @@ class BulkProcessingPostgresTests(unittest.TestCase):
                 self.assertIn(f'name="inn" id="inn" value="{self.inn}"', response.text)
                 self.assertNotIn('name="snils"', response.text)
                 self.assertNotIn("112-233-445 95", response.text)
-                self.assertIn('name="address" id="address" value="101000, г. Примерск, улица Тестовая, дом 7"', response.text)
+                self.assertRegex(response.text, r'<textarea [^>]*name="address" id="address"[^>]*>101000, г\. Примерск, улица Тестовая, дом 7</textarea>')
         finally:
             app.dependency_overrides.pop(get_session, None)
             app.dependency_overrides.pop(current_user, None)

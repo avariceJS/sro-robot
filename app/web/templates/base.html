@@ -16,7 +16,13 @@
 </head>
 <body>
   {% macro brand() %}
-    <span class="app-brand">СРО-робот</span>
+    <span class="app-brand">
+        <svg class="app-brand-mark" aria-hidden="true" viewBox="0 0 36 36" fill="none">
+          <path d="M30.2873 9.3964A15 15 0 0 0 11.6607 4.4054M4.4054 11.6607A15 15 0 0 0 9.3964 30.2873M19.3073 32.9429A15 15 0 0 0 32.9429 19.3073" stroke="currentColor" stroke-width="4.3" stroke-linecap="round"/>
+          <circle cx="18" cy="18" r="4" fill="currentColor"/>
+        </svg>
+        <span>СРО-робот</span>
+    </span>
   {% endmacro %}
   {% macro icon(key) -%}
     {% set names = {
@@ -57,7 +63,7 @@
   {% elif entity_kind is defined %}{% set section_active = 'persons' if entity_kind == 'person' else 'organizations' %}
   {% else %}{% set section_active = registry %}{% endif %}
   {% set menu = [
-    ('Поиск в КАД', 'КАД', '/debtors/intake', 'kad'),
+    ('Поиск в КАД', 'Поиск в КАД', '/debtors/intake', 'kad'),
     ('Сверка', 'Сверка', '/intake-history?source=kad', 'review'),
     ('Общая загрузка', 'Загрузка', '/debtors/intake?registry=mixed#document-upload', 'mixed'),
     ('Физические лица', 'Физлица', '/debtors', 'persons'),
@@ -69,32 +75,15 @@
   <div class="app-shell{% if user %} app-shell--staff{% endif %}">
     {% if user %}
     <nav class="app-nav" aria-label="Разделы">
-      <span class="app-nav-mark" aria-hidden="true">
-        <svg class="app-brand-mark" aria-hidden="true" viewBox="0 0 36 36" fill="none">
-          <path d="M30.2873 9.3964A15 15 0 0 0 11.6607 4.4054M4.4054 11.6607A15 15 0 0 0 9.3964 30.2873M19.3073 32.9429A15 15 0 0 0 32.9429 19.3073" stroke="currentColor" stroke-width="4.3" stroke-linecap="round"/>
-          <circle cx="18" cy="18" r="4" fill="currentColor"/>
-        </svg>
-      </span>
+      {{ brand() }}
       <button type="button" id="app-nav-toggle" class="btn app-nav-toggle" data-variant="ghost" aria-controls="app-navigation" aria-expanded="false" hidden>Разделы {{ icon('chevron-down') }}</button>
       <ul class="app-nav-list" id="app-navigation">
       {% for title, short, target, section in menu %}
-        <li><a href="{{ target }}"{% if section == 'review' and current_path == '/debtors/intake' and registry != 'mixed' %} target="_blank" rel="noopener"{% endif %} class="app-nav-link{% if section_active == section %} is-current current{% endif %}"{% if section_active == section %} aria-current="page"{% endif %} aria-label="{{ title }}" title="{{ title }}">{{ icon(section) }}{{ short }}</a></li>
+        <li><a href="{{ target }}"{% if section == 'review' and current_path == '/debtors/intake' and registry != 'mixed' %} target="_blank" rel="noopener"{% endif %} class="app-nav-link{% if section_active == section %} is-current current{% endif %}"{% if section_active == section %} aria-current="page"{% endif %} aria-label="{{ title }}" title="{{ title }}">{{ icon(section) }}<span>{{ short }}</span></a></li>
       {% endfor %}
       </ul>
-    </nav>
-    {% endif %}
-    <div class="app-frame">
-    {% if user %}
-    <header class="app-topbar">
-      <div class="app-breadcrumb">
-        {{ brand() }}
-        {% for title, short, target, section in menu if section_active == section %}
-        {{ icon('chevron-right') }}<span>{{ title }}</span>
-        {% endfor %}
-        {% if section_active == 'test' %}{{ icon('chevron-right') }}<span>Тестовый СРОАрбитр</span>{% endif %}
-      </div>
-      {% set employee = user.full_name or user.login|default('') %}
-      <div class="app-user-bar">
+      <div class="app-account">
+        {% set employee = user.full_name or user.login|default('') %}
         {% if mode_switch %}
         <form class="inline" id="workspace-mode" action="/workspace-mode" method="post">
           {% if login_employee %}<input type="hidden" name="employee" value="{{ login_employee }}">{% endif %}
@@ -105,14 +94,19 @@
           </button>
         </form>
         {% endif %}
-        <span class="staff-avatar" aria-hidden="true">{{ employee[:1]|upper }}</span>
-        <span class="employee" title="{{ employee }}">{{ employee }}</span>
-        <form class="inline" method="post" action="{{ url_for('logout') }}">
-          {% if login_employee %}<input type="hidden" name="employee" value="{{ login_employee }}">{% endif %}
-          <button class="btn app-logout" data-variant="ghost" data-size="icon" type="submit" title="Выйти">{{ icon("logout") }}<span class="sr-only">Выйти</span></button>
-        </form>
+        <div class="app-user-bar">
+          <span class="staff-avatar" title="{{ employee }}" aria-hidden="true">{{ employee[:1]|upper }}</span>
+          <span class="employee" title="{{ employee }}">{{ employee }}</span>
+          <form class="inline" method="post" action="{{ url_for('logout') }}">
+            {% if login_employee %}<input type="hidden" name="employee" value="{{ login_employee }}">{% endif %}
+            <button class="btn app-logout" data-variant="ghost" data-size="icon" type="submit" title="Выйти">{{ icon("logout") }}<span class="sr-only">Выйти</span></button>
+          </form>
+        </div>
       </div>
-    </header>
+    </nav>
+    {% endif %}
+    <div class="app-frame">
+    {% if user %}
     {% if mode_switch and test_mode %}
     <dialog class="alert-dialog" id="workspace-mode-confirmation" role="alertdialog"
             aria-labelledby="workspace-mode-title" aria-describedby="workspace-mode-message">

@@ -8,7 +8,7 @@
   <div><h1>{{ 'Выбрать лицо для назначения' if source_task else registry_title }} <span class="result-count">Всего {{ total }}</span></h1></div>
   <div class="actions">
     {% if not source_task %}<a class="quiet-link" href="{{ url_for('intake_history_page') }}">{{ icon('history') }}История загрузок</a>{% endif %}
-    <a class="btn" data-variant="primary" href="{{ url_for('new_debtor_card_page') }}?entity_kind={{ 'legal_entity' if registry == 'organizations' else 'person' }}">{{ icon('plus') }}Создать карточку вручную</a>
+    <a class="btn" data-variant="primary" title="Создать карточку вручную" href="{{ url_for('new_debtor_card_page') }}?entity_kind={{ 'legal_entity' if registry == 'organizations' else 'person' }}">{{ icon('plus') }}Новая карточка</a>
   </div>
 </section>
 {% if not source_task %}
@@ -23,7 +23,7 @@
       <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <path d="M12 16V3m-5 5 5-5 5 5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/>
       </svg>
-      <span><strong>Перетащите фото или PDF для распознавания</strong>
+      <span><strong>Перетащите фото или PDF</strong>
         <span class="registry-paste">или вставьте из буфера <kbd>Ctrl + V</kbd></span>
       </span>
       <span class="btn" data-variant="outline">Выбрать файлы</span>
@@ -42,9 +42,9 @@
   <form method="get" action="{{ url_for('debtor_cards_page') }}" class="filters app-filters">
     <input type="hidden" name="registry" value="{{ registry }}">
     {% if source_task %}<input type="hidden" name="source_task_id" value="{{ source_task.id }}">{% endif %}
-    <label>Поиск карточки <input class="input" type="search" name="q" value="{{ query }}" maxlength="120" placeholder="{{ 'Наименование, ИНН, ОГРН/ОГРНИП, дело' if registry == 'organizations' else 'ФИО, ИНН, ОГРН/ОГРНИП, дело' }}"></label>
+    <label>Поиск карточки <input class="input" type="search" title="По ФИО, наименованию, номеру дела, ИНН, ОГРН/ОГРНИП или КПП" name="q" value="{{ query }}" maxlength="120" placeholder="{{ 'Наименование, ИНН, ОГРН/ОГРНИП, дело' if registry == 'organizations' else 'ФИО, ИНН или номер дела' }}"></label>
     <label>Состояние <select class="select" name="status"><option value="">Все карточки</option><option value="draft" {% if selected_state == 'draft' %}selected{% endif %}>{{ 'Без записи СРО' if registry == 'persons' else 'Черновик' }}</option>{% if registry == 'persons' %}<option value="created" {% if selected_state == 'created' %}selected{% endif %}>Создана в СРОАрбитре</option>{% endif %}<option value="prepared" {% if selected_state == 'prepared' %}selected{% endif %}>Требует проверки</option><option value="reviewed" {% if selected_state == 'reviewed' %}selected{% endif %}>Данные подтверждены</option></select></label>
-    <button class="btn" data-variant="primary" type="submit">Применить</button>
+    <button class="btn" data-variant="outline" type="submit">Найти</button>
     {% if query or selected_state %}<a href="{{ url_for('debtor_cards_page') }}{{ registry_query }}{% if source_task %}&source_task_id={{ source_task.id }}{% endif %}">Сбросить</a>{% endif %}
   </form>
   {% if notice %}<p role="status">{{ notice }}</p>{% endif %}
@@ -61,7 +61,7 @@
   </tbody></table></div>
   {% else %}
     {% if source_task %}<p>Нет проверенных карточек для выбора. Сначала проверьте карточку должника или подготовьте её из подтверждённого задания.</p>
-    {% else %}<p class="empty-state app-empty-state">{% if query or selected_state %}Карточки не найдены.{% else %}Карточек пока нет. Здесь появятся дела к проверке и сохранённые карточки.<a href="/debtors/intake">Добавить дела из КАД →</a>{% endif %}</p>{% endif %}
+    {% else %}<p class="empty-state app-empty-state">{% if query or selected_state %}Карточки не найдены.{% else %}Карточек пока нет.<a href="/debtors/intake">Добавить дела из КАД →</a>{% endif %}</p>{% endif %}
   {% endif %}
   {% if pages > 1 %}{{ pager(previous_url, next_url, page, pages, 'Страницы карточек') }}{% endif %}
 </div>

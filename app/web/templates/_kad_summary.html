@@ -1,21 +1,25 @@
 <div class="kad-summary-heading">
-  <h2>Мои дела из КАД</h2>
+  <h2>Мои дела</h2>
+  {% if totals.review %}<a class="btn" data-variant="outline" href="/kad-review/next" target="_blank" rel="noopener">Начать сверку ↗</a>
+  {% elif totals.held %}<a class="btn" data-variant="outline" href="/intake-history?source=kad&amp;view=held" target="_blank" rel="noopener">Разобрать отложенные ↗</a>
+  {% elif totals.problem %}<a class="btn" data-variant="outline" href="/intake-history?source=kad&amp;view=problem" target="_blank" rel="noopener">Посмотреть ошибки ↗</a>
+  {% endif %}
   <a href="/intake-history?source=kad" target="_blank" rel="noopener">Вся очередь ↗</a>
 </div>
 {% if totals.all %}
 <div class="kad-summary-list">
   {% for key, title in stages.items() %}
-  {% if totals[key] or key in ('processing', 'review') %}
+  {% if totals[key] %}
   <a href="/intake-history?source=kad&amp;view={{ key }}" target="_blank" rel="noopener" data-stage="{{ key }}">{{ title }} <strong>{{ totals[key] }}</strong></a>
   {% endif %}{% endfor %}
 </div>
 {% if recent %}
-<ul class="item-group kad-recent" aria-label="Последние принятые акты" role="list">
+<ul class="kad-recent" aria-label="Последние принятые акты" role="list">
   {% set recent_labels = {'review':'К сверке', 'held':'Отложено', 'processing':'В работе',
     'problem':'Ошибка', 'finished':'Завершено', 'closed':'Закрыто', 'previous':'Предыдущая версия', 'other':'Прочее'} %}
   {% for act in recent %}
   <li>
-    <a class="item" data-variant="muted" data-size="sm" href="{{ url_for('task_page', task_id=act.task_id).include_query_params(pipeline=1) }}" target="_blank" rel="noopener">
+    <a class="kad-recent-link" href="{{ url_for('task_page', task_id=act.task_id).include_query_params(pipeline=1) }}" target="_blank" rel="noopener">
       <span class="kad-recent-number">{{ act.case_number or 'Задание №' ~ act.task_id }}</span>
       <span class="kad-recent-stage" data-stage="{{ act.stage }}">{{ recent_labels[act.stage] }}</span>
     </a>
@@ -23,10 +27,6 @@
   {% endfor %}
 </ul>
 {% endif %}
-{% if totals.review %}<a class="btn" data-variant="primary" href="/kad-review/next" target="_blank" rel="noopener">Начать сверку ↗</a>
-{% elif totals.held %}<a class="btn" data-variant="outline" href="/intake-history?source=kad&amp;view=held" target="_blank" rel="noopener">Разобрать отложенные ↗</a>
-{% elif totals.problem %}<a class="btn" data-variant="outline" href="/intake-history?source=kad&amp;view=problem" target="_blank" rel="noopener">Посмотреть ошибки ↗</a>
-{% elif totals.processing %}<p class="muted">После обработки здесь появится следующий шаг.</p>{% endif %}
 {% else %}
-<p class="muted">Пока нет принятых PDF.</p>
+<p class="muted">Здесь появятся дела, полученные из КАД.</p>
 {% endif %}
