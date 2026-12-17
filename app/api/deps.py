@@ -34,7 +34,7 @@ def current_user(request: Request, db: Session = Depends(get_session)) -> User:
     if training.active():
         if request.scope["route"].name in {
             "task_refresh_owned_preview", "task_retry_owned_preview_refresh", "task_run", "submit_person_card",
-            "resume_person_card", "redeliver_person_card", "task_prepare_sro_form", "task_decision",
+            "resume_person_card", "redeliver_person_card", "retry_direct_person", "task_prepare_sro_form", "task_decision",
             "check_assignment_registry", "assignment_bindings", "receive_eligibility", "receive_assignment_forms",
             "open_eligibility_source", "prepare_mixed_upload_batch", "save_mixed_upload_batch",
             "reconcile_mixed_local_finalization", "create_assignment_after_sro_save",

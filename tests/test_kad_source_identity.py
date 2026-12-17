@@ -216,10 +216,10 @@ class KadSourceIdentityPostgreSQLTests(unittest.TestCase):
                 self.assertTrue(tasks.claim_unleased_task(db, task))
                 tasks.transition_task_status(task, TaskStatus.needs_review)
                 task.scenario = "person_card"
-        def submit(task_id, action):
+        def submit(task_id, action, query="?return_to=next"):
             with session_scope() as db:
                 token = tasks.review_token(db.get(Task, task_id))
-            return client.post(f"/tasks/{task_id}/approve-internal-card?return_to=next",
+            return client.post(f"/tasks/{task_id}/approve-internal-card{query}",
                                data={"review_token": token, "last_name": "Синтетический", action: "1",
                                      "first_name": "Иван", "middle_name": "Иванович",
                                      "case_number": number, "inn": "990000000041", "doc_date": "10.02.2026",
@@ -257,7 +257,7 @@ class KadSourceIdentityPostgreSQLTests(unittest.TestCase):
         self.assertNotIn("Открыт следующий документ", client.get(advanced.url).text)
         with (patch("app.services.person_submission.admit", return_value="nonce"),
               patch("app.api.routes_tasks.enqueue_person_submission") as send):
-            self.assertEqual(submit(ids[3], "save_to_sro").headers["location"], "/kad-review/next?result=queued")
+            self.assertEqual(submit(ids[3], "save_to_sro", query="").headers["location"], "/kad-review/next?result=queued")
             send.assert_called_once_with(ids[3], owner, "nonce")
         self.assertEqual(client.get("/kad-review/next").headers["location"], "/intake-history?source=kad")
         self.assertEqual(client.get("/kad-review/results.xlsx").status_code, 200)

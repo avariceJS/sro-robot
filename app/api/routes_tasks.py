@@ -1202,6 +1202,7 @@ def task_page(
             "kad_blank_token": (assignments.kad_blank_assignment_token(task, internal_card)
                                 if autostart or getattr(task, "browser_decision", "") == "chrome_ready" else ""),
             "submission_retry": person_submission.can_redeliver(task, user.id),
+            "direct_retry": person_submission.direct_retry(db, task, user),
             "submission_resume": person_submission.can_resume(task, user),
             "registration_correction": (
                 fields.card_of(task).address.value if person_submission.can_correct_registration(task, user) else None
@@ -1698,12 +1699,38 @@ def submit_person_card(
     return _deliver_submission(task_id, user.id, nonce)
 
 
-def _deliver_submission(task_id: int, user_id: int, nonce: str) -> RedirectResponse:
+def _deliver_submission(task_id: int, user_id: int, nonce: str, *, advance: Request | None = None) -> RedirectResponse:
     try:
         enqueue_person_submission(task_id, user_id, nonce)
     except QueueUnavailable:
         return RedirectResponse(f"/tasks/{task_id}?sro_delivery=unknown", status_code=303)
+    if advance is not None:
+        kad_review.remember_result(advance, user_id, task_id, "queued")
+        return RedirectResponse("/kad-review/next?result=queued", status_code=303)
     return RedirectResponse(f"/tasks/{task_id}#sro-preview", status_code=303)
+
+
+@router.post("/tasks/{task_id}/submit-person/retry", name="retry_direct_person")
+def retry_direct_person(
+    request: Request,
+    task_id: DatabaseId,
+    nonce: str = Form(),
+    review_token: str = Form(),
+    employee: int = Form(),
+    reconciled: Annotated[bool, Form()] = False,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_session),
+):
+    if user.id != employee:
+        raise HTTPException(409, "Сотрудник изменился. Откройте карточку заново.")
+    task = _require_task(db, task_id)
+    try:
+        fresh = person_submission.retry_direct(db, task, user, nonce, review_token, reconciled)
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from None
+    advance = bulk.personal_kad_stage(db, user.id, task_id) is not None
+    db.commit()
+    return _deliver_submission(task_id, user.id, fresh, advance=request if advance else None)
 
 
 @router.post("/tasks/{task_id}/submit-person/resume", name="resume_person_card")
@@ -1731,6 +1758,7 @@ def resume_person_card(
 
 @router.post("/tasks/{task_id}/submit-person/redeliver", name="redeliver_person_card")
 def redeliver_person_card(
+    request: Request,
     task_id: DatabaseId,
     nonce: str = Form(),
     user: User = Depends(current_user),
@@ -1741,8 +1769,10 @@ def redeliver_person_card(
     if not person_submission.can_redeliver(task, user.id) or nonce != task.preview_destination["submission"]:
         raise HTTPException(409, "Команда уже принята или устарела. Обновите страницу.")
     task.error = ""
+    advance = (task.preview_destination.get("mode") == "direct"
+               and bulk.personal_kad_stage(db, user.id, task_id) is not None)
     db.commit()
-    return _deliver_submission(task_id, user.id, nonce)
+    return _deliver_submission(task_id, user.id, nonce, advance=request if advance else None)
 
 
 @router.post("/tasks/{task_id}/prepare-sro-form", name="task_prepare_sro_form")
@@ -2048,8 +2078,8 @@ def task_status(
         response.headers["HX-Refresh"] = "true"
     if (request.headers.get("HX-Request", "").lower() == "true"
             and request.query_params.get("sro_pending") == "1"
-            and (task.error or (task.browser_decision == "resume_requested"
-                                and person_submission.can_resume(task, user)))):
+            and (task.error or (person_submission.delivery_expired(task) and person_submission.direct_retry(db, task, user))
+                 or (task.browser_decision == "resume_requested" and person_submission.can_resume(task, user)))):
         response.headers["HX-Refresh"] = "true"
     if (
         task.status not in ACTIVE_TASK_STATUSES

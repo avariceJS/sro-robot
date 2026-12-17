@@ -246,6 +246,16 @@ Bind its GUID to the employee, external session, approved values and internal
 revision. Commit the one-shot claim before the first nested or main Save.
 Verify the saved fields and address on the same record before publishing
 the link. A timeout after the claim requires read-only reconciliation.
+
+A direct submission retries one timed-out registry search before arming Add.
+A timeout or an unreadable page cannot revoke the Office login. A completed
+HTTP 200 response with the visible login form on the configured SRO origin
+can confirm session rejection. **Попробовать снова** renews only the same
+employee's unchanged approval after a pre-Add failure or expired unclaimed
+delivery. The new nonce invalidates older queue messages. For older failures
+without an Add marker, first confirm that no technical blank or record remains.
+A committed Add claim or any Save uncertainty excludes a new submission.
+Personal KAD reviews advance on confirmed delivery, including redelivery.
 See `test_person_submission` in `tests/test_workflow_concurrency_postgres.py`.
 
 Earlier manual submissions still require the decision on their own preview.

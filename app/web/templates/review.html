@@ -260,7 +260,7 @@
   <p>Проверьте значения в полях ниже и нажмите «Сохранить в СРОАрбитре».</p>
 </section>
 {% endif %}
-{% if (not recognition_only or manual_sro_preview_enabled|default(false)) and task.status == TaskStatus.writing and task.dry_run and not task.error %}
+{% if (not recognition_only or manual_sro_preview_enabled|default(false)) and task.status == TaskStatus.writing and task.dry_run and not task.error and not direct_retry %}
 <div class="panel panel-preview"{% if submission %} id="sro-preview"{% endif %}>
   {% if submission %}<p>{% if request.query_params.get('sro_delivery') == 'unknown' %}Получение команды не подтверждено. Проверьте состояние задания перед повтором.{% elif direct_save %}Проверяем дубли и сохраняем карточку в СРОАрбитре. Здесь появится ссылка на результат.{% else %}Готовим форму СРОАрбитра для вашей проверки.{% endif %}</p>
   {% elif recognition_only and manual_sro_preview_enabled %}<p>Выполняется ручная подготовка формы СРО и снимков. Сохранение в СРО отключено; после обработки проверьте фотографии формы.</p>
@@ -269,9 +269,25 @@
 </div>
 {% endif %}
 
-{% if (not recognition_only or manual_sro_preview_enabled|default(false)) and task.status == TaskStatus.writing and task.error and not task.screenshots %}
+{% if (not recognition_only or manual_sro_preview_enabled|default(false)) and task.status == TaskStatus.writing and (task.error or direct_retry) and not task.screenshots %}
 <div class="panel panel-preview"{% if submission %} id="sro-preview"{% endif %}>
-  {% if submission %}<p>Проверьте состояние карточки в СРОАрбитре. Повторная отправка остановлена.</p>
+  {% if direct_retry %}
+  <form method="post" action="{{ url_for('retry_direct_person', task_id=task.id) }}">
+    <input type="hidden" name="nonce" value="{{ submission }}">
+    <input type="hidden" name="employee" value="{{ user.id }}">
+    <input type="hidden" name="review_token" value="{{ review_token }}">
+    {% if direct_retry == 'reconcile' %}
+    <p>Сохранение не начиналось. Не удалось установить, открывался ли пустой бланк. Проверьте реестр СРОАрбитра перед повтором.</p>
+    <label><input type="checkbox" name="reconciled" value="1" required> Я проверил, что в СРОАрбитре не осталось карточки или пустого бланка от этой попытки.</label>
+    {% elif direct_retry == 'expired' %}
+    <p>Робот не принял команду вовремя. Данные сверки сохранены.</p>
+    {% else %}
+    <p>Новый бланк не открывался. Данные сверки сохранены.</p>
+    {% endif %}
+    <p>При повторе робот заново проверит дубли и сохранит карточку в СРОАрбитре.</p>
+    <button type="submit" class="btn" data-variant="primary">Попробовать снова</button>
+  </form>
+  {% elif submission %}<p>Проверьте состояние карточки в СРОАрбитре. Повторная отправка остановлена.</p>
   {% elif recognition_only and manual_sro_preview_enabled %}<p>Ручная подготовка формы остановлена до появления снимков. Сохранение отключено. Проверьте состояние задания и предыдущей попытки; автоматический повтор не предлагается.</p>
   {% elif task.browser_decision in ('open_sro_form', 'opening_sro_form', 'save_reviewed', 'saving_reviewed', 'preview_failed') %}<p>Внутренняя карточка доступна по ссылке выше. Проверьте сообщение СРОАрбитра.</p>
   {% else %}<p>Предыдущая попытка не дошла до снимка формы. Сохранение заблокировано. После read-only сверки оператор может явно запустить подготовку ещё раз.</p>
@@ -317,7 +333,7 @@
       role="status"
       class="badge"
       {% if task.status in (TaskStatus.new, TaskStatus.recognizing, TaskStatus.writing, TaskStatus.awaiting_preview) and task.browser_decision != 'chrome_ready' and not can_request_blank and not person_chrome_autostart %}
-      hx-get="{{ url_for('task_status', task_id=task.id) }}?since={{ task.status.value }}{% if task.status == TaskStatus.awaiting_preview %}&decision={{ task.browser_decision or '' }}{% endif %}{% if not task.error and (resuming_submission or (task.status == TaskStatus.writing and (submission or task.browser_decision in ('open_sro_form', 'opening_sro_form')))) %}&sro_pending=1{% endif %}"
+      hx-get="{{ url_for('task_status', task_id=task.id) }}?since={{ task.status.value }}{% if task.status == TaskStatus.awaiting_preview %}&decision={{ task.browser_decision or '' }}{% endif %}{% if not task.error and not direct_retry and (resuming_submission or (task.status == TaskStatus.writing and (submission or task.browser_decision in ('open_sro_form', 'opening_sro_form')))) %}&sro_pending=1{% endif %}"
       hx-trigger="every 2s"
       hx-swap="innerHTML"
       {% endif %}

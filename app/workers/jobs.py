@@ -7,6 +7,8 @@ import os
 from pathlib import Path
 import time
 
+from playwright.sync_api import TimeoutError as BrowserTimeout
+
 from sro_robot.config import _read_private_env
 from sro_robot.core.deepseek import DeepSeek, DeepSeekError, DeepSeekUnavailable, ENGINE
 from sro_robot.documents import get_profile
@@ -330,7 +332,6 @@ def _prepare_sro_form_locked(task_id: int, user_id: int, *, open_sro_form: bool 
     """
     external_state = None
     external_session_id = None
-    external_session_rejected = False
     claimed = False
     owned_add_claimed = False
     test_mode = settings.sro_existing_card_test_mode
@@ -338,6 +339,8 @@ def _prepare_sro_form_locked(task_id: int, user_id: int, *, open_sro_form: bool 
     try:
         with session_scope() as db:
             task = db.get(Task, task_id)
+            if task is not None and submission:
+                task_service.lock_task_for_update(db, task)
             resuming = bool(task is not None and submission and person_submission.resume_pending(task))
             if (
                 task is None
@@ -392,6 +395,9 @@ def _prepare_sro_form_locked(task_id: int, user_id: int, *, open_sro_form: bool 
                 db, user_id, settings.secret_key
             )
             if active_external is None:
+                if submission and destination.get("mode") == "direct":
+                    task_service.fail_sro_preview(db, task, user_id, failure_code="external_session_expired")
+                    return
                 task.error = "Сессия СРО истекла или отсутствует; войдите в приложение снова"
                 db.commit()
                 return
@@ -460,112 +466,111 @@ def _prepare_sro_form_locked(task_id: int, user_id: int, *, open_sro_form: bool 
         )
         try:
             with client:
-                try:
-                    if open_sro_form:
-                        existing_url = None if fresh else sro_person_preview.existing_target(client, card)
-                        target = existing_url or sro_person_preview.new_target(client, card, scenario, fresh=fresh)
-                        with session_scope() as db:
-                            current = db.get(Task, task_id)
-                            task_service.complete_person_window_target(
-                                db, current, user_id, target, blank=existing_url is None,
-                                blank_request=blank_request,
-                            )
-                        return
-                    if submission:
-                        existing = sro_person_preview.existing_target(client, card, before_add=True)
-                        if existing:
-                            with session_scope() as db:
-                                current = db.get(Task, task_id, with_for_update=True)
-                                if (current.browser_decision != "preparing" or not person_submission.matches(
-                                        db, current, db.get(User, user_id), submission, external_session_id)):
-                                    raise RuntimeError("Person identity changed during lookup")
-                                current.preview_destination = {**current.preview_destination, "existing": existing}
-                                current.browser_decision = "existing_found"
-                                if not resuming:
-                                    task_service.transition_task_status(current, TaskStatus.awaiting_preview)
-                            return
-                    elif durable_preview or not test_mode:
-                        report = (
-                            scenario.preflight(client, card, allow_partial=True)
-                            if durable_preview else scenario.preflight(client, card)
+                if open_sro_form:
+                    existing_url = None if fresh else sro_person_preview.existing_target(client, card)
+                    target = existing_url or sro_person_preview.new_target(client, card, scenario, fresh=fresh)
+                    with session_scope() as db:
+                        current = db.get(Task, task_id)
+                        task_service.complete_person_window_target(
+                            db, current, user_id, target, blank=existing_url is None,
+                            blank_request=blank_request,
                         )
-                        if report.duplicates:
-                            registry = "firm" if task.scenario == "entity_review" else "person"
-                            code = (
-                                f"{registry}_card_exists" if report.duplicate_identity_confirmed
-                                else f"{registry}_card_possible_duplicate"
-                            )
-                            raise SroError("SRO registry match found", code=code)
-                    if durable_preview:
-                        with session_scope() as db:
-                            current = db.get(Task, task_id)
-                            if (current is None or not task_service.claim_owned_sro_add(
-                                    db, current, user_id, principal)):
-                                raise RuntimeError("owned SRO Add claim was refused")
-                        owned_add_claimed = True
-                        if task.scenario == "entity_review":
-                            client.arm_owned_firm_add()
-                        else:
-                            client.arm_owned_person_add()
-
-                        def record_owned_add(record_url: str, baseline: dict[str, str]) -> None:
-                            with session_scope() as db:
-                                current = db.get(Task, task_id)
-                                if (current is None or not task_service.complete_owned_sro_add(
-                                        db, current, user_id, principal, record_url, baseline)):
-                                    raise RuntimeError("owned SRO Add receipt was not recorded")
-
-                        result = scenario.run(client, card, on_add=record_owned_add)
-                        if not owned_add_claimed:
-                            raise RuntimeError("owned SRO Add was not claimed")
-                        with session_scope() as db:
-                            current = db.get(Task, task_id)
-                            if current is None or current.owned_add_state != "bound":
-                                raise RuntimeError("owned SRO Add receipt is missing")
-                            bound_url = current.owned_draft_url
-                            bound_baseline = dict(current.owned_baseline or {})
-                        scenario.verify_owned_blank_after_close(
-                            client, bound_url, bound_baseline,
-                        )
-                    elif submission:
-                        gate = person_submission.SubmissionGate(task_id, user_id, submission, client)
-                        if resuming:
-                            address_options = {}
-                            if destination.get("prior_address_attempt"):
-                                # The explicit correction belongs only to this SRO submission.
-                                card.address_kind.value = destination["address_kind"]
-                            if destination.get("address_write") == "requested":
-                                address_options["save_address_only"] = True
-                            elif destination.get("address_write") == "verified":
-                                address_options["saved_address_receipt"] = destination["address_receipt"]
-                            elif destination.get("address_write") == "started":
-                                address_options["address_review_only"] = True
-                            result = scenario.run(
-                                client, card, gate=gate, submission=True,
-                                resume_record_url=destination["form"],
-                                native_address_preview=destination.get("native_address_preview") is True,
-                                **address_options,
-                            )
-                        else:
-                            client.arm_owned_person_add()
-                            result = scenario.run(
-                                client, card, gate=gate, submission=True,
-                                on_submission_form=gate.record_new_form,
-                                **({"direct_save": True} if destination.get("mode") == "direct" else {}),
-                                **({"prepare_address": True} if prepare_address else {}),
-                            )
-                    else:
-                        gate = DbReviewGate(task_id, user_id=user_id)
-                        result = scenario.run(client, card, gate=gate)
-                except Exception:
-                    # A protected page may redirect to login after the initial
-                    # check. Revoke only when the readable page lacks the
-                    # authenticated-account marker.
+                    return
+                if submission:
                     try:
-                        external_session_rejected = not client.is_logged_in()
-                    except Exception:
-                        pass
-                    raise
+                        existing = sro_person_preview.existing_target(client, card, before_add=True)
+                    except BrowserTimeout:
+                        # Only repeat the read-only search. Add is still disarmed.
+                        if destination.get("mode") != "direct":
+                            raise
+                        try:
+                            existing = sro_person_preview.existing_target(client, card, before_add=True)
+                        except BrowserTimeout as timeout:
+                            raise SroError("Registry lookup timed out", code="person_lookup_timeout") from timeout
+                    if existing:
+                        with session_scope() as db:
+                            current = db.get(Task, task_id, with_for_update=True)
+                            if (current.browser_decision != "preparing" or not person_submission.matches(
+                                    db, current, db.get(User, user_id), submission, external_session_id)):
+                                raise RuntimeError("Person identity changed during lookup")
+                            current.preview_destination = {**current.preview_destination, "existing": existing}
+                            current.browser_decision = "existing_found"
+                            if not resuming:
+                                task_service.transition_task_status(current, TaskStatus.awaiting_preview)
+                        return
+                elif durable_preview or not test_mode:
+                    report = (
+                        scenario.preflight(client, card, allow_partial=True)
+                        if durable_preview else scenario.preflight(client, card)
+                    )
+                    if report.duplicates:
+                        registry = "firm" if task.scenario == "entity_review" else "person"
+                        code = (
+                            f"{registry}_card_exists" if report.duplicate_identity_confirmed
+                            else f"{registry}_card_possible_duplicate"
+                        )
+                        raise SroError("SRO registry match found", code=code)
+                if durable_preview:
+                    with session_scope() as db:
+                        current = db.get(Task, task_id)
+                        if (current is None or not task_service.claim_owned_sro_add(
+                                db, current, user_id, principal)):
+                            raise RuntimeError("owned SRO Add claim was refused")
+                    owned_add_claimed = True
+                    if task.scenario == "entity_review":
+                        client.arm_owned_firm_add()
+                    else:
+                        client.arm_owned_person_add()
+                    def record_owned_add(record_url: str, baseline: dict[str, str]) -> None:
+                        with session_scope() as db:
+                            current = db.get(Task, task_id)
+                            if (current is None or not task_service.complete_owned_sro_add(
+                                    db, current, user_id, principal, record_url, baseline)):
+                                raise RuntimeError("owned SRO Add receipt was not recorded")
+                    result = scenario.run(client, card, on_add=record_owned_add)
+                    if not owned_add_claimed:
+                        raise RuntimeError("owned SRO Add was not claimed")
+                    with session_scope() as db:
+                        current = db.get(Task, task_id)
+                        if current is None or current.owned_add_state != "bound":
+                            raise RuntimeError("owned SRO Add receipt is missing")
+                        bound_url = current.owned_draft_url
+                        bound_baseline = dict(current.owned_baseline or {})
+                    scenario.verify_owned_blank_after_close(
+                        client, bound_url, bound_baseline,
+                    )
+                elif submission:
+                    gate = person_submission.SubmissionGate(task_id, user_id, submission, client)
+                    if resuming:
+                        address_options = {}
+                        if destination.get("prior_address_attempt"):
+                            # The explicit correction belongs only to this SRO submission.
+                            card.address_kind.value = destination["address_kind"]
+                        if destination.get("address_write") == "requested":
+                            address_options["save_address_only"] = True
+                        elif destination.get("address_write") == "verified":
+                            address_options["saved_address_receipt"] = destination["address_receipt"]
+                        elif destination.get("address_write") == "started":
+                            address_options["address_review_only"] = True
+                        result = scenario.run(
+                            client, card, gate=gate, submission=True,
+                            resume_record_url=destination["form"],
+                            native_address_preview=destination.get("native_address_preview") is True,
+                            **address_options,
+                        )
+                    else:
+                        if destination.get("mode") == "direct":
+                            gate.claim_direct_add()
+                        client.arm_owned_person_add()
+                        result = scenario.run(
+                            client, card, gate=gate, submission=True,
+                            on_submission_form=gate.record_new_form,
+                            **({"direct_save": True} if destination.get("mode") == "direct" else {}),
+                            **({"prepare_address": True} if prepare_address else {}),
+                        )
+                else:
+                    gate = DbReviewGate(task_id, user_id=user_id)
+                    result = scenario.run(client, card, gate=gate)
             if submission and prepare_address:
                 # The Add client cannot bind a resumed form. Keep the same account
                 # lease, but use a fresh guarded client for the persisted GUID.
@@ -607,18 +612,14 @@ def _prepare_sro_form_locked(task_id: int, user_id: int, *, open_sro_form: bool 
             failure_code = None
         try:
             with session_scope() as db:
-                if external_session_id is not None and (
-                    external_session_rejected
-                    or failure_code == "external_session_expired"
-                    or (
-                        isinstance(exc, SroError)
-                        and "сессия сро истекла" in str(exc).casefold()
-                    )
-                ):
+                if external_session_id is not None and failure_code == "external_session_expired":
                     auth_service.expire_external_login_session(
                         db, user_id, external_session_id
                     )
                 task = db.get(Task, task_id)
+                if task is not None and claimed and submission:
+                    task_service.lock_task_for_update(db, task)
+                    claimed = (task.preview_destination or {}).get("submission") == submission
                 if task is not None and claimed and open_sro_form:
                     task_service.lock_task_for_update(db, task)
                     claimed = (task_service.person_blank_request(task) == blank_request
@@ -665,7 +666,6 @@ def _save_prepared_sro_form_locked(task_id: int, user_id: int, expected_token: s
     """
     external_state = None
     external_session_id = None
-    external_session_rejected = False
     claimed = False
     try:
         with session_scope() as db:
@@ -728,27 +728,20 @@ def _save_prepared_sro_form_locked(task_id: int, user_id: int, expected_token: s
         )
         try:
             with client:
-                try:
-                    report = scenario.preflight(
-                        client, card,
-                        owned_record_url=owned_record_url,
-                        expected_baseline=expected_baseline,
-                    )
-                    if report.duplicates:
-                        code = "firm_card_exists" if report.duplicate_identity_confirmed else "firm_card_possible_duplicate"
-                        raise SroError("SRO registry match found", code=code)
-                    result = scenario.run(
-                        client, card, gate=_CommittedSaveGate(),
-                        owned_record_url=owned_record_url,
-                        expected_baseline=expected_baseline,
-                        expected_destination=expected_destination,
-                    )
-                except Exception:
-                    try:
-                        external_session_rejected = not client.is_logged_in()
-                    except Exception:
-                        pass
-                    raise
+                report = scenario.preflight(
+                    client, card,
+                    owned_record_url=owned_record_url,
+                    expected_baseline=expected_baseline,
+                )
+                if report.duplicates:
+                    code = "firm_card_exists" if report.duplicate_identity_confirmed else "firm_card_possible_duplicate"
+                    raise SroError("SRO registry match found", code=code)
+                result = scenario.run(
+                    client, card, gate=_CommittedSaveGate(),
+                    owned_record_url=owned_record_url,
+                    expected_baseline=expected_baseline,
+                    expected_destination=expected_destination,
+                )
         finally:
             external_state = None
         if not (result.ok and result.saved):
@@ -763,7 +756,8 @@ def _save_prepared_sro_form_locked(task_id: int, user_id: int, expected_token: s
             failure_code = None
         try:
             with session_scope() as db:
-                if external_session_id is not None and external_session_rejected:
+                if (external_session_id is not None and isinstance(exc, SroError)
+                        and exc.code == "external_session_expired"):
                     auth_service.expire_external_login_session(
                         db, user_id, external_session_id
                     )
@@ -869,7 +863,6 @@ def _refresh_owned_sro_preview_locked(task_id: int, user_id: int, request_id: st
     """Refresh the screenshot of one already-owned technical blank GUID."""
     external_state = None
     external_session_id = None
-    external_session_rejected = False
     claimed = False
     try:
         with session_scope() as db:
@@ -917,36 +910,29 @@ def _refresh_owned_sro_preview_locked(task_id: int, user_id: int, request_id: st
         )
         try:
             with client:
-                try:
-                    if task.scenario == "entity_review":
-                        report = scenario.preflight(
-                            client, card, allow_partial=True,
-                            owned_record_url=owned_record_url,
-                            expected_baseline=expected_baseline,
-                        )
-                    else:
-                        report = scenario.preflight(client, card, allow_partial=True)
-                    if report.duplicates:
-                        raise SroError("SRO registry match found", code="owned_preview_duplicate")
-                    kwargs = {
-                        "gate": None,
-                        "owned_record_url": owned_record_url,
-                        "expected_baseline": expected_baseline,
-                    }
-                    if expected_destination is not None:
-                        kwargs["expected_destination"] = expected_destination
-                    result = scenario.run(client, card, **kwargs)
-                    if not result.ok or result.saved or not result.screenshots:
-                        raise RuntimeError("owned SRO refresh did not close safely")
-                    scenario.verify_owned_blank_after_close(
-                        client, owned_record_url, expected_baseline,
+                if task.scenario == "entity_review":
+                    report = scenario.preflight(
+                        client, card, allow_partial=True,
+                        owned_record_url=owned_record_url,
+                        expected_baseline=expected_baseline,
                     )
-                except Exception:
-                    try:
-                        external_session_rejected = not client.is_logged_in()
-                    except Exception:
-                        pass
-                    raise
+                else:
+                    report = scenario.preflight(client, card, allow_partial=True)
+                if report.duplicates:
+                    raise SroError("SRO registry match found", code="owned_preview_duplicate")
+                kwargs = {
+                    "gate": None,
+                    "owned_record_url": owned_record_url,
+                    "expected_baseline": expected_baseline,
+                }
+                if expected_destination is not None:
+                    kwargs["expected_destination"] = expected_destination
+                result = scenario.run(client, card, **kwargs)
+                if not result.ok or result.saved or not result.screenshots:
+                    raise RuntimeError("owned SRO refresh did not close safely")
+                scenario.verify_owned_blank_after_close(
+                    client, owned_record_url, expected_baseline,
+                )
         finally:
             external_state = None
         with session_scope() as db:
@@ -961,7 +947,8 @@ def _refresh_owned_sro_preview_locked(task_id: int, user_id: int, request_id: st
     except Exception as exc:
         try:
             with session_scope() as db:
-                if external_session_id is not None and external_session_rejected:
+                if (external_session_id is not None and isinstance(exc, SroError)
+                        and exc.code == "external_session_expired"):
                     auth_service.expire_external_login_session(
                         db, user_id, external_session_id,
                     )

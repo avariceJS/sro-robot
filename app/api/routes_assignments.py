@@ -427,6 +427,8 @@ async def approve_internal_debtor_card(
         if defer or advance:
             if not bulk.can_review_kad(db, user.id, task_id):
                 raise HTTPException(409, "Задание недоступно в вашей очереди сверки.")
+        elif direct and not destination:
+            advance = bulk.can_review_kad(db, user.id, task_id)
         tasks.save_values(db, task, values, user.id, request_id=request_id_from_scope(request.scope))
         if defer:
             db.commit()
@@ -444,11 +446,7 @@ async def approve_internal_debtor_card(
             except ValueError as exc:
                 raise assignments.DraftNotReady(str(exc)) from exc
             db.commit()
-            delivery = _deliver_submission(task_id, user.id, nonce)
-            if advance and delivery.headers["location"].endswith("#sro-preview"):
-                kad_review.remember_result(request, user.id, task_id, "queued")
-                return RedirectResponse("/kad-review/next?result=queued", status_code=303)
-            return delivery
+            return _deliver_submission(task_id, user.id, nonce, advance=request if advance else None)
         matching = assignments.reviewed_debtor_match(db, task) if open_sro_form else None
         if matching is not None and matching.source_task_id != task.id:
             # A fresh SRO blank uses the approved act. Never overwrite another

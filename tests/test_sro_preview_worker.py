@@ -641,6 +641,20 @@ class SroPreviewWorkerTests(unittest.TestCase):
             self.assertNotIn("sensitive synthetic sentinel", " ".join(logs.output))
             self.assertNotIn("sensitive synthetic sentinel", str(raised.exception))
 
+    def test_timeout_does_not_revoke_office_without_confirmed_login_form(self):
+        for error, rejected in ((jobs.BrowserTimeout("timeout"), False),
+                                (SroError("503", code="external_session_unavailable"), False),
+                                (SroError("login", code="external_session_expired"), True)):
+            with self.worker(error=error) as w:
+                w.client.is_logged_in.return_value = False
+                w.client.login_required.return_value = True
+                with self.assertLogs(jobs.logger, level="ERROR"), self.assertRaises(jobs.SroJobExecutionError):
+                    jobs.prepare_sro_form(w.task.id, 17)
+                if rejected:
+                    w.revoke.assert_called_once_with(w.db, 17, 708)
+                else:
+                    w.revoke.assert_not_called()
+
     def test_unrecognized_failure_code_is_not_exposed(self):
         with self.worker(error=SroError("private-message", code="private-code")) as w:
             with self.assertLogs(jobs.logger, level="ERROR") as logs:

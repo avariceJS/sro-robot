@@ -724,11 +724,14 @@ class SroClient:
             return
 
         if self.session_state is not None:
-            self.page.goto(self.cfg.base_url, wait_until="domcontentloaded")
+            response = self.page.goto(self.cfg.base_url, wait_until="domcontentloaded")
             self.settle()
-            if self.is_logged_in():
-                return
-            raise SroError("Внешняя сессия СРО истекла; войдите снова.", code="external_session_expired")
+            if response and response.status == 200:
+                if self.is_logged_in():
+                    return
+                if self.login_required():
+                    raise SroError("Внешняя сессия СРО истекла. Войдите снова.", code="external_session_expired")
+            raise SroError("Не удалось проверить сессию СРО.", code="external_session_unavailable")
 
         self.page.goto(self.cfg.base_url, wait_until="domcontentloaded")
         self.settle()
@@ -767,6 +770,14 @@ class SroClient:
             "Вход в СРО не выполнен. Добавьте логин и пароль в локальный файл настроек "
             "или войдите в открытом окне СРО в течение трёх минут."
         )
+
+    def login_required(self) -> bool:
+        """Only a visible sign-in form on the configured origin proves rejection."""
+        origin = urlsplit(self.cfg.base_url)
+        page = urlsplit(self.page.url)
+        return bool(origin.netloc and (page.scheme, page.netloc) == (origin.scheme, origin.netloc)
+                    and not self.is_logged_in() and all(self.el(key).is_visible() for key in
+                                                       ("login_input", "password_input", "login_button")))
 
     def is_logged_in(self) -> bool:
         body = self.page.content()

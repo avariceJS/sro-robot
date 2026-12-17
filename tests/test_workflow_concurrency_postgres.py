@@ -2791,6 +2791,59 @@ class WorkflowConcurrencyPostgreSQLTests(unittest.TestCase):
                     if outcome == "drift":
                         auth.active_external_state.return_value = (18, b"synthetic-new-session")
 
+                def retry_timeout(nonce, *, legacy=False):
+                    if legacy:
+                        # Reproduce an approval issued before the pre-Add marker existed.
+                        with session_scope() as db:
+                            old = db.get(Task, task_id, with_for_update=True)
+                            old.preview_destination = {k: v for k, v in old.preview_destination.items()
+                                                       if k != "guarded_add"}
+                            tasks.log(db, old, "decision_save", user_id=self.user_id,
+                                      payload={"preview_token": person_submission._direct_token(old)})
+                    lookup.reset_mock()
+                    with patch.object(auth, "expire_external_login_session") as revoke:
+                        lookup.side_effect = jobs.BrowserTimeout("synthetic")
+                        with self.assertRaises(jobs.SroJobExecutionError):
+                            jobs._prepare_sro_form_locked(task_id, self.user_id, submission=nonce)
+                        self.assertEqual(lookup.call_count, 2)
+                        revoke.assert_not_called()
+                    child.assert_not_called()
+                    with session_scope() as db:
+                        stopped = db.get(Task, task_id)
+                        self.assertEqual(stopped.browser_decision, "preview_failed")
+                        self.assertNotIn("add_started", stopped.preview_destination)
+                        retry = {"nonce": nonce, "employee": self.user_id,
+                                 "review_token": tasks.review_token(stopped)}
+                        # Add may have reached SRO before its GUID was captured.
+                        stopped.preview_destination = {**stopped.preview_destination, "add_started": True}
+                        self.assertIsNone(person_submission.direct_retry(db, stopped, actor))
+                        db.rollback()
+                    page = http.get(path).text
+                    self.assertIn("Попробовать снова", page)
+                    self.assertEqual('name="reconciled"' in page, legacy)
+                    endpoint = path + "/submit-person/retry"
+                    if legacy:
+                        self.assertEqual(http.post(endpoint, data=retry).status_code, 409)
+                        retry["reconciled"] = "1"
+                    for invalid in ({"employee": self.user_id + 1}, {"nonce": "obsolete"},
+                                    {"review_token": "stale"}):
+                        self.assertEqual(http.post(endpoint, data={**retry, **invalid}).status_code, 409)
+                    auth.active_external_state.return_value = (18, b"synthetic-new-session")
+                    self.assertEqual(http.post(endpoint, data=retry).status_code, 303)
+                    self.assertEqual(http.post(endpoint, data=retry).status_code, 409)
+                    browser.reset_mock()
+                    jobs._prepare_sro_form_locked(task_id, self.user_id, submission=nonce)
+                    browser.assert_not_called()
+                    nonce = enqueue.call_args.args[2]
+                    self.assertNotEqual(nonce, retry["nonce"])
+                    with session_scope() as db:
+                        pending = db.get(Task, task_id)
+                        with patch.object(person_submission, "time") as clock:
+                            clock.time.return_value = pending.preview_destination["expires"]
+                            self.assertEqual(person_submission.direct_retry(db, pending, actor), "expired")
+                    lookup.side_effect = [jobs.BrowserTimeout("synthetic"), None]
+                    return nonce
+
                 with (patch.object(person_submission.SubmissionGate, "record_new_form", record_then_rotate_session),
                       patch.object(jobs, "SroClient") as browser,
                       patch.object(person_submission.SubmissionGate, "pending", side_effect=decide)):
@@ -2800,6 +2853,9 @@ class WorkflowConcurrencyPostgreSQLTests(unittest.TestCase):
                     with patch.object(OperatorSaveAdapter, "__enter__", lambda client: client, create=True), patch.object(
                         OperatorSaveAdapter, "__exit__", lambda *args: False, create=True,
                     ):
+                        if outcome == "direct":
+                            nonce = retry_timeout(nonce, legacy=True)
+                            nonce = retry_timeout(nonce)
                         if outcome in ("resume", "unknown", "drift"):
                             with self.assertRaises(jobs.SroJobExecutionError):
                                 jobs._prepare_sro_form_locked(task_id, self.user_id, submission=nonce)
@@ -2807,6 +2863,10 @@ class WorkflowConcurrencyPostgreSQLTests(unittest.TestCase):
                             jobs._prepare_sro_form_locked(task_id, self.user_id, submission=nonce)
                     jobs._prepare_sro_form_locked(task_id, self.user_id, submission=nonce)
                     browser.assert_called_once()
+                lookup.side_effect = None
+                auth.active_external_state.return_value = (17, b"synthetic")
+                if outcome in ("unknown", "drift"):
+                    self.assertNotIn("/submit-person/retry", http.get(path).text)
                 self.assertEqual(http.post(delivery, data={"nonce": nonce}).status_code, 409)
                 self.assertTrue(lookup.call_args.kwargs["before_add"])
                 if direct:

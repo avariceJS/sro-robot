@@ -324,8 +324,10 @@ class SroAuthenticationTests(unittest.TestCase):
             def content(self) -> str:
                 return "SRO login form"
 
-            def goto(self, _url: str, **_kwargs) -> None:
-                return None
+            status = 200
+
+            def goto(self, _url: str, **_kwargs):
+                return SimpleNamespace(status=self.status)
 
         client = SroClient(
             cfg=SimpleNamespace(
@@ -338,8 +340,20 @@ class SroAuthenticationTests(unittest.TestCase):
         client.page = _Page()
         client.settle = lambda *_args: None
 
+        client.el = MagicMock()
+        client.el.return_value.is_visible.return_value = True
         with self.assertRaisesRegex(SroError, "сессия СРО истекла"):
             client.ensure_logged_in()
+        self.assertEqual([call.args[0] for call in client.el.call_args_list],
+                         ["login_input", "password_input", "login_button"])
+        for url, status, visible in ((client.cfg.base_url, 503, True),
+                                     (client.cfg.base_url, 200, False),
+                                     ("https://other.invalid/", 200, True)):
+            client.page.url, client.page.status = url, status
+            client.el.return_value.is_visible.return_value = visible
+            with self.assertRaises(SroError) as raised:
+                client.ensure_logged_in()
+            self.assertEqual(raised.exception.code, "external_session_unavailable")
 
 
 if __name__ == "__main__":

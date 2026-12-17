@@ -333,10 +333,15 @@ def admit(db, task, user, mode: str, review_token: str, *, prepare_address: bool
                 db, debtor.id, user.id, debtor.version, {**values, "address_kind": address_kind},
             )
     assignments.admit_person_window(db, task, debtor.id, user.id)
+    return _issue(db, task, user, mode, debtor, external[0], prepare_address)
+
+
+def _issue(db, task, user, mode, debtor, session_id, prepare_address=False):
     nonce = secrets.token_hex(24)
     task.preview_destination = {
         "debtor_card_id": debtor.id, "version": debtor.version,
-        "submission": nonce, "mode": mode, "session_id": external[0],
+        "submission": nonce, "mode": mode, "session_id": session_id,
+        **({"guarded_add": True} if mode == "direct" else {}),
         "expires": int(time.time()) + 600, "principal": tasks._sro_principal_digest(user.sro_login),
         **({"prepare_address": True} if prepare_address else {}),
     }
@@ -349,18 +354,18 @@ def admit(db, task, user, mode: str, review_token: str, *, prepare_address: bool
 
 
 def _direct_token(task) -> str:
-    # Only the GUID returned by Add may be added after the employee's click.
+    # The worker appends its durable Add claim and the resulting GUID.
     return tasks.values_digest({
         "task": task.id, "actor": task.approved_by_id,
         "recognized": task.recognized or {}, "values": task.values or {},
-        "destination": {k: v for k, v in task.preview_destination.items() if k != "form"},
+        "destination": {k: v for k, v in task.preview_destination.items() if k not in ("form", "add_started")},
     })
 
 
 def _direct_approved(db, task, actor) -> bool:
     dest = task.preview_destination
     if (task.status != TaskStatus.writing or not task.dry_run or task.screenshots or task.record_url
-            or dest.get("resume") or dest.get("prepare_address") or time.time() >= dest.get("expires", 0)):
+            or dest.get("resume") or dest.get("prepare_address")):
         return False
     decision = db.scalar(select(Event).where(
         Event.task_id == task.id, Event.kind == "decision_save",
@@ -377,10 +382,60 @@ def matches(db, task, actor, nonce, session_id) -> bool:
             and dest.get("principal") == tasks._sro_principal_digest(actor.sro_login)
             and dest.get("session_id") == session_id and tasks.approval_matches(db, task)):
         return False
-    if dest["mode"] == "direct" and not _direct_approved(db, task, actor):
+    if dest["mode"] == "direct" and (time.time() >= dest.get("expires", 0) or not _direct_approved(db, task, actor)):
         return False
     debtor = assignments.person_window_bound_card(db, task, lock=True)
     return bool(debtor and debtor.source_task_id == task.id and debtor.version == dest.get("version"))
+
+
+def delivery_expired(task):
+    dest = getattr(task, "preview_destination", None) or {}
+    return bool(dest.get("mode") == "direct" and task.status == TaskStatus.writing
+                and not task.browser_decision and time.time() >= dest.get("expires", 0))
+
+
+def direct_retry(db, task, user, *, lock=False):
+    """Return a retry path only for the same approved, unchanged internal card."""
+    dest = getattr(task, "preview_destination", None) or {}
+    fields = {"debtor_card_id", "version", "submission", "mode", "session_id", "expires", "principal"}
+    expired = delivery_expired(task)
+    if (dest.get("mode") != "direct" or not (expired or (task.browser_decision == "preview_failed" and task.error))
+            or training.active() or not enabled()
+            or task.scenario != "person_card" or task.preview_mode != "live_session"
+            or not user.is_active or not user.sro_login or task.approved_by_id != user.id
+            or dest.get("principal") != tasks._sro_principal_digest(user.sro_login)
+            or not dest.get("submission") or not tasks.person_window_debtor_id(task)
+            or not (set(dest) == fields or (set(dest) == fields | {"guarded_add"} and dest["guarded_add"] is True))
+            or not _direct_approved(db, task, user) or not tasks.approval_matches(db, task)
+            or db.scalar(select(Event.id).where(Event.task_id == task.id,
+                         Event.kind.in_(("preview_save_started", "preview_save_unknown"))).limit(1))):
+        return None
+    debtor = assignments.person_window_bound_card(db, task, lock=lock)
+    if not debtor or debtor.source_task_id != task.id or debtor.version != dest["version"]:
+        return None
+    # Older workers could open a blank without persisting the GUID on timeout.
+    if expired:
+        return "expired"
+    return "retry" if dest.get("guarded_add") else "reconcile"
+
+
+def retry_direct(db, task, user, nonce, review_token, reconciled):
+    tasks.assert_review_token(db, task, review_token)
+    path = direct_retry(db, task, user, lock=True)
+    if not path or task.preview_destination["submission"] != nonce:
+        raise ValueError("Повтор недоступен. Обновите страницу и проверьте состояние карточки.")
+    if path == "reconcile" and not reconciled:
+        raise ValueError("Сначала проверьте отсутствие карточки и пустого бланка в СРОАрбитре.")
+    external = auth.active_external_state(db, user.id, settings.secret_key)
+    if not external:
+        raise ValueError("Войдите заново для подключения к СРОАрбитру.")
+    card = card_of(task)
+    scenario = scenario_of(task)
+    if scenario.validate(card) or scenario.submission_blockers(card):
+        raise ValueError("Проверьте поля для СРОАрбитра.")
+    debtor = assignments.person_window_bound_card(db, task)
+    task.error = ""
+    return _issue(db, task, user, "direct", debtor, external[0])
 
 
 class SubmissionGate(DbReviewGate):
@@ -393,6 +448,16 @@ class SubmissionGate(DbReviewGate):
     def _current(self, db, task):
         external = auth.active_external_state(db, self.user_id, settings.secret_key)
         return bool(external and matches(db, task, db.get(User, self.user_id), self.nonce, external[0]))
+
+    def claim_direct_add(self) -> None:
+        """Commit before arming Add, including the window before a GUID is known."""
+        with session_scope() as db:
+            task = db.get(Task, self.task_id, with_for_update=True)
+            dest = task.preview_destination or {}
+            if (task.browser_decision != "preparing" or dest.get("mode") != "direct"
+                    or "add_started" in dest or "form" in dest or not self._current(db, task)):
+                raise tasks.InvalidTaskTransition("Direct person Add was not authorized")
+            task.preview_destination = {**dest, "add_started": True}
 
     def record_new_form(self, url: str) -> None:
         if not (self.client.owned_person_add_observed() and url == self.client._new_person_form_url
@@ -459,6 +524,7 @@ class SubmissionGate(DbReviewGate):
         with session_scope() as db:
             task = db.get(Task, self.task_id, with_for_update=True)
             if (task.browser_decision != "preparing" or task.preview_destination.get("mode") != "direct"
+                    or task.preview_destination.get("add_started") is not True
                     or not self._current(db, task) or not url or url != _record_url(task)
                     or url != self.client.page.url or url != self.client._new_person_form_url
                     or not self.client.owned_person_add_observed()):
