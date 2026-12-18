@@ -429,7 +429,11 @@ def tasks_page(
             dashboard["rejected_task_url"] = request.url_for("task_page", task_id=rejected_id).include_query_params(
                 **{key: value for key, value in dashboard["worklist_query"].items() if key in {"registry", "intake"}},
             )
-    retry_source = {} if mixed_upload else _kad_search_retry_source(db, request.query_params.get("retry_kad_task"))
+    choose_another = "choose_act_for" in request.query_params
+    retry_source = {} if mixed_upload else _kad_search_retry_source(
+        db, request.query_params.get("choose_act_for" if choose_another else "retry_kad_task"),
+        review_owner=user.id if choose_another else None,
+    )
     return templates.TemplateResponse(
         request,
         "tasks.html",
@@ -437,7 +441,8 @@ def tasks_page(
             "user": user,
             **dashboard,
             "kad_retry_case": retry_source.get("caseNumber", ""),
-            "kad_retry_date": retry_source.get("actDate", ""),
+            "kad_retry_date": "" if choose_another else retry_source.get("actDate", ""),
+            "kad_choose_another": choose_another and bool(retry_source),
             "kad_store_listings": [
                 (browser, url) for browser, url in (
                     ("Chrome", settings.kad_chrome_store_url),
@@ -461,12 +466,17 @@ def tasks_page(
     )
 
 
-def _kad_search_retry_source(db: Session, value: str | None) -> dict:
+def _kad_search_retry_source(db: Session, value: str | None, *, review_owner: int | None = None) -> dict:
     task_id = _positive_dashboard_id(value)
     if task_id is None:
         return {}
     task = db.get(Task, task_id)
-    if task is None or task.status != TaskStatus.failed:
+    if task is None:
+        return {}
+    if review_owner is not None:
+        if task.status != TaskStatus.needs_review or not bulk.can_review_kad(db, review_owner, task_id):
+            return {}
+    elif task.status != TaskStatus.failed:
         return {}
     source = task.recognized.get(kad_import.SOURCE_KEY) if isinstance(task.recognized, dict) else None
     try:
@@ -1154,6 +1164,8 @@ def task_page(
         task.status == TaskStatus.needs_review and kad_import.SOURCE_KEY in (task.recognized or {})
     )
     newer_kad_review = kad_operations.newer_review_for_run(db, task.id) if check_newer_run else None
+    can_defer = (task.status == TaskStatus.needs_review and kad_import.SOURCE_KEY in (task.recognized or {})
+                 and bulk.can_review_kad(db, user.id, task.id))
     address_hint = fields.partial_address_hint(task, review_fields, selected_occurrence) or {}
     saved_person_url = tasks.saved_sro_record_url(task) if task.scenario == "person_card" else None
     if saved_person_url and internal_card is None:
@@ -1219,8 +1231,8 @@ def task_page(
             "test_record": training_registry.links(db, "card", [internal_card.id]).get(internal_card.id)
                            if training.active() and internal_card else None,
             "kad_notice": kad_review.take_result(request, user.id),
-            "pipeline": request.query_params.get("pipeline") == "1" and task.status == TaskStatus.needs_review
-                        and bulk.can_review_kad(db, user.id, task.id),
+            "pipeline": request.query_params.get("pipeline") == "1" and can_defer,
+            "can_defer": can_defer,
             "kad_check": kad_review.report(task) if (task.recognized or {}).get(kad_import.SOURCE_KEY) else None,
             "kad_hint": kad_review.hints(db, user.id, [task]).get(task.id)
                         if (task.recognized or {}).get(kad_import.SOURCE_KEY) else None,

@@ -216,21 +216,37 @@ class KadSourceIdentityPostgreSQLTests(unittest.TestCase):
                 self.assertTrue(tasks.claim_unleased_task(db, task))
                 tasks.transition_task_status(task, TaskStatus.needs_review)
                 task.scenario = "person_card"
-        def submit(task_id, action, query="?return_to=next"):
+        def submit(task_id, action, query="?return_to=next", inn="990000000041"):
             with session_scope() as db:
                 token = tasks.review_token(db.get(Task, task_id))
             return client.post(f"/tasks/{task_id}/approve-internal-card{query}",
                                data={"review_token": token, "last_name": "Синтетический", action: "1",
                                      "first_name": "Иван", "middle_name": "Иванович",
-                                     "case_number": number, "inn": "990000000041", "doc_date": "10.02.2026",
+                                     "case_number": number, "inn": inn, "doc_date": "10.02.2026",
                                      "address_kind": "registration", "address": "г. Примерск, ул. Садовая, д. 4"},
                                headers=headers)
         self.assertEqual(submit(ids[0], "defer_kad").status_code, 409)
         self.assertEqual(client.get("/kad-review/next").headers["location"], f"/tasks/{ids[1]}?pipeline=1")
         held_url = "/intake-history?source=kad&view=held&result=held"
         self.assertNotIn("Правки сохранены", client.get(held_url).text)
-        self.assertEqual(submit(ids[1], "defer_kad").headers["location"], "/kad-review/next?result=held")
+        personal = client.get(f"/tasks/{ids[1]}").text
+        self.assertIn('name="defer_kad"', personal)
+        self.assertNotIn('name="defer_kad"', client.get(f"/tasks/{ids[0]}").text)
+        self.assertIn(f"choose_act_for={ids[1]}", personal)
+        choose = client.get(f"/debtors/intake?choose_act_for={ids[1]}").text
+        self.assertIn('name="kad_manual_pick" checked', choose)
+        self.assertNotIn('name="kad_reprocess" checked', choose)
+        self.assertIn(f'value="{number}"', choose)
+        self.assertNotIn('name="kad_manual_pick" checked', client.get(f"/debtors/intake?choose_act_for={ids[0]}").text)
+        with (patch("app.services.person_submission.enabled", return_value=True),
+              patch("app.api.routes_tasks.enqueue_person_submission") as enqueue):
+            blocked = submit(ids[1], "save_to_sro", inn="")
+            self.assertEqual(blocked.status_code, 409)
+            self.assertIn("ИНН для проверки дублей", blocked.text)
+            enqueue.assert_not_called()
+        self.assertEqual(submit(ids[1], "defer_kad", inn="").headers["location"], "/kad-review/next?result=held")
         summary = client.get("/kad-review/summary").text
+        self.assertIn(f'href="http://testserver/tasks/{ids[2]}?pipeline=1" target="_blank" rel="noopener">Сверить {number}', summary)
         self.assertIn('data-stage="review">К сверке <strong>2</strong>', summary)
         self.assertIn('data-stage="held">Отложены <strong>1</strong>', summary)
         for task_id in ids[1:]:
@@ -238,18 +254,22 @@ class KadSourceIdentityPostgreSQLTests(unittest.TestCase):
         self.assertNotIn(f"/tasks/{ids[0]}?pipeline=1", summary)
         held_page = client.get(held_url).text
         self.assertIn("Правки сохранены", held_page)
+        self.assertIn("Нет ИНН", held_page)
         self.assertIn(f"/tasks/{ids[1]}?pipeline=1", held_page)
         self.assertNotIn(f"/tasks/{ids[2]}?", held_page)
         self.assertNotIn("Правки сохранены", client.get(held_url).text)
         with session_scope() as db:
             task = db.get(Task, ids[1])
             self.assertEqual(task.values["last_name"], "Синтетический")
+            self.assertEqual(task.values["inn"], "")
             self.assertEqual(task.status, TaskStatus.needs_review)
             self.assertIsNone(task.approved_by_id)
         self.assertEqual(client.get("/kad-review/next").headers["location"], f"/tasks/{ids[2]}?pipeline=1")
-        with patch("app.services.assignments.create_debtor_card_from_task") as save:
-            self.assertEqual(submit(ids[2], "save_and_exit").headers["location"], "/kad-review/next?result=local")
-            save.assert_called_once()
+        self.assertEqual(submit(ids[2], "save_and_exit", inn="").headers["location"], "/kad-review/next?result=local")
+        with session_scope() as db:
+            card = db.scalar(select(DebtorCardDraft).where(DebtorCardDraft.source_task_id == ids[2]))
+            self.assertEqual(card.preparation_state, "reviewed")
+            self.assertIsNone(card.inn)
         advanced = client.get("/kad-review/next?result=local", follow_redirects=True)
         self.assertEqual(advanced.url.path, f"/tasks/{ids[3]}")
         self.assertIn("Открыт следующий документ", advanced.text)

@@ -45,6 +45,53 @@ class DeepSeekRecognitionTests(unittest.TestCase):
             inn=("990000000041", "ИНН 990000000041"),
         )
 
+    def test_repeated_name_uses_only_the_matching_bankruptcy_subject_on_claimed_page(self):
+        quote = "Иванова Ивана Ивановича"
+        name = fields(last_name=("Иванов", quote), first_name=("Иван", quote), middle_name=("Иванович", quote))
+        header = "В деле о несостоятельности (банкротстве) гражданина " + quote
+        page = header + ", город Учебный. Установил: по ходатайству " + quote
+        card = deepseek._to_card(name, [page])
+        for key in deepseek.NAME_FIELDS:
+            field = getattr(card, key)
+            self.assertEqual(field.source_start, page.index(quote))
+            self.assertEqual(page[field.source_start:field.source_end], quote)
+            self.assertTrue(field.warning)
+        self.assertFalse(card.inn.value)
+        self.assertIsNone(deepseek._to_card(name, [page + ". " + header]).last_name.source_start)
+        self.assertIsNone(deepseek._to_card(name, ["Титул", page]).first_name.source_start)
+        name["last_name"]["value"] = "Сидоров"
+        self.assertIsNone(deepseek._to_card(name, [page]).first_name.source_start)
+
+    def test_petition_registration_after_judge_is_a_bounded_review_suggestion(self):
+        address = "123456, Учебный край, район Примерный, село Тестовое, ул. Садовая, д. 4"
+        name = "Тестов Иван Иванович"
+        page = ("В составе судьи Примерова А.А., рассмотрев заявление Тестова Ивана Ивановича "
+                "(дата рождения: 01.01.1990, место рождения: город Учебный, адрес регистрации: "
+                + address.replace("район", "\nрайон") + ", ИНН 990000000041) "
+                "о признании его несостоятельным (банкротом). " + name + " (далее - должник) обратился в суд. "
+                "Регистрационный номер в реестре управляющих.")
+        data = fields(last_name=("Тестов", name), first_name=("Иван", name), middle_name=("Иванович", name),
+                      inn=("990000000041", "ИНН 990000000041"))
+        for proposed in (None, address):
+            data["address"] = {"value": proposed, "quote": proposed, "page": 1}
+            card = deepseek._to_card(data, [page])
+            self.assertEqual((card.address.value, card.address_kind.value), (address, "registration"))
+            self.assertTrue(card.address.warning)
+            self.assertTrue(automatic_preparation_reason(card))
+            start, end = card.address.source_start, card.address.source_end
+            self.assertEqual(" ".join(page[start:end].split()), address)
+        data["address"] = {"value": None}
+        for changed in (
+            page.replace("регистрации", "проживания"), page.replace("Тестова", "Иванова"),
+            page.replace("его", "другого лица"), page.replace("123456,", "123456, созаемщик Иванов,"),
+            page + "\fАдрес регистрации: г. Иной, д. 2", page + "\fПрописан по адресу: г. Иной, д. 2",
+            page + "\nДолжник: Тестов Иван Иванович ИНН 990000000115",
+            page + "\nДолжник: Тестов Иван Иванович инн № 990000000115",
+            page.replace("адрес регистрации", "представитель, адрес регистрации"),
+        ):
+            with self.subTest(changed=changed):
+                self.assertFalse(deepseek._to_card(data, changed.split("\f")).address.value)
+
     def test_only_explicit_debtor_registration_is_kept(self):
         address = "г. Примерный, ул. Садовая, д. 1"
         for label in ("Адрес регистрации", "Место регистрации", "зарегистрирована по адресу",
@@ -89,6 +136,7 @@ class DeepSeekRecognitionTests(unittest.TestCase):
                       "не зарегистрирован по адресу", "Кредитор, адрес регистрации",
                       "Кредитор Примеров Иван Петрович, адрес регистрации", "Заявитель, адрес регистрации",
                       "снят с регистрации", "Кредитор должника, адрес регистрации",
+                      "Поручитель, адрес регистрации", "Созаемщик, адрес регистрации", "Директор, адрес регистрации",
                       "Представитель должника Примеров Иван Петрович, адрес регистрации"):
             with self.subTest(label=label):
                 page = TEXT + "Должник, " + label + ": " + address

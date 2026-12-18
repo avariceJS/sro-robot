@@ -22,13 +22,16 @@ from .extract import (
     _case_candidate_locations,
     _date_candidates,
     _metadata_warnings,
+    _outside_quotes,
+    _party_context_current,
+    _role_evidence,
     _retain_pdf_caption_metadata,
     _set_field_location,
     extract_applicant_evidence,
     normalize_document_case_number,
 )
 from .models import DebtorCard, Field
-from .person_attributes import keep_registration
+from .person_attributes import keep_registration, single_registration
 from .source_locations import SourceLocationCollector
 
 ENGINE = "deepseek-flash"
@@ -437,6 +440,85 @@ def _omitted_address_label(card: DebtorCard) -> str | None:
     return match["label"] if match else None
 
 
+def _same_caption_name(name: str, card: DebtorCard) -> bool:
+    words = card.fio.split()
+    if len(words) != 3:
+        return False
+    if same_appointment_name(name, card.fio):
+        return True
+    # A rare surname may not parse. Never derive a name by stripping an
+    # ending. Require the exact nominative elsewhere as an explicit debtor.
+    if name.split() != [word + "а" for word in words]:
+        return False
+    literal = r"\s+".join(map(re.escape, words))
+    return bool(re.search(r"\b" + literal + r"\s*\(далее(?:\s+по\s+тексту)?\s*[-–—]\s*должник\)",
+                          card.raw_text, re.I))
+
+
+def _bind_caption_name(card: DebtorCard, extracted: dict) -> None:
+    """Locate a repeated literal name in the bankruptcy caption without upgrading certainty."""
+    first = card.raw_text.partition("\f")[0]
+    if not first or any(getattr(card, key).source_start is not None for key in NAME_FIELDS):
+        return
+    quotes = {" ".join((extracted[key].get("quote") or "").split()) for key in NAME_FIELDS}
+    if len(quotes) != 1 or any(extracted[key].get("page") != 1 for key in NAME_FIELDS):
+        return
+    quote = quotes.pop()
+    if not re.fullmatch(r"[а-яё-]{2,60}(?: [а-яё-]{2,60}){2}", quote, re.I):
+        return
+    pattern = r"\b" + r"\s+".join(map(re.escape, quote.split())) + r"\b"
+    hits = list(re.finditer(pattern, first, re.I))
+    if len(hits) < 2 or not _same_caption_name(quote, card):
+        return
+    subjects = [hit for hit in hits if re.search(
+        r"\bо\s+несостоятельности\s*\(банкротстве\)\s+(?:граждан(?:ина|ки)\s+)?$",
+        first[max(0, hit.start() - 100):hit.start()], re.I)]
+    if len(subjects) != 1 or not _outside_quotes(first, subjects[0].start()) or not _party_context_current(
+            first, subjects[0].start()):
+        return
+    for key in NAME_FIELDS:
+        field = getattr(card, key)
+        if field.value and field.source == ENGINE:
+            _set_field_location(field, card.raw_text, 0, *subjects[0].span())
+
+
+_SELF_PETITION = re.compile(
+    r"\bзаявление\s+(?P<name>[а-яё-]{2,60}(?:\s+[а-яё-]{2,60}){2})\s*\("
+    r"дата\s+рождения\s*:?\s*\d{2}\.\d{2}\.\d{4},\s*место\s+рождения\s*:?\s*[^,();]{1,100},\s*"
+    r"адрес\s+регистрации\s*:\s*(?P<address>\d{6},[^();]{5,240}?),\s*"
+    r"ИНН\s*:?\s*(?P<inn>\d{12})(?:,\s*СНИЛС\s*:?\s*[\d\s-]{11,20})?\)\s*"
+    r"о\s+признании\s+(?:его|ее|её|себя)\s+несостоятельн(?:ым|ой)\s*\(банкротом\)", re.I,
+)
+
+
+def _recover_petition_registration(card: DebtorCard, proposed: str | None) -> None:
+    """A self-petition biography can follow the judge without a section break."""
+    if card.address.value or not card.form_inn or card.inn.warning or card.inn.source_page != 1:
+        return
+    first = card.raw_text.partition("\f")[0]
+    matches = list(_SELF_PETITION.finditer(first))
+    if len(matches) != 1:
+        return
+    block = matches[0]
+    if (block["inn"] != card.form_inn
+            or not (card.inn.source_start <= block.start("inn") and block.end("inn") <= card.inn.source_end)
+            or not _outside_quotes(first, block.start()) or not _party_context_current(first, block.start())):
+        return
+    role = _role_evidence(card.raw_text)
+    if role.warning or role.fio != card.fio or not _same_caption_name(block["name"], card):
+        return
+    if len(re.findall(r"\bИНН\b", card.raw_text, re.I)) != 1:
+        return
+    value = " ".join(block["address"].split())
+    if (proposed and " ".join(proposed.split()) != value
+            or not re.search(r"\b(?:д\.|дом)\s*\d+[а-яё]?(?:,\s*кв\.\s*\d+)?$", value, re.I)
+            or not single_registration(card.raw_text, value)):
+        return
+    card.address = Field(value, 0.55, source="petition_registration", warning="Сверьте адрес регистрации")
+    _set_field_location(card.address, card.raw_text, 0, *block.span("address"))
+    keep_registration(card, block[0])
+
+
 def _to_card(extracted: dict, pages: list[str]) -> DebtorCard | EntityDebtorCard:
     proposed_kind = extracted["entity_kind"].get("value")
     kind = proposed_kind if proposed_kind in ("person", "legal_entity", "sole_proprietor") else ""
@@ -448,6 +530,7 @@ def _to_card(extracted: dict, pages: list[str]) -> DebtorCard | EntityDebtorCard
     for name in names:
         setattr(card, name, _field(name, extracted[name], text, kind=kind))
     if isinstance(card, DebtorCard):
+        _bind_caption_name(card, extracted)
         address, label = card.address, card.address_kind
         excerpt = address.source_excerpt
         if not address.value:
@@ -472,6 +555,7 @@ def _to_card(extracted: dict, pages: list[str]) -> DebtorCard | EntityDebtorCard
                 left = text[max(0, start - 180):start].rsplit("\f", 1)[-1]
                 excerpt = left + text[start:end] + text[end:end + 50].split("\f", 1)[0]
         keep_registration(card, excerpt)
+        _recover_petition_registration(card, address.value)
     return card
 
 

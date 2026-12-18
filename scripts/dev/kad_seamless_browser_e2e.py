@@ -644,10 +644,9 @@ def main() -> int:
                 action = prod_page.locator('#review-form button[name="prepare_assignment"]')
                 # This synthetic act lacks an operative clause. The existing
                 # staff check must precede the assignment action.
-                expect(action).to_be_hidden()
-                act_check = prod_page.locator("#review-form details:has([name=prepare_assignment])")
-                act_check.locator("summary").click()
-                expect(act_check.locator("p")).to_contain_text("резолютивную часть PDF")
+                act_check = prod_page.locator("#review-form .assignment-check")
+                expect(act_check).to_be_visible()
+                expect(act_check).to_contain_text("резолютивную часть PDF")
                 expect(action).to_be_visible()
                 expect(action).to_have_text(re.compile(r"^(Сохранить|Подтвердить) и открыть назначение$"))
                 document_menu = prod_page.locator(".review-header-menu")
@@ -656,12 +655,10 @@ def main() -> int:
                 selected_pdf = document_menu.get_by_role("link", name="PDF в КАД", exact=True)
                 expect(selected_pdf).to_be_hidden()
                 document_menu.locator(":scope > summary").click()
-                expect(earlier_pdf).to_be_hidden()
+                expect(earlier_pdf).to_be_visible()
                 expect(selected_pdf).to_have_attribute("href", KAD_ORIGIN + SELECTED_PDF_PATH)
                 expect(selected_pdf).to_be_visible()
                 expect(document_menu.get_by_role("link", name="Отклонить…")).to_have_count(0)
-                chronology.locator("summary").click()
-                earlier_pdf.wait_for(state="visible")
                 prod_page.keyboard.press("Escape")
                 expect(selected_pdf).to_be_hidden()
                 if prod_page.get_by_text("СНИЛС доступен для проверки", exact=False).is_visible():
@@ -849,7 +846,7 @@ def main() -> int:
                 staff_context.add_cookies([{"name": "session", "value": staff_cookie, "url": base_url}])
                 staff_page = staff_context.new_page()
                 staff_page.goto(f"{base_url}/tasks/{task_id}", wait_until="domcontentloaded")
-                staff_page.locator("#review-form details:has([name=prepare_assignment]) summary").click()
+                expect(staff_page.locator("#review-form .assignment-check")).to_be_visible()
                 staff_page.locator('#review-form button[name="prepare_assignment"]').click()
                 staff_page.wait_for_url("**/assignments/*")
                 assignment_url = staff_page.url

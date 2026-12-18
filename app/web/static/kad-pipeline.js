@@ -15,7 +15,9 @@
   const start = get('queue-start'), clear = get('queue-clear');
   const ready = () => !panel.hidden && search.dataset.kadBridge === 'ready' && search.dataset.kadProtocol === '1';
   const empty = () => !entry.hidden && !list.children.length;
-  const complete = () => list.children.length && list.querySelectorAll('a[href]').length === list.children.length;
+  // Recovery links open the source in KAD. Only a direct task link is an Office receipt.
+  const receipts = () => list.querySelectorAll(':scope > li > a[href^="/tasks/"]').length;
+  const complete = () => list.children.length && receipts() === list.children.length;
   const numbers = () => Array.from(list.children, row => row.firstElementChild.textContent);
   const appended = () => pending.length && JSON.stringify(numbers().slice(-pending.length)) === JSON.stringify(pending);
   let restored = false, expanded = false;
@@ -40,7 +42,7 @@
     submit.disabled = running;
     upload.disabled = running;
     const count = list.children.length;
-    const accepted = list.querySelectorAll('a[href]').length;
+    const accepted = receipts();
     download.hidden = !count;
     if ((expanded && empty()) || (start.disabled && list.querySelector('[aria-current]'))) restored = false;
     const paused = restored && count && accepted < count && !start.disabled;
@@ -48,16 +50,19 @@
     get('list-summary').textContent = count
       ? ' · ' + (paused ? 'пауза · ' : '') + 'принято PDF ' + accepted + ' из ' + count : '';
     get('version').hidden = dated();
-    get('parallel-hint').hidden = search.dataset.kadParallel !== '3';
+    const progress = get('progress');
+    progress.hidden = !count;
+    progress.max = count || 1;
+    progress.value = accepted;
     resume.hidden = !pending.length || auto || running || start.disabled || !(empty() || complete());
     waiting.textContent = pending.length ? 'Ожидают поиска (' + pending.length + ') · ' + pending.join(', ') : '';
     panel.classList.toggle('pipeline-empty', empty() && !start.disabled);
     if (empty()) expanded = false;
     if (count && !expanded && !start.disabled) {
-      panel.open = !complete();
+      panel.open = true;
       expanded = true;
     }
-    if (start.disabled && !complete() && count) panel.open = true;
+    if (start.disabled && count) panel.open = true;
   }
   function persist(next) {
     if ((localStorage.getItem(key) || '') !== token) throw new Error('Очередь изменилась в другой вкладке. Обновите страницу.');
@@ -195,7 +200,7 @@
       if (text.length > input.maxLength) throw new Error('В списке слишком много данных.');
       input.value = text;
       input.dispatchEvent(new Event('input'));
-      status.textContent = 'Строк из Excel · ' + data.dockets.split('\n').length + '. Нажмите «Распознать».';
+      status.textContent = 'Строк из Excel · ' + data.dockets.split('\n').length + '. Нажмите «Найти дела».';
       input.focus();
     } catch (error) {
       status.textContent = error.name === 'Error' ? error.message : 'Не удалось прочитать Excel.';
@@ -222,8 +227,23 @@
     event.preventDefault();
     if (input.value.trim() && ready()) update('add');
   });
+  // A single-line input silently strips line breaks from pasted dockets.
+  search.elements.case_number.addEventListener('paste', event => {
+    const raw = event.clipboardData?.getData('text/plain')?.trim();
+    if (!raw || !/[\r\n]/.test(raw)) return;
+    event.preventDefault();
+    get('list-input-tab').click();
+    const merged = [input.value.trim(), raw].filter(Boolean).join('\n');
+    if (merged.length > input.maxLength) {
+      status.textContent = 'Слишком длинный список. Вставьте меньше строк.';
+      return;
+    }
+    input.value = merged;
+    input.dispatchEvent(new Event('input', {bubbles: true}));
+    if (ready()) input.focus();
+  });
   input.addEventListener('keydown', event => {
-    if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+    if (event.key === 'Enter' && (event.ctrlKey || event.metaKey) && !event.isComposing) {
       event.preventDefault();
       if (!running) form.requestSubmit();
     }

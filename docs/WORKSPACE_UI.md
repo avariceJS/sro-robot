@@ -49,21 +49,20 @@ authorized Office jobs are unaffected by the switch.
 
 At `/debtors/intake`, helper 0.3.11 and the corresponding desktop client
 run up to three background searches for the same Office list. Older clients
-retain sequential acquisition. The parallel-search hint appears after the
-helper confirms support.
-Paste up to 50 dockets, separated by whitespace, commas or semicolons.
-**Распознать** or Enter adds them to the queue. Shift+Enter inserts a line.
+retain sequential acquisition. Pasting several lines into the single docket
+field switches to list entry without submitting. Enter inserts a line.
+**Найти дела** or Ctrl/Cmd+Enter starts a search for up to 50 dockets.
 Keep that tab open during acquisition. New entries can join the active list
 while it fits the 50-row limit. Overflow waits in a separate encrypted list.
 Choose by title and date above the progress list. The next available case
 appears immediately while the previous PDF is in transit. **Отложить это дело**
 releases an unselected case. **Приостановить поиск** stops new admissions,
 leaving receipt reconciliation in place for current transfers.
-After interruption, **Список в этом браузере** identifies a paused list.
+After interruption, a paused list shows its received PDFs and resume controls.
 Resume explicitly or remove that list after confirmation. Removing the list
 preserves received PDFs and numbers still waiting in the separate input queue.
 The search opens on **Одно дело**, with an optional act date, manual PDF
-choice and reprocessing. **Список дел и Excel** opens batch entry. Helper
+choice and reprocessing. **Несколько дел или Excel** opens batch entry. Helper
 connection updates availability without switching tabs or moving focus.
 
 **Шаблон Excel** downloads a two-column workbook. **Загрузить Excel** reads
@@ -76,12 +75,20 @@ become links. Download the list before replacing it with another one.
 
 **Сверка** opens the employee's accepted KAD receipts. On the intake page it
 opens in a separate tab. **К сверке** filters to pending field reviews.
-**Мои дела из КАД** and **Сверка** share totals over the entire personal
+**Мои дела** and **Сверка** share totals over the entire personal
 queue before pagination. Both refresh every eight seconds. A page export
-uses the current filter and page. **Начать сверку** opens the oldest current
-review for the employee. Older PDF generations remain under **Прочие**. **Отложить** keeps edits without
+uses the current filter and page. The main search-page review link names and opens
+the oldest pending act. Recent rows open their own act, newest first.
+**Выбрать другой акт** starts a separate manual selection with the same
+docket, no date filter and no reprocessing request. Only current personal
+reviews offer this shortcut. Older PDF generations remain under **Прочие**.
+**Отложить с правками** keeps edits without
 approval and skips the task for this session (up to 100 recent holds).
-Open the row directly to finish it. A new person with direct submission
+Open the row directly to finish it. A missing INN allows deferral or
+confirmation of the local card. Only the latter finishes the review.
+Direct SRO submission requires a valid personal INN for duplicate checks.
+The form checks it before submission and the server independently enforces it.
+A new person with direct submission
 available offers internal save or SRO submission followed by the next task.
 External submission proceeds in the background. Check the queue for the
 confirmed result. An uncertain enqueue keeps the operator on that task.

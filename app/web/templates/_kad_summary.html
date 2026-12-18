@@ -1,6 +1,6 @@
 <div class="kad-summary-heading">
   <h2>Мои дела</h2>
-  {% if totals.review %}<a class="btn" data-variant="outline" href="/kad-review/next" target="_blank" rel="noopener">Начать сверку ↗</a>
+  {% if first %}<a class="btn" data-variant="primary" href="{{ url_for('task_page', task_id=first.id).include_query_params(pipeline=1) }}" target="_blank" rel="noopener">Сверить {{ first.case_number or 'первое дело' }} ↗</a>
   {% elif totals.held %}<a class="btn" data-variant="outline" href="/intake-history?source=kad&amp;view=held" target="_blank" rel="noopener">Разобрать отложенные ↗</a>
   {% elif totals.problem %}<a class="btn" data-variant="outline" href="/intake-history?source=kad&amp;view=problem" target="_blank" rel="noopener">Посмотреть ошибки ↗</a>
   {% endif %}
@@ -15,7 +15,7 @@
 </div>
 {% if recent %}
 <ul class="kad-recent" aria-label="Последние принятые акты" role="list">
-  {% set recent_labels = {'review':'К сверке', 'held':'Отложено', 'processing':'В работе',
+  {% set recent_labels = {'review':'Сверить →', 'held':'Продолжить →', 'processing':'В работе',
     'problem':'Ошибка', 'finished':'Завершено', 'closed':'Закрыто', 'previous':'Предыдущая версия', 'other':'Прочее'} %}
   {% for act in recent %}
   <li>

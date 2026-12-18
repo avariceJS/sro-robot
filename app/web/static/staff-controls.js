@@ -321,6 +321,30 @@
   }
 
   const review = document.getElementById("review-form");
+  const innNote = document.getElementById("inn-note");
+  if (innNote) {
+    const inn = review.elements.namedItem("inn");
+    const send = review.elements.namedItem("save_to_sro");
+    const draft = review.elements.namedItem("defer_kad");
+    const emptyMessage = innNote.textContent;
+    const updateInn = () => {
+      const number = inn.value.replace(/[\s-]/g, "");
+      const check = weights => weights.reduce((sum, w, i) => sum + w * Number(number[i]), 0) % 11 % 10;
+      const valid = /^\d{12}$/.test(number) && new Set(number).size > 1
+        && check([7,2,4,10,3,5,9,4,6,8]) === Number(number[10])
+        && check([3,7,2,4,10,3,5,9,4,6,8]) === Number(number[11]);
+      send.disabled = !valid;
+      send.dataset.variant = valid ? "primary" : "outline";
+      if (draft) draft.dataset.variant = valid ? "outline" : "primary";
+      innNote.hidden = valid;
+      innNote.textContent = inn.value.trim() ? "Проверьте 12 цифр ИНН или оставьте поле пустым для сохранения у нас." : emptyMessage;
+      inn.setAttribute("aria-invalid", String(!valid && Boolean(inn.value.trim())));
+    };
+    inn.addEventListener("input", updateInn);
+    inn.addEventListener("change", updateInn);
+    window.addEventListener("pageshow", updateInn);
+    updateInn();
+  }
   const debtorKind = review?.querySelector('select[name="entity_kind"]');
   if (debtorKind) {
     const optionalRows = review.querySelectorAll("[data-review-field-kind]");

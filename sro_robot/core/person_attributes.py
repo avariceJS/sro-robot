@@ -63,12 +63,19 @@ _REGISTRATION = re.compile(
     r"\s*[:–—-]?\s*$", re.I,
 )
 _PARTY = re.compile(
-    r"\b(?:(?P<other>(?:кредитор|заявител|представител|управляющ|взыскател|судь|истец)\w*)"
+    r"\b(?:(?P<other>(?:кредитор|заявител|представител|управляющ|взыскател|судь|истец|поручител|созаемщик|созаёмщик|директор)\w*)"
     r"|должник(?:а|у|ом|е)?|банкрот(?:а|у|ом|е)?)\b"
 )
 NO_REGISTRATION = "Адрес регистрации не подтверждён. Карточку можно сохранить без адреса."
 RESIDENCE_ONLY = "Указано место проживания. Фактический адрес в СРО Арбитр не передаём."
 POSTAL_ONLY = "Почтовый адрес в СРО Арбитр не передаём. Адрес регистрации не подтверждён."
+
+
+def single_registration(text: str, value: str) -> bool:
+    """Veto competing registration labels or a party transition in recovered text."""
+    if _PARTY.search(value.casefold()) or re.search(r"\b(?:адрес|ИНН|СНИЛС)\b", value, re.I):
+        return False
+    return len(re.findall(r"\b(?:регистраци[яиюей]|прописк\w*|зарегистрирован\w*|прописан\w*)\b", text, re.I)) == 1
 
 
 def registration_note(value: str | None, excerpt: str | None) -> str:

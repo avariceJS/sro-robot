@@ -18,6 +18,15 @@ field names under `_review_check_v1`. Agreement cannot clear source warnings.
 Only a staff decision approves a task. Older and fallback results without
 this evidence require review. See `tests/test_kad_conveyor.py`.
 
+For repeated name quotes on the first page, only a unique matching
+bankruptcy subject can supply the source location. Keep uncertainty visible.
+A judge in the caption can suppress a registration even when the debtor's
+self-petition contains a complete biography. In this case a bounded, matching
+name, INN and explicit registration may supply a review suggestion with
+source offsets. Competing identifiers, registration labels or a conflicting
+proposal stop recovery. Agreement after projection does not prove the
+provider returned the address. See `tests/test_deepseek_recognition.py`.
+
 For a person, Office only transfers a debtor address explicitly marked as
 registration in the act. A bare address, residence, birthplace or postal
 address is insufficient. Verify the label against the same occurrence of the

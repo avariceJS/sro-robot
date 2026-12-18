@@ -106,6 +106,17 @@ def main():
 
         open_search()
         numbers = page.locator('#kad-numbers')
+        page.locator('#kad-single-tab').click()
+        page.locator('#kad-case-number').evaluate('''field => {
+          const clipboardData = new DataTransfer();
+          clipboardData.setData('text/plain', 'А1-1/2099\\nА1-2/2099');
+          field.dispatchEvent(new ClipboardEvent('paste', {clipboardData, cancelable: true}));
+        }''')
+        expect(numbers).to_be_focused()
+        expect(numbers).to_have_value('А1-1/2099\nА1-2/2099')
+        numbers.press('Enter')
+        expect(numbers).to_have_value('А1-1/2099\nА1-2/2099\n')
+        numbers.fill('')
         page.locator('#kad-xlsx').set_input_files({
             'name': 'synthetic.xlsx', 'mimeType': kad_excel.MIME,
             'buffer': kad_excel.workbook([dict(case_number='А1-1/2099', act_date='10.02.2099', status='')])
@@ -113,7 +124,7 @@ def main():
         expect(numbers).to_have_value('А1-1/2099 | 10.02.2099')
         expect(page.locator('#kad-case-work a')).to_have_attribute('href', '/tasks/77')
         assert page.evaluate('seen') == []
-        numbers.press('Enter')
+        page.click('#kad-add')
         expect(page.locator('#kad-case-work')).to_be_hidden()
         page.wait_for_function('window.seen.length === 1')
         expect(page.locator('#kad-queue-results')).to_contain_text('10.02.2099')
@@ -122,7 +133,7 @@ def main():
         page.click('#kad-add')
         expect(page.locator('#kad-waiting')).to_contain_text('А1-2/2099')
         numbers.fill('А1-3/2099\nА1-4/2099')
-        numbers.press('Enter')
+        page.click('#kad-add')
         expect(page.locator('#kad-waiting')).to_contain_text('А1-4/2099')
         assert '2099' not in page.evaluate('JSON.stringify(localStorage)')
         page.evaluate('release()')
@@ -160,6 +171,7 @@ def main():
         # while choosing other cases, including a late addition to a live list.
         page.evaluate("localStorage.clear()")
         page.goto('http://127.0.0.1:8000/debtors/intake')
+        page.add_style_tag(path=ROOT / 'app/web/static/app.css')
         provision_tabs()
         page.locator('#kad-list-input-tab').click()
         page.evaluate('''() => {
@@ -206,11 +218,11 @@ def main():
             page.add_script_tag(path=ROOT / script)
         expect(page.locator('#kad-add')).to_be_enabled()
         numbers.fill('А5-1/2099')
-        numbers.press('Enter')
+        page.click('#kad-add')
         intro = page.locator('#kad-candidate-choices .kad-choices-intro')
         expect(intro).to_contain_text('А5-1/2099')
         numbers.fill('\n'.join(f'А5-{n}/2099' for n in range(2, 6)))
-        numbers.press('Enter')
+        page.click('#kad-add')
         expect(page.locator('#kad-queue-results li')).to_have_count(5)
         expect(page.locator('#kad-waiting')).to_be_empty()
         page.wait_for_function('started.length === 3', timeout=7000)
@@ -222,6 +234,8 @@ def main():
         assert page.evaluate('finished.length === 4 && !finished.includes(started[0])')
         page.evaluate('hold = false')
         expect(page.locator('#kad-queue-results a')).to_have_count(5)
+        expect(page.locator('#kad-progress')).to_have_js_property('value', 5)
+        expect(page.locator('#kad-queue-results a').first).to_be_visible()
         assert page.evaluate('finished[4] === started[0] && started.length === 5')
         assert '2099' not in page.evaluate('JSON.stringify(localStorage)')
         assert not errors, errors

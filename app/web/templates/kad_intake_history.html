@@ -23,7 +23,7 @@
     <strong>Сейчас нет других документов для сверки.</strong>
     {% endif %}
     {% if totals.review and view in ('all','review') %}
-    <a href="/kad-review/next" class="btn" data-variant="primary">Начать сверку →</a>
+    <a href="/kad-review/next" class="btn" data-variant="primary">Сверять по порядку поступления →</a>
     {% elif view == 'held' %}<span>Откройте дело, чтобы продолжить с сохранёнными правками.</span>
     {% elif view == 'problem' %}<span>Откройте задание и проверьте причину перед повтором.</span>
     {% elif totals.processing and view in ('processing','all') %}<span>Идёт обработка. Очередь обновляется автоматически.</span>
@@ -55,6 +55,7 @@
         <td role="cell">
           <strong data-group="{{ act.stage if act.stage in ('previous', 'closed') else act.group }}">{{ act.group_title if act.review or act.stage in ('previous', 'closed') else act.status }}</strong>
           {% if act.failure %}<small>{{ act.failure }}</small>{% endif %}
+          {% if act.review and act.missing_inn %}<small class="field-warning">Нет ИНН · можно отложить</small>{% endif %}
           {% if act.review and act.lookup == 'ambiguous' %}<small class="field-warning">Возможен дубль в СРО.</small>{% endif %}
           {% if act.review and act.reasons %}
           <details class="queue-reasons" id="reasons-{{ act.task_id }}"><summary>Что сверить ({{ act.reasons|length }})</summary>

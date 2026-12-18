@@ -97,8 +97,6 @@
   <p class="field-warning" role="alert">{{ matching_assignment_conflict }}</p>
   {% else %}
   {% if matching_act_check %}
-  <details class="office-disclosure">
-    <summary>Назначение по этому акту</summary>
     <p>Сверьте должника и основание для назначения в резолютивной части PDF.</p>
   {% endif %}
   <form method="post" action="{{ url_for('link_assignment_to_debtor', task_id=task.id, debtor_id=matching_debtor.id) }}">
@@ -107,7 +105,6 @@
     <input type="hidden" name="source_review_token" value="{{ review_token }}">
     <button class="btn" data-variant="outline" type="submit">Подготовить назначение по найденной карточке</button>
   </form>
-  {% if matching_act_check %}</details>{% endif %}
   {% endif %}
 </section>
 {% endif %}
@@ -379,6 +376,9 @@
       {% endif %}
       {% endif %}
       {% if kad_source %}
+      {% if can_defer %}
+      <a class="btn" data-variant="outline" href="{{ url_for('tasks_page').include_query_params(choose_act_for=task.id) }}" target="_blank" rel="noopener">Выбрать другой акт ↗</a>
+      {% endif %}
       <details id="review-document-menu" class="review-header-menu">
         <summary class="btn" data-variant="outline">О документе</summary>
         <div class="review-header-menu-content">
@@ -400,8 +400,8 @@
             {% if kad_source.get('reprocessed_from_task_id') %}Основан на задании <a href="{{ url_for('task_page', task_id=kad_source.reprocessed_from_task_id) }}">№{{ kad_source.reprocessed_from_task_id }}</a>.{% endif %}
           </p>
           {% endif %}
-          <details id="kad-source-chronology" class="office-disclosure">
-            <summary>Хронология КАД ({{ kad_source.candidates|length }})</summary>
+          <section id="kad-source-chronology">
+            <strong>Хронология КАД ({{ kad_source.candidates|length }})</strong>
             <ul class="review-chronology-list">
               {% for candidate in kad_source.candidates %}
               <li>
@@ -414,7 +414,7 @@
             <small class="muted">
               {% if kad_source.selectionReason == 'office_pdf_inspection' %}На момент поиска в открытой хронологии был виден один PDF. Система передала его на сверку.{% elif kad_source.selectionReason == 'employee_rechecked_stored_pdf' %}Сотрудник запустил сверку даты по сохранённому PDF.{% elif kad_pdf_date_check %}Сотрудник выбрал PDF для сверки даты.{% elif kad_source.selectionReason == 'employee_selected_visible_document' %}Документ выбрал сотрудник в списке найденных PDF.{% elif kad_source.selectionReason == 'unique_act_date' %}В прежнем импорте был записан автоматический выбор по дате.{% else %}В прежнем импорте был записан выбор единственного видимого PDF.{% endif %}
             </small>
-          </details>
+          </section>
         </div>
       </details>
       {% endif %}
@@ -595,7 +595,8 @@
   {{ failure_panel }}
   {% else %}
   <h2 id="review-fields-heading">{{ 'Данные должника' if task.scenario in ('person_card', 'entity_review') else 'Распознанные поля' }}</h2>
-  {% if preparation_reason in ("debtor_role_uncertain", "field_role_uncertain") %}
+  {% set uncertain_role = preparation_reason in ("debtor_role_uncertain", "field_role_uncertain") %}
+  {% if uncertain_role and not (review_editable and kad_source and kad_check and kad_check.reasons) %}
   <p class="muted" role="status">Роль должника не подтверждена автоматически.</p>
   {% endif %}
   {% if appointment_source_available|default(false) and not internal_assignment and not previous_kad_assignment and not related_kad_task %}
@@ -610,10 +611,10 @@
     {% if review_editable and kad_source %}
     {% if kad_check %}
     {% if kad_check.reasons %}
-    <details class="kad-review-tips">
-      <summary>{{ 'Что сверить в новом документе' if next_act else 'Что сверить' }} ({{ kad_check.reasons|length }}){% if kad_check.focus %} · {{ kad_check.focus|join(', ') }}{% endif %}</summary>
-      <ul>{% for reason in kad_check.reasons %}<li>{{ reason }}</li>{% endfor %}</ul>
-    </details>
+    <p class="kad-review-tips">
+      {% set focus = kad_check.focus or kad_check.reasons %}
+      <strong>{{ 'Что сверить в новом документе' if next_act else 'Сверьте' }}</strong> · {% if uncertain_role and 'роль должника' not in focus %}роль должника, {% endif %}{{ focus|join(', ') }}
+    </p>
     {% endif %}
     {% if kad_check.second and not kad_check.second_matches %}<p>{{ kad_check.second }}{% for f in fields if f.attr in kad_check.differences %} · {{ f.title }}{% endfor %}</p>{% endif %}
     {% endif %}
@@ -642,6 +643,9 @@
     {% endif %}
     {% if review_intake_query %}<input type="hidden" name="intake" value="{{ review_intake_query }}">{% endif %}
     {% if ocr_review_operation_id %}<input type="hidden" name="ocr_review_operation" value="{{ ocr_review_operation_id }}">{% endif %}
+    {% set unlinked = not matching_debtor and not previous_kad_assignment and not related_kad_task %}
+    {% set direct_actions = direct_save_available and not open_sro_form_available and unlinked %}
+    {% set needs_inn = review_editable and direct_actions and task.scenario == 'person_card' and not test_mode %}
     <div class="review-field-list">
         {% set issuing_court = (task.recognized or {}).get('court') or {} %}
         {% if task.scenario == 'person_card' and document_preview_kind == '.pdf' and issuing_court.source == 'act_caption_court' and issuing_court.value and not issuing_court.warning %}
@@ -675,6 +679,7 @@
         {% elif not ambiguous_date and not notice and f.warning and not f.value and (f.required or f.warning != 'поле не найдено') %}
           {% set notice = 'Проверьте реквизит в оригинале.' %}
         {% endif %}
+        {% set inn_guard = f.attr == 'inn' and needs_inn %}
         {% set warning_id = 'review-warning-' ~ f.attr if notice else '' %}
         {% set company_field = task.scenario == 'entity_review' and f.attr in entity_card_fields.legal_entity %}
         {% set proprietor_field = task.scenario == 'entity_review' and f.attr in entity_card_fields.sole_proprietor %}
@@ -706,7 +711,7 @@
             {% elif f.attr == 'address' %}
             <textarea class="textarea" rows="2" name="address" id="address"{% if warning_id %} aria-describedby="{{ warning_id }}"{% endif %}{% if not form_editable %} disabled{% endif %}>{{ f.value }}</textarea>
             {% else %}
-            <input class="input" type="text" name="{{ f.attr }}" id="{{ f.attr }}" value="{{ f.value }}"{% if warning_id %} aria-describedby="{{ warning_id }}"{% endif %} {% if f.attr == "case_number" %}maxlength="64" {% endif %}{% if not form_editable %}disabled{% endif %}>
+            <input class="input" type="text" name="{{ f.attr }}" id="{{ f.attr }}" value="{{ f.value }}"{% if inn_guard %} aria-describedby="inn-note{% if warning_id %} {{ warning_id }}{% endif %}"{% elif warning_id %} aria-describedby="{{ warning_id }}"{% endif %} {% if f.attr == "case_number" %}maxlength="64" {% endif %}{% if not form_editable %}disabled{% endif %}>
             {% endif %}
             {% if f.attr == 'address' and not f.value and partial_address %}
             <small class="field-warning" role="note">Фрагмент адреса в акте. {{ partial_address }}
@@ -716,6 +721,9 @@
             </small>
             {% endif %}
             {% if warning_id %}<small id="{{ warning_id }}" class="muted" role="note"{% if f.omission_note %} data-address-omission{% endif %}>{{ notice }}</small>{% endif %}
+            {% if inn_guard %}
+            <small id="inn-note" data-inn-note role="status"{% if f.value %} hidden{% endif %}>Без ИНН можно сохранить только у нас.</small>
+            {% endif %}
             {% if f.attr == 'inn' and alternate_inn %}
             <div class="field-warning">
               <label for="inn-alternate-source">Найден в документе: {{ alternate_inn.value }}</label>
@@ -742,34 +750,27 @@
     {% set can_prepare_assignment = debtor_review and not matching_debtor and not previous_kad_assignment and not related_kad_task and (not internal_assignment or (internal_assignment.values|default({})).get('_kad_prepared')) %}
     {% set act_evidence = (internal_assignment.values|default({})).get('_appointment_source_values') if internal_assignment else appointment_source_available|default(false) %}
     {% set assignment_needs_act_check = can_prepare_assignment and kad_source and not act_evidence %}
-    {% set unlinked = not matching_debtor and not previous_kad_assignment and not related_kad_task %}
     {% macro confirm_review(variant) -%}
     {% if not (pipeline and debtor_review and unlinked) %}<button type="submit" formaction="{{ review_action }}" formmethod="post" class="btn" data-variant="{{ variant }}">{{ "Подтвердить только карточку" if debtor_review else "Подтвердить" }}</button>{% endif %}
     {%- endmacro %}
-    {% set direct_actions = direct_save_available and not open_sro_form_available and unlinked %}
     <div class="actions review-submit">
       {% if direct_actions or (open_sro_form_available and not matching_debtor) or (pipeline and debtor_review and unlinked) %}
-      <button type="submit" formaction="{{ local_action }}" formmethod="post" class="btn" data-variant="outline" name="save_and_exit" value="1">{{ 'Сохранить у нас' if pipeline else 'Сохранить на нашем сайте' if open_sro_form_available else 'Сохранить в нашей системе' }}</button>
+      <button type="submit" formaction="{{ local_action }}" formmethod="post" class="btn" data-variant="outline" name="save_and_exit" value="1">{{ 'Сохранить у нас' if pipeline or can_defer else 'Сохранить на нашем сайте' if open_sro_form_available else 'Сохранить в нашей системе' }}</button>
       {% endif %}
       {% if direct_actions %}
-      <button type="submit" formaction="{{ advance_action }}" formmethod="post" class="btn" data-variant="primary" name="{{ 'save_to_test' if test_mode else 'save_to_sro' }}" value="1">{{ 'Сохранить в СРО' if pipeline else 'Сохранить в СРОАрбитре' }}</button>
+      <button type="submit" formaction="{{ advance_action }}" formmethod="post" class="btn" data-variant="primary" name="{{ 'save_to_test' if test_mode else 'save_to_sro' }}" value="1">{{ 'Сохранить в СРО' if pipeline or can_defer else 'Сохранить в СРОАрбитре' }}</button>
       {% if test_mode %}<p class="muted">Карточка сохранится в тестовой базе и тестовом СРОАрбитре.</p>
-      {% else %}<p class="muted">После проверки дублей робот сохранит карточку в СРО без дополнительного подтверждения. Копия останется у нас.</p>{% endif %}
+      {% else %}<p class="muted">Запись в СРО сразу после проверки дублей.</p>{% endif %}
       {% if can_prepare_assignment %}
-      <details class="office-disclosure"><summary>Назначение по этому акту</summary>
-      {% if assignment_needs_act_check %}<p>Сверьте основание для назначения с резолютивной частью PDF.</p>{% endif %}
+      {% if assignment_needs_act_check %}<p class="assignment-check">Проверьте резолютивную часть PDF перед назначением.</p>{% endif %}
       <button type="submit" formaction="{{ review_action }}" formmethod="post" name="prepare_assignment" value="1" class="btn" data-variant="outline">Сохранить и открыть назначение</button>
-      </details>
       {% endif %}
       {% elif open_sro_form_available %}
       {% if kad_source and can_prepare_assignment and not unresolved_kad_card %}
       {% if assignment_needs_act_check %}
-      <details class="office-disclosure">
-        <summary>Назначение по этому акту</summary>
-        <p>Проверьте резолютивную часть PDF. Основание для назначения не распознано.</p>
+      <p class="assignment-check">Проверьте резолютивную часть PDF перед назначением.</p>
       {% endif %}
       <button type="submit" formaction="{{ review_action }}" formmethod="post" name="prepare_assignment" value="1" class="btn" data-variant="primary">Сохранить и открыть назначение</button>
-      {% if assignment_needs_act_check %}</details>{% endif %}
       {% endif %}
       <button type="submit" formaction="{{ review_action }}" formmethod="post" name="open_sro_form" value="1" class="btn" data-variant="outline" data-sro-person-requires-helper disabled>Открыть бланк СРОАрбитра</button>
       <span class="muted" data-sro-person-helper-status>Обновите помощник Chrome.</span>
@@ -777,18 +778,16 @@
       {% if not can_prepare_assignment or assignment_needs_act_check %}{{ confirm_review('outline' if matching_debtor else 'primary') }}{% endif %}
       {% if can_prepare_assignment %}
       {% if assignment_needs_act_check %}
-      <details>
-        <summary class="cursor-pointer">Назначение по этому акту</summary>
-        <p class="muted">Перед созданием назначения проверьте резолютивную часть PDF. OCR не подтвердило основание для назначения.</p>
+      <p class="assignment-check">Проверьте резолютивную часть PDF перед назначением.</p>
       {% endif %}
       <button type="submit" name="prepare_assignment" value="1" class="btn" data-variant="primary"
               formaction="{{ review_action }}"
               formmethod="post">{{ "Подтвердить и открыть назначение" if internal_assignment else "Подтвердить и подготовить назначение" }}</button>
-      {% if assignment_needs_act_check %}</details>{% else %}{{ confirm_review('outline') }}{% endif %}
+      {% if not assignment_needs_act_check %}{{ confirm_review('outline') }}{% endif %}
       {% endif %}
       {% endif %}
-      {% if pipeline and debtor_review %}
-      <button type="submit" formaction="{{ advance_action }}" formmethod="post" formnovalidate name="defer_kad" value="1" title="Отложить и перейти к следующему делу" class="btn" data-variant="ghost">Отложить</button>
+      {% if (can_defer or pipeline) and debtor_review %}
+      <button type="submit" formaction="{{ review_action.include_query_params(return_to='next') }}" formmethod="post" formnovalidate name="defer_kad" value="1" title="Сохранить правки и перейти к следующему делу" class="btn" data-variant="outline">Отложить с правками →</button>
       {% endif %}
     </div>
     {% elif preview_refresh_editable %}

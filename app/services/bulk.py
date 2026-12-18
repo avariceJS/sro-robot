@@ -447,19 +447,29 @@ def _kad_totals(db, work):
     return totals
 
 
+def _first_review(work):
+    return select(work.c.task_id).where(work.c.stage == "review").order_by(
+        work.c.received_at, work.c.task_id).limit(1)
+
+
 def kad_overview(db, user_id, held):
     work = _kad_work(user_id, held)
     totals = _kad_totals(db, work)
     recent = []
+    first = None
     if totals["all"]:
         case_number = func.coalesce(Task.recognized[kad_import.SOURCE_KEY]["caseNumber"].astext, Task.case_number)
+        if totals["review"]:
+            first = db.execute(select(Task.id, case_number.label("case_number")).where(
+                Task.id == _first_review(work).scalar_subquery()
+            )).first()
         recent = db.execute(
             select(work.c.task_id, work.c.stage, case_number.label("case_number"))
             .join(Task, Task.id == work.c.task_id)
             .order_by(work.c.received_at.desc(), work.c.task_id.desc())
             .limit(4)
         ).all()
-    return {"totals": totals, "recent": recent, "stages": KAD_STAGES}
+    return {"totals": totals, "recent": recent, "first": first, "stages": KAD_STAGES}
 
 
 def personal_kad_stage(db, user_id, task_id):
@@ -473,8 +483,7 @@ def can_review_kad(db, user_id, task_id):
 
 def next_kad_review(db, user_id, held):
     work = _kad_work(user_id, held)
-    return db.scalar(select(work.c.task_id).where(work.c.stage == "review").order_by(
-        work.c.received_at, work.c.task_id).limit(1))
+    return db.scalar(_first_review(work))
 
 
 def personal_kad_history_page(db: Session, user_id: int, page: int, *, ready: bool = False,

@@ -157,6 +157,43 @@ class ReviewCandidateTemplateTests(unittest.TestCase):
             self.assertNotIn('под снимками', html)
             self.assertNotIn('name="save_address_only"', html)
 
+    def test_missing_inn_leaves_draft_and_local_save_available_without_masking_source_warning(self):
+        root = Path(__file__).parents[1] / "app/web/static"
+        task = SimpleNamespace(
+            id=16, status=TaskStatus.needs_review, scenario="person_card", document=None,
+            browser_decision="", preview_mode="live_session", recognized={"_kad_source_v1": {
+                "caseNumber": "А41-12345/2099", "candidates": [],
+            }}, screenshots=[], preview_destination={},
+        )
+        markup = templates.env.get_template("review.html").render(
+            task=task, TaskStatus=TaskStatus, user=SimpleNamespace(id=1), direct_save_available=True,
+            fields=[dict(attr="inn", title="ИНН", value="", required=False,
+                         warning="Принадлежность реквизита противоречива: он указан у назначенного управляющего")],
+            request=SimpleNamespace(query_params={}, url=URL("/tasks/16")), can_defer=True,
+            url_for=lambda *_args, **_kwargs: URL("/synthetic"),
+            ocr_retry_context=SimpleNamespace(incoming_run=None, outgoing_run=None),
+        )
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch()
+            page = browser.new_page(offline=True)
+            page.set_content(markup)
+            page.add_style_tag(path=root / "app.css")
+            page.add_script_tag(path=root / "staff-controls.js")
+            send = page.locator("[name=save_to_sro]")
+            draft = page.locator("[name=defer_kad]")
+            self.assertTrue(draft.is_visible() and draft.is_enabled())
+            self.assertIn("return_to=next", draft.get_attribute("formaction"))
+            self.assertTrue(page.locator("[name=save_and_exit]").is_enabled())
+            self.assertTrue(page.locator("[name=prepare_assignment]").is_visible())
+            self.assertTrue(send.is_disabled())
+            self.assertIn("Без ИНН", page.locator("[data-inn-note]").inner_text())
+            for value, valid in (("990000000042", False), ("990-000 000041", True), ("", False)):
+                page.fill("#inn", value)
+                self.assertEqual(send.is_enabled(), valid)
+                self.assertEqual(page.locator("[data-inn-note]").is_hidden(), valid)
+                self.assertTrue(page.get_by_text("Реквизит также указан у управляющего", exact=False).is_visible())
+            browser.close()
+
     def test_person_preview_album_moves_between_two_cropped_images(self):
         root = Path(__file__).parents[1] / "app/web/static"
         task = SimpleNamespace(
@@ -441,7 +478,7 @@ class ReviewCandidateTemplateTests(unittest.TestCase):
         )
         rendered = template.render(**context)
         self.assertIn('Дело А99-1234/2099</span>', rendered)
-        self.assertRegex(rendered, r'(?s)<details id="review-document-menu"[^>]*>.*<summary class="btn" data-variant="outline">О документе</summary>.*<details id="kad-source-chronology"')
+        self.assertRegex(rendered, r'(?s)<details id="review-document-menu"[^>]*>.*<summary class="btn" data-variant="outline">О документе</summary>.*<section id="kad-source-chronology"')
         self.assertIn("Документ выбрал сотрудник в списке найденных PDF.", rendered)
         self.assertIn("КАД вернул другую версию файла. Создан повторный OCR-запуск №2.", rendered)
         self.assertIn("Основан на задании", rendered)
@@ -465,8 +502,8 @@ class ReviewCandidateTemplateTests(unittest.TestCase):
         self.assertNotIn("Выбрать проверенную карточку для назначения", without_appointment_evidence)
         self.assertRegex(
             without_appointment_evidence,
-            r'class="btn" data-variant="primary">Подтвердить только карточку</button>\s+<details>\s+'
-            r'<summary class="cursor-pointer">Назначение по этому акту</summary>',
+            r'class="btn" data-variant="primary">Подтвердить только карточку</button>\s+'
+            r'<p class="assignment-check">Проверьте резолютивную часть PDF',
         )
         self.assertIn("Подтвердить и подготовить назначение", without_appointment_evidence)
 

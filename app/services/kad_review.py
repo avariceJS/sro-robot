@@ -46,7 +46,7 @@ def held(request, user_id):
 
 
 _REVIEW_FOCUS = {
-    "name": "ФИО", "role": "роль должника не подтверждена", "inn": "ИНН", "address": "адрес",
+    "name": "ФИО", "role": "роль должника", "inn": "ИНН", "address": "адрес",
     "kind": "тип адреса", "case": "номер дела", "date": "дата акта", "source": "оригинал",
     "changed": "правки", "conflict": "расхождения",
 }
@@ -151,6 +151,8 @@ def hints(db, user_id: int, batch):
 def describe(task, hint, deferred, *, local=False):
     decision = task.browser_decision
     details = report(task)
+    if task.scenario == "person_card" and task.status == TaskStatus.needs_review:
+        details["missing_inn"] = any(row.attr == "inn" and not row.value.strip() for row in fields.review_fields(task))
     existing = (task.preview_destination or {}).get("existing") if decision == "existing_found" else hint
     url = existing if tasks._verified_person_record_url(existing) else None
     if task.status in (TaskStatus.new, TaskStatus.recognizing):

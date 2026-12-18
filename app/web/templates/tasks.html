@@ -26,7 +26,7 @@
 {% else %}
 <div class="search-workspace">
 <section id="kad-search" class="kad-search" aria-labelledby="kad-search-title">
-  <h1 id="kad-search-title">Поиск судебного акта{% if local_review_result == 'saved' %} <span class="badge badge-reviewed" role="status">Сохранено</span>{% endif %}</h1>
+  <h1 id="kad-search-title">Поиск в КАД{% if local_review_result == 'saved' %} <span class="badge badge-reviewed" role="status">Сохранено</span>{% endif %}</h1>
   {% if local_review_result == 'duplicate' %}
   <p role="status" class="field-warning">Карточка уже есть. Правки сохранены в задании.</p>
   {% endif %}
@@ -34,11 +34,11 @@
   <div class="tabs kad-search-tabs">
     <nav role="tablist" aria-label="Режим поиска" aria-orientation="horizontal" data-variant="line">
       {{ tab('kad-single', 'Одно дело', true) }}
-      {{ tab('kad-list-input', 'Список дел и Excel') }}
+      {{ tab('kad-list-input', 'Несколько дел или Excel') }}
     </nav>
     <div role="tabpanel" id="kad-single" aria-labelledby="kad-single-tab" tabindex="0">
   <form id="kad-browser-search" data-kad-inspect-single="1" data-kad-verify-pdf-date="1" data-kad-employee="{{ user.id }}" data-kad-import-employee="1" action="{{ url_for('tasks_page') }}" method="get">
-    {% if kad_retry_case %}<p class="muted">Сверьте номер дела и дату с PDF.</p>{% endif %}
+    {% if kad_retry_case and not kad_choose_another %}<p class="muted">Сверьте номер дела и дату с PDF.</p>{% endif %}
     <div class="kad-search-fields">
       <label for="kad-case-number">Номер дела
         <input id="kad-case-number" type="text" name="case_number" value="{{ kad_retry_case }}" placeholder="А40-12345/2026" maxlength="64" required autocomplete="off" spellcheck="false" class="input kad-search-input"{% if local_review_result or not request.query_params %} autofocus{% endif %}>
@@ -49,9 +49,9 @@
       <button type="submit" class="btn" data-variant="primary" data-size="lg" disabled>{{ icon('kad') }}Найти дело в КАД</button>
     </div>
     <div class="kad-search-tools">
-      <details id="kad-search-options">
+      <details id="kad-search-options"{% if kad_choose_another %} open{% endif %}>
         <summary>Параметры поиска<span class="kad-reprocess-active"> · повторный разбор</span></summary>
-        <label><input type="checkbox" class="input" name="kad_manual_pick"> Выбрать PDF вручную</label>
+        <label><input type="checkbox" class="input" name="kad_manual_pick"{% if kad_choose_another %} checked{% endif %}> Выбрать PDF вручную</label>
         <label><input type="checkbox" class="input" name="kad_reprocess"> Повторно обработать тот же PDF</label>
       </details>
     </div>
@@ -63,18 +63,16 @@
   <form id="kad-pipeline" hidden>
     <div class="kad-entry-heading">
       <label for="kad-numbers">Номера дел</label>
-      <span class="muted">До 50 за раз</span>
+      <span class="muted">По одному в строке · до 50</span>
     </div>
     <textarea class="textarea" id="kad-numbers" rows="3" maxlength="4096" required spellcheck="false" autocomplete="off"
-              aria-describedby="kad-input-help" placeholder="А40-12345/2026&#10;А41-67890/2026"></textarea>
-    <p id="kad-input-help" class="muted">Вставьте список или вводите по одному. Enter — добавить, Shift + Enter — новая строка.</p>
+              placeholder="А40-12345/2026&#10;А41-67890/2026"></textarea>
     <div class="actions">
-      <button class="btn" data-variant="primary" type="submit" id="kad-add">{{ icon('kad') }}Распознать</button>
+      <button class="btn" data-variant="primary" type="submit" id="kad-add">{{ icon('kad') }}Найти дела</button>
       <button type="button" class="btn" data-variant="outline" id="kad-import">{{ icon('file') }}Загрузить Excel</button>
       <input type="file" id="kad-xlsx" accept=".xlsx" hidden>
       <a href="/kad-review/template.xlsx">Шаблон Excel</a>
     </div>
-    <p class="muted" id="kad-parallel-hint" hidden>До трёх поисков одновременно. Выберите акт по дате и названию, остальные дела продолжат загружаться.</p>
     <p role="status" id="kad-pipeline-status"></p>
     <p id="kad-version" class="muted" hidden>Для дат в списке нужен помощник КАД 0.3.10. Поиск без даты доступен сейчас.</p>
     <p id="kad-waiting"></p>
@@ -101,16 +99,18 @@
     <div id="kad-receipt-recovery" class="mt-2" hidden><button type="button" class="btn-secondary">Проверить приём PDF</button></div>
     <p id="kad-new-search-tab" hidden><a href="{{ url_for('tasks_page').include_query_params(**({'registry': registry} if registry in ('persons', 'organizations', 'assignments') else {})) }}" target="_blank" rel="noopener">Открыть поиск в новой вкладке</a></p>
     <p class="kad-background-note">Оставьте вкладку открытой до получения PDF.</p>
+  <h2 class="kad-choice-title">Выберите акт по дате и названию</h2>
   <div id="kad-candidate-choices" aria-live="polite"></div>
   <details id="kad-queue" hidden>
-    <summary>Список в этом браузере <span id="kad-list-summary"></span></summary>
+    <summary>Поиск по списку <span id="kad-list-summary"></span></summary>
     <div class="kad-queue-panel">
+      <progress id="kad-progress" aria-label="Получено PDF" hidden></progress>
       <label id="kad-queue-entry" for="kad-queue-list">До 50 дел, по одному в строке
         <textarea id="kad-queue-list" rows="4" maxlength="4096" autocomplete="off" spellcheck="false"
                   placeholder="А40-12345/2026&#10;А41-67890/2026"></textarea>
       </label>
       <p id="kad-queue-hint">Офисный сервер проверит список. Очередь сохранится в этом браузере.</p>
-      <p id="kad-restored" class="notice info" hidden>Это сохранённый список. Поиск приостановлен. Можно продолжить или убрать список из браузера.</p>
+      <p id="kad-restored" class="notice info" hidden>Поиск на паузе. Продолжите список или уберите его.</p>
       <p id="kad-queue-state" role="status"></p>
       <div class="kad-queue-actions">
         <button type="button" class="btn-primary" id="kad-queue-start">Проверить список</button>

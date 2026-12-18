@@ -13,7 +13,7 @@ journal. Keep empty stages out of the filters unless selected, and preserve
 open review reasons by task ID when HTMX replaces the queue. Cancelling the
 entire swap for an open disclosure would leave other statuses stale.
 
-Review shows the affected fields before the detailed checklist. Keep
+Review lists the affected fields inline and exposes assignment actions directly. Keep
 role uncertainty, duplicate risk, missing registration and external write
 consequences visible. The first submit control still saves locally when
 both local and direct actions are available. The registration textarea
