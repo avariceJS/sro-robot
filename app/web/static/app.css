@@ -12898,7 +12898,7 @@ ol.panel > li {
 .review-fields > h2 {
   margin-bottom: 12px;
 }
-.review-field-label button:is([data-source-place],[data-field-source-jump]) {
+.review-field-label button[data-field-source-jump] {
   min-height: 26px;
   padding: 2px 6px;
   border: 0;
@@ -12908,34 +12908,8 @@ ol.panel > li {
   font-weight: 540;
   box-shadow: none;
 }
-.review-field-label button:is([data-source-place],[data-field-source-jump]):hover {
+.review-field-label button[data-field-source-jump]:hover {
   text-decoration: underline;
-}
-.review-field-label .place-icon span {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  padding: 0;
-  margin: -1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
-  border-width: 0;
-}
-.review-field-label [data-source-place]:not(.place-icon) .icon {
-  display: none;
-}
-.review-field-label button.place-icon {
-  padding: 3px 5px;
-  color: var(--office-muted);
-}
-.review-field-label button.place-icon:is(:hover,:focus-visible) {
-  color: var(--primary);
-  background: var(--muted);
-}
-.review-field-label button[data-source-place]:not([hidden]) + .field-source-notice {
-  font-size: 12px;
-  margin: 0;
 }
 .review-workspace .review-source {
   background: var(--surface);
@@ -13038,15 +13012,6 @@ ol.panel > li {
 }
 .field-source-marker {
   display: none !important;
-}
-.field-source-notice {
-  display: block;
-  margin-top: .25rem;
-  color: var(--office-muted);
-  font-size: .9rem;
-}
-.field-source-notice[hidden] {
-  display: none;
 }
 .source-image-stage {
   position: relative;

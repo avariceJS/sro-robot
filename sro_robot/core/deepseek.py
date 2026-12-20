@@ -274,6 +274,7 @@ class DeepSeek:
 
         if 1 in native:
             _bind_native_caption(card, reading, native, expected_kad_case)
+        if native:
             locations = SourceLocationCollector()
             ocr._record_pdf_source_locations(
                 path, reading, budget, locations, page_rotations=rotations, pages_to_add=native,

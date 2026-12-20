@@ -45,11 +45,10 @@ function harness({ field = "inn", boxes = [{ page: 1, x: .1, y: .2, width: .3, h
     },
     getBoundingClientRect() { return { left: 20, top: 30, width: 540, height: 900 }; } };
   const jump = new SvgElement("button");
-  const notice = { textContent: "", hidden: true };
   const label = { style: {}, addEventListener(n, fn) { this.listeners ||= {}; this.listeners[n] = fn; }, getBoundingClientRect() { return { left: 700, top: 90, width: 70, height: 22 }; } };
   const marker = { textContent: "1", hidden: false, dataset: { fieldSourceMarker: field, sourceValue: "123", sourceBoxes: JSON.stringify(boxes) }, style: {},
     addEventListener(n, fn) { this.listeners ||= {}; this.listeners[n] = fn; },
-    parentElement: { querySelector(sel) { return sel === "label" ? label : sel === "[data-field-source-jump]" ? jump : sel === "[data-field-source-notice]" ? notice : null; } },
+    parentElement: { querySelector(sel) { return sel === "label" ? label : sel === "[data-field-source-jump]" ? jump : null; } },
     closest() { return null; }, getBoundingClientRect() { return { left: 700, top: 90, width: 22, height: 22 }; } };
   const input = { id: field, value: "123", addEventListener(n, fn) { this.listeners ||= {}; this.listeners[n] = fn; }, getBoundingClientRect() { return { left: 650, top: 90, width: 300, height: 30 }; } };
   const toggle = { attributes: { "aria-checked": "true" }, listeners: {}, setAttribute(k, v) { this.attributes[k] = v; }, addEventListener(n, fn) { this.listeners[n] = fn; } };
@@ -59,7 +58,7 @@ function harness({ field = "inn", boxes = [{ page: 1, x: .1, y: .2, width: .3, h
   }, getElementById(id) { return id === "source-image" ? image : id === field ? input : null; },
     querySelectorAll(sel) { return sel === "[data-field-source-marker], [data-field-source-pending]" ? [marker] : []; },
     createElementNS(_ns, tag) { return new SvgElement(tag); }, };
-  return { jump, toggle, image, imgListeners, stage, workspace, marker, label, input, notice, pageViewer, screenOffset, windowEvents: {}, source: readFile(new URL("../app/web/static/field-source.js", import.meta.url), "utf8"), document, listeners };
+  return { jump, toggle, image, imgListeners, stage, workspace, marker, label, input, pageViewer, screenOffset, windowEvents: {}, source: readFile(new URL("../app/web/static/field-source.js", import.meta.url), "utf8"), document, listeners };
 }
 
 test("the visible connector crosses the preview while its click target leaves room for text selection", async () => {
@@ -117,10 +116,11 @@ test("mapped source boxes and arrows appear automatically without source image l
   assert.equal(keyboardHit.attributes["aria-pressed"], "false", "Space unpins it");
   h.input.value = "124"; h.input.listeners.input();
   assert.equal(h.workspace.children.at(-1).children.some((node) => node.attributes.class === "source-pointer-hit"), false);
-  assert.equal(h.notice.textContent, "Значение изменено вручную. Источник для него не размечен.");
+  const previous = h.workspace.children.at(-1);
+  h.input.value = "125"; h.input.listeners.input();
+  assert.equal(h.workspace.children.at(-1), previous, "typing after the first edit keeps unrelated geometry");
   h.input.value = "123"; h.input.listeners.input();
   assert.equal(h.workspace.children.at(-1).children.some((node) => node.attributes.class === "source-pointer-hit"), true, "restoring the recognized value restores its pointer");
-  assert.equal(h.notice.hidden, true, "the stale-source notice is cleared after restoration");
 });
 
 test("invalid and non-first-page geometry is withheld", async () => {
@@ -174,9 +174,8 @@ test("tall images retain fit sizing and failed previews remove pointers", async 
   const existing = h.stage.children.find((node) => node.tagName === "svg");
   h.imgListeners.error(); assert.equal(existing.removed, true);
   assert.equal(h.stage.children.length, 1, "failed preview removes mapped overlay");
-  assert.equal(h.notice.textContent, "Предпросмотр документа недоступен.");
   h.imgListeners.load();
-  assert.equal(h.notice.hidden, true, "successful image recovery clears its preview error");
+  assert.equal(h.stage.children.at(-1).children.length, 1);
 });
 
 test("scrolling updates underline endpoints and hides offscreen connectors", async () => {

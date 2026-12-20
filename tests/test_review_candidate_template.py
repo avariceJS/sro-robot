@@ -14,7 +14,7 @@ from app.web.templates import templates
 
 
 class ReviewCandidateTemplateTests(unittest.TestCase):
-    def test_recovery_and_manual_annotation_in_the_review_viewer(self):
+    def test_recovery_without_manual_annotation_in_the_review_viewer(self):
         from io import BytesIO
         from PIL import Image
         from app.services.review_highlights import page_highlights
@@ -62,18 +62,10 @@ class ReviewCandidateTemplateTests(unittest.TestCase):
             arrows = page.locator(".source-pointer-hit")
             arrows.nth(2).wait_for(state="attached")
             self.assertEqual(arrows.count(), 3)
-            place = page.locator('[data-review-key="address"] [data-source-place]')
-            self.assertEqual(place.get_attribute("aria-label"), "Указать на странице · address")
-            place.click()
-            box = page.locator("#source-image").bounding_box()
-            page.mouse.move(box["x"] + 30, box["y"] + 150)
-            page.mouse.down()
-            page.mouse.move(box["x"] + 130, box["y"] + 175)
-            page.mouse.up()
-            self.assertEqual(arrows.count(), 4)
+            self.assertEqual(page.locator("[data-source-place]").count(), 0)
+            self.assertNotIn("Обведите", page.locator("body").inner_text())
             self.assertEqual(page.locator("#address").input_value(), data["address"])
-            self.assertEqual(place.inner_text(), "Убрать отметку")
-            place.click()
+            page.locator("#address").fill("Изменено")
             self.assertEqual(arrows.count(), 3)
             page.locator("#last_name").fill("Изменено")
             self.assertEqual(arrows.count(), 2)

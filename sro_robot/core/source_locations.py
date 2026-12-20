@@ -288,6 +288,11 @@ class SourceLocationCollector:
         if component is not None and variant is not None and start is not None and end is not None:
             from .extract import NAME_TRIPLE
             source = self._texts.get(variant, "")
+            # A quoted name can include its grammatical prefix. Only strip
+            # the prefix when the remaining span is the entire identity.
+            prefix = re.match(r"граждан(?:ина|ки|ин|ка|ину|ке)\s+", source[start:end], re.I)
+            if prefix and re.fullmatch(NAME_TRIPLE.pattern, source[start + prefix.end():end], re.I):
+                start += prefix.end()
             match = re.fullmatch(NAME_TRIPLE.pattern, source[start:end], re.IGNORECASE)
             if match is not None:
                 return self.boxes_for_span(variant, start + match.start(component), start + match.end(component))

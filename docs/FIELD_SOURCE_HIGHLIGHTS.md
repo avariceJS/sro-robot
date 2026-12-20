@@ -38,13 +38,13 @@ identifiers to the same person or company and reject conflicting identities.
 Look up act details in the first-page caption. A repeated quote can still carry
 a review warning even when its location is clear enough to show.
 
-For a populated field without a known location, **Указать на странице** lets
-the reviewer drag a rectangle on the page even when text selection failed.
-The temporary underline follows the page through zoom and rotation. Remove it
-with **Убрать отметку**. Editing the value or reloading the review discards it.
-Neither recovered nor manual locations change recognition, saved provenance,
-or approval. See `tests/test_review_highlights.py` and the Chromium interaction
-in `tests/test_review_candidate_template.py`.
+Unknown locations are silent. There is no manual annotation step. An exact
+name quote can include a citizenship prefix. On an older task, a self-petition
+without a reflexive pronoun needs the matching identifier and a contiguous
+bankruptcy clause. Mixed PDFs retain word locations from native pages even
+when page one was scanned. These display rules confer no approval or role
+evidence. See `tests/test_review_highlights.py`, `tests/test_deepseek_recognition.py`
+and the Chromium interaction in `tests/test_review_candidate_template.py`.
 
 Marks are open underlines that follow OCR word baselines, grouped by printed
 line. In the side-by-side layout each visible mapped source connects from

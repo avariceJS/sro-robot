@@ -40,6 +40,18 @@ class ReviewHighlightTests(unittest.TestCase):
         self.assertEqual(len(marks["inn"]["boxes"]), 3)
         self.assertEqual(len(marks["address"]["boxes"]), 6)
 
+    def test_petition_without_pronoun_needs_matching_identity_and_contiguous_clause(self):
+        quote = "гражданина Иванова Ивана Ивановича"
+        for key in ("first_name", "last_name", "middle_name"):
+            self.card[key]["source_excerpt"] = quote
+        prefix = f"По заявлению {quote} (ИНН 123456789012)"
+        suffix = "о признании несостоятельным (банкротом)"
+        marks = page_highlights(lines(f"{prefix} {suffix}"), self.card, 1)
+        self.assertEqual(set(marks), {"first_name", "last_name", "middle_name", "inn"})
+        for wrong in (prefix.replace("123456789012", "222222222222"), prefix.split(" (")[0],
+                      prefix + " к Петрову Петру Петровичу", prefix + " в отношении иного лица"):
+            self.assertFalse(page_highlights(lines(f"{wrong} {suffix}"), self.card, 1))
+
     def test_skip_same_name_foreign_roles_and_conflicting_ids(self):
         for role in ("Кредитор должника — ИП", "По заявлению", "Заявитель:", "Кредитор:",
                      "Представитель должника —", "Финансовый управляющий:", "Судья", "Должник:"):

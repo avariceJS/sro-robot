@@ -11,10 +11,6 @@
   let enabled = true;
   const fields = [];
   const recovered = new Map();
-  const manual = new Map();
-  let searching = !!selectable;
-  let placing = null;
-  let placement = null;
   let imageOverlay = null;
   let pointers = null;
   let hovered = null;
@@ -24,9 +20,9 @@
   let loadedPage = Number(image.dataset.loadedPage || 1);
   const palette = ["#2457a7", "#a13e83", "#16805d", "#b45c12", "#6741a5", "#087e8b"];
 
-  function boxesFor(marker, page = loadedPage, automatic = false) {
+  function boxesFor(marker, page = loadedPage) {
     try {
-      const local = (!automatic && manual.get(marker)) || recovered.get(marker);
+      const local = recovered.get(marker);
       const boxes = local?.boxes || JSON.parse(marker.dataset.sourceBoxes || "[]");
       const valid = Array.isArray(boxes) ? boxes.filter((box) => Number.isInteger(Number(box.page)) && Number(box.page) > 0
         && [box.x, box.y, box.width, box.height].every((v) => Number.isFinite(Number(v)) && Number(v) >= 0 && Number(v) <= 1)
@@ -69,65 +65,13 @@
     const scaleY = matrix ? Math.hypot(matrix.c, matrix.d) : image.clientHeight / 1000;
     return { x: scaleX > 0 ? 1 / scaleX : 0, y: scaleY > 0 ? 1 / scaleY : 0 };
   }
-  function report(item, message) {
-    const notice = item.notice;
-    if (notice && notice.textContent !== message) { notice.textContent = message; notice.hidden = !message; }
-  }
-  // A temporary annotation on the displayed raster, including scans with no
-  // selectable words. It is never posted as recognition or approval evidence.
-  function stopPlacement() {
-    placement?.remove();
-    placement = placing = null;
-  }
-  function startPlacement(item) {
-    const cancel = placing === item;
-    stopPlacement();
-    if (cancel || !enabled || !loadedPage || unavailable) { render(); return; }
-    placing = item;
-    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-    placement = svg;
-    svg.setAttribute("viewBox", "0 0 1000 1000");
-    svg.setAttribute("preserveAspectRatio", "none");
-    Object.assign(svg.style, { position: "absolute", inset: "0", width: "100%", height: "100%",
-      zIndex: "2", touchAction: "none", cursor: "crosshair" });
-    const rect = document.createElementNS(svg.namespaceURI, "rect");
-    rect.setAttribute("fill", "#3478d866");
-    svg.append(rect);
-    stage.append(svg);
-    let start;
-    function point(event) {
-      const p = new DOMPoint(event.clientX, event.clientY).matrixTransform(svg.getScreenCTM().inverse());
-      const clamp = (n) => Math.min(1000, Math.max(0, n));
-      return { x: clamp(p.x), y: clamp(p.y), id: event.pointerId };
-    }
-    function bounds(event) {
-      const end = point(event);
-      return { x: Math.min(start.x, end.x), y: Math.min(start.y, end.y),
-        width: Math.abs(start.x - end.x), height: Math.abs(start.y - end.y) };
-    }
-    svg.addEventListener("pointerdown", (event) => {
-      if (event.button !== 0 || !event.isPrimary) return;
-      event.preventDefault();
-      svg.setPointerCapture(event.pointerId);
-      start = point(event);
-    });
-    svg.addEventListener("pointermove", (event) => {
-      if (start?.id !== event.pointerId) return;
-      for (const [key, value] of Object.entries(bounds(event))) rect.setAttribute(key, value);
-    });
-    svg.addEventListener("pointercancel", () => { stopPlacement(); render(); });
-    svg.addEventListener("pointerup", (event) => {
-      if (start?.id !== event.pointerId || placing !== item) return;
-      const { x, y, width, height } = bounds(event);
-      if (width > 2 && height > 2) {
-        manual.set(item.marker, { value: item.input.value, frame: image.dataset.documentFrame,
-          boxes: [{ page: loadedPage, x: x / 1000, y: y / 1000, width: width / 1000, height: height / 1000 }] });
-        pinned = item;
-      }
-      stopPlacement();
-      render();
-    });
-    render();
+  // Coalesce overlapping scroll, resize and transform events into a single paint.
+  let framePending = false;
+  function scheduleRender() {
+    if (framePending) return;
+    if (typeof requestAnimationFrame !== "function") return render();
+    framePending = true;
+    requestAnimationFrame(() => { framePending = false; render(); });
   }
   function syncLayout() {
     const nw = Number(image.naturalWidth), nh = Number(image.naturalHeight);
@@ -141,20 +85,8 @@
   }
   function render() {
     for (const item of fields) {
-      const placed = manual.get(item.marker);
-      item.stale = item.input.value !== (placed?.value ?? item.marker.dataset.sourceValue);
-      if (item.place) {
-        item.place.hidden = !enabled || unavailable || !loadedPage || !item.input.value || (searching && !placed && !item.stale)
-          || (!placed && !item.stale && !!item.sourcePage && placing !== item);
-        const action = placing === item ? "Отмена" : placed ? "Убрать отметку" : "Указать на странице";
-        item.place.querySelector("span").textContent = action;
-        item.place.classList.toggle("place-icon", placing !== item && !placed);
-        item.place.title = placing === item || placed ? action : "Источник не найден. Укажите его на странице.";
-        item.place.setAttribute("aria-label", action + " · " + item.marker.dataset.fieldSourceTitle);
-        if (!unavailable) report(item, item.place.hidden ? "" : placing === item
-          ? "Обведите нужный фрагмент на документе." : placed ? "Ручная отметка до закрытия страницы."
-            : item.stale ? "Значение изменено вручную. Источник для него не размечен." : "");
-      }
+      item.stale = item.input.value !== item.marker.dataset.sourceValue;
+      if (item.label) item.label.style.cursor = enabled && !unavailable && !item.stale && item.sourcePage ? "pointer" : "";
       if (item.jump) {
         const page = enabled && !unavailable && !item.stale && item.sourcePage;
         item.jump.hidden = !page || page === loadedPage;
@@ -191,7 +123,6 @@
       const boxes = displayBoxesFor(item.marker);
       if (!boxes.length) return;
       item.available = true;
-      if (!item.place) report(item, "");
       boxes.forEach((box) => {
         const points = box.words.flatMap((word, wordIndex) => {
           const y = (Number(word.y) + Number(word.height)) * 1000 + padding.y;
@@ -300,22 +231,14 @@
     if (!input) continue;
     const group = marker.parentElement;
     const label = group?.querySelector("label");
-    const notice = group?.querySelector("[data-field-source-notice]");
     const jump = pageViewer && group?.querySelector("[data-field-source-jump]");
-    const place = group?.querySelector("[data-source-place]");
-    const item = { marker, input, label, notice, jump, place, stale: false,
+    const item = { marker, input, label, jump, stale: false,
       get sourcePage() {
         const pages = new Set(boxesFor(marker, null).map((box) => Number(box.page)));
         return pages.size === 1 ? pages.values().next().value : null;
       },
     };
     fields.push(item);
-    place?.addEventListener("click", () => {
-      if (manual.delete(marker)) {
-        if (pinned === item) pinned = null;
-        render();
-      } else startPlacement(item);
-    });
     marker.dataset.sourceIndex = String(fields.length - 1);
     input.addEventListener("focus", () => setHover(item)); input.addEventListener("blur", () => { hovered = null; setActive(); });
     input.addEventListener("mouseenter", () => setHover(item)); input.addEventListener("mouseleave", () => { hovered = null; setActive(); });
@@ -339,48 +262,38 @@
     }
     label?.addEventListener("click", selectSource);
     jump?.addEventListener("click", selectSource);
-    if (label) label.style.cursor = "pointer";
     function changed() {
-      if (placing === item) stopPlacement();
-      if (manual.get(marker)?.value !== input.value) manual.delete(marker);
-      item.stale = input.value !== marker.dataset.sourceValue;
-      if (item.stale && pinned === item) pinned = null;
-      report(item, item.stale ? "Значение изменено вручную. Источник для него не размечен." : ""); render();
+      const stale = input.value !== marker.dataset.sourceValue;
+      if (item.stale === stale) return;
+      if (stale && pinned === item) pinned = null;
+      render();
     }
     input.addEventListener("input", changed);
     input.addEventListener("change", changed);
   }
   if (visibilityToggle && !fields.length) visibilityToggle.hidden = true;
   visibilityToggle?.addEventListener("click", () => {
-    stopPlacement();
     enabled = !enabled;
     visibilityToggle.setAttribute("aria-checked", String(enabled));
     hovered = null;
     pendingPin = null;
-    for (const item of fields) if (item.label) item.label.style.cursor = enabled ? "pointer" : "";
     render();
   });
   pageViewer?.addEventListener("source-page-cancel", () => { pendingPin = null; });
   image.addEventListener("source-marks", ({ detail: { page, frame, marks } }) => {
     if (!frame || frame !== image.dataset.documentFrame || page !== loadedPage) return;
-    searching = false;
     for (const item of fields) {
       const mark = marks[item.input.id === "review-issuing-court" ? "court" : item.input.id];
       if (!mark?.boxes?.length || mark.value !== item.marker.dataset.sourceValue) continue;
-      if (boxesFor(item.marker, null, true).some((box) => box.page < page)) continue;
+      if (boxesFor(item.marker, null).some((box) => box.page < page)) continue;
       recovered.set(item.marker, { ...mark, frame });
-      if (placing === item && item.input.value === mark.value) stopPlacement();
     }
     render();
   });
   image.addEventListener("source-pagechange", () => {
-    stopPlacement();
     loadedPage = Number(image.dataset.loadedPage || 0);
-    searching = !!selectable && !!image.dataset.documentFrame;
-    for (const map of [manual, recovered]) {
-      for (const [marker, mark] of map) {
-        if (!loadedPage || (mark.boxes[0].page === loadedPage && mark.frame !== image.dataset.documentFrame)) map.delete(marker);
-      }
+    for (const [marker, mark] of recovered) {
+      if (!loadedPage || (mark.boxes[0].page === loadedPage && mark.frame !== image.dataset.documentFrame)) recovered.delete(marker);
     }
     hovered = null;
     pinned = pendingPin?.sourcePage === loadedPage && !pendingPin.stale ? pendingPin : null;
@@ -388,28 +301,23 @@
     render();
     if (pinned) revealMark(pinned);
   });
-  image.addEventListener("load", () => { unavailable = false; for (const item of fields) { if (item.previewError) { item.previewError = false; report(item, item.stale ? "Значение изменено вручную. Источник для него не размечен." : ""); } } syncLayout(); });
+  image.addEventListener("load", () => { unavailable = false; syncLayout(); });
   image.addEventListener("error", () => {
-    stopPlacement();
     unavailable = true; pinned = null; pendingPin = null; hovered = null;
     imageOverlay?.remove(); imageOverlay = null; pointers?.remove(); pointers = null;
     setActive();
     for (const item of fields) {
       if (item.jump) item.jump.hidden = true;
-      item.previewError = !item.stale;
-      if (!item.stale) report(item, "Предпросмотр документа недоступен.");
+      if (item.label) item.label.style.cursor = "";
     }
   });
   if (typeof ResizeObserver === "function" && viewport) new ResizeObserver(syncLayout).observe(viewport);
-  workspace?.addEventListener("scroll", render, true);
-  stage.addEventListener("transitionend", render);
+  workspace?.addEventListener("scroll", scheduleRender, true);
+  stage.addEventListener("transitionend", scheduleRender);
   if (typeof window !== "undefined") {
-    window.addEventListener("keydown", (event) => {
-      if (placing && event.key === "Escape") { stopPlacement(); render(); }
-    });
-    window.addEventListener("resize", render);
-    window.addEventListener("scroll", render, { passive: true });
+    window.addEventListener("resize", scheduleRender);
+    window.addEventListener("scroll", scheduleRender, { passive: true });
   }
-  if (typeof MutationObserver === "function") new MutationObserver(render).observe(stage, { attributes: true, attributeFilter: ["style"] });
+  if (typeof MutationObserver === "function") new MutationObserver(scheduleRender).observe(stage, { attributes: true, attributeFilter: ["style"] });
   syncLayout();
 })();

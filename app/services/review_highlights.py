@@ -16,6 +16,8 @@ _FOREIGN_ROLE = re.compile(
 )
 _FOREIGN = re.compile(_FOREIGN_ROLE.pattern + _PREFIX)
 _SELF = re.compile(r"\bо\s+признании\s+(?:себя|его|ее)\s+(?:несостоятельн\w*|банкротом)")
+_PETITIONER = re.compile(r"\bпо заявлению граждан(?:ина|ки) $")
+_PETITION = re.compile(r"\s*о\s+признании\s+несостоятельн\w*\s*\(банкротом\)")
 _BANKRUPT = re.compile(r"\b(?:несостоятельн\w*|банкротом)\b")
 _OTHER = re.compile(
     r"\b(?:судья|директор\w*|руководител\w*|адвокат\w*|по\s+заявлению|"
@@ -150,7 +152,12 @@ def _debtor_spans(original, values, recognized):
             supported = any(k in spans for k in ("inn", "snils", "ogrn", "ogrnip"))
             if not (target or supported or _SELF.search(block)):
                 continue
-            if not target and not _SELF.search(block) and re.search(
+            # Some captions omit "себя". Require the applicant's matching
+            # identifier inside the parenthesis immediately before the petition.
+            own_petition = (supported and pattern and _PETITIONER.search(before)
+                            and re.fullmatch(r"\s*\([^()]*\)\s*", block)
+                            and _PETITION.match(text, limit))
+            if not target and not _SELF.search(block) and not own_petition and re.search(
                 r"\b(?:заявлени\w*|кредитор\w*|заявител\w*)[^.;]{0,80}$", before
             ):
                 continue

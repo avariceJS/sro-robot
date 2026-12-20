@@ -420,6 +420,29 @@ class DeepSeekRecognitionTests(unittest.TestCase):
                 self.remote._post("/test", b"{}", "application/json", 45)
             send.assert_called_once()
 
+    def test_native_second_page_keeps_component_boxes_after_scanned_caption(self):
+        quote = "гражданина Тестова Ивана Ивановича"
+        for key in ("last_name", "first_name", "middle_name"):
+            self.fields[key].update(quote=quote, page=2)
+        words = "".join(f'<word xMin="{i*20}" yMin="5" xMax="{i*20+15}" yMax="10">{word}</word>'
+                        for i, word in enumerate(quote.split()))
+        xml = f'<html><body><page width="100" height="100"/><page width="100" height="100">{words}</page></body></html>'
+        with tempfile.TemporaryDirectory() as parent:
+            path = Path(parent) / "mixed.pdf"
+            path.write_bytes(b"synthetic pdf")
+            with (
+                patch.object(ocr, "_pdf_page_metadata", return_value=(2, [(600, 800)] * 2)),
+                patch.object(ocr, "pdf_text_layer", return_value="\f" + quote + " судебный акт" * 10 + "\f"),
+                patch.object(ocr, "_check_pdf_page_pixel_limits"),
+                patch.object(self.remote, "_read_pages", return_value=[TEXT, "ignored"]),
+                patch.object(self.remote, "_extract", return_value=self.fields),
+                patch.object(ocr.subprocess, "run", return_value=Mock(returncode=0, stdout=xml)),
+            ):
+                card = self.remote.parse(path, **LIMITS)
+        self.assertNotEqual(card.doc_date.source, ACT_CAPTION_DATE_SOURCE)
+        for i, field in enumerate((card.last_name, card.first_name, card.middle_name), 1):
+            self.assertEqual([(b["page"], b["x"]) for b in field.source_boxes], [(2, i / 5)])
+
     def test_scanned_pdf_uses_cloud_ocr_without_native_caption_privilege(self):
         with tempfile.TemporaryDirectory() as parent:
             path = Path(parent) / "scan.pdf"
