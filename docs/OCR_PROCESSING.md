@@ -8,39 +8,36 @@ requests without the Files API. PDFs with usable text send that text. Image
 pages in PDFs use DeepSeek OCR, and photographs and TIFF use Flash vision.
 Poppler and the existing file size, page and pixel limits remain in use.
 
-For KAD person PDFs the worker checks the docket, first-page date and
-available KAD dates, name components, debtor attribution, personal INN
-checksum and address evidence including continuations. A discrepancy allows
-one fresh extraction from the same PDF text within the remaining budget.
-It receives no first-pass proposals. Preserve the first values on disagreement
-or failure. The task stores issue codes, the second result status and differing
-field names under `_review_check_v1`. Agreement cannot clear source warnings.
-Only a staff decision approves a task. Older and fallback results without
-this evidence require review. See `tests/test_kad_conveyor.py`.
+DeepSeek supplies Office review values. PDF requests omit layout padding
+and empty lines, retain page boundaries and send every page. Source offsets
+and geometry use the original text. The response still requires every key.
+Absent values may use a single null value member, and only uncertainty needs
+an explicit flag. Nonstandard names, dates and identifiers stay visible with
+warnings. Docket identity, field sizes, response structure and external
+submission checks remain mandatory.
 
-For repeated name quotes on the first page, only a unique matching
-bankruptcy subject can supply the source location. Keep uncertainty visible.
-A judge in the caption can suppress a registration even when the debtor's
-self-petition contains a complete biography. When the provider supplies an
-explicit registration, bind its full address and label quotes to the named
-petitioner's biography in the first-page caption. Locate the proposed address
-before splitting the surrounding facts so that street and unit commas stay
-inside the address. Personal facts may appear on either side in any order.
-The caption can omit the INN when the proposal also omits it. Repeated
-addresses must agree. Flag the suggestion for review with exact source
-offsets. Recovery without a
-provider value still requires an independently established role and matching
-INN. Agreement after projection does not prove the provider returned the
-address. See `tests/test_deepseek_recognition.py`.
+For KAD person PDFs, local checks of the docket, dates, role, name, INN and
+address add review notices. They cannot trigger another paid reading. Only
+an explicit model uncertainty flag on a checked field allows one independent
+reading within budget. The second request sees no first-pass proposals.
+Keep the first values on disagreement or failure. Record issue codes,
+second result status and differing field names under `_review_check_v1`.
+Agreement cannot clear warnings. See `tests/test_kad_conveyor.py`.
 
-For a person, Office only transfers a debtor address explicitly marked as
-registration in the act. A bare address, residence, birthplace or postal
-address is insufficient. Verify the label against the same occurrence of the
-address even when the model claims registration. An omitted address has no
-type and needs no Contacts save. Review explains the omission and accepts
-employee corrections in the registration field. Raw OCR and historical
-records retain their original semantics. See the synthetic cases in
-`tests/test_deepseek_recognition.py` and `test_person_submission`.
+DeepSeek decides which address is the debtor's registration. A registration
+proposal with source `deepseek_address` stays editable through internal review
+and local save even if the label, party or quote cannot be verified locally.
+For a repeated quotation, highlight a literal example within the full label
+on the claimed page and retain the warning. A source location is evidence of
+text, not proof of ownership. A null address stays empty. An explicit actual,
+postal or unclassified address is shown as a note outside the registration
+input. Employee changes and clears take precedence. Existing records and
+local fallback retain their original semantics.
+
+External preparation still requires a registration. Unconfirmed model
+addresses cannot authorize an SROArbitr action. Keep the existing identity
+and approval checks. See `tests/test_deepseek_recognition.py`,
+`tests/test_review_candidate_template.py` and `app/services/person_submission.py`.
 
 The current review screens show the proposed fields and supporting excerpts.
 Only matched source text receives offsets. Native PDF spans retain Poppler

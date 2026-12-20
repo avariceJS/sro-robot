@@ -27,7 +27,7 @@ URL = urljoin(tasks.Config.base_url, "/register/person_card.aspx?id=synthetic")
 
 
 class ConveyorTests(unittest.TestCase):
-    def test_only_disputed_cards_get_an_independent_second_pass(self):
+    def test_only_model_uncertainty_requests_an_independent_second_pass(self):
         remote = deepseek.DeepSeek("synthetic", deepseek.ocr.OcrBudget())
         card = deepseek._to_card(DATA, [TEXT])
         with patch.object(remote, "_extract", return_value=DATA) as call:
@@ -36,6 +36,9 @@ class ConveyorTests(unittest.TestCase):
             self.assertFalse(card.review_check["issues"])
             card.address.value = ADDR.split(", кв.")[0]
             remote._check_person(card, [], [TEXT], CASE)
+            call.assert_not_called()
+            self.assertEqual(card.review_check["issues"], ["address"])
+            remote._check_person(card, [], [TEXT], CASE, uncertain=True)
             call.assert_called_once()
             self.assertEqual(len(call.call_args.args[0]), 1)
             self.assertEqual(card.review_check["differences"], ["address"])
@@ -43,7 +46,7 @@ class ConveyorTests(unittest.TestCase):
             self.assertNotEqual(card.address.value, ADDR)
         with patch.object(remote, "_extract", side_effect=deepseek.DeepSeekUnavailable("timeout")):
             card = deepseek._to_card(DATA, [TEXT])
-            remote._check_person(card, [], [TEXT], CASE, ("2026-03-10",))
+            remote._check_person(card, [], [TEXT], CASE, ("2026-03-10",), uncertain=True)
             self.assertEqual(card.review_check["issues"], ["date"])
             self.assertEqual(card.review_check["second"], "unavailable")
             self.assertEqual(card.fio, NAME)

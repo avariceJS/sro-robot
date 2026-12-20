@@ -15,8 +15,8 @@ import urllib.error
 import urllib.request
 from uuid import uuid4
 
-from . import morph, ocr, person_checks, validators
-from .appointment_extract import appointment_caption_subject_conflicts, appointment_task_proposal, same_appointment_name
+from . import ocr, person_checks, validators
+from .appointment_extract import appointment_task_proposal, same_appointment_name
 from .entity_extract import EntityDebtorCard
 from .extract import (
     _case_candidate_locations,
@@ -24,14 +24,13 @@ from .extract import (
     _metadata_warnings,
     _outside_quotes,
     _party_context_current,
-    _role_evidence,
     _retain_pdf_caption_metadata,
     _set_field_location,
     extract_applicant_evidence,
     normalize_document_case_number,
 )
 from .models import DebtorCard, Field
-from .person_attributes import REGISTRATION_LABEL, keep_registration, single_registration
+from .person_attributes import DEEPSEEK_ADDRESS, registration_note
 from .source_locations import SourceLocationCollector
 
 ENGINE = "deepseek-flash"
@@ -88,7 +87,8 @@ applicant — отдельный заявитель, practitioner — тольк
 """ + ", ".join(REQUEST_FIELDS) + """.
 Для каждого поля value — строка или null, quote — короткая дословная цитата
 с полным значением или null. page — номер страницы цитаты, начиная с 1,
-или null. В случае сомнений поставь uncertain: true. По фотографии
+или null. При сомнении добавь uncertain: true, иначе опусти этот ключ.
+Для отсутствующих данных достаточно {"value": null}. По фотографии
 без указания номера страницы используй 1."""
 
 
@@ -233,7 +233,7 @@ class DeepSeek:
             if sum(map(len, pages)) > MAX_TEXT_CHARS:
                 raise DeepSeekError("text_limit")
             content = [{"type": "text", "text": "\n\n".join(
-                f"=== Страница {i} ===\n{page}" for i, page in enumerate(pages, 1)
+                f"=== Страница {i} ===\n{_compact_page(page)}" for i, page in enumerate(pages, 1)
             )}]
             extracted = self._extract(content)
         elif path.suffix.lower() in {".tif", ".tiff"}:
@@ -281,18 +281,19 @@ class DeepSeek:
             locations.bind_card(card, layout_fields=set(ACT_FIELDS + PERSON_FIELDS + ENTITY_FIELDS),
                                 layout_text=reading)
         if expected_kad_case and isinstance(card, DebtorCard) and path.suffix.lower() == ".pdf":
-            self._check_person(card, content, pages, expected_kad_case, kad_dates)
+            uncertain = any(extracted[key].get("uncertain") is True for key in person_checks.CHECKED)
+            self._check_person(card, content, pages, expected_kad_case, kad_dates, uncertain=uncertain)
         if reading:
             _bind_appointment(card, reading, extracted)
         return card
 
-    def _check_person(self, card, content, pages, expected_case, kad_dates=()):
+    def _check_person(self, card, content, pages, expected_case, kad_dates=(), *, uncertain=False):
         reasons = person_checks.issues(card, expected_case)
         if "date" not in reasons and any(card.doc_date.value != ".".join(d.split("-")[::-1]) for d in kad_dates):
             reasons.append("date")
         report = {"issues": reasons, "second": "not_needed", "differences": []}
         card.review_check = report
-        if not reasons:
+        if not uncertain:
             return
         report["second"] = "unavailable"
         try:
@@ -320,6 +321,12 @@ class DeepSeek:
         report.update(second="different" if differences else "same", differences=differences)
 
 
+def _compact_page(page: str) -> str:
+    """Drop PDF layout padding in the request only, preserving lines and columns."""
+    return "\n".join(re.sub(r"[ \t]{2,}", "  ", line.strip())
+                     for line in page.splitlines() if line.strip())
+
+
 def _image_bytes(image) -> bytes:
     with image.convert("RGB") as rgb, io.BytesIO() as data:
         rgb.save(data, format="JPEG", quality=96, subsampling=0)
@@ -339,12 +346,14 @@ def _same_text(left: str, right: str) -> bool:
     return normalized(left) == normalized(right)
 
 
-def _quote_span(text: str, quote: str, page: int | None) -> tuple[int, int] | None:
+def _quote_span(text: str, quote: str, page: int | None, *, first_on_page=False) -> tuple[int, int] | None:
     if not quote or not text:
         return None
     pattern = r"[^\S\f]+".join(re.escape(word) for word in quote.split())
     scoped = text.split("\f")
-    numbers = [page] if page and page < len(scoped) else range(1, len(scoped))
+    if page and page >= len(scoped):
+        return None
+    numbers = [page] if page else range(1, len(scoped))
     spans = []
     offsets = [0]
     for part in scoped[:-1]:
@@ -352,6 +361,8 @@ def _quote_span(text: str, quote: str, page: int | None) -> tuple[int, int] | No
     for number in numbers:
         for match in re.finditer(pattern, scoped[number - 1], re.IGNORECASE):
             spans.append((offsets[number - 1] + match.start(), offsets[number - 1] + match.end()))
+            if first_on_page and page:
+                return spans[0]
             if len(spans) > 1:
                 return None
     return spans[0] if spans else None
@@ -369,9 +380,9 @@ def _field(key: str, data: dict, text: str, *, kind: str) -> Field:
     span = _quote_span(text, quote, page)
     warning = "Поле распознано неуверенно" if data.get("uncertain") is True else None
     if key == "last_name":
-        value = value.split("(", 1)[0].strip()
+        value = re.sub(r"\s*\([^()]+\)$", "", value).strip() or value
         if not re.fullmatch(r"[А-ЯЁа-яё]+(?:[-‑][А-ЯЁа-яё]+)*", value):
-            return Field(warning="Фамилия требует проверки")
+            warning = "Фамилия требует проверки"
     if key == "case_number":
         value = normalize_document_case_number(value)
         if not re.fullmatch(r"(?:А\d{1,2}|СИП)-\d{1,7}/\d{2,4}", value):
@@ -384,7 +395,7 @@ def _field(key: str, data: dict, text: str, *, kind: str) -> Field:
         try:
             value = datetime.strptime(value, "%d.%m.%Y").strftime("%d.%m.%Y")
         except ValueError:
-            return Field(warning="Дата документа требует проверки")
+            warning = "Дата документа требует проверки"
     if key == "address_kind" and value not in {"registration", "actual", "postal"}:
         return Field(warning="Тип адреса требует проверки")
     if key in {"inn", "snils", "ogrn", "ogrnip", "kpp"}:
@@ -392,10 +403,11 @@ def _field(key: str, data: dict, text: str, *, kind: str) -> Field:
                   "ogrn": validators.valid_ogrn, "ogrnip": validators.valid_ogrnip,
                   "kpp": lambda number: len(number) == 9}
         if not validators.is_digit_presentation(value):
-            return Field(warning="Идентификатор содержит посторонние символы")
-        value = validators.digits(value)
-        if not checks[key](value) or (key == "inn" and len(value) != (10 if kind == "legal_entity" else 12)):
-            warning = "Проверьте длину или контрольную сумму идентификатора"
+            warning = "Идентификатор содержит посторонние символы"
+        else:
+            value = validators.digits(value)
+            if not checks[key](value) or (key == "inn" and len(value) != (10 if kind == "legal_entity" else 12)):
+                warning = "Проверьте длину или контрольную сумму идентификатора"
         if value not in validators.digits(quote):
             warning = warning or "Идентификатор не подтверждён цитатой"
     if not quote or (text and span is None):
@@ -482,129 +494,41 @@ def _bind_caption_name(card: DebtorCard, extracted: dict) -> None:
             _set_field_location(field, card.raw_text, 0, *subjects[0].span())
 
 
-_SELF_PETITION = re.compile(
-    r"\bзаявление\s+(?P<name>[а-яё-]{2,60}(?:\s+[а-яё-]{2,60}){2})\s*\("
-    r"дата\s+рождения\s*:?\s*\d{2}\.\d{2}\.\d{4},\s*место\s+рождения\s*:?\s*[^,();]{1,100},\s*"
-    r"адрес\s+регистрации\s*:\s*(?P<address>\d{6},[^();]{5,240}?),\s*"
-    r"ИНН\s*:?\s*(?P<inn>\d{12})(?:,\s*СНИЛС\s*:?\s*[\d\s-]{11,20})?\)\s*"
-    r"о\s+признании\s+(?:его|ее|её|себя)\s+несостоятельн(?:ым|ой)\s*\(банкротом\)", re.I,
-)
+def _address_evidence(card: DebtorCard, extracted: dict) -> None:
+    """Locate the model proposal without inferring a replacement from the document."""
+    address, kind, text = card.address, card.address_kind, card.raw_text
+    label = (extracted["address_kind"].get("quote") or "").strip()
+    if not address.value:
+        if not label or len(label) > 100 or (text and not _quote_span(text, label, None)):
+            label = _omitted_address_label(card)
+        card.address = Field(source="registration_omitted", warning=registration_note(None, label))
+        card.address_kind = Field()
+        return
 
+    address.source = DEEPSEEK_ADDRESS
+    # When a quotation repeats, highlight one literal example on the page
+    # identified by the model. This does not resolve participant attribution.
+    page = extracted["address"].get("page")
+    if (address.source_start is None and type(page) is int and 1 <= page <= 1000
+            and page == extracted["address_kind"].get("page") and 0 < len(label) <= 1500):
+        span = _quote_span(text, label, page, first_on_page=True)
+        if span:
+            within = _quote_span(text[slice(*span)] + "\f", address.value, 1)
+            if within:
+                _set_field_location(address, text, 0, span[0] + within[0], span[0] + within[1])
 
-_PETITION_CAPTION = re.compile(
-    r"\bзаявлени[ея]\s+(?P<name>[а-яё-]{2,60}(?:\s+[а-яё-]{2,60}){2})\s*\("
-    r"(?P<bio>[^()]{1,650})\)\s*"
-    r"о\s+признании\s+(?:(?:его|ее|её|себя)\s+)?несостоятельн(?:ым|ой)\s*\(банкротом\)", re.I,
-)
-_REGISTRATION_START = re.compile(
-    rf"\b(?:{REGISTRATION_LABEL}|прописан\w*\s+по\s+адресу)\b\s*[:–—-]?\s*", re.I,
-)
-_BIOGRAPHY_FIELD = re.compile(
-    r"(?P<born>(?:дата\s+рождения\s*[:–—-]?\s*)?\d{2}\.\d{2}\.\d{4}(?:\s*г\.\s*р\.)?)"
-    r"|место\s+рождения\s*[:–—-]\s*(?P<place>[^,;]{1,140})"
-    r"|ИНН\s*[:№–—-]?\s*(?P<inn>\d{12})"
-    r"|СНИЛС\s*[:№–—-]?\s*(?P<snils>[\d\s-]{11,20})", re.I,
-)
-
-
-def _petition_facts(text: str) -> dict[str, str] | None:
-    """Only personal facts may surround the verified registration quote."""
-    facts = {}
-    for part in re.split(r"[,;]", text):
-        if not part.strip():
-            continue
-        field = _BIOGRAPHY_FIELD.fullmatch(part.strip())
-        if not field or field.lastgroup in facts:
-            return None
-        facts[field.lastgroup] = field[field.lastgroup]
-    return facts
-
-
-def _bind_petition_address(card: DebtorCard, extracted: dict) -> None:
-    """Disambiguate a proposed address within the applicant's own bankruptcy caption."""
-    address, kind = extracted["address"], extracted["address_kind"]
-    if kind.get("value") != "registration" or any(
-        type(extracted[key].get("page")) is not int or extracted[key]["page"] != 1
-        for key in (*NAME_FIELDS, "address", "address_kind")
-    ):
-        return
-    first = card.raw_text.partition("\f")[0]
-    caption = re.split(r"\b(?:установил|определил|решил)[ао]?\s*:", first, maxsplit=1, flags=re.I)[0]
-    matches = list(_PETITION_CAPTION.finditer(caption))
-    if len(matches) != 1:
-        return
-    block = matches[0]
-    value = " ".join(address["value"].split())
-    label = _REGISTRATION_START.search(first, block.start("bio"), block.end("bio"))
-    if not label or not 5 <= len(value) <= 250 or ";" in value:
-        return
-    literal = r"[^\S\f]+".join(re.escape(word) for word in value.split())
-    complete = re.compile(literal + r"(?=\s*(?:\)|[,;]\s*(?:ИНН|СНИЛС|место\s+рождения|дата\s+рождения)\b))", re.I)
-    occurrence = complete.match(first, label.end())
-    if not occurrence or occurrence.end() > block.end("bio"):
-        return
-    before = first[block.start("bio"):label.start()]
-    after = first[occurrence.end():block.end("bio")]
-    if before.strip() and not before.rstrip().endswith((",", ";")):
-        return
-    facts = _petition_facts(before + "," + after)
-    if not facts or "born" not in facts or facts.get("inn") != (card.inn.value or None):
-        return
-    quoted = first[label.start():occurrence.end()]
-    if (not _outside_quotes(first, block.start()) or not _party_context_current(first, block.start())
-            or not single_registration(block[0], value)
-            or " ".join((address.get("quote") or "").split()) != value
-            or " ".join((kind.get("quote") or "").split()) != " ".join(quoted.split())):
-        return
-    name = " ".join(block["name"].split())
-    if any(" ".join((extracted[key].get("quote") or "").split()) != name for key in NAME_FIELDS):
-        return
-    if not _same_caption_name(name, card):
-        # Compare an unparsed masculine surname only against the proposed
-        # genitive. Never derive a new name from the ending.
-        parts = morph.person_triplet(tuple(name.split()), allow_literal_surname=True)
-        if (not parts or parts[0] != (card.last_name.value or "") + "а"
-                or parts[1:] != (card.first_name.value, card.middle_name.value)
-                or not parts[2].endswith("ич")):
-            return
-    role = _role_evidence(card.raw_text)
-    if ((role.fio and not same_appointment_name(role.fio, card.fio))
-            or appointment_caption_subject_conflicts(card.raw_text, name, card.case_number.value)):
-        return
-    # Repetition is harmless only when the complete, delimited values agree.
-    if any(not complete.match(card.raw_text, marker.end()) for marker in _REGISTRATION_START.finditer(card.raw_text)):
-        return
-    card.address = Field(value, 0.55, source=ENGINE, warning="Сверьте адрес регистрации")
-    _set_field_location(card.address, card.raw_text, 0, *occurrence.span())
-    keep_registration(card, block[0])
-
-
-def _recover_petition_registration(card: DebtorCard, proposed: str | None) -> None:
-    """A self-petition biography can follow the judge without a section break."""
-    if card.address.value or not card.form_inn or card.inn.warning or card.inn.source_page != 1:
-        return
-    first = card.raw_text.partition("\f")[0]
-    matches = list(_SELF_PETITION.finditer(first))
-    if len(matches) != 1:
-        return
-    block = matches[0]
-    if (block["inn"] != card.form_inn
-            or not (card.inn.source_start <= block.start("inn") and block.end("inn") <= card.inn.source_end)
-            or not _outside_quotes(first, block.start()) or not _party_context_current(first, block.start())):
-        return
-    role = _role_evidence(card.raw_text)
-    if role.warning or role.fio != card.fio or not _same_caption_name(block["name"], card):
-        return
-    if len(re.findall(r"\bИНН\b", card.raw_text, re.I)) != 1:
-        return
-    value = " ".join(block["address"].split())
-    if (proposed and " ".join(proposed.split()) != value
-            or not re.search(r"\b(?:д\.|дом)\s*\d+[а-яё]?(?:,\s*кв\.\s*\d+)?$", value, re.I)
-            or not single_registration(card.raw_text, value)):
-        return
-    card.address = Field(value, 0.55, source="petition_registration", warning="Сверьте адрес регистрации")
-    _set_field_location(card.address, card.raw_text, 0, *block.span("address"))
-    keep_registration(card, block[0])
+    start, end = address.source_start, address.source_end
+    if text:
+        address.source_excerpt = None
+        if start is not None:
+            left = text[max(0, start - 180):start].rsplit("\f", 1)[-1]
+            address.source_excerpt = left + text[start:end] + text[end:end + 50].split("\f", 1)[0]
+    else:
+        address.source_excerpt = kind.source_excerpt or address.source_excerpt
+    if (kind.value != "registration" or kind.warning or address.warning
+            or registration_note(address.value, address.source_excerpt)):
+        address.warning = "Сверьте адрес регистрации и его принадлежность должнику"
+        address.confidence = 0.55
 
 
 def _to_card(extracted: dict, pages: list[str]) -> DebtorCard | EntityDebtorCard:
@@ -619,33 +543,7 @@ def _to_card(extracted: dict, pages: list[str]) -> DebtorCard | EntityDebtorCard
         setattr(card, name, _field(name, extracted[name], text, kind=kind))
     if isinstance(card, DebtorCard):
         _bind_caption_name(card, extracted)
-        address, label = card.address, card.address_kind
-        excerpt = address.source_excerpt
-        if not address.value:
-            quote = extracted["address_kind"].get("quote") or ""
-            if quote.strip() and len(quote) <= 100 and (not text or _quote_span(text, quote, None)):
-                excerpt = quote
-            else:
-                excerpt = _omitted_address_label(card)
-        elif not text:
-            excerpt = label.source_excerpt or excerpt
-        else:
-            # Bind the label to the same occurrence. The longer quote can
-            # disambiguate a repeated address but cannot override a known page.
-            start, end = address.source_start, address.source_end
-            if start is None:
-                if label.source_start is not None and label.source_page == extracted["address"].get("page"):
-                    start, end = label.source_start, label.source_end
-                else:
-                    start, end = _quote_span(text, address.value, None) or (None, None)
-            excerpt = None
-            if start is not None:
-                left = text[max(0, start - 180):start].rsplit("\f", 1)[-1]
-                excerpt = left + text[start:end] + text[end:end + 50].split("\f", 1)[0]
-        keep_registration(card, excerpt)
-        if address.value and not card.address.value:
-            _bind_petition_address(card, extracted)
-        _recover_petition_registration(card, address.value)
+        _address_evidence(card, extracted)
     return card
 
 

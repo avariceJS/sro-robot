@@ -648,7 +648,8 @@
     {% set needs_inn = review_editable and direct_actions and task.scenario == 'person_card' and not test_mode %}
     <div class="review-field-list">
         {% set issuing_court = (task.recognized or {}).get('court') or {} %}
-        {% if task.scenario == 'person_card' and document_preview_kind == '.pdf' and issuing_court.source == 'act_caption_court' and issuing_court.value and not issuing_court.warning %}
+        {% set model_court = issuing_court.source == 'deepseek-flash' %}
+        {% if task.scenario == 'person_card' and document_preview_kind == '.pdf' and issuing_court.value and (model_court or (issuing_court.source == 'act_caption_court' and not issuing_court.warning)) %}
         <div class="review-field">
           <div class="review-field-label">
             <label for="review-issuing-court">Суд в акте</label>
@@ -656,7 +657,9 @@
             <button type="button" class="primary-link" data-source-place hidden>{{ icon('scan') }}<span>Указать на странице</span></button>
             <small class="field-source-notice" data-field-source-notice="review-issuing-court" role="status" hidden></small>
           </div>
-          <div><input id="review-issuing-court" type="text" value="{{ issuing_court.value }}" readonly></div>
+          <div><input id="review-issuing-court" type="text" value="{{ issuing_court.value }}" readonly>
+            {% if model_court %}<small class="muted" role="note">Сверьте название суда, которое указал DeepSeek, с заголовком акта.</small>{% endif %}
+          </div>
         </div>
         {% endif %}
         {% set review_notices = {
@@ -676,6 +679,8 @@
           {% set notice = 'Сверьте полный адрес в строках с данными должника.' %}
         {% elif f.attr == 'address_kind' and f.warning == 'Не установлена явная роль должника-физлица' and not f.value %}
           {% set notice = 'Проверьте, указана ли регистрация должника.' %}
+        {% elif f.value and f.warning and not notice and not ambiguous_date and ((task.recognized or {}).get(f.attr) or {}).get('source') in ('deepseek-flash', 'deepseek_address') %}
+          {% set notice = 'Сверьте адрес регистрации и его принадлежность должнику.' if f.attr == 'address' and task.scenario == 'person_card' else 'Сверьте значение DeepSeek с оригиналом.' %}
         {% elif not ambiguous_date and not notice and f.warning and not f.value and (f.required or f.warning != 'поле не найдено') %}
           {% set notice = 'Проверьте реквизит в оригинале.' %}
         {% endif %}

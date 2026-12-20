@@ -544,6 +544,29 @@ class ReviewCandidateTemplateTests(unittest.TestCase):
         matches_source.assert_called_once_with(task, docket, docket)
         previous.assert_called_once_with(db, task.id, docket)
 
+    def test_deepseek_proposals_stay_in_the_form_with_fixed_warnings(self):
+        card = {
+            "court": {"source": "deepseek-flash", "value": "Суд & округ"},
+            "address": {"source": "deepseek_address", "value": "г. Учебный, д. 4"},
+            "last_name": {"source": "deepseek-flash", "value": "Де Тест"},
+        }
+        markup = templates.env.get_template("review.html").render(
+            task=SimpleNamespace(id=1, status=TaskStatus.needs_review, scenario="person_card",
+                                 document=True, recognized=card, browser_decision=""),
+            fields=[dict(attr=k, title=k, value=v["value"], required=False, source_boxes=[],
+                         warning="PRIVATE_WARNING") for k, v in card.items() if k != "court"],
+            TaskStatus=TaskStatus, document_preview_kind=".pdf", review_token="current",
+            request=SimpleNamespace(query_params={}, url=URL("/tasks/1")),
+            url_for=lambda *_args, **_kwargs: URL("/synthetic"),
+            ocr_retry_context=SimpleNamespace(incoming_run=None, outgoing_run=None),
+        )
+        self.assertIn("г. Учебный, д. 4</textarea>", markup)
+        self.assertIn("Сверьте адрес регистрации и его принадлежность должнику.", markup)
+        self.assertIn("Сверьте значение DeepSeek с оригиналом.", markup)
+        self.assertIn("Суд &amp; округ", markup)
+        self.assertIn("Сверьте название суда", markup)
+        self.assertNotIn("PRIVATE_WARNING", markup)
+
     def test_inline_field_warning_uses_fixed_copy_and_links_to_input(self) -> None:
         template_text = (Path(__file__).parents[1] / "app/web/templates/review.html").read_text()
         template = Environment(loader=DictLoader({

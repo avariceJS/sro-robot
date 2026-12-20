@@ -12,7 +12,9 @@ from typing import TYPE_CHECKING
 
 from sro_robot.core.address import COMBINED_ADDRESS_LABEL
 from sro_robot.core.models import Field, card_from_fields, confidence_at_least
-from sro_robot.core.person_attributes import NO_REGISTRATION, POSTAL_ONLY, RESIDENCE_ONLY, registration_note
+from sro_robot.core.person_attributes import (
+    DEEPSEEK_ADDRESS, NO_REGISTRATION, POSTAL_ONLY, RESIDENCE_ONLY, registration_note,
+)
 from sro_robot.core.validators import digits, normalize_case_number, valid_inn
 from sro_robot.scenarios import SCENARIOS, Scenario, get_scenario
 
@@ -423,7 +425,7 @@ def review_fields_with_occurrence(task: Task) -> tuple[list[ReviewField], tuple[
     return rows, selected_occurrence_ref
 
 
-def person_address_note(task, value, kind, excerpt="") -> str:
+def person_address_note(task, value, kind, excerpt="", *, internal=False) -> str:
     """Check prior OCR evidence too, including submissions from stale browser tabs."""
     recognized = getattr(task, "recognized", None) or {}
     original = recognized.get("address") or {}
@@ -432,6 +434,16 @@ def person_address_note(task, value, kind, excerpt="") -> str:
                   if original.get("value") else original.get("warning"))
         return reason if reason in (RESIDENCE_ONLY, POSTAL_ONLY) else NO_REGISTRATION
     if _address_comparison_key(original.get("value") or "") == _address_comparison_key(value):
+        if original.get("source") == DEEPSEEK_ADDRESS:
+            proposed_kind = (recognized.get("address_kind") or {}).get("value")
+            if proposed_kind != "registration":
+                return {"actual": RESIDENCE_ONLY, "postal": POSTAL_ONLY}.get(proposed_kind, NO_REGISTRATION)
+            # A proposal may be reviewed and saved locally without qualifying
+            # as independently supported evidence for external submission.
+            if internal:
+                return ""
+            if original.get("warning"):
+                return NO_REGISTRATION
         return registration_note(original["value"], original.get("source_excerpt"))
     if excerpt:
         return registration_note(value, excerpt)
@@ -450,8 +462,11 @@ def office_review_with_occurrence(task: Task) -> tuple[list[ReviewField], tuple[
         address, kind = controls.get("address"), controls.get("address_kind")
         if address and kind:
             address.title = "Адрес регистрации"
-            note = person_address_note(task, address.value, kind.value, address.source_excerpt)
+            note = person_address_note(task, address.value, kind.value, address.source_excerpt, internal=True)
             if note:
+                original = ((task.recognized or {}).get("address") or {})
+                if original.get("source") == DEEPSEEK_ADDRESS and address.value == original.get("value"):
+                    note += f" DeepSeek указал другой тип адреса или не определил его. Проверьте «{address.value}»."
                 address.value = address.source_value = address.source_excerpt = ""
                 address.source_page = address.source_variant = address.source_start = address.source_end = None
                 address.source_boxes = []

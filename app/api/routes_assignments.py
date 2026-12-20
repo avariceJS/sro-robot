@@ -1181,7 +1181,7 @@ def _render_debtor_card_page(
     if direct_sro_review and source_card and form_values is None:
         address = (card.values.get("address") or {}).get("value") or ""
         kind = (card.values.get("address_kind") or {}).get("value") or source_card.address_kind.value
-        address_note = fields.person_address_note(source_task, address, kind)
+        address_note = fields.person_address_note(source_task, address, kind, internal=True)
     sro_source_matches_card = False
     if source_card is not None and card.preparation_state == "reviewed":
         source_values = {
@@ -1401,7 +1401,8 @@ def _perform_person_card_action(request, db, user, card, version, values, action
         tasks.assert_review_token(db, source_task, str(form.get("source_review_token", "")))
     except ValueError as exc:
         raise assignments.DraftConflict("Исходное задание изменилось. Проверьте актуальные данные") from exc
-    if values.get("address") and fields.person_address_note(source_task, values["address"], values.get("address_kind")):
+    if values.get("address") and fields.person_address_note(
+            source_task, values["address"], values.get("address_kind"), internal=True):
         values["address"] = values["address_kind"] = ""
     updated = assignments.update_debtor_card(db, card.id, user.id, version, values, confirm=True)
     assignments.sync_card_to_approved_task(db, updated, source_task, user.id, request_id_from_scope(request.scope))

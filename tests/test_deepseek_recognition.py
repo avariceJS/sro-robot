@@ -9,7 +9,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from app.db.models import Task, TaskStatus
-from app.services import kad_import
+from app.services import kad_import, person_submission, tasks
 from app.services.assignments import automatic_preparation_reason
 from app.services.fields import review_fields
 from app.workers import jobs
@@ -74,14 +74,15 @@ class DeepSeekRecognitionTests(unittest.TestCase):
                 "Регистрационный номер в реестре управляющих.")
         data = fields(last_name=("Тестов", name), first_name=("Иван", name), middle_name=("Иванович", name),
                       inn=("990000000041", "ИНН 990000000041"))
-        for proposed in (None, address):
-            data["address"] = {"value": proposed, "quote": proposed, "page": 1}
-            card = deepseek._to_card(data, [page])
-            self.assertEqual((card.address.value, card.address_kind.value), (address, "registration"))
-            self.assertTrue(card.address.warning)
-            self.assertTrue(automatic_preparation_reason(card))
-            start, end = card.address.source_start, card.address.source_end
-            self.assertEqual(" ".join(page[start:end].split()), address)
+        self.assertFalse(deepseek._to_card(data, [page]).address.value)
+        data["address"] = {"value": address, "quote": address, "page": 1}
+        data["address_kind"] = {"value": "registration", "quote": "адрес регистрации: " + address, "page": 1}
+        card = deepseek._to_card(data, [page])
+        self.assertEqual((card.address.value, card.address_kind.value), (address, "registration"))
+        self.assertTrue(card.address.warning)
+        self.assertTrue(automatic_preparation_reason(card))
+        start, end = card.address.source_start, card.address.source_end
+        self.assertEqual(" ".join(page[start:end].split()), address)
         data["address"] = {"value": None}
         for changed in (
             page.replace("регистрации", "проживания"), page.replace("Тестова", "Иванова"),
@@ -93,6 +94,43 @@ class DeepSeekRecognitionTests(unittest.TestCase):
         ):
             with self.subTest(changed=changed):
                 self.assertFalse(deepseek._to_card(data, changed.split("\f")).address.value)
+
+    def assert_review_only(self, card, address):
+        self.assertEqual(card.address.value, address)
+        self.assertTrue(card.address.warning)
+        task = Task(scenario="person_card", status=TaskStatus.needs_review,
+                    recognized=card_to_fields(card), values={})
+        self.assertFalse(person_submission._allowed_address(task, card))
+        row = next(row for row in review_fields(task) if row.attr == "address")
+        self.assertEqual(row.value, address)
+        self.assertTrue(row.warning)
+        self.assertFalse(row.omission_note)
+
+    def test_unfamiliar_wording_survives_review_and_employee_edits_win(self):
+        value = "г. Учебный, д. 4"
+        label = "Постоянная прописка гражданина по месту жительства — " + value
+        data = fields(address=(value, value), address_kind=("registration", label))
+        card = deepseek._to_card(data, [label])
+        self.assert_review_only(card, value)
+        task = Task(scenario="person_card", status=TaskStatus.needs_review,
+                    recognized=card_to_fields(card), values={})
+        for edit in (value, "г. Учебный, д. 7", ""):
+            task.values = tasks._review_values(task, {"address": edit, "address_kind": "registration"})
+            self.assertEqual(task.values["address"], edit)
+            self.assertEqual(next(row.value for row in review_fields(task) if row.attr == "address"), edit)
+
+    def test_registration_proposal_can_be_reviewed_even_when_not_located(self):
+        value = "г. Учебный, д. 4"
+        label = "Адрес регистрации: " + value
+        data = fields(address=(value, value), address_kind=("registration", label))
+        card = deepseek._to_card(data, ["Другой текст", label])
+        self.assert_review_only(card, value)
+        self.assertIsNone(card.address.source_start)
+        self.assertFalse(card.address.source_boxes)
+        card = deepseek._to_card(data, [label])
+        self.assertFalse(card.address.warning)
+        task = Task(scenario="person_card", recognized=card_to_fields(card))
+        self.assertTrue(person_submission._allowed_address(task, card))
 
     def test_proposed_registration_is_bound_to_the_petitioner_before_review(self):
         address = "123456, Учебный край, г. Примерный, ул. Садовая, д. 4А"
@@ -135,7 +173,7 @@ class DeepSeekRecognitionTests(unittest.TestCase):
                 page + "\fКредитор Петров Пётр Петрович",
             ):
                 with self.subTest(repeated=repeated, changed=changed):
-                    self.assertFalse(deepseek._to_card(data, changed.split("\f")).address.value)
+                    self.assert_review_only(deepseek._to_card(data, changed.split("\f")), address)
             for key, update in (
                 ("address_kind", {"page": 2}),
                 ("address", {"quote": "другой адрес"}),
@@ -144,7 +182,7 @@ class DeepSeekRecognitionTests(unittest.TestCase):
             ):
                 with self.subTest(repeated=repeated, key=key):
                     changed = {**data, key: {**data[key], **update}}
-                    self.assertFalse(deepseek._to_card(changed, pages).address.value)
+                    self.assert_review_only(deepseek._to_card(changed, pages), address)
 
     def test_repeated_registration_keeps_its_boundary_when_personal_facts_move(self):
         name = "Ивановой Анны Петровны"
@@ -171,7 +209,7 @@ class DeepSeekRecognitionTests(unittest.TestCase):
                         page.replace(label, label + ", строение 2"),
                         page.replace(label, label + ", кв. 22", 1),
                     ):
-                        self.assertFalse(deepseek._to_card(data, [changed]).address.value)
+                        self.assert_review_only(deepseek._to_card(data, [changed]), address)
 
     def test_only_explicit_debtor_registration_is_kept(self):
         address = "г. Примерный, ул. Садовая, д. 1"
@@ -182,7 +220,8 @@ class DeepSeekRecognitionTests(unittest.TestCase):
                 page = (TEXT + "Кредитор, адрес регистрации: г. Иной, д. 2.\n"
                         "Должник, проживает по адресу: г. Другой, д. 3, " + label + ":\n"
                         + address.replace(" ул.", "\nул.") + ". Почтовый адрес суда: г. Судебный.")
-                card = deepseek._to_card(fields(address=(address, address)), [page])
+                data = fields(address=(address, address), address_kind=("registration", label + ": " + address))
+                card = deepseek._to_card(data, [page])
                 self.assertEqual((card.address.value, card.address_kind.value), (address, "registration"))
 
     def test_omission_explanation_uses_verified_identity_when_both_quotes_are_null(self):
@@ -208,7 +247,7 @@ class DeepSeekRecognitionTests(unittest.TestCase):
         person = deepseek._to_card(data, [caption + biography])
         self.assertEqual((person.address.value, person.address_kind.value), (address, "registration"))
         creditor = deepseek._to_card(data, [caption + "Представитель кредитора " + biography])
-        self.assertFalse(creditor.address.value)
+        self.assert_review_only(creditor, address)
 
     def test_generic_and_residence_labels_cannot_be_promoted_by_model(self):
         address = "г. Примерный, ул. Садовая, д. 1"
@@ -223,8 +262,7 @@ class DeepSeekRecognitionTests(unittest.TestCase):
                 page = TEXT + "Должник, " + label + ": " + address
                 data = fields(address=(address, address), address_kind=("registration", "Адрес регистрации: " + address))
                 card = deepseek._to_card(data, [page])
-                self.assertFalse(card.address.value)
-                self.assertFalse(card.address_kind.value)
+                self.assert_review_only(card, address)
                 self.assertNotIn(address, card.address.warning)
         omitted = fields(address_kind=(None, "Место жительства"))
         card = deepseek._to_card(omitted, [TEXT + "Место жительства: " + address])
@@ -237,9 +275,17 @@ class DeepSeekRecognitionTests(unittest.TestCase):
         for suffix in ("0", "/2", "-Б", "А"):
             quote = "Адрес регистрации: " + address + suffix
             data = fields(address=(address, address), address_kind=("registration", quote))
-            self.assertFalse(deepseek._to_card(data, [TEXT + quote]).address.value)
-        photo = fields(address=(address, address), address_kind=("actual", "Проживает по адресу: " + address))
-        self.assertFalse(deepseek._to_card(photo, []).address.value)
+            self.assert_review_only(deepseek._to_card(data, [TEXT + quote]), address)
+        for kind in ("actual", "postal", None):
+            photo = fields(address=(address, address), address_kind=(kind, "Проживает по адресу: " + address))
+            card = deepseek._to_card(photo, [])
+            self.assertEqual(card.address.value, address)
+            task = Task(scenario="person_card", status=TaskStatus.needs_review,
+                        recognized=card_to_fields(card), values={})
+            row = next(row for row in review_fields(task) if row.attr == "address")
+            self.assertFalse(row.value)
+            self.assertIn(address, row.omission_note)
+            self.assertFalse(person_submission._allowed_address(task, card))
         photo = fields(address=(address, address), address_kind=("registration", "Адрес регистрации: " + address))
         self.assertEqual(deepseek._to_card(photo, []).address.value, address)
 
@@ -257,12 +303,26 @@ class DeepSeekRecognitionTests(unittest.TestCase):
         ):
             card = self.remote.parse(Path("synthetic.pdf"), **LIMITS, expected_kad_case=CASE_NUMBER)
         cloud_ocr.assert_not_called()
-        self.assertIn(TEXT, request.call_args.args[0][0]["text"])
+        request.assert_called_once()
+        self.assertIn(TEXT.rstrip(), request.call_args.args[0][0]["text"])
         self.assertEqual(card.doc_date.source, ACT_CAPTION_DATE_SOURCE)
         self.assertEqual(card.last_name.value, "Тестов")
         self.assertIn("Пробный", card.last_name.source_excerpt)
         self.assertEqual(automatic_preparation_reason(card), "debtor_role_uncertain")
         self.assertIsNone(kad_import.check_case(source, card))
+
+    def test_model_can_request_a_second_read_for_uncertain_kad_fields(self):
+        self.fields["inn"]["uncertain"] = True
+        with (
+            patch.object(ocr, "_pdf_page_metadata", return_value=(1, [])),
+            patch.object(ocr, "pdf_text_layer", return_value=TEXT + "\f"),
+            patch.object(ocr, "_record_pdf_source_locations"),
+            patch.object(self.remote, "_extract", return_value=self.fields) as request,
+        ):
+            card = self.remote.parse(Path("synthetic.pdf"), **LIMITS, expected_kad_case=CASE_NUMBER)
+        self.assertEqual(request.call_count, 2)
+        self.assertEqual(card.review_check["second"], "same")
+        self.assertTrue(card.inn.warning)
 
     def test_model_cannot_certify_a_different_date_or_missing_first_page_text(self):
         self.fields["doc_date"]["value"] = "11.02.2026"
@@ -308,6 +368,23 @@ class DeepSeekRecognitionTests(unittest.TestCase):
         deepseek._bind_native_caption(card, card.raw_text, {1}, expected)
         self.assertEqual(card.case_number.value, expected)
         self.assertEqual(card.raw_text[card.case_number.source_start:card.case_number.source_end], short)
+
+    def test_nonstandard_values_remain_visible_without_certifying_identifiers(self):
+        data = fields(last_name=("Де Тест", "Де Тест"), inn=("990000000041?", "990000000041?"),
+                      doc_date=("май 2026", "май 2026"))
+        card = deepseek._to_card(data, ["Де Тест 990000000041? май 2026"])
+        self.assertFalse(card.form_inn)
+        for key in ("last_name", "inn", "doc_date"):
+            self.assertEqual(getattr(card, key).value, data[key]["value"])
+            self.assertTrue(getattr(card, key).warning)
+
+    def test_pdf_padding_is_removed_only_from_request(self):
+        page = TEXT.replace("Должник:", "     Должник:        ")
+        compact = deepseek._compact_page(page)
+        self.assertLess(len(compact), len(page))
+        self.assertEqual(compact.split(), page.split())
+        card = deepseek._to_card(self.fields, [page])
+        self.assertEqual(card.last_name.source_start, page.index("Тестов"))
 
     def test_wrong_identifier_is_flagged_even_with_a_citation(self):
         self.fields["inn"] = {"value": "990000000040", "quote": "ИНН 990000000041", "page": 1}

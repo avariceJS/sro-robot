@@ -289,7 +289,7 @@ def _review_values(task: Task, values: dict[str, str]) -> dict[str, str]:
     result = {key: (value or "").strip() for key, value in values.items() if key != "snils"}
     if getattr(task, "scenario", None) == "person_card" and "address" in result:
         from .fields import person_address_note
-        if person_address_note(task, result["address"], result.get("address_kind")):
+        if person_address_note(task, result["address"], result.get("address_kind"), internal=True):
             result["address"] = result["address_kind"] = ""
         else:
             result["address_kind"] = "registration"
