@@ -8,12 +8,14 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
+from app.db.models import Task, TaskStatus
 from app.services import kad_import
 from app.services.assignments import automatic_preparation_reason
+from app.services.fields import review_fields
 from app.workers import jobs
 from sro_robot.core import deepseek, ocr
 from sro_robot.core.extract import ACT_CAPTION_DATE_SOURCE
-from sro_robot.core.models import DebtorCard
+from sro_robot.core.models import DebtorCard, card_to_fields
 from tests.test_kad_browser_import import CASE_NUMBER, PDF_URL, source_payload
 
 LIMITS = dict(max_pdf_pages=80, max_image_pixels=12_000_000, max_tiff_frames=80)
@@ -91,6 +93,58 @@ class DeepSeekRecognitionTests(unittest.TestCase):
         ):
             with self.subTest(changed=changed):
                 self.assertFalse(deepseek._to_card(data, changed.split("\f")).address.value)
+
+    def test_proposed_registration_is_bound_to_the_petitioner_before_review(self):
+        address = "123456, Учебный край, г. Примерный, ул. Садовая, д. 4А"
+        label = "адрес регистрации: " + address
+        for repeated in (False, True):
+            name = "Тестова Ивана Ивановича" if repeated else "Малина Алексея Ивановича"
+            data = fields(
+                last_name=("Тестов" if repeated else "Малин", name),
+                first_name=("Иван" if repeated else "Алексей", name),
+                middle_name=("Иванович", name), address=(address, address),
+                address_kind=("registration", label),
+            )
+            bio = "дата рождения: 01.01.1990, "
+            if repeated:
+                data["inn"] = {"value": "990000000041", "quote": "ИНН 990000000041", "page": 1}
+                bio = "01.01.1990 г.р., место рождения: г. Учебный, ИНН 990000000041, СНИЛС 000-000-000 00, "
+            intro = "заявление " if repeated else "вопрос о принятии к производству заявления "
+            petition = (intro + name + " (" + bio + label.replace("ул.", "\nул.") + ") о признании "
+                        + ("его " if repeated else "") + "несостоятельным (банкротом)")
+            page = "В составе судьи Примерова А.А., рассмотрев " + petition + ". УСТАНОВИЛ:"
+            pages = [page + " " + petition, petition] if repeated else [page]
+            card = deepseek._to_card(data, pages)
+            task = Task(scenario="person_card", status=TaskStatus.needs_review,
+                        recognized=card_to_fields(card), values={})
+            row = next(row for row in review_fields(task) if row.attr == "address")
+            self.assertEqual(row.value, address)
+            self.assertEqual(row.source_page, 1)
+            self.assertEqual(row.source_start, page.index("123456"))
+            self.assertEqual(" ".join(page[row.source_start:row.source_end].split()), address)
+            self.assertTrue(row.warning)
+            self.assertTrue(automatic_preparation_reason(card))
+            for changed in (
+                page.replace(name, "Петрова Петра Петровича"),
+                page.replace("адрес регистрации", "адрес проживания"),
+                page.replace("адрес регистрации", "поручитель, адрес регистрации"),
+                page.replace("4А)", "4А, кв. 6)"),
+                page.replace("о признании", "о признании другого лица"),
+                page + "\fАдрес регистрации: г. Иной, дом 1",
+                page + "\fВ отношении Петрова Петра Петровича",
+                page + "\fКредитор Петров Пётр Петрович",
+            ):
+                with self.subTest(repeated=repeated, changed=changed):
+                    self.assertFalse(deepseek._to_card(data, changed.split("\f")).address.value)
+            for key, update in (
+                ("address_kind", {"page": 2}),
+                ("address", {"quote": "другой адрес"}),
+                ("last_name", {"value": "Петров"}),
+                ("inn", {"value": "990000000115"}),
+            ):
+                with self.subTest(repeated=repeated, key=key):
+                    changed = {**data, key: {**data[key], **update}}
+                    self.assertFalse(deepseek._to_card(changed, pages).address.value)
 
     def test_only_explicit_debtor_registration_is_kept(self):
         address = "г. Примерный, ул. Садовая, д. 1"

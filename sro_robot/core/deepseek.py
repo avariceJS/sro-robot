@@ -15,8 +15,8 @@ import urllib.error
 import urllib.request
 from uuid import uuid4
 
-from . import ocr, person_checks, validators
-from .appointment_extract import appointment_task_proposal, same_appointment_name
+from . import morph, ocr, person_checks, validators
+from .appointment_extract import appointment_caption_subject_conflicts, appointment_task_proposal, same_appointment_name
 from .entity_extract import EntityDebtorCard
 from .extract import (
     _case_candidate_locations,
@@ -31,7 +31,7 @@ from .extract import (
     normalize_document_case_number,
 )
 from .models import DebtorCard, Field
-from .person_attributes import keep_registration, single_registration
+from .person_attributes import REGISTRATION_LABEL, keep_registration, single_registration
 from .source_locations import SourceLocationCollector
 
 ENGINE = "deepseek-flash"
@@ -491,6 +491,64 @@ _SELF_PETITION = re.compile(
 )
 
 
+_PETITION_CAPTION = re.compile(
+    r"\bзаявлени[ея]\s+(?P<name>[а-яё-]{2,60}(?:\s+[а-яё-]{2,60}){2})\s*\("
+    r"\s*(?:дата\s+рождения\s*:?\s*)?\d{2}\.\d{2}\.\d{4}(?:\s*г\.\s*р\.)?,\s*"
+    r"(?:место\s+рождения\s*:\s*[^();,]{1,140},\s*)?"
+    r"(?:ИНН\s*:?\s*(?P<inn>\d{12}),\s*)?(?:СНИЛС\s*:?\s*[\d\s-]{11,20},\s*)?"
+    rf"(?P<label>{REGISTRATION_LABEL}\s*:\s*(?P<address>[^();]{{5,250}}))\)\s*"
+    r"о\s+признании\s+(?:(?:его|ее|её|себя)\s+)?несостоятельн(?:ым|ой)\s*\(банкротом\)", re.I,
+)
+
+
+def _bind_petition_address(card: DebtorCard, extracted: dict) -> None:
+    """Disambiguate a proposed address within the applicant's own bankruptcy caption."""
+    address, kind = extracted["address"], extracted["address_kind"]
+    if kind.get("value") != "registration" or any(
+        type(extracted[key].get("page")) is not int or extracted[key]["page"] != 1
+        for key in (*NAME_FIELDS, "address", "address_kind")
+    ):
+        return
+    first = card.raw_text.partition("\f")[0]
+    caption = re.split(r"\b(?:установил|определил|решил)[ао]?\s*:", first, maxsplit=1, flags=re.I)[0]
+    matches = list(_PETITION_CAPTION.finditer(caption))
+    if len(matches) != 1:
+        return
+    block = matches[0]
+    value = " ".join(block["address"].split())
+    if (not _outside_quotes(first, block.start()) or not _party_context_current(first, block.start())
+            or not single_registration(block[0], value)
+            or " ".join(address["value"].split()) != value
+            or " ".join((address.get("quote") or "").split()) != value
+            or " ".join((kind.get("quote") or "").split()) != " ".join(block["label"].split())
+            or block["inn"] != (card.inn.value or None)):
+        return
+    name = " ".join(block["name"].split())
+    if any(" ".join((extracted[key].get("quote") or "").split()) != name for key in NAME_FIELDS):
+        return
+    if not _same_caption_name(name, card):
+        # Compare an unparsed masculine surname only against the proposed
+        # genitive. Never derive a new name from the ending.
+        parts = morph.person_triplet(tuple(name.split()), allow_literal_surname=True)
+        if (not parts or parts[0] != (card.last_name.value or "") + "а"
+                or parts[1:] != (card.first_name.value, card.middle_name.value)
+                or not parts[2].endswith("ич")):
+            return
+    role = _role_evidence(card.raw_text)
+    if ((role.fio and not same_appointment_name(role.fio, card.fio))
+            or appointment_caption_subject_conflicts(card.raw_text, name, card.case_number.value)):
+        return
+    # Repetition is harmless only when the complete, delimited values agree.
+    labels = rf"\b(?:{REGISTRATION_LABEL}|прописан\w*\s+по\s+адресу)\s*[:–—-]?\s*"
+    for label in re.finditer(labels, card.raw_text, re.I):
+        tail = card.raw_text[label.end():label.end() + 251]
+        if ")" not in tail or " ".join(tail.split(")", 1)[0].split()) != value:
+            return
+    card.address = Field(value, 0.55, source=ENGINE, warning="Сверьте адрес регистрации")
+    _set_field_location(card.address, card.raw_text, 0, *block.span("address"))
+    keep_registration(card, block[0])
+
+
 def _recover_petition_registration(card: DebtorCard, proposed: str | None) -> None:
     """A self-petition biography can follow the judge without a section break."""
     if card.address.value or not card.form_inn or card.inn.warning or card.inn.source_page != 1:
@@ -555,6 +613,8 @@ def _to_card(extracted: dict, pages: list[str]) -> DebtorCard | EntityDebtorCard
                 left = text[max(0, start - 180):start].rsplit("\f", 1)[-1]
                 excerpt = left + text[start:end] + text[end:end + 50].split("\f", 1)[0]
         keep_registration(card, excerpt)
+        if address.value and not card.address.value:
+            _bind_petition_address(card, extracted)
         _recover_petition_registration(card, address.value)
     return card
 

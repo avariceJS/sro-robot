@@ -21,11 +21,14 @@ this evidence require review. See `tests/test_kad_conveyor.py`.
 For repeated name quotes on the first page, only a unique matching
 bankruptcy subject can supply the source location. Keep uncertainty visible.
 A judge in the caption can suppress a registration even when the debtor's
-self-petition contains a complete biography. In this case a bounded, matching
-name, INN and explicit registration may supply a review suggestion with
-source offsets. Competing identifiers, registration labels or a conflicting
-proposal stop recovery. Agreement after projection does not prove the
-provider returned the address. See `tests/test_deepseek_recognition.py`.
+self-petition contains a complete biography. When the provider supplies an
+explicit registration, bind its full address and label quotes to the named
+petitioner's biography in the first-page caption. The caption can omit the
+INN when the proposal also omits it. Repeated addresses must agree. Keep the
+suggestion flagged for review with exact source offsets. Recovery without a
+provider value still requires an independently established role and matching
+INN. Agreement after projection does not prove the provider returned the
+address. See `tests/test_deepseek_recognition.py`.
 
 For a person, Office only transfers a debtor address explicitly marked as
 registration in the act. A bare address, residence, birthplace or postal
