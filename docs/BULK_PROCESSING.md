@@ -16,8 +16,8 @@ Opening the same registry in another tab resumes the list. An old tab
 imports its previous session IDs into shared storage the next time it
 loads the registry. A file leaves the list when its exact task has a
 reviewed internal card, even while an external preview is pending. Other
-files in that batch stay visible. The **История загрузок** link opens the
-server-side manual upload log, which retains all accepted files.
+files in that batch stay visible. Open **История загрузок** from **Сверка**
+or **Общая загрузка** to find every accepted file.
 
 For an interrupted batch, **Выбрать те же файлы и продолжить** checks the
 original order, names, sizes and hashes before sending missing chunks.
@@ -36,33 +36,31 @@ unchanged folder can resume the same batch. **Открыть результат�
 the accepted batch. Use **Сверить поля** to compare recognized values and
 their source marks in the document review.
 
-## Dashboard upload and resume
+## General upload and resume
 
-1. Sign in and open the task dashboard. Select PDF or image documents, or drop them into the upload area.
+1. Open **Общая загрузка**. Select PDF or image documents, or drop them into the upload area.
 2. The browser submits bounded chunks sequentially. New shared batches use two files per chunk (or a lower configured server limit); existing manifests retain their original chunk boundaries on resume. Default server admission allows up to 100 selected files, 20 files per request, 25 MiB per file and 100 MiB per selection. Deployment settings govern server limits; the selection limit cannot exceed 100 files.
-3. Keep the same browser tab/profile and user when resuming an interrupted identical selection. The browser retains its upload identity and confirmed operation IDs for that ordered selection. It tries persistent site storage, then tab storage, then memory for the open page. If only page memory is available and the response is unknown, keep the tab open until you have checked the task list; the page displays this reminder. Reopening the dashboard shows the linked work to staff members who select the same operation IDs.
-4. Use the dashboard counters and status filter to monitor the selected intake. It refreshes while any selected task is queued or processing. A completed upload can still have tasks awaiting human review or marked failed.
+3. Keep the same browser tab/profile and user when resuming an interrupted identical selection. The browser retains its upload identity and confirmed operation IDs for that ordered selection. It tries persistent site storage, then tab storage, then memory for the open page. If only page memory is available and the response is unknown, keep the tab open until you have checked the task list; the page displays this reminder. Return via **Незавершённые загрузки** for incomplete plans or **История загрузок** for accepted work.
+4. Use the task counters and status filter to monitor the selected intake. It refreshes while any selected task is queued or processing. A completed upload can still have tasks awaiting human review or marked failed.
 
-For one accepted file, **Открыть документ** opens the exact source task from the
-shared receipt. **Список заданий** still opens the scoped worklist. Ordinary
-uploads start local recognition even when external preparation is configured.
-Automatic external preparation, where configured, belongs to the explicit
-mixed-upload workflow.
+For one accepted file, **Открыть документ** opens its review. For several
+files, **Открыть результаты** opens the corresponding batch. Both use server
+receipts. Ordinary uploads stop at recognition and staff review. Only unfinished
+transport plans appear on the upload page. Completion removes the recovery
+entry while retaining access to all accepted work through history.
 
-On the KAD dashboard, **Мои поступления из КАД** opens the employee's
-[KAD receipt history](KAD_HELPER_ADMIN.md). From there, **Ручные загрузки**
-opens the shared history of previously accepted manual uploads.
+**Сверка** opens the employee's [KAD queue](KAD_HELPER_ADMIN.md).
+**История загрузок** opens the shared history of manually uploaded files.
 Each manual upload row identifies one exact accepted
 upload operation, its submitting employee, receipt time, source filenames, and
-current task states. Selecting a row opens the existing dashboard filtered by
-that operation ID; this navigation does not submit files or start OCR. Both
+current task states. **Открыть задания** opens that operation without
+submitting files or starting OCR. Both
 histories display receipt times in the employee's device time zone and retain
 the original time and offset. A history row represents one accepted request
 and may cover only part of the original file selection. Separate operations
 remain separate even when names, bytes, or case numbers match.
 
-Shared transport batches also have a read-only **Open accepted tasks** page in
-the batch list. It follows each immutable chunk receipt to its own exact intake
+For a batch receipt, **Вся партия** opens the parent batch. It follows each immutable chunk receipt to its own exact intake
 operation, shows the accepting employee and planned filenames, and links to
 that operation's task dashboard. Missing chunks are listed separately and do
 not have task links. Opening this page creates no tasks, receipts, OCR delivery,
@@ -101,7 +99,7 @@ or otherwise left the queued state are not eligible. This recovers lost queue
 delivery for untouched eligible uploads; it does not restart OCR or reconcile
 a worker that already entered `recognizing`.
 
-Transport retries for an identical request reuse its intake identity. Changing file contents or ordering creates a different request identity. To deliberately run OCR again on the same selected documents, use the explicit new-processing control before upload or the shared batch's **Повторить обработку** action. The upload control requires any previous matching upload to have a confirmed operation ID; an unknown previous response must be reconciled in the task list first. Reprocessing creates new tasks and does not clear debtor-card duplicate checks. Content-level document reuse does not mean semantic deduplication: separately uploaded copies, renamed documents, or documents describing the same debtor may create separate tasks. The system flags some matching debtor identifiers for review, but staff must check those cases.
+Transport retries for an identical request reuse its intake identity. Changing file contents or ordering creates a different request identity. After selecting files, use **Параметры загрузки** to request a new processing run. That choice resets when the server identifies the plan. **Повторить обработку** on a completed batch is a separate linked run. The upload control requires any previous matching upload to have a confirmed operation ID; an unknown previous response must be reconciled in the task list first. Reprocessing creates new tasks and does not clear debtor-card duplicate checks. Content-level document reuse does not mean semantic deduplication: separately uploaded copies, renamed documents, or documents describing the same debtor may create separate tasks. The system flags some matching debtor identifiers for review, but staff must check those cases.
 
 For operations with failed tasks, **Ошибки и попытки OCR** opens a receipt-scoped history. It follows each exact intake item through its original task and linked retry children, showing task states and who requested each retry. The chain opens in pages of at most 20 attempts with an explicit continuation link, so older attempts remain reachable without loading an unbounded history in one request. A retry is offered only for a task with the exact confirmed OCR-failure witness and a verified original artifact; the existing retry endpoint rechecks both before creating a child. An existing child remains visible and prevents a duplicate retry from its parent. The history is read-only until an employee explicitly requests one retry. It does not merge attempts by filename, shared document hash, or case number, and child tasks remain outside the original operation's review counters.
 
@@ -129,15 +127,16 @@ in KAD.
 After a newer review is opened for the same selected act, the earlier failed
 review links to that latest task. The original PDF and failure remain available.
 
-After **Загрузить PDF с компьютера** on the KAD search form, one accepted PDF
-can show the entered case and date beside its review. The comparison stays in
+Open **Общая загрузка** in the same tab after entering a single KAD docket,
+or follow a selected act's failed-transfer link. One accepted PDF can then
+show the requested case and date beside its review. The comparison stays in
 the initiating employee's tab and uses the exact upload receipt. After OCR it
 points to missing or differing fields. Review values and document provenance
 come from the uploaded PDF and the employee's normal confirmation.
 From that warning, **Загрузить другой PDF** restores the same request and
 focuses the file picker in the current tab. The employee selects and uploads
 the replacement, which receives its own review when its bytes differ.
-Use **Отклонить задание…** to close the review of a wrongly selected PDF.
+Use **Отклонить…** in the operation worklist to close review of a wrong PDF.
 Rejection releases the INN reserved by an untouched OCR candidate. The original
 PDF, extracted fields and staff audit remain available. A separately saved or
 confirmed card keeps its identity. The replacement link still restores the
@@ -196,7 +195,7 @@ task, combine documents, or launch external form preparation automatically.
 
 ## Operational limits
 
-The dashboard displays tasks associated with the selected intake operations, across staff accounts. The filter links show counts for the complete selection and highlight the current filter. Queued, processing, reviewed-card, review, failed and other categories are exclusive. The assignment draft count is shown separately when any exist. When any task is queued, the dashboard also shows the age of the oldest queued task measured from task creation. This is a durable staff-facing wait indicator, not exact Redis queue age, a configured alert threshold, or an SLA.
+The dashboard displays tasks associated with the selected intake operations, across staff accounts. The filter links show counts for the complete selection and highlight the current filter. Queued, processing, reviewed-card, review, failed and other categories are exclusive. When any task is queued, the dashboard also shows the age of the oldest queued task measured from task creation. This is a durable staff-facing wait indicator, not exact Redis queue age, a configured alert threshold, or an SLA.
 
 Task-list next/previous links use the immutable task creation time and ID as a keyset cursor. They depend on whether matching tasks remain on each side of the visible rows, even when the status filter shrinks to one page. The displayed page number remains approximate as tasks change status. Intake and status filters are preserved by navigation and background polling. Refreshes also keep keyboard focus on a filter, page link, or review link when the same control remains visible.
 

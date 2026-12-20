@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import re
 from datetime import date
 
 from sqlalchemy import and_, case, func, literal, select, tuple_, union_all
@@ -22,8 +23,10 @@ from ..db.models import (
     OcrRetryRun,
     Task,
     TaskStatus,
+    UploadTransportChunkReceipt,
     User,
 )
+from .. import training
 from . import fields, kad_import, kad_operations, ocr_retries, outbox, tasks
 from .assignments import ASSIGNMENT_STATUSES, PREPARATION_KEY
 from .ocr_provenance import local_ocr_task_eligibility
@@ -76,12 +79,6 @@ def bulk_task_context(
         if key == "queued" and age_seconds is not None:
             oldest_queued_age_seconds = max(0, int(age_seconds))
     counts["total"] = sum(counts.values())
-    assignment_count = db.scalar(
-        select(func.count(AssignmentDraft.id))
-        .join(Task, Task.id == AssignmentDraft.source_task_id)
-        .where(*conditions)
-    ) or 0
-    counts["assignment_drafts"] = int(assignment_count)
     selected_count = counts.get(status, counts["total"]) if status else counts["total"]
     pages = max(1, math.ceil(selected_count / PAGE_SIZE))
     page = max(1, min(page, pages))
@@ -226,8 +223,10 @@ def intake_history_page(db: Session, page: int = 1, filename_query: str = "") ->
             IntakeOperation.created_at,
             User.full_name,
             User.login,
+            UploadTransportChunkReceipt.batch_id,
         )
         .join(User, User.id == IntakeOperation.user_id)
+        .outerjoin(UploadTransportChunkReceipt, UploadTransportChunkReceipt.operation_id == IntakeOperation.id)
         .where(operation_has_items())
         .order_by(IntakeOperation.created_at.desc(), IntakeOperation.id.desc())
         .offset((page - 1) * INTAKE_HISTORY_PAGE_SIZE)
@@ -237,6 +236,7 @@ def intake_history_page(db: Session, page: int = 1, filename_query: str = "") ->
     rows_by_operation = {
         row.id: {
             "operation_id": row.id,
+            "batch_id": row.batch_id,
             "created_at": row.created_at,
             "operator": row.full_name.strip() or row.login,
             "item_count": 0,
@@ -392,8 +392,9 @@ def _personal_kad_scope(user_id: int):
 
 
 KAD_STAGES = {
-    "review": "К сверке", "held": "Отложены", "processing": "В работе",
-    "problem": "Ошибки", "finished": "Завершены", "closed": "Закрыты", "other": "Прочие",
+    "review": "К сверке", "local": "Сохранено у нас", "saved": "Сохранено в СРО",
+    "existing": "Найдено в СРО", "held": "Отложены", "processing": "В работе",
+    "problem": "Ошибки", "closed": "Закрыты", "other": "Прочие",
 }
 
 
@@ -421,6 +422,14 @@ def _kad_work(user_id, held, task_ids=None):
     saved_here = select(DebtorCardDraft.id).where(
         DebtorCardDraft.source_task_id == Task.id, DebtorCardDraft.preparation_state == "reviewed",
     ).exists()
+    if training.active():
+        from . import training_registry
+        saved = select(DebtorCardDraft.id).where(
+            DebtorCardDraft.source_task_id == Task.id, DebtorCardDraft.preparation_state == "reviewed",
+            DebtorCardDraft.id.in_(training_registry.saved_cards()),
+        ).exists()
+    else:
+        saved = tasks.saved_record_clause()
     stage = case(
         (and_(review, Task.id.in_(held)), "held"),
         (review, "review"),
@@ -430,10 +439,13 @@ def _kad_work(user_id, held, task_ids=None):
         (and_(Task.status == TaskStatus.failed, Task.approved_by_id.is_(None),
               func.coalesce(Task.browser_decision, "") == "", superseded), "previous"),
         (Task.status == TaskStatus.failed, "problem"),
-        (Task.browser_decision.in_(("saved", "existing_found")), "finished"),
-        (and_(Task.status == TaskStatus.approved, saved_here), "finished"),
+        (saved, "saved"),
+        (Task.browser_decision == "saved", "problem"),
+        (Task.browser_decision == "existing_found", "existing"),
+        (Task.status == TaskStatus.rejected, "closed"),
         (Task.status.in_((TaskStatus.new, TaskStatus.recognizing, TaskStatus.writing)), "processing"),
         (Task.browser_decision.in_(("preparing", "save_requested", "save_started")), "processing"),
+        (and_(Task.status == TaskStatus.approved, saved_here), "local"),
         else_="other",
     )
     return scope.with_only_columns(Task.id.label("task_id"), received, stage.label("stage")).subquery()
@@ -452,26 +464,6 @@ def _first_review(work):
         work.c.received_at, work.c.task_id).limit(1)
 
 
-def kad_overview(db, user_id, held):
-    work = _kad_work(user_id, held)
-    totals = _kad_totals(db, work)
-    recent = []
-    first = None
-    if totals["all"]:
-        case_number = func.coalesce(Task.recognized[kad_import.SOURCE_KEY]["caseNumber"].astext, Task.case_number)
-        if totals["review"]:
-            first = db.execute(select(Task.id, case_number.label("case_number")).where(
-                Task.id == _first_review(work).scalar_subquery()
-            )).first()
-        recent = db.execute(
-            select(work.c.task_id, work.c.stage, case_number.label("case_number"))
-            .join(Task, Task.id == work.c.task_id)
-            .order_by(work.c.received_at.desc(), work.c.task_id.desc())
-            .limit(4)
-        ).all()
-    return {"totals": totals, "recent": recent, "first": first, "stages": KAD_STAGES}
-
-
 def personal_kad_stage(db, user_id, task_id):
     work = _kad_work(user_id, (), [task_id])
     return db.scalar(select(work.c.stage))
@@ -487,7 +479,7 @@ def next_kad_review(db, user_id, held):
 
 
 def personal_kad_history_page(db: Session, user_id: int, page: int, *, ready: bool = False,
-                              held=(), task_ids=None, view="all") -> dict:
+                              held=(), task_ids=None, view="all", export=False) -> dict:
     from . import kad_review, training_registry
     view = "review" if ready else view if view in KAD_STAGES else "all"
     work = _kad_work(user_id, held, task_ids)
@@ -502,12 +494,13 @@ def personal_kad_history_page(db: Session, user_id: int, page: int, *, ready: bo
     rows = db.execute(
         scope.options(load_only(Task.id, Task.case_number, Task.recognized, Task.status, Task.dry_run, Task.error,
                                 Task.browser_decision, Task.record_url, Task.preview_mode, Task.scenario,
-                                Task.preview_destination, Task.values, Task.approved_by_id, Task.updated_at))
+                                Task.preview_destination, Task.values, Task.approved_by_id, Task.updated_at,
+                                *tasks.RECORD_BINDING_FIELDS))
         .order_by(*order).offset((page - 1) * INTAKE_HISTORY_PAGE_SIZE).limit(INTAKE_HISTORY_PAGE_SIZE)
     ).all()
     batch = [task for task, _, _ in rows]
     labels = tasks.status_labels(db, batch)
-    hints = kad_review.hints(db, user_id, batch)
+    hints = kad_review.hints(db, user_id, batch) if export else {}
     ids = [t.id for t in batch]
     cards = dict(db.execute(select(DebtorCardDraft.source_task_id, DebtorCardDraft.id).where(
         DebtorCardDraft.source_task_id.in_(ids), DebtorCardDraft.preparation_state == "reviewed",
@@ -518,10 +511,24 @@ def personal_kad_history_page(db: Session, user_id: int, page: int, *, ready: bo
     practice = training_registry.links(db, "card", cards.values())
     acts = []
     for task, received_at, stage in rows:
-        details = kad_review.describe(task, hints.get(task.id), stage == "held", local=task.id in cards)
         source = task.recognized[kad_import.SOURCE_KEY]
-        selected = next((candidate for candidate in source.get("candidates") or ()
-                         if isinstance(candidate, dict) and candidate.get("url") == source.get("selectedUrl")), {})
+        card_url = source.get("cardUrl")
+        if not isinstance(card_url, str) or not re.fullmatch(rf"https://kad[.]arbitr[.]ru/Card/{kad_import.UUID}", card_url, re.I):
+            card_url = None
+        saved_url = tasks.saved_sro_record_url(task) if stage == "saved" and not training.active() else None
+        test_record = practice.get(cards.get(task.id))
+        existing = (task.preview_destination or {}).get("existing") if stage == "existing" else None
+        if stage == "saved" and not (saved_url or test_record):
+            stage = "problem"
+        status = {
+            "review": "К сверке", "held": "Отложено", "local": "Сохранено у нас",
+            "saved": "Сохранено в СРО · TEST" if test_record else "Сохранено в СРО",
+            "existing": "Найдено в СРО", "previous": "Предыдущая версия",
+            "closed": "Отклонено" if task.status == TaskStatus.rejected else "Закрыто сотрудником",
+            "problem": ("Проверить запись в СРО" if task.browser_decision in ("saved", "save_unknown")
+                        else "Ошибка формы СРО" if task.browser_decision else "Ошибка распознавания"),
+        }.get(stage, labels[task.id])
+        details = kad_review.describe(task, hints.get(task.id), stage == "held", local=task.id in cards) if export else {}
         try:
             requested_date = date.fromisoformat(source.get("actDate") or "")
         except (TypeError, ValueError):
@@ -529,26 +536,24 @@ def personal_kad_history_page(db: Session, user_id: int, page: int, *, ready: bo
         acts.append({
             "task_id": task.id,
             "case_number": source.get("caseNumber") or task.case_number,
-            "act_label": selected.get("label"),
-            "requested_date": requested_date,
+            "card_url": card_url,
             "received_at": received_at,
-            "status": "Сохранено в СРО · TEST" if cards.get(task.id) in practice else "Сохранено у нас" if task.id in cards and task.status == TaskStatus.approved else labels[task.id],
+            "status": status,
             "participant": fields.summary(task) if task.status not in (TaskStatus.new, TaskStatus.recognizing) else "",
             "stage": stage,
-            "failure": kad_import.failure_message(task.error) if stage == "problem" and task.status == TaskStatus.failed
-                       and not task.browser_decision and task.approved_by_id is None else None,
             "card_id": cards.get(task.id),
-            "test_record": practice.get(cards.get(task.id)),
+            "test_record": test_record,
+            "existing_url": existing if tasks._verified_person_record_url(existing) else None,
             "assignment_id": assignments.get(task.id),
             **details,
-            "group_title": ("Предыдущая версия" if stage == "previous" else
-                            "Закрыто сотрудником" if stage == "closed" else kad_review.GROUPS[details["group"]]),
+            "group_title": kad_review.GROUPS[details["group"]] if details and stage in ("review", "held") else status,
             "review": stage in ("review", "held"),
             "act_date": _act_date(task) or (requested_date.strftime("%d.%m.%Y") if requested_date else ""),
-            "saved_url": tasks.saved_sro_record_url(task),
+            "saved_url": saved_url,
         })
+    stages = {**KAD_STAGES, "saved": "Сохранено в СРО · TEST"} if training.active() else KAD_STAGES
     return {"acts": acts, "page": page, "pages": pages, "view": view, "total": total,
-            "totals": totals, "stages": KAD_STAGES, "groups": kad_review.GROUPS}
+            "totals": totals, "stages": stages}
 
 
 def intake_ocr_attempts(db: Session, operation_id: int) -> dict:

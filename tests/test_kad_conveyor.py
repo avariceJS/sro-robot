@@ -57,6 +57,14 @@ class ConveyorTests(unittest.TestCase):
         card.inn.value = "990000000042"
         self.assertTrue({"name", "inn", "role", "case"} <= set(person_checks.issues(card, "А41-2/2026")))
 
+    def test_missing_debtor_proof_gives_one_tip_and_keeps_each_source_check(self):
+        issues = ["role", "name", "inn", "address", "kind", "date"]
+        report = kad_review.report(SimpleNamespace(values={}, recognized={"_review_check_v1": {"issues": issues}}))
+        self.assertTrue(report["check_owner"])
+        self.assertEqual(report["focus"], ["дату акта"])
+        self.assertEqual(report["reasons"], [person_checks.LABELS[key] for key in issues])
+        self.assertEqual(kad_review.report(SimpleNamespace(values={}, recognized={}))["focus"], [])
+
     def test_excel_dates_and_safe_links(self):
         book = load_workbook(BytesIO(kad_excel.workbook()))
         book.active.append([CASE, date(2026, 2, 10)])

@@ -3,13 +3,17 @@
   function normalizeAnchor() {
     if (!location.hash) return;
     const target = location.hash.slice(1);
+    if (target === 'document-upload') {
+      const url = new URL(location.href);
+      url.searchParams.set('registry', 'mixed');
+      location.replace(url.href);
+      return;
+    }
     // Preserve registry/filter query and history state without navigating or losing edits.
     history.replaceState(history.state, '', location.pathname + location.search);
     const scroll = () => {
       const section = document.getElementById(target);
-      if (target === 'document-upload' && section?.tagName === 'DETAILS') section.open = true;
       section?.scrollIntoView();
-      if (target === 'document-upload') document.getElementById('document-files')?.focus({preventScroll: true});
     };
     if (document.readyState === 'loading') {
       document.addEventListener('DOMContentLoaded', scroll, {once: true});

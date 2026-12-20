@@ -43,6 +43,11 @@
     upload.disabled = running;
     const count = list.children.length;
     const accepted = receipts();
+    const received = count > 0 && accepted === count;
+    const finished = received && !start.disabled && !pending.length;
+    panel.classList.toggle('pipeline-finished', finished);
+    get('review-link').hidden = !finished;
+    if (finished && status.textContent === 'Добавлено в очередь') status.textContent = '';
     download.hidden = !count;
     if ((expanded && empty()) || (start.disabled && list.querySelector('[aria-current]'))) restored = false;
     const paused = restored && count && accepted < count && !start.disabled;
@@ -55,14 +60,14 @@
     progress.max = count || 1;
     progress.value = accepted;
     resume.hidden = !pending.length || auto || running || start.disabled || !(empty() || complete());
-    waiting.textContent = pending.length ? 'Ожидают поиска (' + pending.length + ') · ' + pending.join(', ') : '';
+    waiting.textContent = pending.length ? 'Ожидают поиска · ' + pending.length : '';
     panel.classList.toggle('pipeline-empty', empty() && !start.disabled);
     if (empty()) expanded = false;
     if (count && !expanded && !start.disabled) {
       panel.open = true;
       expanded = true;
     }
-    if (start.disabled && count) panel.open = true;
+    if (start.disabled && count && !panel.open) panel.open = true;
   }
   function persist(next) {
     if ((localStorage.getItem(key) || '') !== token) throw new Error('Очередь изменилась в другой вкладке. Обновите страницу.');
@@ -152,7 +157,7 @@
           const raw = input.value;
           const next = await validate({dockets: [...pending, raw].join('\n')});
           if (!dated() && next.rows.some(row => row.includes('|'))) throw new Error(get('version').textContent);
-          if (next.rows.some(number => numbers().includes(number))) {
+          if (!complete() && next.rows.some(number => numbers().includes(number))) {
             throw new Error('Дело уже есть в текущем списке. Проверьте очередь сверки.');
           }
           if (!ready()) throw new Error('Проверьте подключение помощника.');
@@ -264,6 +269,12 @@
     show();
     if (ready() && (!initialized || (auto && pending.length && complete() && !start.disabled))) update('sync');
   }
+  // The installed helper still needs this page until receipts arrive.
+  window.addEventListener('beforeunload', event => {
+    if (!running && (!start.disabled || complete())) return;
+    event.preventDefault();
+    event.returnValue = '';
+  });
   const observer = new MutationObserver(sync);
   observer.observe(search, {attributes: true, attributeFilter: ['data-kad-bridge', 'data-kad-protocol']});
   for (const element of [panel, entry, start, clear]) {

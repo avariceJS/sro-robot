@@ -34,34 +34,57 @@
   }
 
   const pollWarning = document.getElementById("poll-warning");
-  if (document.getElementById("kad-receipts") || document.getElementById("kad-personal-summary")) {
-    document.addEventListener("htmx:beforeSwap", event => {
-      const target = event.detail.target;
-      if (!target?.matches("[data-poll-preserve-focus]")) return;
-      const focused = document.activeElement;
-      const summary = focused?.closest("details.queue-reasons > summary");
-      if (target.contains(focused) && !summary) {
-        event.preventDefault();
-        return;
+  if (document.getElementById("kad-receipts")) {
+    let query = "";
+    const normalize = value => value.toLowerCase().replace(/ё/g, "е").replace(/a/g, "а")
+      .replace(/[‐‑‒–—−]/g, "-").replace(/[\s№]/g, "");
+    function filterRows() {
+      const field = document.getElementById("kad-filter");
+      if (!field) { query = ""; return; }
+      if (field.value !== query) field.value = query;
+      const term = normalize(query);
+      const sequence = document.querySelector("[data-review-sequence]");
+      if (sequence) sequence.hidden = Boolean(term);
+      let found = false;
+      for (const row of document.querySelectorAll("#kad-receipts tbody tr")) {
+        row.hidden = term !== "" && ![row.cells[0], row.cells[1]].some(cell => normalize(cell.textContent).includes(term));
+        if (!row.hidden) found = true;
       }
-      if (!event.detail.shouldSwap) return;
-      const open = Array.from(target.querySelectorAll("details.queue-reasons[open]"), row => row.id);
-      if (!open.length && !summary) return;
-      const focusedId = summary?.parentElement.id;
-      document.addEventListener("htmx:afterSwap", () => {
-        for (const id of open) {
-          const row = document.getElementById(id);
-          if (row) row.open = true;
-        }
-        if (focusedId) document.getElementById(focusedId)?.querySelector("summary")?.focus({ preventScroll: true });
-      }, { once: true });
+      document.getElementById("kad-filter-empty").hidden = found;
+    }
+    document.addEventListener("input", event => {
+      if (event.target.id !== "kad-filter") return;
+      query = event.target.value;
+      filterRows();
+    });
+    document.addEventListener("htmx:afterSwap", filterRows);
+    window.addEventListener("pageshow", () => {
+      query = document.getElementById("kad-filter")?.value || "";
+      filterRows();
     });
   }
   if (pollWarning) {
+    let lastFragment;
     document.addEventListener("htmx:beforeRequest", (event) => {
       const triggers = event.detail.elt.getAttribute("hx-trigger") || "";
-      if (document.hidden && /(?:^|,)\s*every\s/.test(triggers) && !event.detail.requestConfig?.triggeringEvent) {
+      const target = event.detail.elt;
+      if (/(?:^|,)\s*every\s/.test(triggers) && !event.detail.requestConfig?.triggeringEvent &&
+          (document.hidden || (target.matches("[data-poll-preserve-focus]") && target.contains(document.activeElement)))) {
         event.preventDefault();
+      }
+    });
+    document.addEventListener("htmx:beforeSwap", event => {
+      const target = event.detail.target;
+      if (target?.contains(document.activeElement) && target.matches("[data-poll-preserve-focus]")) event.preventDefault();
+      const { xhr, shouldSwap } = event.detail;
+      if (xhr.status === 204) pollWarning.hidden = true;
+      if (shouldSwap && xhr.status === 200 && target?.matches("#task-status, #task-dashboard")) {
+        // Keep the focused link, selection and scroll position when a poll repeats.
+        if (lastFragment === xhr.responseText) {
+          event.detail.shouldSwap = false;
+          pollWarning.hidden = true;
+        }
+        lastFragment = xhr.responseText;
       }
     });
     for (const event of ["htmx:sendError", "htmx:responseError", "htmx:timeout", "htmx:afterSwap"]) {

@@ -2327,6 +2327,30 @@ def _verified_task_record_url(task: Task, url: str) -> bool:
     return False
 
 
+RECORD_BINDING_FIELDS = (
+    Task.owned_draft_url, Task.owned_add_state, Task.owned_add_actor_id, Task.owned_add_started_at,
+    Task.owned_add_bound_at, Task.owned_baseline_schema_version, Task.owned_principal_sha256,
+    Task.owned_baseline_sha256, Task.owned_baseline,
+)
+
+
+def saved_record_clause():
+    """Filter persisted receipts before pagination. Verify each link again on display."""
+    origin = "https://" + urlsplit(Config.base_url).netloc
+
+    def matches(kind):
+        return Task.record_url.regexp_match(
+            "^" + re.escape(origin) + rf"/register/{kind}_card[.]aspx[?]id=[A-Za-z0-9_.:{{}}-]+$", flags="i",
+        )
+
+    receipt = (((Task.scenario == "person_card") & matches("person"))
+               | ((Task.scenario == "entity_review") & matches("firm")))
+    return ((Task.browser_decision == "saved") & Task.dry_run.is_(False)
+            & Task.record_url.startswith(origin + "/", autoescape=True) & Task.record_url.contains("?id=") & receipt
+            & ((Task.preview_mode != "durable_closed")
+               | ((Task.owned_add_state == "bound") & (Task.owned_draft_url == Task.record_url))))
+
+
 def saved_sro_record_url(task: Task | None) -> str | None:
     """Project only a verified persisted record, never an unsaved form preview."""
     if (task is not None and getattr(task, "browser_decision", "") == "saved"

@@ -2911,6 +2911,7 @@ class WorkflowConcurrencyPostgreSQLTests(unittest.TestCase):
                             task = db.get(Task, task_id)
                             self.assertEqual(task.browser_decision, "preview_failed")
                             self.assertFalse(tasks.saved_sro_record_url(task))
+                            self.assertFalse(db.scalar(select(tasks.saved_record_clause()).where(Task.id == task_id)))
                         child.assert_not_called()
                         self.assertNotIn("operator_save", adapter.events)
                         continue
@@ -2919,6 +2920,7 @@ class WorkflowConcurrencyPostgreSQLTests(unittest.TestCase):
                             task = db.get(Task, task_id)
                             self.assertEqual(task.browser_decision, "save_unknown")
                             self.assertFalse(tasks.saved_sro_record_url(task))
+                            self.assertFalse(db.scalar(select(tasks.saved_record_clause()).where(Task.id == task_id)))
                         adapter.click_operator_person_save.assert_called_once()
                         continue
                     self.assertIn(url, http.get(path).text)
@@ -2986,6 +2988,7 @@ class WorkflowConcurrencyPostgreSQLTests(unittest.TestCase):
                     if outcome in ("existing", "close"):
                         self.assertEqual(task.browser_decision, "closed" if outcome == "close" else "existing_found")
                         self.assertFalse(tasks.saved_sro_record_url(task))
+                        self.assertFalse(db.scalar(select(tasks.saved_record_clause()).where(Task.id == task_id)))
                         self.assertNotIn("operator_save", adapter.events)
                         child.assert_not_called()
                         if outcome == "existing":
@@ -2993,6 +2996,7 @@ class WorkflowConcurrencyPostgreSQLTests(unittest.TestCase):
                             self.assertIn("Открыть найденную карточку", http.get(path).text)
                     else:
                         self.assertEqual((task.browser_decision, task.record_url), ("saved", url))
+                        self.assertTrue(db.scalar(select(tasks.saved_record_clause()).where(Task.id == task_id)))
                         self.assertEqual(adapter.events.count("operator_save"), 1)
                         if outcome == "residence":
                             child.assert_not_called()

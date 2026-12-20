@@ -21,6 +21,7 @@ from app.db.models import (
     AssignmentDraft,
     DebtorCardDraft,
     Document,
+    Event,
     KadFailureClosure,
     IntakeItem,
     IntakeOperation,
@@ -290,16 +291,20 @@ class KadSourceIdentityPostgreSQLTests(unittest.TestCase):
             self.assertIn("ИНН для проверки дублей", blocked.text)
             enqueue.assert_not_called()
         self.assertEqual(submit(ids[1], "defer_kad", inn="").headers["location"], "/kad-review/next?result=held")
-        summary = client.get("/kad-review/summary").text
-        self.assertIn(f'href="http://testserver/tasks/{ids[2]}?pipeline=1" target="_blank" rel="noopener">Сверить {number}', summary)
-        self.assertIn('data-stage="review">К сверке <strong>2</strong>', summary)
-        self.assertIn('data-stage="held">Отложены <strong>1</strong>', summary)
+        summary = client.get("/intake-history?source=kad").text
+        self.assertIn('href="/kad-review/next"', summary)
+        self.assertIn('data-stage="review">К сверке <span>2</span>', summary)
+        self.assertIn('data-stage="held">Отложены <span>1</span>', summary)
+        self.assertIn('data-stage="saved">Сохранено в СРО <span>0</span>', summary)
+        self.assertNotIn('hx-trigger=', summary)
+        self.assertNotIn("Что сверить", summary)
+        self.assertNotIn("Судебный акт", summary)
         for task_id in ids[1:]:
             self.assertIn(f"/tasks/{task_id}?pipeline=1", summary)
         self.assertNotIn(f"/tasks/{ids[0]}?pipeline=1", summary)
         held_page = client.get(held_url).text
         self.assertIn("Правки сохранены", held_page)
-        self.assertIn("Нет ИНН", held_page)
+        self.assertIn("Продолжить", held_page)
         self.assertIn(f"/tasks/{ids[1]}?pipeline=1", held_page)
         self.assertNotIn(f"/tasks/{ids[2]}?", held_page)
         self.assertNotIn("Правки сохранены", client.get(held_url).text)
@@ -315,6 +320,10 @@ class KadSourceIdentityPostgreSQLTests(unittest.TestCase):
             card = db.scalar(select(DebtorCardDraft).where(DebtorCardDraft.source_task_id == ids[2]))
             self.assertEqual(card.preparation_state, "reviewed")
             self.assertIsNone(card.inn)
+        local = client.get("/intake-history?source=kad&view=local").text
+        self.assertIn('data-stage="local" aria-current="page">Сохранено у нас <span>1</span>', local)
+        self.assertIn(f"/tasks/{ids[2]}?pipeline=1", local)
+        self.assertNotIn(f"/tasks/{ids[2]}?pipeline=1", client.get("/intake-history?source=kad&view=saved").text)
         advanced = client.get("/kad-review/next?result=local", follow_redirects=True)
         self.assertEqual(advanced.url.path, f"/tasks/{ids[3]}")
         self.assertIn("Открыт следующий документ", advanced.text)
@@ -349,6 +358,107 @@ class KadSourceIdentityPostgreSQLTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertIn(f"/tasks/{first}", response.text)
         self.assertIn("Сверить", response.text)
+        revision = response.text.split('"X-Queue-Version":"')[1].split('"')[0]
+        headers = {"HX-Request": "true", "HX-Target": "kad-receipts", "X-Queue-Version": revision}
+        with TestClient(app) as client:
+            url = "/intake-history?source=kad&view=review"
+            self.assertEqual(client.get(url, headers=headers).status_code, 204)
+            headers["X-Queue-Version"] = "stale"
+            fragment = client.get(url, headers=headers)
+            self.assertIn('id="kad-receipts"', fragment.text)
+            self.assertNotIn('id="app-navigation"', fragment.text)
+
+    def test_kad_rejection_confirms_current_personal_review_and_preserves_receipt(self):
+        owner, colleague = self.users
+        task_id = self.create_run(owner, "1" * 48, self.source())
+        with session_scope() as db:
+            task = db.get(Task, task_id)
+            self.assertTrue(tasks.claim_unleased_task(db, task))
+            tasks.transition_task_status(task, TaskStatus.needs_review)
+        actor = SimpleNamespace(id=owner, full_name="Synthetic", is_active=True, sro_login="synthetic")
+        original = app.dependency_overrides.copy()
+        self.addCleanup(setattr, app, "dependency_overrides", original)
+        app.dependency_overrides[current_user] = lambda: actor
+        client = TestClient(app, follow_redirects=False, headers={"Origin": "http://testserver"})
+        path = f"/tasks/{task_id}"
+        confirmation = path + "/confirm-reject?pipeline=1"
+        self.assertIn(confirmation, client.get(path + "?pipeline=1").text)
+        page = client.get(confirmation)
+        self.assertIn("у всех сотрудников", page.text)
+        self.assertIn(f'{path}?pipeline=1">Отмена', page.text)
+
+        def token(response):
+            return response.text.split('name="review_token" value="')[1].split('"')[0]
+
+        def reject(version):
+            return client.post(path + "/reject", data={"employee": actor.id, "review_token": version})
+
+        with session_scope() as db:
+            task = db.get(Task, task_id)
+            self.assertEqual(task.status, TaskStatus.needs_review)
+            task.values = {"last_name": "Синтетический"}
+        self.assertEqual(reject(token(page)).status_code, 409)
+        current = token(client.get(confirmation))
+        actor.id = colleague
+        self.assertNotIn("Отклонить…", client.get(path).text)
+        self.assertEqual(client.get(confirmation).status_code, 303)
+        self.assertEqual(reject(current).status_code, 409)
+        actor.id = owner
+        self.assertEqual(reject("").status_code, 409)
+        result = reject(current)
+        self.assertEqual(result.status_code, 303)
+        self.assertIn("Задание отклонено", client.get(result.headers["location"]).text)
+        self.assertEqual(reject(current).status_code, 303)
+        self.assertNotIn("Отклонить…", client.get(path).text)
+        with session_scope() as db:
+            self.assertEqual(bulk.personal_kad_stage(db, owner, task_id), "closed")
+            self.assertEqual(db.get(Task, task_id).document_id, self.document_id)
+            self.assertEqual(db.scalar(select(func.count()).where(Event.task_id == task_id, Event.kind == "rejected")), 1)
+
+    def test_sro_filter_uses_verified_receipts_before_pagination(self):
+        owner, other = self.users
+        base = "https://synthetic.invalid/register/"
+        cases = [
+            ("saved", False, base + "person_card.aspx?id=1", "person_card", "saved"),
+            ("saved", False, base + "firm_card.aspx?id=2", "entity_review", "saved"),
+            ("existing_found", True, "", "person_card", "existing"),
+            ("save_unknown", False, base + "person_card.aspx?id=3", "person_card", "problem"),
+            ("saved", True, base + "person_card.aspx?id=4", "person_card", "problem"),
+            ("saved", False, base + "firm_card.aspx?id=5", "person_card", "problem"),
+            ("saved", False, "https://other.invalid/register/person_card.aspx?id=6", "person_card", "problem"),
+            ("save_started", True, "", "person_card", "processing"),
+            ("saved", False, base + "person_card.aspx?ID=9", "person_card", "problem"),
+        ]
+        expected = {}
+        for i, (decision, dry, url, scenario, stage) in enumerate(cases, 1):
+            task_id = self.create_run(owner, str(i) * 48, self.source(str(uuid.uuid4())))
+            with session_scope() as db:
+                task = db.get(Task, task_id)
+                self.assertTrue(tasks.claim_unleased_task(db, task))
+                for status in (TaskStatus.needs_review, TaskStatus.approved, TaskStatus.writing, TaskStatus.awaiting_preview):
+                    if status == TaskStatus.approved:
+                        task.approved_by_id = owner
+                    tasks.transition_task_status(task, status)
+                    db.flush()
+                task.scenario = scenario
+                task.browser_decision = decision
+                task.dry_run = dry
+                task.record_url = url
+                if decision == "existing_found":
+                    task.preview_destination = {"existing": base + "person_card.aspx?id=7"}
+            expected[task_id] = stage
+        with session_scope() as db, patch.object(tasks.Config, "base_url", "https://synthetic.invalid/default.aspx"):
+            history = bulk.personal_kad_history_page(db, owner, 1)
+            self.assertEqual({act["task_id"]: act["stage"] for act in history["acts"]}, expected)
+            self.assertEqual(history["totals"]["saved"], 2)
+            self.assertEqual(history["totals"]["existing"], 1)
+            self.assertEqual(history["totals"]["problem"], 5)
+            self.assertTrue(all(bool(a["saved_url"]) == (a["stage"] == "saved") for a in history["acts"]))
+            self.assertFalse(bulk.personal_kad_history_page(db, other, 1, view="saved")["acts"])
+            with patch.object(bulk, "INTAKE_HISTORY_PAGE_SIZE", 1):
+                saved = [bulk.personal_kad_history_page(db, owner, page, view="saved") for page in (1, 2)]
+                self.assertTrue(all(r["pages"] == 2 and len(r["acts"]) == 1 for r in saved))
+                self.assertEqual({r["acts"][0]["saved_url"] for r in saved}, {cases[0][2], cases[1][2]})
 
     def test_office_docket_lookup_shows_each_act_without_merging_or_changing_receipts(self) -> None:
         owner, colleague = self.users
@@ -1014,8 +1124,11 @@ class KadSourceIdentityPostgreSQLTests(unittest.TestCase):
               patch("app.api.routes_kad_import.read_document") as read,
               patch("app.services.outbox.dispatch_required")):
             queue = client.get("/intake-history?source=kad&view=problem").text
-            self.assertIn(kad_import.MISMATCH_MESSAGES["case"], queue)
+            self.assertIn("Разобрать ошибку", queue)
+            self.assertNotIn(kad_import.MISMATCH_MESSAGES["case"], queue)
             page = client.get(url).text
+            self.assertIn(kad_import.MISMATCH_MESSAGES["case"], page)
+            self.assertIn('name="kad_manual_pick" checked hidden', client.get(f"/debtors/intake?choose_act_for={first}").text)
             self.assertIn("Распознать этот PDF заново", page)
             self.assertIn("Создать карточку вручную", page)
             self.assertNotIn('id="review-form"', page)

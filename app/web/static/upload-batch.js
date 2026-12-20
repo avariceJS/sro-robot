@@ -800,7 +800,6 @@
   const recoveryPanel = typeof document.getElementById === "function"
     ? document.getElementById("upload-batch-recovery")
     : null;
-  const recoveryOptions = recoveryPanel?.closest("details");
   let selectedTransportBatch = null;
   let selectingTransportBatch = false;
   let batchListPage = 0;
@@ -979,7 +978,7 @@
     if (!recoveryPanel) return;
     const generation = ++listRefreshGeneration;
     try {
-      const response = await root.fetch(`${new URL(form.action).origin}/upload-batches?page=${batchListPage}`, {
+      const response = await root.fetch(`${new URL(form.action).origin}/upload-batches?unfinished=true&page=${batchListPage}`, {
         credentials: "same-origin",
         headers: { Accept: "application/json" },
       });
@@ -988,6 +987,7 @@
       if (generation !== listRefreshGeneration) return;
       recoveryPanel.replaceChildren();
       const batches = Array.isArray(payload.batches) ? payload.batches : [];
+      recoveryPanel.parentElement.hidden = !batches.length && !batchListPage;
       const renderPager = () => {
         const pager = document.createElement("p");
         pager.className = "upload-batch-pagination";
@@ -1026,40 +1026,32 @@
         await openLinkedResumeIfNeeded();
         return;
       }
-      const recent = form.dataset.commonUpload === "true";
-      let tableBody;
-      if (recent) {
-        const container = document.createElement("div");
-        container.className = "table-container";
-        container.tabIndex = 0;
-        container.setAttribute("role", "region");
-        container.setAttribute("aria-label", "Партии загрузки");
-        const table = document.createElement("table");
-        table.className = "table";
-        table.setAttribute("role", "table");
-        const header = table.createTHead().insertRow();
-        for (const title of ["Партия", "Добавлено", "Файлы", "Приём файлов", "Действия"]) {
-          const column = document.createElement("th");
-          column.scope = "col";
-          column.textContent = title;
-          header.append(column);
-        }
-        tableBody = table.createTBody();
-        container.append(table);
-        recoveryPanel.append(container);
+      const container = document.createElement("div");
+      container.className = "table-container";
+      container.tabIndex = 0;
+      container.setAttribute("role", "region");
+      container.setAttribute("aria-label", "Партии загрузки");
+      const table = document.createElement("table");
+      table.className = "table";
+      table.setAttribute("role", "table");
+      const header = table.createTHead().insertRow();
+      for (const title of ["Партия", "Добавлено", "Файлы", "Приём файлов", "Действия"]) {
+        const column = document.createElement("th");
+        column.scope = "col";
+        column.textContent = title;
+        header.append(column);
       }
+      const tableBody = table.createTBody();
+      container.append(table);
+      recoveryPanel.append(container);
       const formatTime = new Intl.DateTimeFormat("ru-RU", { dateStyle: "short", timeStyle: "short" });
       for (const batch of batches) {
-        const acceptedChunks = batch.chunks.filter((chunk) => chunk.accepted);
-        const accepted = acceptedChunks.length;
         const button = document.createElement("button");
         button.type = "button";
         button.className = "btn";
         button.dataset.variant = "outline";
         button.dataset.resumeBatch = batch.id;
-        button.textContent = recent
-          ? "Продолжить загрузку"
-          : `${batch.id.slice(0, 8)} · принято ${accepted} из ${batch.chunk_count} частей · ${batch.file_count} файлов`;
+        button.textContent = "Продолжить загрузку";
         button.setAttribute("aria-pressed", String(selectedTransportBatch?.id === batch.id));
         button.addEventListener("click", async () => {
           if (busy) return;
@@ -1072,37 +1064,32 @@
         workLink.className = "btn";
         workLink.dataset.variant = "ghost";
         workLink.href = `${new URL(form.action).origin}/upload-batches/${batch.id}/work`;
-        workLink.textContent = recent ? "Открыть партию" : "Открыть принятые задания";
-        if (tableBody) {
-          const row = tableBody.insertRow();
-          row.setAttribute("role", "row");
-          const label = batch.id.slice(0, 8);
-          const files = acceptedFilesInBatch(batch);
-          const time = new Date(batch.created_at);
-          row.insertCell().textContent = label;
-          row.insertCell().textContent = batch.created_at && !Number.isNaN(time.valueOf()) ? formatTime.format(time) : "—";
-          row.insertCell().textContent = `${files} из ${batch.file_count}`;
-          const status = document.createElement("span");
-          status.className = "status";
-          status.dataset.state = files === batch.file_count ? "done" : "needs_review";
-          status.textContent = files === batch.file_count ? "Приняты" : files ? "Приняты частично" : "Ожидает файлов";
-          row.insertCell().append(status);
-          const actions = row.insertCell();
-          workLink.setAttribute("aria-label", `Открыть партию ${label}`);
-          button.setAttribute("aria-label", `Продолжить загрузку партии ${label}`);
-          actions.append(workLink);
-          if (files < batch.file_count) actions.append(button);
-        } else {
-          const row = document.createElement("p");
-          row.append(button, " ", workLink);
-          recoveryPanel.append(row);
-        }
+        workLink.textContent = "Открыть партию";
+        const row = tableBody.insertRow();
+        row.setAttribute("role", "row");
+        const label = batch.id.slice(0, 8);
+        const files = acceptedFilesInBatch(batch);
+        const time = new Date(batch.created_at);
+        row.insertCell().textContent = label;
+        row.insertCell().textContent = batch.created_at && !Number.isNaN(time.valueOf()) ? formatTime.format(time) : "—";
+        row.insertCell().textContent = `${files} из ${batch.file_count}`;
+        const status = document.createElement("span");
+        status.className = "status";
+        status.dataset.state = files === batch.file_count ? "done" : "needs_review";
+        status.textContent = files === batch.file_count ? "Приняты" : files ? "Приняты частично" : "Ожидает файлов";
+        row.insertCell().append(status);
+        const actions = row.insertCell();
+        workLink.setAttribute("aria-label", `Открыть партию ${label}`);
+        button.setAttribute("aria-label", `Продолжить загрузку партии ${label}`);
+        actions.append(workLink);
+        if (files < batch.file_count) actions.append(button);
       }
       renderPager();
       await openLinkedResumeIfNeeded();
       showSelectedBatch();
     } catch (_error) {
       if (generation !== listRefreshGeneration) return;
+      recoveryPanel.parentElement.hidden = false;
       recoveryPanel.textContent = "Список незавершённых партий временно недоступен.";
       if (linkedResumeState === "pending" || linkedResumeState === "invalid") {
         linkedResumeAttempted = true;
@@ -1193,18 +1180,25 @@
   async function processSharedTransport(files, selectedBatchAtSubmit, newProcessingRun) {
     const { batch, identity } = await resolveSharedTransport(files, selectedBatchAtSubmit, newProcessingRun);
     selectedTransportBatch = batch;
-    root.dispatchEvent(new root.CustomEvent("sro:mixed-upload-started", {detail: {batch_id: batch.id}}));
+    // The intent applies to this plan only. Resuming it must use its existing ID.
+    if (newRunInput) newRunInput.checked = false;
+    const progressText = document.createTextNode("");
+    const workLink = document.createElement("a");
+    workLink.href = `${new URL(form.action).origin}/upload-batches/${batch.id}/work`;
+    workLink.target = "_blank";
+    workLink.rel = "noopener";
+    workLink.dataset.uploadProgressLink = "true";
+    workLink.textContent = "Посмотреть результаты в новой вкладке";
+    status.replaceChildren(progressText, document.createTextNode(" Не закрывайте эту вкладку до окончания отправки. "), workLink);
+    if (acceptanceProgress) {
+      acceptanceProgress.hidden = false;
+      acceptanceProgress.setAttribute("aria-valuemax", String(files.length));
+    }
+    let previousAccepted;
     const showUploadStatus = (message, accepted) => {
-      const workLink = document.createElement("a");
-      workLink.href = `${new URL(form.action).origin}/upload-batches/${batch.id}/work`;
-      workLink.target = "_blank";
-      workLink.rel = "noopener";
-      workLink.dataset.uploadProgressLink = "true";
-      workLink.textContent = "Посмотреть результаты в новой вкладке";
-      status.replaceChildren(document.createTextNode(`${message} Не закрывайте эту вкладку до окончания отправки. `), workLink);
-      if (acceptanceProgress) {
-        acceptanceProgress.hidden = false;
-        acceptanceProgress.setAttribute("aria-valuemax", String(files.length));
+      if (progressText.data !== message) progressText.data = message;
+      if (acceptanceProgress && previousAccepted !== accepted) {
+        previousAccepted = accepted;
         acceptanceProgress.setAttribute("aria-valuenow", String(accepted));
         acceptanceProgress.firstElementChild.style.width = `${100 * accepted / files.length}%`;
       }
@@ -1225,47 +1219,24 @@
         showUploadStatus(`Принято сервером ${acceptedFiles} из ${totalFiles} файлов. Часть ${chunkIndex + 1} из ${chunkCount}: ${transferred}.${percent === 100 ? " Файлы переданы; ожидаем подтверждение сервера." : ""}`, acceptedFiles);
       },
       onProgress: (accepted, total) => { showUploadStatus(`Принято сервером ${accepted} из ${total} файлов. Принятые документы уже распознаются.`, accepted); },
-      refreshBatches: refreshTransportBatches,
-      onComplete: form.dataset.mixedBatch === "true" && form.dataset.commonUpload !== "true"
-        ? (acceptedBatch) => dispatchMixedUploadAccepted(root, acceptedBatch)
-        : undefined,
+      onComplete: (acceptedBatch) => dispatchMixedUploadAccepted(root, acceptedBatch),
     });
     if (acceptanceProgress && result.complete) acceptanceProgress.hidden = true;
     await refreshTransportBatches();
     if (result.complete) {
       if (selectedTransportBatch?.id === batch.id) selectedTransportBatch = null;
       rememberCurrentSharedBatchId(identity.fingerprint, batch.id);
-      if (form.dataset.commonUpload === "true") {
-        const link = document.createElement("a");
-        link.href = `/upload-batches/${batch.id}/work`;
-        link.textContent = "Открыть результаты";
-        status.replaceChildren(document.createTextNode("Все части приняты. "), link);
-        if (form.dataset.recognitionOnly === "false") dispatchMixedUploadAccepted(root, batch);
-        return;
+      const link = document.createElement("a");
+      const target = new URL("/upload-batches/" + batch.id + "/work", form.action);
+      if (batch.file_count === 1) {
+        target.searchParams.set("open_document", "1");
+        const registry = new URL(root.location.href).searchParams.get("return_registry");
+        if (["persons", "organizations", "assignments"].includes(registry)) target.searchParams.set("registry", registry);
       }
-      const operationIds = batch.chunks
-        .map((chunk) => chunk.operation_id)
-        .filter((operationId) => Number.isSafeInteger(operationId) && operationId > 0);
-      status.replaceChildren(document.createTextNode("Все части приняты. "));
-      if (operationIds.length === batch.chunk_count) {
-        const link = document.createElement("a");
-        const registry = new URL(root.location.href || "/", "http://localhost").searchParams.get("registry");
-        const registryQuery = ["persons", "organizations", "assignments"].includes(registry) ? `&registry=${registry}` : "";
-        const origin = new URL(form.action).origin;
-        if (result.acceptedFiles === 1 && registry !== "mixed") {
-          const documentLink = document.createElement("a");
-          documentLink.href = `${origin}/upload-batches/${batch.id}/work?open_document=1${registryQuery}`;
-          documentLink.textContent = "Открыть документ";
-          status.append(documentLink, document.createTextNode(" · "));
-        }
-        link.href = `${origin}/debtors/intake?intake=${operationIds.join(",")}${registryQuery}`;
-        link.textContent = result.acceptedFiles === 1 ? "Список заданий" : `Открыть задания для ${result.acceptedFiles} файлов`;
-        status.appendChild(link);
-      } else {
-        status.appendChild(document.createTextNode(`Задания созданы для ${result.acceptedFiles} файлов.`));
-      }
+      link.href = target.href;
+      link.textContent = batch.file_count === 1 ? "Открыть документ" : "Открыть результаты";
+      status.replaceChildren(document.createTextNode("Все части приняты. "), link);
     } else {
-      if (recoveryOptions) recoveryOptions.open = true;
       status.textContent = result.detail || (result.unknownOutcome
         ? `Загрузка прервалась: принято ${result.acceptedFiles} из ${files.length} файлов. Ответ на часть ${result.failedChunk + 1} не подтверждён. Выберите эту партию, затем нажмите «Загрузить», чтобы продолжить.`
         : `Часть ${result.failedChunk + 1} не принята (HTTP ${result.httpStatus || "ошибка"}). Ранее принятые части сохранены.`);
@@ -1577,13 +1548,13 @@
       busy = true;
       button.disabled = true;
       fileInput.disabled = true;
+      if (newRunInput) newRunInput.disabled = true;
       const submitLabel = button.textContent;
       button.textContent = "Загружаю партию…";
       status.textContent = "Проверяю файлы и сохраняю план партии…";
       try {
         await processSharedTransport(files, selectedTransportBatch, Boolean(newRunInput && newRunInput.checked));
       } catch (error) {
-        if (recoveryOptions) recoveryOptions.open = true;
         await refreshTransportBatches();
         status.textContent = error && error.message
           ? error.message
@@ -1592,6 +1563,7 @@
         busy = false;
         button.disabled = false;
         fileInput.disabled = false;
+        if (newRunInput) newRunInput.disabled = false;
         button.textContent = submitLabel;
       }
       return;

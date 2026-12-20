@@ -223,14 +223,8 @@
     .registry-results strong { @apply basis-full; }
   }
   .mobile-label { display: none; }
-  #kad-receipts [data-group=ready], #kad-receipts [data-group=done] { color: var(--success); }
-  #kad-receipts [data-group=attention], #kad-receipts [data-group=duplicate] { color: var(--warning); }
-  #kad-receipts [data-group=failed] { color: var(--error); }
-  #kad-receipts small { display: block; max-width: 32ch; margin-top: .3rem; }
   #kad-numbers { display: block; width: 100%; margin: .5rem 0 1rem; resize: vertical; font: inherit; }
   #kad-pipeline .muted, #kad-waiting { font-size: 14px; margin: .7rem 0; overflow-wrap: anywhere; }
-  #kad-single[open] > summary { margin-bottom: 1rem; }
-  #kad-single summary { cursor: pointer; font-size: 14px; }
   .kad-entry:has(#kad-pipeline:not([hidden])) > #kad-queue.pipeline-empty { display: none; }
   #kad-queue { margin: 14px 0 0; font-size: 14px; }
   #kad-queue[hidden], #kad-queue [hidden], #kad-queue-state:empty, #kad-queue-results:empty { display: none; }
@@ -293,10 +287,7 @@
   #kad-case-work span { flex: 1 1 16rem; }
   #kad-case-work a { font-weight: 550; }
   .kad-search-status[data-quiet] { @apply sr-only; }
-  .kad-search-tools { @apply flex flex-wrap items-baseline gap-x-5 gap-y-2 text-muted-foreground; }
-  .kad-search-tools { @apply mt-4; }
-  .kad-search-tools details label { @apply mt-2 flex items-center gap-2; }
-  .kad-search-tools summary, .office-disclosure summary { @apply cursor-pointer font-medium; }
+  .office-disclosure summary { @apply cursor-pointer font-medium; }
   #kad-candidate-choices:not(:empty) {
     background: var(--surface); margin-top: 16px; border: 1px solid var(--border);
     border-radius: var(--radius); padding: 18px 22px;
@@ -304,8 +295,8 @@
   #kad-candidate-choices summary { padding: 10px 0; }
   .kad-candidate-choice .kad-candidate-action:enabled { color: var(--office-accent); background: var(--office-accent-soft); border-color: transparent; }
   .kad-candidate-choice .kad-candidate-action:enabled:hover { background: var(--accent); }
-  .kad-reprocess-active, .upload-reprocess-active { @apply hidden font-semibold text-primary; }
-  #kad-search-options:has(input[name=kad_reprocess]:checked) .kad-reprocess-active,
+  .upload-reprocess-active { @apply hidden font-semibold text-primary; }
+  #common-upload-submit[hidden] ~ #upload-options { display: none; }
   #upload-options:has(input:checked) .upload-reprocess-active { display: inline; }
   .kad-candidate-choice { @apply flex flex-wrap items-center justify-between gap-2 border-b border-border py-2.5; }
   .kad-candidate-heading { @apply flex-[1_1_15rem]; min-width: 0; }

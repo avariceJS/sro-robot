@@ -174,25 +174,11 @@ def main() -> int:
                 response = page.goto(base + "/debtors/intake", wait_until="domcontentloaded")
                 if response is None or response.status != 200:
                     raise AssertionError("Synthetic staff dashboard did not load")
-                control = page.locator('input[name="kad_reprocess"]')
-                if control.is_visible():
-                    raise AssertionError("Reprocessing should start collapsed")
-                summary = page.locator("#kad-search-options summary")
-                summary.focus()
-                summary.press("Enter")
-                control.wait_for(state="visible")
-                if control.is_checked() or control.is_disabled():
-                    raise AssertionError("Explicit reprocessing control must start unchecked and enabled")
-                control.check()
-                summary.press("Enter")
-                active = summary.get_by_text("повторный разбор")
-                if control.is_visible() or not active.is_visible():
-                    raise AssertionError("Collapsing the options must keep the active reprocessing intent visible")
-                summary.press("Enter")
-                control.uncheck()
-                summary.press("Enter")
-                if active.is_visible():
-                    raise AssertionError("Inactive reprocessing should not display an active indicator")
+                if page.locator(
+                    '#kad-search-options,[name="kad_reprocess"],[name="kad_manual_pick"],'
+                    '#document-upload-form,#task-dashboard,#kad-personal-summary'
+                ).count():
+                    raise AssertionError("Search page contains duplicate intake or advanced controls")
                 if index == 0:
                     result = page.evaluate(async_import, {
                         "source": source_payload(card_id, act_id, str(uuid.uuid4())),
@@ -257,7 +243,7 @@ def main() -> int:
     print(json.dumps({
         "chromium": "pass",
         "dashboard_status": 200,
-        "reprocess_control": "visible, unchecked, enabled",
+        "reprocess_control": "absent from ordinary search",
         "cross_employee_same_source": "same task reused",
         "different_selected_act_same_bytes": "separate task",
         "explicit_reprocess": "generation 2 with parent lineage",

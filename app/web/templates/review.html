@@ -27,7 +27,7 @@
 {% set review_back_label = 'К реестру физлиц' if from_registry == 'persons' else 'К реестру юрлиц и ИП' %}
 {% elif kad_source %}
 {% set review_back_url = url_for('intake_history_page').include_query_params(source='kad', view=request.query_params.get('view','all'), page=[1, request.query_params.get('page',1)|int]|max) %}
-{% set review_back_label = 'Очередь сверки КАД' %}
+{% set review_back_label = 'Сверка КАД' %}
 {% elif mixed_batch_work_url %}
 {% set review_back_url = mixed_batch_work_url %}
 {% set review_back_label = 'Вернуться в папку партии' %}
@@ -202,8 +202,8 @@
     <a class="btn" data-variant="outline" href="{{ url_for('tasks_page').include_query_params(retry_kad_task=task.id, **kad_registry_query) }}#kad-search">Вернуться к поиску в КАД</a>
   </div>
   {% if kad_failure_stage in ('problem', 'closed') %}
-  <p>Если выбран другой акт, в параметрах поиска включите «Выбрать PDF вручную».</p>
-  <p><a href="{{ url_for('new_debtor_card_page').include_query_params(entity_kind='legal_entity' if kad_registry == 'organizations' else 'person') }}" target="_blank" rel="noopener">Создать карточку вручную ↗</a></p>
+  <p>Если нужен другой акт, <a href="{{ url_for('tasks_page').include_query_params(choose_act_for=task.id) }}">выберите его в КАД</a>.</p>
+  <p><a href="{{ url_for('new_debtor_card_page').include_query_params(entity_kind='legal_entity' if kad_registry == 'organizations' else 'person') }}">Создать карточку вручную</a></p>
   {% if kad_failure_stage == 'problem' %}
   <form method="post" action="{{ url_for('close_kad_error', task_id=task.id) }}">
     <input type="hidden" name="employee" value="{{ user.id }}">
@@ -222,7 +222,7 @@
   </form>
   {% else %}
   <p>Для этого задания система не подтвердила безопасную повторную попытку OCR. Если нужен разбор исправленного файла, начните новую загрузку; исходная ошибка останется в истории.</p>
-  <a class="btn" data-variant="outline" href="{{ url_for('tasks_page').include_query_params(**({'registry': request.query_params.get('registry')} if request.query_params.get('registry') else {})) }}#document-upload">Открыть новую загрузку</a>
+  <a class="btn" data-variant="outline" href="{{ url_for('tasks_page').include_query_params(registry='mixed') }}#document-upload">Открыть новую загрузку</a>
   {% endif %}
   {% endif %}
 </div>
@@ -329,7 +329,7 @@
       id="task-status"
       role="status"
       class="badge"
-      {% if task.status in (TaskStatus.new, TaskStatus.recognizing, TaskStatus.writing, TaskStatus.awaiting_preview) and task.browser_decision != 'chrome_ready' and not can_request_blank and not person_chrome_autostart %}
+      {% if task.status in (TaskStatus.new, TaskStatus.recognizing, TaskStatus.writing, TaskStatus.awaiting_preview) and task.browser_decision not in ('chrome_ready', 'saved', 'existing_found', 'closed', 'expired', 'save_unknown', 'preview_failed') and not can_request_blank and not person_chrome_autostart %}
       hx-get="{{ url_for('task_status', task_id=task.id) }}?since={{ task.status.value }}{% if task.status == TaskStatus.awaiting_preview %}&decision={{ task.browser_decision or '' }}{% endif %}{% if not task.error and not direct_retry and (resuming_submission or (task.status == TaskStatus.writing and (submission or task.browser_decision in ('open_sro_form', 'opening_sro_form')))) %}&sro_pending=1{% endif %}"
       hx-trigger="every 2s"
       hx-swap="innerHTML"
@@ -377,7 +377,7 @@
       {% endif %}
       {% if kad_source %}
       {% if can_defer %}
-      <a class="btn" data-variant="outline" href="{{ url_for('tasks_page').include_query_params(choose_act_for=task.id) }}" target="_blank" rel="noopener">Выбрать другой акт ↗</a>
+      <a class="btn" data-variant="outline" href="{{ url_for('tasks_page').include_query_params(choose_act_for=task.id) }}">Выбрать другой акт</a>
       {% endif %}
       <details id="review-document-menu" class="review-header-menu">
         <summary class="btn" data-variant="outline">О документе</summary>
@@ -422,7 +422,7 @@
   </header>
   {% if not kad_source and document_preview_kind == '.pdf' and task.intake_operation_id and task.intake_item and task.intake_item.source.value == 'upload' %}
   {% set replacement_registry = request.query_params.get('registry') %}
-  {% set replacement_url = url_for('tasks_page').include_query_params(retry_kad_upload=task.intake_operation_id, **({'registry': replacement_registry} if replacement_registry in ('persons', 'organizations', 'assignments') else {})) %}
+  {% set replacement_url = url_for('tasks_page').include_query_params(registry='mixed', retry_kad_upload=task.intake_operation_id, **({'return_registry': replacement_registry} if replacement_registry in ('persons', 'organizations', 'assignments') else {})) %}
   <div id="kad-upload-comparison" hidden data-operation="{{ task.intake_operation_id }}" data-employee="{{ user.id }}"{% if task.status in (TaskStatus.needs_review, TaskStatus.approved) %} data-fields-ready{% endif %}>
     <p class="muted" data-requested></p>
     <p role="status" data-comparison-result></p>
@@ -432,7 +432,6 @@
 
   {% if task.status in (TaskStatus.new, TaskStatus.recognizing) %}
   <p class="muted">
-    {{ "Документ ожидает распознавания." if task.status == TaskStatus.new else "Документ распознаётся." }}
     Поля появятся автоматически после распознавания.
     <a href="{{ request.url.path }}{% if request.url.query %}?{{ request.url.query }}{% endif %}">Обновить страницу</a>
   </p>
@@ -596,8 +595,8 @@
   {% else %}
   <h2 id="review-fields-heading">{{ 'Данные должника' if task.scenario in ('person_card', 'entity_review') else 'Распознанные поля' }}</h2>
   {% set uncertain_role = preparation_reason in ("debtor_role_uncertain", "field_role_uncertain") %}
-  {% if uncertain_role and not (review_editable and kad_source and kad_check and kad_check.reasons) %}
-  <p class="muted" role="status">Роль должника не подтверждена автоматически.</p>
+  {% if uncertain_role or (review_editable and kad_check and kad_check.check_owner) %}
+  <p class="kad-review-tips" role="status">Проверьте, что реквизиты относятся к должнику.</p>
   {% endif %}
   {% if appointment_source_available|default(false) and not internal_assignment and not previous_kad_assignment and not related_kad_task %}
   <p><a href="{{ url_for('new_assignment_page').include_query_params(task_id=task.id) }}">Выбрать проверенную карточку для назначения</a></p>
@@ -610,10 +609,9 @@
     {% if user is defined %}<input type="hidden" name="employee" value="{{ user.id }}">{% endif %}
     {% if review_editable and kad_source %}
     {% if kad_check %}
-    {% if kad_check.reasons %}
+    {% if kad_check.focus %}
     <p class="kad-review-tips">
-      {% set focus = kad_check.focus or kad_check.reasons %}
-      <strong>{{ 'Что сверить в новом документе' if next_act else 'Сверьте' }}</strong> · {% if uncertain_role and 'роль должника' not in focus %}роль должника, {% endif %}{{ focus|join(', ') }}
+      {{ 'В новом документе сверьте' if next_act else 'Сверьте' }} {{ kad_check.focus|join(', ') }}.
     </p>
     {% endif %}
     {% if kad_check.second and not kad_check.second_matches %}<p>{{ kad_check.second }}{% for f in fields if f.attr in kad_check.differences %} · {{ f.title }}{% endfor %}</p>{% endif %}
@@ -789,6 +787,9 @@
       {% endif %}
       {% if (can_defer or pipeline) and debtor_review %}
       <button type="submit" formaction="{{ review_action.include_query_params(return_to='next') }}" formmethod="post" formnovalidate name="defer_kad" value="1" title="Сохранить правки и перейти к следующему делу" class="btn" data-variant="outline">Отложить с правками →</button>
+      {% endif %}
+      {% if can_defer %}
+      <a class="quiet-link" href="{{ url_for('task_confirm_reject', task_id=task.id).include_query_params(pipeline=1 if pipeline else 0) }}">Отклонить…</a>
       {% endif %}
     </div>
     {% elif preview_refresh_editable %}

@@ -72,28 +72,86 @@ class ReviewCandidateTemplateTests(unittest.TestCase):
             self.assertFalse(errors)
             browser.close()
 
-    def test_queue_refresh_keeps_open_review_reasons_on_the_same_task(self):
+    def test_compact_queue_filters_and_refreshes_without_interrupting_staff(self):
+        from datetime import datetime, timezone
+        from urllib.parse import urlsplit
+        from app.services.bulk import KAD_STAGES
+
         root = Path(__file__).parents[1] / "app/web/static"
-        section = """
-            <section id="kad-receipts" data-poll-preserve-focus hx-get="/update"
-                     hx-trigger="refresh" hx-select="#kad-receipts" hx-swap="outerHTML">
-              <details id="reasons-7" class="queue-reasons"><summary>Check</summary>Old</details>
-            </section>"""
+        acts = [dict(task_id=i, stage="review", status="К сверке", review=True,
+                     case_number=f"А40-{i:05d}/2099", participant=f"Тестов Иван Иванович {i}",
+                     received_at=datetime(2099, 1, 15, 9, 20, tzinfo=timezone.utc),
+                     card_url="https://kad.arbitr.ru/Card/" + "a" * 36) for i in range(1, 31)]
+        acts[-1].update(participant="Семёнов Антон Петрович", stage="processing", status="В работе", review=False)
+        acts[1].update(stage="local", status="Сохранено у нас", review=False, card_id=12, assignment_id=34)
+        acts[2].update(stage="saved", status="Сохранено в СРО", review=False, card_id=23, assignment_id=45,
+                       saved_url="https://synthetic.invalid/register/person_card.aspx?id=1")
+        url = "http://office.test/intake-history?source=kad"
+        context = dict(
+            request=SimpleNamespace(query_params={"source": "kad"}, url=URL(url)),
+            url_for=lambda name, **kw: URL("/static/" + kw["path"].lstrip("/") if name == "static"
+                                         else "/tasks/" + str(kw.get("task_id", 1))),
+            user=SimpleNamespace(id=1, full_name="Сотрудник"), page=1, pages=1, view="all",
+            stages=KAD_STAGES, totals={**dict.fromkeys(KAD_STAGES, 0), "all": 30, "review": 27, "processing": 1,
+                                       "local": 1, "saved": 1},
+            acts=acts, revision="abc",
+        )
+        markup = templates.env.get_template("kad_intake_history.html").render(context)
+        acts[-1].update(stage="review", status="К сверке", review=True)
+        context["totals"].update(review=28, processing=0)
+        updated = templates.env.get_template("_kad_receipts.html").render(context)
+        polls = []
+
+        def respond(route):
+            path = urlsplit(route.request.url).path
+            if path.startswith("/static/") and (root / path[8:]).is_file():
+                route.fulfill(path=root / path[8:])
+            elif path == "/intake-history":
+                if route.request.headers.get("hx-request"):
+                    polls.append(route.request.headers.get("x-queue-version"))
+                    route.fulfill(content_type="text/html", body=updated)
+                else:
+                    route.fulfill(content_type="text/html", body=markup.replace("every 8s", "every 200ms"))
+            else:
+                route.abort()
+
         with sync_playwright() as pw:
             browser = pw.chromium.launch()
-            page = browser.new_page(offline=True, service_workers="block")
+            page = browser.new_page(offline=True, service_workers="block", viewport={"width": 1366, "height": 768})
             page.set_default_timeout(4000)
-            page.route("**/*", lambda route: route.fulfill(content_type="text/html", body=(
-                section.replace("Old", "Updated") if route.request.url.endswith("/update") else section
-            )))
-            page.goto("http://office.test/queue")
-            page.add_script_tag(path=root / "staff-controls.js")
-            page.add_script_tag(path=root / "htmx.min.js")
-            summary = page.locator("#reasons-7 summary")
-            summary.click()
-            page.locator("#kad-receipts").dispatch_event("refresh")
-            page.locator("#reasons-7[open]").filter(has_text="Updated").wait_for()
-            self.assertTrue(summary.evaluate("element => document.activeElement === element"))
+            page.route("**/*", respond)
+            page.goto(url)
+            field = page.locator("#kad-filter")
+            field.focus()
+            rows = page.locator("#kad-receipts tbody tr:visible")
+            self.assertEqual(rows.count(), 30)
+            self.assertLessEqual(max(rows.evaluate_all("rows => rows.map(row => row.offsetHeight)")), 50)
+            self.assertTrue(page.locator("[data-review-sequence]").is_visible())
+            self.assertEqual(rows.nth(2).locator("[data-group=saved]").get_attribute("href"), acts[2]["saved_url"])
+            self.assertIsNone(page.locator(".app-nav a[aria-current]").get_attribute("target"))
+            field.fill("A40–00030")
+            self.assertEqual(rows.count(), 1)
+            self.assertFalse(page.locator("[data-review-sequence]").is_visible())
+            field.fill("семенов")
+            page.wait_for_timeout(350)
+            self.assertEqual(polls, [])
+            self.assertIn("В работе", rows.inner_text())
+            page.locator("h1").click()
+            rows.filter(has_text="К сверке").wait_for()
+            self.assertEqual(polls, ["abc"])
+            self.assertEqual(field.input_value(), "семенов")
+            field.fill("несуществующий")
+            self.assertTrue(page.locator("#kad-filter-empty").is_visible())
+            field.fill("")
+            self.assertEqual(rows.count(), 30)
+            self.assertTrue(page.locator("[data-review-sequence]").is_visible())
+            page.set_viewport_size({"width": 390, "height": 844})
+            self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
+            self.assertLessEqual(rows.first.bounding_box()["width"], 390)
+            page.locator("#app-nav-toggle").click()
+            page.get_by_role("link", name="Сверка", exact=True).click()
+            self.assertEqual(len(page.context.pages), 1)
+            self.assertEqual(page.url, url)
             browser.close()
 
     def test_staff_polling_waits_for_a_visible_tab(self):
@@ -287,7 +345,7 @@ class ReviewCandidateTemplateTests(unittest.TestCase):
         template = templates.env.get_template("review.html")
         page = template.render(**{**context, "open_sro_form_available": False},
                                direct_save_available=True, pipeline=True,
-                               kad_check={"reasons": ["Сверьте адрес"], "second": "Есть расхождения",
+                               kad_check={"focus": ["адрес"], "second": "Есть расхождения",
                                           "differences": ["address"]})
         form = page.split('id="review-form"')[1].split('</form>')[0]
         self.assertEqual(form.count("return_to=next"), 3)
@@ -297,13 +355,13 @@ class ReviewCandidateTemplateTests(unittest.TestCase):
         task.recognized["doc_type"] = {"value": "определение"}
         notice = {"task": 15, "result": "test", "record_id": 7}
         advanced = template.render(**context, pipeline=True, kad_notice=notice, training_active=lambda: True,
-                                   kad_check={"reasons": ["Сверьте адрес"]})
+                                   kad_check={"focus": ["адрес"]})
         self.assertIn('href="/test-registry/7"', advanced)
         self.assertIn('href="/tasks/15"', advanced)
         self.assertIn("Предыдущая карточка сохранена в тестовом СРОАрбитре", advanced)
         self.assertIn("Открыто следующее определение", advanced)
         self.assertIn("Дело А99-123/2099", advanced)
-        self.assertIn("Что сверить в новом документе", advanced)
+        self.assertIn("В новом документе сверьте адрес.", advanced)
         self.assertNotIn("Открыто следующее", template.render(**context, pipeline=True,
                                                              kad_notice={**notice, "task": task.id}))
         queued = template.render(**context, pipeline=True, kad_notice={"task": 15, "result": "queued"})

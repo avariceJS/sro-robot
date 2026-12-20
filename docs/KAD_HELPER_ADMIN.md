@@ -91,9 +91,11 @@ The office retains the incomplete chronology, exact URL, hash and inspection
 reason. A single visible PDF is not evidence that the act is the correct one.
 The worker checks the docket, first-page order caption, printed date, any
 listed date and debtor role before staging internal person and appointment
-drafts. These still require review. Use **Выбрать PDF вручную** for a changed
-file. Multiple visible PDFs, dated searches, explicit reprocessing and standalone
-mode retain manual choice. Title ordering and local filtering never select a PDF.
+drafts. Staff confirm the values. Multiple visible PDFs, dated searches
+and standalone mode retain explicit choice. Use **Выбрать другой акт** from
+a pending review to open the chronology again. The standard Office search
+does not offer manual mode or force another recognition run. Title ordering
+and local filtering never select a PDF.
 Update the office application and OCR workers before activating the helper.
 
 For an older requested date, the helper can follow up to three consecutive
@@ -115,15 +117,16 @@ If the saved PDF did not establish the docket and date in its caption, staff
 can retry the original requested date locally. The explicit action creates a
 linked review using the same verified file, and a repeated submission opens
 that review. The previous failure remains in the intake history.
-If a search stops before PDF transfer, **Загрузить PDF с компьютера** beside
-the KAD controls takes staff to the file picker. An accepted single PDF links
-directly to its document review. The uploaded file keeps its manual intake
-receipt and staff verify the docket and date against the PDF. If transfer may
-already have started, reconcile the KAD receipt before uploading that file.
+If a search stops before PDF transfer, open **Общая загрузка** from the
+sidebar. An accepted single PDF links directly to its review. When leaving a
+valid single docket in the same tab, the upload page offers the docket and
+date for comparison. **Сбросить** drops this context. If transfer may already
+have started, reconcile the KAD receipt before uploading that file.
 
 A failed capture of a selected act offers its original KAD link, the case
 card, and **Загрузить скачанный PDF** next to the failure. In a list these
-actions belong to the failed row. The manual upload retains the employee's
+actions belong to the failed row. The upload action leads to **Общая загрузка**
+and retains the employee's
 docket and requested date for comparison in review. It does not create an
 automatic KAD receipt. Access barriers stop the list, and uncertain imports
 must be reconciled before the helper offers a manual repeat.
@@ -139,8 +142,8 @@ printed-date checks use the fresh path.
 
 On reuse, verify the stored PDF and its digest, check the selected version
 under the source lock and bind the request receipt to the existing task.
-No KAD or recognition request is needed. Explicit reprocessing creates a
-linked run from the same PDF. An uncertain transfer requires receipt checks.
+Reusing a receipt needs no KAD or recognition request. The protocol still
+supports linked reprocessing for existing clients and recovery flows. An uncertain transfer requires receipt checks.
 
 On a direct card, read expanded instances first. Expand one more if there
 is no matching act or a single visible result would trigger automatic
@@ -232,7 +235,7 @@ An Office task link permits cleanup of the matching PDF tab. An acquisition
 failure, a lost Office tab or a rejected upload leaves the selected document
 available if the browser still has it. If the import response is lost,
 the helper checks the receipt and checks once more after 1.5 seconds on
-a missing receipt. Check **Мои поступления из КАД** before uploading a copy.
+a missing receipt. Check **Сверка** before uploading a copy.
 A first definitive size or validation rejection lets staff defer a queue
 row. An earlier uncertain transfer keeps its fingerprint.
 
@@ -278,12 +281,12 @@ No PDF is imported by a late response in a released tab.
 
 ### List search (0.3.6)
 
-On the main search page, **Поиск по списку дел** accepts up to 50 distinct
+On the main search page, **Несколько дел или Excel** accepts up to 50 distinct
 dockets, one per line or separated by commas, semicolons or tabs. Validation
 submits the whole list and employee marker to the office server. It makes no
 KAD request. Start the checked list explicitly. Each ordinary search uses
-one background tab. Manual PDF selection also applies to the queue. The
-single-search date and reprocessing settings do not. A challenge or missing
+one background tab. Choose an act when prompted. The optional date for a
+single search applies only to that search. A challenge or missing
 result pauses the list. Resolve access restrictions before continuing.
 **Отложить** leaves an unresolved docket for a later explicit pass.
 
@@ -295,15 +298,15 @@ deferred request IDs and, per transfer, a request ID and a digest over
 source identity and PDF bytes. Never collect these values in support logs.
 The server uses a dedicated employee-scoped key derived from the app secret.
 Clearing site data or rotating that secret loses resume access. Accepted
-PDFs remain in the office journal. The progress count describes accepted
-PDFs, not finished OCR, approved cards or appointments.
+PDFs remain in **Сверка**. The progress count measures PDF receipts. Open
+the queue to see recognition, approval and external save status.
 
 The office service resolves the employee's exact receipts on resume and
 after each row. Unknown transfers require an explicit check. If the receipt
 is still missing, the employee may resume with the same request ID and
 identical source and bytes. A closed tab or expired capture can require
 reselecting the original PDF. Removing an unfinished list is explicit and
-does not retract any import. Check the journal before starting another run.
+does not retract any import. Check **Сверка** before starting another run.
 
 ### Single-search recovery
 
@@ -325,7 +328,7 @@ If the helper is unavailable after transfer started, **Проверить при
 in the same tab checks the original receipt for the signed-in employee. An
 accepted receipt opens that task. An unconfirmed receipt keeps the same key
 available for another check. This action reads the office service only.
-After the original tab closes, **Мои поступления из КАД** on the KAD page
+After the original tab closes, **Сверка** in the sidebar
 opens the signed-in employee's accepted acts from the server. Repeated receipts
 for the same task appear once, ordered by the last accepted receipt. An act
 received again by another employee appears in that employee's history only

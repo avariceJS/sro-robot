@@ -434,60 +434,13 @@
       .includes(status);
   }
 
-  function initUpload(documentApi, fetchImpl, cryptoApi) {
-    const form = documentApi.querySelector("form#document-upload-form[data-mixed-batch='true']");
-    if (!form) return;
-    const status = documentApi.querySelector("#document-upload-status");
-    root.addEventListener("sro:mixed-upload-started", (event) => {
-      const batchId = event.detail && event.detail.batch_id;
-      if (!/^[0-9a-f]{32}$/.test(batchId || "")) return;
-      const live = documentApi.querySelector("#mixed-batch");
-      if (!live) return;
-      live.dataset.batchId = batchId;
-      live.dataset.apiUrl = `/upload-batches/${batchId}/mixed`;
-      live.hidden = false;
-      if (live.refreshMixedBatch) live.refreshMixedBatch();
-      else initWork(documentApi, fetchImpl, cryptoApi);
-    });
-    root.addEventListener("sro:mixed-upload-accepted", async (event) => {
-      const batchId = event.detail && event.detail.batch_id;
-      if (!/^[0-9a-f]{32}$/.test(batchId || "")) {
-        if (status) status.textContent = "Партия принята, но её идентификатор не подтверждён. Проверьте общий список партий.";
-        return;
-      }
-      if (form.dataset.recognitionOnly !== "false") {
-        if (form.dataset.commonUpload === "true") return;
-        const workLink = link(documentApi, `/upload-batches/${batchId}/work`, "Открыть результаты");
-        if (status) status.replaceChildren(documentApi.createTextNode("Файлы приняты. "), workLink);
-        return;
-      }
-      if (status) status.textContent = "Файлы приняты. Запускаем подготовку…";
-      const apiUrl = `/upload-batches/${batchId}/mixed`;
-      const prepareUrl = `/upload-batches/${batchId}/mixed/prepare`;
-      try {
-        const state = await getState(apiUrl, fetchImpl);
-        const result = await postAction(prepareUrl, {
-          file_indices: Array.from({ length: state.total }, (_item, index) => index),
-          snapshot_token: state.snapshot_token,
-          request_key: randomRequestKey(cryptoApi),
-          employee: form.dataset.employee,
-        }, fetchImpl);
-        const linkNode = link(documentApi, `/upload-batches/${batchId}/work`, "Открыть распределение и проверку");
-        if (status) {
-          status.replaceChildren(documentApi.createTextNode(`Подготовка: ${preparationSummary(result.results)}. `), linkNode);
-        }
-      } catch (error) {
-        if (status) status.textContent = `Файлы приняты, но запуск подготовки не подтверждён: ${error.message}. Откройте партию и проверьте её состояние.`;
-      }
-    });
-  }
-
   // One request at a time. Requests made while loading coalesce into one fresh
   // read; an invalidated response (including an error) never changes the UI.
   function createListRefresher(load, apply, onError, canLoad = () => true) {
     let generation = 0;
     let pending = null;
     let again = false;
+    let lastSnapshot;
     function refresh() {
       if (pending) { again = true; return pending; }
       pending = Promise.resolve().then(async () => {
@@ -496,16 +449,25 @@
           const started = generation;
           try {
             const state = await load();
-            if (started === generation && canLoad()) apply(state);
+            if (started === generation && canLoad()) {
+              const snapshot = JSON.stringify(state);
+              if (snapshot !== lastSnapshot) {
+                apply(state);
+                lastSnapshot = snapshot;
+              }
+            }
           } catch (error) {
-            if (started === generation && canLoad()) onError(error);
+            if (started === generation && canLoad()) {
+              lastSnapshot = undefined;
+              onError(error);
+            }
           }
           if (!again) break;
         }
       }).finally(() => { pending = null; });
       return pending;
     }
-    refresh.invalidate = () => { generation += 1; };
+    refresh.invalidate = () => { generation += 1; lastSnapshot = undefined; };
     return refresh;
   }
 
@@ -658,6 +620,5 @@
   const api = { createListRefresher, randomRequestKey, readJSON, getState, postAction, render, statusText, recognitionStatusText, shouldShowPrepare, prepareButtonLabel, assignmentStatusText, resultMessage, preparationSummary, saveConfirmation, blocksSaveRetry };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   if (!root.document) return;
-  initUpload(root.document, root.fetch.bind(root), root.crypto);
   initWork(root.document, root.fetch.bind(root), root.crypto);
 }(typeof window !== "undefined" ? window : globalThis));

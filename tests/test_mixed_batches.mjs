@@ -136,6 +136,31 @@ test("mutation invalidates in-flight state and pauses polling until completion",
 });
 
 
+test("unchanged polls preserve the rendered rows, but recovery and actions always refresh", async () => {
+  let row = "pending", failed = false;
+  const applied = [];
+  const refresh = mixedBatches.createListRefresher(
+    async () => {
+      if (failed) throw new Error("offline");
+      return {groups: {people: [{status: row}]}};
+    },
+    (state) => applied.push(state.groups.people[0].status),
+    (error) => applied.push(error.message),
+  );
+  await refresh();
+  await refresh();
+  row = "ready";
+  await refresh();
+  await refresh();
+  failed = true;
+  await refresh();
+  failed = false;
+  await refresh();
+  refresh.invalidate();
+  await refresh();
+  assert.deepEqual(applied, ["pending", "ready", "offline", "ready", "ready"]);
+});
+
 test("slow responses still render when polling ticks during every GET", async () => {
   const pending = [], applied = [];
   const refresh = mixedBatches.createListRefresher(

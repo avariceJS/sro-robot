@@ -952,7 +952,6 @@ class BulkProcessingPostgresTests(unittest.TestCase):
             self.assertEqual(batch["counts"]["needs_review"], 1)
             self.assertEqual(batch["counts"]["prepared"], 0)
             self.assertEqual(batch["task_rows"][0]["internal_card_state"], "prepared")
-            self.assertEqual(batch["counts"]["assignment_drafts"], 0)
             self.assertIsNone(batch["task_rows"][0]["assignment_id"])
             self.assertEqual(db.scalar(select(func.count()).select_from(JobOutbox).where(JobOutbox.task_id == task_id)), 0)
             self.assertEqual(db.scalar(select(func.count()).select_from(Event).where(Event.task_id == task_id, Event.kind == "approved")), 0)
@@ -1128,18 +1127,23 @@ class BulkProcessingPostgresTests(unittest.TestCase):
         self.assertIn("Сохранённая фамилия", worklist.text)
         self.assertIn('class="badge badge-draft">Черновик</span>', worklist.text)
 
-    def test_created_person_worklist_requires_canonical_trusted_record_url(self):
+    def test_created_worklists_require_a_canonical_receipt_for_the_correct_scenario(self):
         valid_url = "https://sroarbitr.sro-service.ru/register/person_card.aspx?id=123"
         malformed_url = "https://sroarbitr.sro-service.ru/register/person_card.aspx?id=%20"
-        for key, record_url in (("valid", valid_url), ("malformed", malformed_url)):
+        firm_url = valid_url.replace("person_card", "firm_card")
+        for key, record_url in (("valid", valid_url), ("malformed", malformed_url),
+                                ("firm", firm_url), ("mismatch", valid_url)):
             task_id = self.make_task(status=TaskStatus.needs_review)
             with session_scope() as db:
                 task = db.get(Task, task_id)
+                firm = key in ("firm", "mismatch")
+                if firm:
+                    task.scenario = "entity_review"
                 task.browser_decision = "saved"
                 task.dry_run = False
                 task.record_url = record_url
                 card = DebtorCardDraft(
-                    entity_kind="person", display_name=f"Synthetic {key}", inn=None,
+                    entity_kind="legal_entity" if firm else "person", display_name=f"Synthetic {key}", inn=None,
                     preparation_state="reviewed",
                     values={"last_name": {"value": f"Synthetic {key}", "source": "employee"}},
                     source_task_id=task_id, created_by_id=self.users[0], updated_by_id=self.users[0],
@@ -1160,6 +1164,7 @@ class BulkProcessingPostgresTests(unittest.TestCase):
         try:
             with TestClient(app, base_url="http://testserver") as client:
                 response = client.get("/debtors", params={"registry": "persons", "status": "created"})
+                organizations = client.get("/debtors", params={"registry": "organizations", "status": "created"})
         finally:
             app.dependency_overrides.pop(get_session, None)
             app.dependency_overrides.pop(current_user, None)
@@ -1168,6 +1173,10 @@ class BulkProcessingPostgresTests(unittest.TestCase):
         self.assertIn(f'href="{valid_url}" target="_blank" rel="noopener">Открыть запись</a>', response.text)
         self.assertNotIn(malformed_url, response.text)
         self.assertNotIn("Synthetic malformed", response.text)
+        self.assertEqual(organizations.status_code, 200)
+        self.assertIn("Synthetic firm", organizations.text)
+        self.assertIn(f'href="{firm_url}" target="_blank" rel="noopener">Открыть запись</a>', organizations.text)
+        self.assertNotIn("Synthetic mismatch", organizations.text)
 
     def test_source_linked_assignment_autosaves_syncs_approves_and_replays_exact_payload(self):
         task_id, card_id, version, source_token, values = self.approved_person_card()
@@ -2441,7 +2450,8 @@ class BulkProcessingPostgresTests(unittest.TestCase):
             first = client.get("/debtors", params={"q": tag})
             debtor_first_page_ms = (time.perf_counter() - start) * 1000
             self.assertEqual(first.status_code, 200)
-            self.assertIn('href="http://testserver/intake-history"', first.text)
+            self.assertIn('href="/intake-history?source=kad"', first.text)
+            self.assertNotIn('href="http://testserver/intake-history"', first.text)
             self.assertIn('action="http://testserver/upload"', first.text)
             self.assertIn("Всего 1005", first.text)
             self.assertIn("Страница 1 из 21", first.text)

@@ -67,6 +67,12 @@ from sro_robot.core.extract import parse_file
 
 
 OFFICE_ORIGIN = "https://sro-office.ru"
+# A Playwright route may not see the second hop of a browser redirect.
+# Deny non-loopback networking independently of the synthetic request handlers.
+OFFLINE_ARGS = [
+    "--proxy-server=http://127.0.0.1:1",
+    "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost",
+]
 
 
 def require_safe_runtime(base_url: str) -> None:
@@ -236,13 +242,26 @@ def expand_single_search(page) -> None:
         page.locator("#kad-single-tab").click()
 
 
+def open_general_upload(page) -> None:
+    toggle = page.locator("#app-nav-toggle")
+    if toggle.is_visible() and toggle.get_attribute("aria-expanded") != "true":
+        toggle.click()
+    page.get_by_role("link", name="Общая загрузка", exact=True).click()
+    page.get_by_role("heading", name="Общая загрузка", exact=True).wait_for()
+
+
 def assert_no_overflow(page, viewport_width: int) -> None:
     metrics = page.evaluate("""() => ({
       viewport: document.documentElement.clientWidth,
       scroll: document.documentElement.scrollWidth,
       body: document.body.scrollWidth,
+      clipped: [...document.querySelectorAll(
+        '.app-table-wrap, .history-list, .app-table-wrap .badge'
+      )].filter(el => el.clientWidth && (el.scrollWidth > el.clientWidth + 1
+        || (el.matches('.badge') && el.scrollHeight > el.clientHeight + 1))).map(el => el.className),
     })""")
-    if metrics["viewport"] != viewport_width or metrics["scroll"] > viewport_width or metrics["body"] > viewport_width:
+    if (metrics["viewport"] != viewport_width or metrics["scroll"] > viewport_width
+            or metrics["body"] > viewport_width or metrics["clipped"]):
         raise AssertionError(f"Page overflow at {viewport_width}px: {metrics}")
 
 
@@ -302,7 +321,7 @@ def main() -> int:
     app_routes = (
         "/", "/debtors/intake", "/debtors/intake/case-work", "/kad-helper", "/tasks/", "/assignments/",
         "/upload-batches", "/upload-batches/",
-        "/kad-helper/", "/kad-review/summary",
+        "/kad-helper/", "/intake-history",
         "/static/", "/assets/", "/health", "/ready",
     )
 
@@ -405,7 +424,7 @@ def main() -> int:
         context.route("http://**/*", block_http)
 
     with sync_playwright() as playwright:
-        browser = playwright.chromium.launch(headless=False)
+        browser = playwright.chromium.launch(headless=False, args=OFFLINE_ARGS)
         prod_context = None
         legacy_context = None
         try:
@@ -436,6 +455,7 @@ def main() -> int:
             prod_context = playwright.chromium.launch_persistent_context(
                 str(user_data), headless=False, viewport={"width": 1440, "height": 1000},
                 args=[
+                    *OFFLINE_ARGS,
                     f"--disable-extensions-except={extension_root}",
                     f"--load-extension={extension_root}",
                     "--disable-features=OptimizationHints",
@@ -782,10 +802,11 @@ def main() -> int:
                 history_page.goto(base_url + "/debtors/intake", wait_until="domcontentloaded")
                 if history_page.evaluate("sessionStorage.getItem('sro-kad-pending-v1')") is not None:
                     raise AssertionError("Closed-tab recovery requires a browser context without a pending key")
-                with history_context.expect_page() as opened:
-                    history_page.get_by_role("link", name="Вся очередь ↗", exact=True).click(timeout=5000)
-                history_page = opened.value
-                history_page.get_by_role("heading", name="Очередь сверки КАД", exact=True).wait_for()
+                history_page.locator("#app-nav-toggle").click()
+                history_page.get_by_role("link", name="Сверка", exact=True).click(timeout=5000)
+                history_page.get_by_role("heading", name="Сверка КАД", exact=True).wait_for()
+                if len(history_context.pages) != 1:
+                    raise AssertionError("Review must open in the current tab")
                 expect(history_page.locator('.app-nav-link[aria-current="page"]')).to_have_text("Сверка")
                 history_link = history_page.get_by_role("link", name=CASE, exact=True)
                 history_link.wait_for(timeout=5000)
@@ -885,6 +906,8 @@ def main() -> int:
                     assert_no_overflow(staff_page, 1280)
                     staff_page.screenshot(path=str(screenshot))
                     results["screenshots"].append(str(screenshot))
+                    staff_page.set_viewport_size({"width": 1024, "height": 768})
+                    assert_no_overflow(staff_page, 1024)
                     staff_page.set_viewport_size({"width": 390, "height": 844})
                     assert_no_overflow(staff_page, 390)
                     staff_page.set_viewport_size({"width": 1280, "height": 800})
@@ -897,12 +920,11 @@ def main() -> int:
                             if db.scalar(select(func.count()).select_from(AssignmentDraft)) != 1:
                                 raise AssertionError("Opening the linked assignment created a second draft")
                 staff_page.set_viewport_size({"width": 390, "height": 844})
-                staff_page.goto(base_url + "/debtors/intake", wait_until="domcontentloaded")
-                worklist = staff_page.get_by_role("region", name="Документы")
-                worklist.locator(".office-journal > summary").click()
-                task_link = worklist.get_by_role("table").get_by_role("link", name="Открыть", exact=True)
+                staff_page.goto(base_url + "/intake-history?source=kad", wait_until="domcontentloaded")
+                worklist = staff_page.locator("#kad-receipts")
+                task_link = worklist.get_by_role("link", name=CASE, exact=True)
                 if not task_link.evaluate("""link => {
-                  const scroller = link.closest('.table-wrap');
+                  const scroller = link.closest('.app-table-wrap');
                   const bounds = scroller.getBoundingClientRect();
                   const action = link.getBoundingClientRect();
                   return scroller.scrollWidth === scroller.clientWidth
@@ -913,7 +935,7 @@ def main() -> int:
                 worklist.screenshot(path=str(screenshot))
                 results["screenshots"].append(str(screenshot))
                 task_link.click()
-                staff_page.wait_for_url(f"**/tasks/{task_id}")
+                staff_page.wait_for_url(f"**/tasks/{task_id}?pipeline=1*")
                 results["mobile_worklist_review"] = "review action reached without sideways scrolling"
                 staff_context.close()
                 results["staff_confirmation"] = "reviewed debtor and same linked pending assignment"
@@ -969,14 +991,14 @@ def main() -> int:
                 results["unavailable_kad"] = "same pending search after office reload, two KAD reloads, query retained, no PDF"
                 results["search_owner"] = "switching staff in the same office tab keeps the original query and run with its owner"
                 prod_page.set_viewport_size({"width": 390, "height": 844})
-                prod_page.locator("#kad-manual-upload").click()
+                open_general_upload(prod_page)
                 expect(prod_page.locator("#document-files")).to_be_visible()
                 assert_no_overflow(prod_page, 390)
                 screenshot = evidence / "manual-fallback-mobile.png"
                 prod_page.screenshot(path=str(screenshot))
                 results["screenshots"].append(str(screenshot))
-                if case_input.input_value() != fallback_case or date_input.input_value() != ACT_DATE:
-                    raise AssertionError("Opening manual upload discarded the KAD query")
+                expect(prod_page.locator("#kad-upload-request")).to_contain_text(fallback_case)
+                expect(prod_page.locator("#kad-upload-request")).to_contain_text(".".join(ACT_DATE.split("-")[::-1]))
                 fallback_pdf = {
                     "name": "synthetic-fallback-act.pdf", "mimeType": "application/pdf",
                     "buffer": synthetic_pdf(fallback_case, "990000000115"),
@@ -1001,9 +1023,9 @@ def main() -> int:
                 expand_single_search(fallback_page)
                 fallback_page.locator("#kad-case-number").fill(fallback_case.replace("А", "A"))
                 fallback_page.locator("#kad-act-date").fill("2026-02-11")
-                fallback_page.locator("#kad-manual-upload").click()
+                open_general_upload(fallback_page)
                 fallback_page.locator("#document-files").set_input_files(fallback_pdf)
-                fallback_page.locator("#document-upload-form").get_by_role("button", name="Загрузить", exact=True).click()
+                fallback_page.locator("#document-upload-form").get_by_role("button", name="Загрузить документы", exact=True).click()
                 manual_open = fallback_page.locator("#document-upload-status").get_by_role("link", name="Открыть документ", exact=True)
                 fallback_link = urlsplit(manual_open.get_attribute("href") or "")
                 local_origin = urlsplit(base_url)
@@ -1030,12 +1052,11 @@ def main() -> int:
                 fallback_page.reload(wait_until="domcontentloaded")
                 expect(comparison).to_be_hidden()
                 fallback_page.goto(replacement_url, wait_until="domcontentloaded")
-                expect(fallback_page.locator("#kad-case-number")).to_have_value("")
-                expect(fallback_page.locator("#kad-act-date")).to_have_value("")
+                expect(fallback_page.locator("#kad-upload-request")).to_be_hidden()
                 fallback_context.add_cookies([{"name": "session", "value": staff_cookie, "url": base_url}])
                 fallback_page.goto(original_review_url.replace("registry=assignments", "registry=mixed"), wait_until="domcontentloaded")
-                if "registry=mixed" in (replace_pdf.get_attribute("href", timeout=5000) or ""):
-                    raise AssertionError("Replacement routed to the mixed upload workflow")
+                if "registry=mixed" not in (replace_pdf.get_attribute("href", timeout=5000) or ""):
+                    raise AssertionError("Replacement did not route to general upload")
                 fallback_page.goto(original_review_url, wait_until="domcontentloaded")
                 expect(comparison).to_contain_text("Сверьте дату акта по оригиналу")
                 with SessionLocal() as db:
@@ -1046,10 +1067,10 @@ def main() -> int:
                     task_count = db.scalar(select(func.count()).select_from(Task))
 
                 replace_pdf.click()
-                fallback_page.wait_for_url("**/debtors/intake?registry=assignments")
-                expect(fallback_page.locator("#kad-case-number")).to_have_value(fallback_case)
-                expect(fallback_page.locator("#kad-act-date")).to_have_value("2026-02-11")
-                expect(fallback_page.locator("#document-files")).to_be_focused()
+                fallback_page.wait_for_url("**/debtors/intake?registry=mixed&return_registry=assignments")
+                expect(fallback_page.locator("#kad-upload-request")).to_contain_text(fallback_case)
+                expect(fallback_page.locator("#kad-upload-request")).to_contain_text("11.02.2026")
+                expect(fallback_page.locator("#document-files")).to_be_enabled()
                 with SessionLocal() as db:
                     if db.scalar(select(func.count()).select_from(Task)) != task_count:
                         raise AssertionError("Opening the replacement picker created an intake")
@@ -1064,8 +1085,9 @@ def main() -> int:
                 fallback_page.goto(original_review_url, wait_until="domcontentloaded")
                 fallback_page.get_by_role("link", name="← К проверке выбранной загрузки", exact=True).click()
                 fallback_page.wait_for_url("**/debtors/intake?**status=needs_review**")
-                worklist_url = base_url + "/debtors/intake?registry=assignments&status=needs_review"
-                fallback_page.goto(worklist_url, wait_until="domcontentloaded")
+                worklist_url = fallback_page.url
+                if "intake=" not in worklist_url or "registry=assignments" not in worklist_url:
+                    raise AssertionError("The uploaded file lost its scoped operation")
                 task_row = fallback_page.locator("tr").filter(has=fallback_page.locator(f"#task-dashboard-open-{fallback_task_id}"))
                 reject = task_row.get_by_role("link", name="Отклонить…", exact=True)
                 reject.click()
@@ -1075,7 +1097,7 @@ def main() -> int:
                 fallback_page.get_by_role("button", name="Подтвердить отклонение").click()
                 expect(fallback_page.get_by_text(f"Задание №{fallback_task_id} отклонено.")).to_be_visible()
                 fallback_page.get_by_role("link", name="Открыть задание", exact=True).click()
-                fallback_page.wait_for_url(f"**/tasks/{fallback_task_id}?registry=assignments")
+                fallback_page.wait_for_url(f"**/tasks/{fallback_task_id}?**")
                 rejected_review_url = fallback_page.url
                 expect(replace_pdf).to_be_visible()
                 fallback_page.get_by_role("link", name="Данные отклонённого документа").click()
@@ -1091,10 +1113,10 @@ def main() -> int:
                 fallback_page.goto(rejected_review_url, wait_until="domcontentloaded")
                 expect(fallback_page.get_by_role("link", name="Скачать оригинал")).to_be_visible()
                 replace_pdf.click()
-                fallback_page.wait_for_url("**/debtors/intake?registry=assignments")
-                expect(fallback_page.locator("#kad-case-number")).to_have_value(fallback_case)
-                expect(fallback_page.locator("#kad-act-date")).to_have_value("2026-02-11")
-                expect(fallback_page.locator("#document-files")).to_be_focused()
+                fallback_page.wait_for_url("**/debtors/intake?registry=mixed&return_registry=assignments")
+                expect(fallback_page.locator("#kad-upload-request")).to_contain_text(fallback_case)
+                expect(fallback_page.locator("#kad-upload-request")).to_contain_text("11.02.2026")
+                expect(fallback_page.locator("#document-files")).to_be_enabled()
                 corrected_pdf = {
                     "name": "synthetic-corrected-fallback-act.pdf", "mimeType": "application/pdf",
                     "buffer": synthetic_pdf(fallback_case, "990000000115", "11 февраля 2026 года"),
@@ -1133,14 +1155,14 @@ def main() -> int:
                 expand_single_search(fallback_page)
                 fallback_page.locator("#kad-case-number").fill(fallback_case)
                 fallback_page.locator("#kad-act-date").fill("2026-02-11")
-                fallback_page.locator("#kad-manual-upload").click()
+                open_general_upload(fallback_page)
                 fallback_page.locator("#document-files").set_input_files(corrected_pdf)
                 fallback_page.locator("#document-upload-form button[type=submit]").click()
                 manual_open.click(timeout=30000)
                 fallback_page.wait_for_url(re.compile(rf"/tasks/{corrected_task_id}\?intake=\d+&registry=assignments$"))
                 expect(comparison).to_contain_text("Реквизиты в полях совпадают с запросом.")
                 fallback_page.goto(base_url + "/debtors/intake", wait_until="domcontentloaded")
-                fallback_page.locator("#kad-manual-upload").click()
+                open_general_upload(fallback_page)
                 fallback_page.locator("#document-files").set_input_files({
                     "name": "synthetic-act-received-again.pdf", "mimeType": "application/pdf", "buffer": pdf,
                 })
@@ -1176,7 +1198,7 @@ def main() -> int:
                 fallback_context.close()
                 if gateway_loads != 3 or fixture_counts["pdf"] != 2:
                     raise AssertionError("Manual upload unexpectedly repeated a KAD request")
-                results["manual_fallback"] = "focused file control, exact upload receipt, staff-confirmed local draft"
+                results["manual_fallback"] = "general upload, exact upload receipt, staff-confirmed local draft"
                 results["manual_fallback_comparison"] = "mismatching date scoped to employee and receipt; exact replay showed a match"
                 results["manual_fallback_replacement"] = "retained rejected evidence and released tentative INN; matching replacement reached assignment"
                 gateway_unavailable = False
@@ -1189,6 +1211,10 @@ def main() -> int:
             case_input.fill(CASE)
             date_input.fill(ACT_DATE)
             submit.click()
+            fresh = candidates.get_by_role("button", name="Найти свежий документ в КАД")
+            fresh.or_(selected_row).first.wait_for(timeout=30000)
+            if fresh.is_visible():
+                fresh.click()
             selected_row.get_by_role("button", name="Выбрать этот PDF для распознавания").click(timeout=30000)
             wait_for_status(prod_page, "Распознавание не запущено", timeout_ms=15000)
             recovery = prod_page.locator(".kad-pdf-recovery")
@@ -1199,9 +1225,11 @@ def main() -> int:
             prod_page.set_viewport_size({"width": 390, "height": 844})
             assert_no_overflow(prod_page, 390)
             case_input.fill("А41-59/2026")  # The fallback stays bound to the selected act.
-            with prod_page.expect_file_chooser() as picker:
-                recovery.get_by_role("button", name="Загрузить скачанный PDF").click()
-            picker.value.set_files({"name": "synthetic-redirect-act.pdf", "mimeType": "application/pdf", "buffer": pdf})
+            recovery.get_by_role("button", name="Загрузить скачанный PDF").click()
+            expect(prod_page.locator("#kad-upload-request")).to_contain_text(CASE)
+            prod_page.locator("#document-files").set_input_files({
+                "name": "synthetic-redirect-act.pdf", "mimeType": "application/pdf", "buffer": pdf,
+            })
             prod_page.locator('#document-upload-form button[type="submit"]').click()
             prod_page.locator("#document-upload-status").get_by_role("link", name="Открыть документ", exact=True).wait_for()
             context = prod_page.evaluate("JSON.parse(sessionStorage.getItem('sro-kad-upload-comparison-v1'))")
@@ -1217,6 +1245,7 @@ def main() -> int:
             legacy_context = playwright.chromium.launch_persistent_context(
                 str(legacy_user_data), headless=False, viewport={"width": 1440, "height": 1000},
                 args=[
+                    *OFFLINE_ARGS,
                     f"--disable-extensions-except={legacy_root}",
                     f"--load-extension={legacy_root}",
                 ],

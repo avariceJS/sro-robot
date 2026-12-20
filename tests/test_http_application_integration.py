@@ -1043,17 +1043,7 @@ class HTTPApplicationIntegrationTests(unittest.TestCase):
     def test_task_page_launches_kad_in_the_employee_browser(self) -> None:
         app.dependency_overrides[current_user] = lambda: self.user
         store_url = "https://chromewebstore.google.com/detail/gidpbdligakmphhjmnkndmhnemlppdhg"
-        with (
-            patch("app.api.routes_tasks.bulk.bulk_task_context", return_value={
-                "task_rows": [],
-                "counts": {
-                    "total": 0, "queued": 0, "processing": 0, "prepared": 0,
-                    "needs_review": 0, "failed": 0, "other": 0,
-                },
-                "should_poll": False, "page": 1, "pages": 1,
-                "oldest_queued_age_seconds": None,
-            }),
-        ):
+        with patch("app.api.routes_tasks.bulk.bulk_task_context") as dashboard:
             try:
                 with patch.multiple(main.settings, kad_chrome_store_url=store_url, kad_edge_store_url=None, kad_firefox_store_url=None):
                     response = self.client.get("/debtors/intake", follow_redirects=False)
@@ -1067,14 +1057,19 @@ class HTTPApplicationIntegrationTests(unittest.TestCase):
                 app.dependency_overrides.pop(current_user, None)
 
         self.assertEqual(response.status_code, 200)
-        keys = re.findall(r'name="idempotency_key" value="([0-9a-f]+)"', response.text)
+        dashboard.assert_not_called()
+        keys = re.findall(r'name="idempotency_key" value="([0-9a-f]+)"', mixed.text)
         self.assertEqual(len(keys), 1)
         self.assertTrue(all(re.fullmatch(r"[0-9a-f]{48}", key) for key in keys))
         self.assertIn('id="kad-browser-search"', response.text)
         self.assertNotIn('id="task-dashboard-filter-all"', response.text)
         html_ids = re.findall(r'\bid="([^"]+)"', response.text)
         self.assertEqual(len(html_ids), len(set(html_ids)))
-        self.assertIn('<form id="document-upload-form"', response.text)
+        for retired in ("document-upload-form", "kad-manual-upload", "kad_reprocess", "kad_manual_pick",
+                        "kad-personal-summary", "task-dashboard", "office-journal", "hx-get="):
+            self.assertNotIn(retired, response.text)
+        self.assertRegex(response.text, r'<a href="/intake-history[?]source=kad" class="app-nav-link"')
+        self.assertIn('<form id="document-upload-form"', mixed.text)
         self.assertRegex(response.text, r'src="http://testserver/static/staff-controls\.js\?v=[a-f0-9]{16}" defer')
         self.assertNotRegex(response.text, r"<script>\s*[^<]")
         self.assertIn('action="http://testserver/debtors/intake"', response.text)
@@ -1103,18 +1098,8 @@ class HTTPApplicationIntegrationTests(unittest.TestCase):
         self.assertIn('Установка расширения пока недоступна.', unconfigured.text)
 
     def test_upload_form_matches_server_supported_ocr_extensions(self) -> None:
-        app.dependency_overrides[current_user] = lambda: self.user
-        with patch("app.api.routes_tasks.bulk.bulk_task_context", return_value={
-            "task_rows": [],
-            "counts": {"total": 0, "queued": 0, "processing": 0, "prepared": 0,
-                       "needs_review": 0, "failed": 0, "other": 0},
-            "should_poll": False, "page": 1, "pages": 1,
-            "oldest_queued_age_seconds": None,
-        }):
-            try:
-                response = self.client.get("/debtors/intake")
-            finally:
-                app.dependency_overrides.pop(current_user, None)
+        with patch.dict(app.dependency_overrides, {current_user: lambda: self.user}):
+            response = self.client.get("/debtors/intake?registry=mixed")
 
         self.assertEqual(response.status_code, 200)
         self.assertIn('accept=".pdf,.jpg,.jpeg,.png,.heic,.tif,.tiff,.bmp,.webp"', response.text)
@@ -1123,29 +1108,18 @@ class HTTPApplicationIntegrationTests(unittest.TestCase):
         self.assertTrue(_supported_upload_filename("Synthetic.HEIC"))
         self.assertFalse(_supported_upload_filename("Synthetic.gif"))
 
-    def test_manual_pdf_fallback_stays_local_with_external_preparation_configured(self) -> None:
-        dashboard = {
-            "task_rows": [], "counts": {"total": 0, "queued": 0}, "page": 1, "pages": 1,
-            "oldest_queued_age_seconds": None,
-        }
-        app.dependency_overrides[current_user] = lambda: self.user
-        try:
-            with (
-                patch.object(main.settings, "sro_recognition_only", False),
-                patch("app.api.routes_tasks.bulk.bulk_task_context", return_value=dashboard),
-            ):
-                ordinary = self.client.get("/debtors/intake?registry=assignments")
-                mixed = self.client.get("/debtors/intake?registry=mixed")
-        finally:
-            app.dependency_overrides.pop(current_user, None)
+    def test_pdf_upload_has_one_common_entry_and_stays_local_with_external_preparation_configured(self):
+        with (patch.dict(app.dependency_overrides, {current_user: lambda: self.user}),
+              patch.object(main.settings, "sro_recognition_only", False)):
+            ordinary = self.client.get("/debtors/intake?registry=assignments")
+            mixed = self.client.get("/debtors/intake?registry=mixed")
+            resumed = self.client.get("/debtors/intake?resume_batch=" + "a" * 32, follow_redirects=False)
         self.assertEqual((ordinary.status_code, mixed.status_code), (200, 200))
-        form = r'<form id="document-upload-form"[^>]+data-recognition-only="{}"'
-        self.assertRegex(ordinary.text, form.format("true"))
-        self.assertRegex(mixed.text, form.format("true"))
+        self.assertNotIn('id="document-upload-form"', ordinary.text)
+        self.assertNotIn('id="kad-browser-search"', mixed.text)
+        self.assertRegex(mixed.text, r'<form id="document-upload-form"[^>]+data-recognition-only="true"')
         self.assertIn('id="document-folder" type="file" webkitdirectory hidden', mixed.text)
-        self.assertNotIn('id="document-folder"', ordinary.text)
-        self.assertRegex(ordinary.text, r'<summary id="kad-manual-upload"[^>]*>Загрузить PDF с компьютера</summary>')
-        self.assertLess(ordinary.text.index('id="kad-manual-upload"'), ordinary.text.index('id="task-dashboard"'))
+        self.assertIn("registry=mixed&resume_batch=" + "a" * 32, resumed.headers["location"])
 
     def test_failed_kad_task_can_restore_its_verified_search_criteria(self) -> None:
         card = "11111111-2222-4333-8444-555555555555"
@@ -1178,7 +1152,7 @@ class HTTPApplicationIntegrationTests(unittest.TestCase):
                 self.assertRegex(response.text, r'id="kad-case-number"[^>]+value="А41-58/2026"')
                 self.assertRegex(response.text, r'id="kad-act-date"[^>]+value="2026-02-10"')
                 self.assertNotIn(pdf, response.text)
-                self.assertRegex(response.text, r'name="kad_reprocess">')
+                self.assertNotIn("kad_reprocess", response.text)
                 self.assertEqual(response.headers["cache-control"], "no-store")
                 for non_retryable in (
                     SimpleNamespace(status=TaskStatus.approved, recognized={SOURCE_KEY: source}),
@@ -1315,7 +1289,7 @@ class HTTPApplicationIntegrationTests(unittest.TestCase):
         self.assertIn('name="open_sro_form" value="1"', response.text)
         self.assertEqual(response.text.count('formaction="http://testserver/tasks/904/approve-internal-card"'), 1)
         self.assertEqual(response.text.count('formaction="http://testserver/tasks/904/approve-internal-card?return_to=card"'), 1)
-        self.assertIn("Роль должника не подтверждена автоматически", response.text)
+        self.assertIn("Проверьте, что реквизиты относятся к должнику.", response.text)
         self.assertNotIn("Найден кандидат для ручной сверки", response.text)
         self.assertNotIn("Перенести в поле", response.text)
 
@@ -1502,7 +1476,7 @@ class HTTPApplicationIntegrationTests(unittest.TestCase):
         self.assertNotIn('id="review-form" data-unsaved-guard', response.text)
         self.assertIn('name="last_name" id="last_name" value="Synthetic" disabled', response.text)
         self.assertIn('hx-get="http://testserver/tasks/906/status?since=new"', response.text)
-        self.assertIn("Документ ожидает распознавания", response.text)
+        self.assertIn('data-task-state="new">В очереди', response.text)
         self.assertIn("Поля появятся автоматически после распознавания.", response.text)
         self.assertIn('href="/tasks/906?registry=organizations">Обновить страницу', response.text)
         self.assertNotIn('/tasks/906/confirm-reject', response.text)
@@ -1510,7 +1484,7 @@ class HTTPApplicationIntegrationTests(unittest.TestCase):
         self.assertEqual(recognizing_response.status_code, 200)
         self.assertNotIn('formaction="http://testserver/tasks/906/save"', recognizing_response.text)
         self.assertIn('name="last_name" id="last_name" value="Synthetic" disabled', recognizing_response.text)
-        self.assertIn("Документ распознаётся", recognizing_response.text)
+        self.assertIn('data-task-state="recognizing"', recognizing_response.text)
 
     def test_rejection_from_documents_confirms_before_returning_to_the_filtered_list(self) -> None:
         document = SimpleNamespace(filename="synthetic.pdf", source=IntakeSource.kad)
@@ -1652,9 +1626,13 @@ class HTTPApplicationIntegrationTests(unittest.TestCase):
                     "/tasks/907/status?since=unknown",
                     headers={"HX-Request": "true"}, follow_redirects=False,
                 )
+                task.status = TaskStatus.recognizing
+                started = self.client.get("/tasks/907/status?since=new", headers={"HX-Request": "true"})
+                self.assertIsNone(started.headers.get("HX-Refresh"))
+                self.assertIn('data-task-state="recognizing"', started.text)
                 task.status = TaskStatus.needs_review
                 completed_ocr = self.client.get(
-                    "/tasks/907/status?since=awaiting_preview",
+                    "/tasks/907/status?since=new",
                     headers={"HX-Request": "true"}, follow_redirects=False,
                 )
         finally:

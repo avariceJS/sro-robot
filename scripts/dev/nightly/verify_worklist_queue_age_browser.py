@@ -57,11 +57,13 @@ def main() -> int:
                 context = browser.new_context(accept_downloads=True)
                 context.add_cookies([{"name": "session", "value": cookie, "url": base}])
                 page = context.new_page()
-                page.goto(base + "/debtors/intake", wait_until="networkidle")
+                page.goto(base + "/debtors/intake?registry=mixed", wait_until="networkidle")
                 page.locator('input[name="files"]').set_input_files(str(pdf_path))
                 page.get_by_role("button", name="Загрузить").click()
-                page.get_by_role("link", name="Список заданий", exact=True).click()
-                page.wait_for_url(re.compile(r"/debtors/intake\?intake=[1-9][0-9]*$"), timeout=30_000)
+                page.get_by_role("link", name="Открыть документ", exact=True).click()
+                page.wait_for_url(re.compile(r"/tasks/\d+\?intake=[1-9][0-9]*$"), timeout=30_000)
+                operation = parse_qs(urlsplit(page.url).query)["intake"][0]
+                page.goto(base + "/debtors/intake?intake=" + operation)
 
                 dashboard = page.locator("#task-dashboard")
                 age_message = dashboard.get_by_text(

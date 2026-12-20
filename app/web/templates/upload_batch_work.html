@@ -83,7 +83,7 @@
   <h2>Ожидают загрузки</h2>
   <p>Для продолжения выберите все исходные файлы в прежнем порядке.</p>
   <ul>{% for chunk in missing_chunks %}<li>Часть {{ chunk.index + 1 }}</li>{% endfor %}</ul>
-  <a class="btn" data-variant="outline" href="{{ url_for('tasks_page').include_query_params(resume_batch=batch.id) }}#document-upload">Продолжить эту партию</a>
+  <a class="btn" data-variant="outline" href="{{ url_for('tasks_page').include_query_params(registry='mixed', resume_batch=batch.id) }}#document-upload">Продолжить эту партию</a>
 </div>
 {% else %}
 <details class="panel">

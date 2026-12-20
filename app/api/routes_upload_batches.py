@@ -10,7 +10,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, RedirectResponse
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 from starlette.datastructures import UploadFile as StarletteUploadFile
 
@@ -110,6 +110,7 @@ def list_upload_batches(
     db: Session = Depends(get_session),
     page: int = Query(default=0, ge=0, le=1000),
     request_key: str | None = None,
+    unfinished: bool = False,
 ):
     if request_key is not None:
         if re.fullmatch(r"[0-9a-f]{48}", request_key) is None:
@@ -121,10 +122,17 @@ def list_upload_batches(
         states = [upload_transport.public_batch_state(db, batch, include_files=True)] if batch else []
         return JSONResponse({"batches": states, "page": 0, "has_more": False})
     del user
+    plans = select(UploadTransportBatch)
+    if unfinished:
+        # Count committed chunks before pagination. A missing acknowledgement
+        # can still be resolved by request key or by its exact batch URL.
+        accepted = select(func.count()).where(
+            UploadTransportChunkReceipt.batch_id == UploadTransportBatch.id
+        ).scalar_subquery()
+        plans = plans.where(accepted * UploadTransportBatch.files_per_chunk < UploadTransportBatch.file_count)
     batches = list(
         db.scalars(
-            select(UploadTransportBatch)
-            .order_by(UploadTransportBatch.created_at.desc(), UploadTransportBatch.id.desc())
+            plans.order_by(UploadTransportBatch.created_at.desc(), UploadTransportBatch.id.desc())
             .offset(page * 50)
             .limit(51)
         )

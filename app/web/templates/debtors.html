@@ -7,7 +7,6 @@
 <section class="page-heading app-page-heading">
   <div><h1>{{ 'Выбрать лицо для назначения' if source_task else registry_title }} <span class="result-count">Всего {{ total }}</span></h1></div>
   <div class="actions">
-    {% if not source_task %}<a class="quiet-link" href="{{ url_for('intake_history_page') }}">{{ icon('history') }}История загрузок</a>{% endif %}
     <a class="btn" data-variant="primary" title="Создать карточку вручную" href="{{ url_for('new_debtor_card_page') }}?entity_kind={{ 'legal_entity' if registry == 'organizations' else 'person' }}">{{ icon('plus') }}Новая карточка</a>
   </div>
 </section>
@@ -43,7 +42,13 @@
     <input type="hidden" name="registry" value="{{ registry }}">
     {% if source_task %}<input type="hidden" name="source_task_id" value="{{ source_task.id }}">{% endif %}
     <label>Поиск карточки <input class="input" type="search" title="По ФИО, наименованию, номеру дела, ИНН, ОГРН/ОГРНИП или КПП" name="q" value="{{ query }}" maxlength="120" placeholder="{{ 'Наименование, ИНН, ОГРН/ОГРНИП, дело' if registry == 'organizations' else 'ФИО, ИНН или номер дела' }}"></label>
-    <label>Состояние <select class="select" name="status"><option value="">Все карточки</option><option value="draft" {% if selected_state == 'draft' %}selected{% endif %}>{{ 'Без записи СРО' if registry == 'persons' else 'Черновик' }}</option>{% if registry == 'persons' %}<option value="created" {% if selected_state == 'created' %}selected{% endif %}>Создана в СРОАрбитре</option>{% endif %}<option value="prepared" {% if selected_state == 'prepared' %}selected{% endif %}>Требует проверки</option><option value="reviewed" {% if selected_state == 'reviewed' %}selected{% endif %}>Данные подтверждены</option></select></label>
+    <label>Состояние <select class="select" name="status">
+      <option value="">Все карточки</option>
+      <option value="draft" {% if selected_state == 'draft' %}selected{% endif %}>{{ 'Без записи СРО' if registry == 'persons' else 'Черновик' }}</option>
+      <option value="prepared" {% if selected_state == 'prepared' %}selected{% endif %}>Требует проверки</option>
+      <option value="reviewed" {% if selected_state == 'reviewed' %}selected{% endif %}>Данные подтверждены</option>
+      <option value="created" {% if selected_state == 'created' %}selected{% endif %}>Сохранено в СРО{% if test_mode %} · TEST{% endif %}</option>
+    </select></label>
     <button class="btn" data-variant="outline" type="submit">Найти</button>
     {% if query or selected_state %}<a href="{{ url_for('debtor_cards_page') }}{{ registry_query }}{% if source_task %}&source_task_id={{ source_task.id }}{% endif %}">Сбросить</a>{% endif %}
   </form>
@@ -52,9 +57,17 @@
   <div class="table-container app-table-wrap"><table class="table" role="table" data-sortable><thead role="rowgroup"><tr role="row"><th scope="col" role="columnheader" data-sort="name">Должник</th><th scope="col" role="columnheader">ИНН</th><th scope="col" role="columnheader" data-sort="case">Дело</th><th scope="col" role="columnheader">Статус</th><th scope="col" role="columnheader">СРОАрбитр</th><th scope="col" role="columnheader" data-sort="date">Обновлено</th>{% if source_task %}<th scope="col" role="columnheader">Выбор</th>{% endif %}</tr></thead><tbody role="rowgroup">
     {% for card in cards %}<tr role="row">
       {% set status_label = {'draft':'Черновик','prepared':'Требует проверки','reviewed':'Данные подтверждены'} %}
-      {% set person_progress = card_progress_by_id.get(card.id) if card.entity_kind == 'person' else none %}
+      {% set progress = card_progress_by_id.get(card.id) %}
       {% set card_url = url_for('task_page', task_id=card.review_task_id).include_query_params(from_registry=registry) if card.review_task_id else url_for('debtor_card_page', debtor_id=card.id) %}
-      <td role="cell"><a class="primary-link" href="{{ card_url }}">{{ card.display_name }}</a>{% if registry == 'organizations' %}<small>{{ entity_kinds.get(card.entity_kind, 'Неизвестный тип') }}</small>{% endif %}{% if card.earlier_card_id %}<small><a href="{{ url_for('debtor_card_page', debtor_id=card.earlier_card_id) }}">Предыдущий черновик</a></small>{% endif %}</td><td role="cell"><span class="mobile-label" aria-hidden="true">ИНН</span>{{ card.inn or "—" }}</td><td role="cell"><span class="mobile-label" aria-hidden="true">Дело</span>{{ card.values.get('case_number', {}).get('value') or "—" }}</td><td role="cell"><span class="badge badge-{{ card.preparation_state }}">{{ status_label.get(card.preparation_state, card.preparation_state) }}</span></td><td role="cell"><span class="mobile-label" aria-hidden="true">СРОАрбитр</span><span class="muted">{% if test_mode and test_records.get(card.id) %}<a href="{{ test_records[card.id] }}">Открыть · TEST</a>{% elif person_progress and person_progress.record_url %}<a href="{{ person_progress.record_url }}" target="_blank" rel="noopener">{{ 'Найдена в СРОАрбитре' if person_progress.state == 'existing' else 'Открыть запись' }}</a>{% elif person_progress and person_progress.state == 'reconcile' %}Требуется сверка{% elif card.review_task_id %}<a href="{{ card_url }}">Сверить поля</a>{% else %}Не связана{% endif %}</span></td>
+      <td role="cell"><a class="primary-link" href="{{ card_url }}">{{ card.display_name }}</a>{% if registry == 'organizations' %}<small>{{ entity_kinds.get(card.entity_kind, 'Неизвестный тип') }}</small>{% endif %}{% if card.earlier_card_id %}<small><a href="{{ url_for('debtor_card_page', debtor_id=card.earlier_card_id) }}">Предыдущий черновик</a></small>{% endif %}</td><td role="cell"><span class="mobile-label" aria-hidden="true">ИНН</span>{{ card.inn or "—" }}</td><td role="cell"><span class="mobile-label" aria-hidden="true">Дело</span>{{ card.values.get('case_number', {}).get('value') or "—" }}</td>
+      <td role="cell">
+        {% if card.review_task_id %}<a class="badge badge-prepared" href="{{ card_url }}">Сверить поля →</a>
+        {% else %}<span class="badge badge-{{ card.preparation_state }}">{{ status_label.get(card.preparation_state, card.preparation_state) }}</span>{% endif %}
+      </td><td role="cell"><span class="mobile-label" aria-hidden="true">СРОАрбитр</span><span class="muted">
+        {% if test_mode and test_records.get(card.id) %}<a href="{{ test_records[card.id] }}">Открыть · TEST</a>
+        {% elif progress.record_url %}<a href="{{ progress.record_url }}" target="_blank" rel="noopener">{{ 'Найдена в СРОАрбитре' if progress.state == 'existing' else 'Открыть запись' }}</a>
+        {% elif progress.state == 'reconcile' %}Требуется сверка{% else %}—{% endif %}
+      </span></td>
         <td role="cell"><span class="mobile-label" aria-hidden="true">Обновлено</span>{{ received_time(card.updated_at) }}</td>{% if source_task %}<td role="cell">
           {% if card.preparation_state == 'reviewed' %}<form method="post" action="{{ url_for('link_assignment_to_debtor', task_id=source_task.id, debtor_id=card.id) }}"><button type="submit">Выбрать должника</button></form>{% endif %}</td>{% endif %}
     </tr>{% endfor %}

@@ -24,48 +24,63 @@
     return docket || date ? { docket, date, employee } : null;
   }
 
-  const fallback = document.getElementById("kad-manual-upload");
-  if (fallback) {
-    const search = document.getElementById("kad-browser-search");
-    const upload = document.getElementById("document-upload-form");
-    const input = upload.querySelector('input[type="file"]');
-    const url = new URL(location.href);
-    const retryOperation = url.searchParams.get("retry_kad_upload");
-    let request = storedRequest(fallback.dataset.employee, retryOperation);
-    if (retryOperation !== null) {
-      url.searchParams.delete("retry_kad_upload");
-      history.replaceState(history.state, "", url.pathname + url.search + url.hash);
+  const search = document.getElementById("kad-browser-search");
+  if (search) {
+    // Older installed helpers emit this event after a failed PDF transfer.
+    // Hand off only the comparison request, never KAD provenance or a file.
+    function handoff(docket, date) {
+      const target = new URL("/debtors/intake?registry=mixed", location.origin);
+      const registry = new URL(location.href).searchParams.get("registry");
+      if (["persons", "organizations", "assignments"].includes(registry)) target.searchParams.set("return_registry", registry);
+      if (docket) {
+        try {
+          const operation = crypto.randomUUID();
+          sessionStorage.setItem(key, JSON.stringify({employee: search.dataset.kadEmployee, docket, date, operation}));
+          target.searchParams.set("retry_kad_upload", operation);
+        } catch { /* General upload still works without comparison. */ }
+      }
+      location.assign(target.pathname + target.search + "#document-upload");
     }
-    if (request) {
-      search.elements.case_number.value = request.docket;
-      search.elements.act_date.value = request.date;
-    }
-    fallback.addEventListener("click", (event) => {
-      if (event.defaultPrevented) return;
-      const docket = caseNumber(search.elements.case_number.value);
-      const date = actDate(search.elements.act_date.value);
-      request = docket || date ? { docket, date, employee: fallback.dataset.employee } : null;
-    });
     window.addEventListener("sro:kad-manual-upload", (event) => {
       let context;
       try { context = JSON.parse(event.detail); } catch { return; }
-      if (context?.employee !== fallback.dataset.employee || typeof context.docket !== "string"
+      if (context?.employee !== search.dataset.kadEmployee || typeof context.docket !== "string"
           || typeof context.date !== "string") return;
-      const docket = caseNumber(context.docket);
-      const date = actDate(context.date);
-      if (docket) request = { docket, date, employee: context.employee };
+      handoff(caseNumber(context.docket), actDate(context.date));
     });
-    upload.addEventListener("submit", () => {
-      if (input.files.length !== 1 || !/\.pdf$/i.test(input.files[0].name)) request = null;
-    }, true);
-    window.addEventListener("sro:mixed-upload-accepted", (event) => {
-      const operation = event.detail?.operation_id;
-      if (request && Number.isSafeInteger(operation) && operation > 0) {
-        try { sessionStorage.setItem(key, JSON.stringify({ ...request, operation: String(operation) })); }
-        catch { /* Comparison is optional when browser storage is blocked. */ }
-      }
-      request = null;
+    const general = document.querySelector('.app-nav-link[href*="registry=mixed"]');
+    general?.addEventListener("click", event => {
+      if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || event.button) return;
+      const docket = caseNumber(search.elements.case_number.value);
+      if (!docket || search.closest('[role="tabpanel"]')?.hidden) return;
+      event.preventDefault();
+      handoff(docket, actDate(search.elements.act_date.value));
     });
+    return;
+  }
+  const upload = document.getElementById("document-upload-form");
+  if (upload) {
+    const url = new URL(location.href);
+    const operation = url.searchParams.get("retry_kad_upload");
+    if (!operation) return;
+    const request = storedRequest(upload.dataset.employee, operation);
+    url.searchParams.delete("retry_kad_upload");
+    history.replaceState(history.state, "", url.pathname + url.search);
+    if (!request) return;
+    const info = document.getElementById("kad-upload-request");
+    const reset = document.createElement("a");
+    reset.href = "/debtors/intake?registry=mixed";
+    reset.textContent = "Сбросить";
+    info.append(["Сравнить PDF с запросом КАД", request.docket, request.date.split("-").reverse().join(".")]
+      .filter(Boolean).join(" · ") + " ", reset);
+    info.hidden = false;
+    window.addEventListener("sro:mixed-upload-accepted", event => {
+      const accepted = event.detail?.operation_id;
+      info.hidden = true;
+      if (!Number.isSafeInteger(accepted) || accepted <= 0) return;
+      try { sessionStorage.setItem(key, JSON.stringify({ ...request, operation: String(accepted) })); }
+      catch { /* Comparison is optional when browser storage is blocked. */ }
+    }, {once: true});
     return;
   }
 

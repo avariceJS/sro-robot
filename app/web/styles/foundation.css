@@ -107,7 +107,7 @@ summary:hover { color: var(--office-accent); }
 }
 .app-nav .app-brand { padding: 0 10px 12px; }
 .app-nav-list { display: grid; gap: 4px; padding: 0; margin: 0; list-style: none; }
-.app-nav-list li:is(:nth-child(4),:nth-child(8)), .app-account {
+.app-nav-list li:nth-child(4), .app-account {
   border-top: 1px solid var(--border); padding-top: 12px; margin-top: 8px;
 }
 .app-nav-link {

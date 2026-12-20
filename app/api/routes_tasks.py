@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
+import hashlib
 import html
 import logging
 import re
-import hashlib
 import secrets
 from collections.abc import Iterator
 from datetime import datetime
@@ -419,10 +419,18 @@ def tasks_page(
     # The dedicated mixed entry is upload-only; its exact folders are created
     # from batch receipts after intake, so no unrelated task worklist is read.
     mixed_upload = request.query_params.get("registry") == "mixed"
-    dashboard = {} if mixed_upload else _dashboard_context(db, request)
+    if "resume_batch" in request.query_params and not mixed_upload:
+        return RedirectResponse(str(request.url_for("tasks_page").include_query_params(
+            registry="mixed", resume_batch=request.query_params["resume_batch"],
+        )) + "#document-upload", status_code=303)
+    if not mixed_upload and "intake" in request.query_params:
+        dashboard = _dashboard_context(db, request)
+    else:
+        _dashboard_filters(request)
+        dashboard = {}
     if not request.query_params:
         dashboard["local_review_result"] = request.scope.get("session", {}).pop("local_review_result", None)
-    rejected_id = None if mixed_upload else _positive_dashboard_id(request.query_params.get("rejected"))
+    rejected_id = _positive_dashboard_id(request.query_params.get("rejected")) if dashboard.get("operation_ids") else None
     if rejected_id is not None and db.scalar(select(Task.status).where(Task.id == rejected_id)) == TaskStatus.rejected:
         dashboard["rejected_task_id"] = rejected_id
         if not any(row["task"].id == rejected_id for row in dashboard["task_rows"]):
@@ -430,7 +438,7 @@ def tasks_page(
                 **{key: value for key, value in dashboard["worklist_query"].items() if key in {"registry", "intake"}},
             )
     choose_another = "choose_act_for" in request.query_params
-    retry_source = {} if mixed_upload else _kad_search_retry_source(
+    retry_source = {} if mixed_upload or dashboard.get("operation_ids") else _kad_search_retry_source(
         db, request.query_params.get("choose_act_for" if choose_another else "retry_kad_task"),
         review_owner=user.id if choose_another else None,
     )
@@ -456,7 +464,7 @@ def tasks_page(
                 and request.url.hostname in {"127.0.0.1", "localhost"}
                 and request.url.port == 8000
             ),
-            "upload_idempotency_key": secrets.token_hex(24),
+            "upload_idempotency_key": secrets.token_hex(24) if mixed_upload else None,
             "upload_max_files": settings.upload_max_files,
             "upload_max_batch_files": settings.upload_max_batch_files,
             "upload_max_file_bytes": settings.upload_max_file_bytes,
@@ -474,7 +482,9 @@ def _kad_search_retry_source(db: Session, value: str | None, *, review_owner: in
     if task is None:
         return {}
     if review_owner is not None:
-        if task.status != TaskStatus.needs_review or not bulk.can_review_kad(db, review_owner, task_id):
+        if task.status not in (TaskStatus.needs_review, TaskStatus.failed):
+            return {}
+        if bulk.personal_kad_stage(db, review_owner, task_id) not in ("review", "problem", "closed"):
             return {}
     elif task.status != TaskStatus.failed:
         return {}
@@ -524,9 +534,16 @@ def intake_history_page_route(
             db, user.id, page, ready=request.query_params.get("ready") == "1",
             held=kad_review.held(request, user.id), view=request.query_params.get("view"),
         )
+        headers = {"Cache-Control": "private, no-store"}
+        polling = request.headers.get("HX-Request") == "true" and request.headers.get("HX-Target") == "kad-receipts"
+        revision = hashlib.sha256(repr((user.id, training.active(), history)).encode()).hexdigest() if history["totals"]["processing"] else ""
+        if polling and revision and request.headers.get("X-Queue-Version") == revision:
+            return Response(status_code=204, headers=headers)
         return templates.TemplateResponse(
-            request, "kad_intake_history.html", {"user": user, **history, "kad_notice": kad_review.take_result(request, user.id)},
-            headers={"Cache-Control": "private, no-store"},
+            request, "_kad_receipts.html" if polling else "kad_intake_history.html",
+            {"user": user, **history, "revision": revision,
+             "kad_notice": None if polling else kad_review.take_result(request, user.id)},
+            headers=headers,
         )
     history = bulk.intake_history_page(db, page, filename_query)
     recovery_state = request.query_params.get("recovery", "")
@@ -958,6 +975,8 @@ def refresh_task_rows(
     user: User = Depends(current_user),
     db: Session = Depends(get_session),
 ) -> Response:
+    if "intake" not in request.query_params:
+        return Response(status_code=286)
     dashboard = _dashboard_context(db, request)
     response = templates.TemplateResponse(
         request,
@@ -1592,7 +1611,15 @@ def task_confirm_reject(
 ):
     task = _require_task(db, task_id)
     query = _rejection_worklist_query(request) if from_list else None
-    if query is None:
+    source = (getattr(task, "recognized", None) or {}).get(kad_import.SOURCE_KEY)
+    if source:
+        back_url = request.url_for("task_page", task_id=task_id)
+        if not bulk.can_review_kad(db, user.id, task_id):
+            return RedirectResponse(back_url, status_code=303)
+        if request.query_params.get("pipeline") == "1":
+            back_url = back_url.include_query_params(pipeline=1)
+        form_query = {}
+    elif query is None:
         back_url = _review_continuation_url(db, task, [], False, registry=registry)
         form_query = {"registry": registry} if registry in {"persons", "organizations", "assignments"} else {}
     else:
@@ -1603,7 +1630,8 @@ def task_confirm_reject(
     return templates.TemplateResponse(
         request,
         "confirm_reject.html",
-        {"user": user, "task": task, "back_url": back_url,
+        {"user": user, "task": task, "back_url": back_url, "kad_source": source,
+         "review_token": tasks.review_token(task) if source else None,
          "reject_url": request.url_for("task_reject", task_id=task_id).include_query_params(**form_query)},
     )
 
@@ -1617,15 +1645,25 @@ def task_reject(
     registry: str | None = None,
     from_list: bool = False,
     employee: Annotated[str | None, Form()] = None,
+    review_token: Annotated[str | None, Form()] = None,
 ) -> RedirectResponse:
     require_form_employee(employee, user.id)
     task = _require_task(db, task_id)
     query = _rejection_worklist_query(request) if from_list else None
-    if query is None:
+    kad = (getattr(task, "recognized", None) or {}).get(kad_import.SOURCE_KEY)
+    if kad:
+        result_url = "/intake-history?source=kad&result=rejected"
+    elif query is None:
         result_url = _review_continuation_url(db, task, [], False, registry=registry)
     else:
         result_url = request.url_for("tasks_page").include_query_params(**query, rejected=task_id)
     try:
+        if kad:
+            # A colleague may have approved or corrected a shared task since
+            # confirmation opened. Recheck the personal receipt under the lock.
+            tasks.lock_task_for_update(db, task)
+            if review_token != tasks.review_token(task) or not bulk.can_review_kad(db, user.id, task_id):
+                raise tasks.InvalidTaskTransition("KAD review no longer current")
         tasks.reject(db, task, user.id, request_id=_server_request_id(request))
     except tasks.InvalidTaskTransition as exc:
         if tasks.rejected_action_replay_matches(db, task, user.id):
@@ -1641,9 +1679,11 @@ def task_reject(
         db.commit()
         raise HTTPException(
             status_code=409,
-            detail="Задание уже обрабатывается или завершено",
+            detail="Дело изменилось. Откройте его заново из сверки." if kad else "Задание уже обрабатывается или завершено",
         ) from exc
     db.commit()
+    if kad:
+        kad_review.remember_result(request, user.id, task_id, "rejected")
     return RedirectResponse(result_url, status_code=303)
 
 
@@ -2076,26 +2116,22 @@ def task_status(
         previous_status = TaskStatus(request.query_params.get("since", ""))
     except ValueError:
         previous_status = None
-    if (
-        request.headers.get("HX-Request", "").lower() == "true"
-        and previous_status is not None
-        and previous_status != task.status
-    ):
+    polling = request.headers.get("HX-Request", "").lower() == "true"
+    ocr_pending = (TaskStatus.new, TaskStatus.recognizing)
+    if polling and previous_status in ocr_pending and task.status in ocr_pending:
+        # The document viewer and locked fields are identical in both states.
+        return response
+    if polling and previous_status is not None and previous_status != task.status:
         # The status fragment alone cannot reveal controls/panels that are
         # rendered for the new state (notably the unsaved SRO preview gate).
         response.headers["HX-Refresh"] = "true"
-    if (request.headers.get("HX-Request", "").lower() == "true"
-            and "decision" in request.query_params
+    if (polling and "decision" in request.query_params
             and request.query_params["decision"] != (task.browser_decision or "")):
         response.headers["HX-Refresh"] = "true"
-    if (request.headers.get("HX-Request", "").lower() == "true"
-            and request.query_params.get("sro_pending") == "1"
+    if (polling and request.query_params.get("sro_pending") == "1"
             and (task.error or (person_submission.delivery_expired(task) and person_submission.direct_retry(db, task, user))
                  or (task.browser_decision == "resume_requested" and person_submission.can_resume(task, user)))):
         response.headers["HX-Refresh"] = "true"
-    if (
-        task.status not in ACTIVE_TASK_STATUSES
-        and request.headers.get("HX-Request", "").lower() == "true"
-    ):
+    if polling and task.status not in ACTIVE_TASK_STATUSES:
         response.status_code = 286
     return response

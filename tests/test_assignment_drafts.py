@@ -1198,8 +1198,9 @@ class AssignmentDraftRouteTests(unittest.TestCase):
                     self.assertEqual(copied.locator(".registry-results li a").evaluate_all(
                         "links => links.map(link => link.getAttribute('href'))"),
                         ["/tasks/8?registry=organizations", "/tasks/11?registry=organizations"])
-                    expect(copied.get_by_role("link", name="История загрузок")).to_have_attribute(
-                        "href", base + "/intake-history")
+                    expect(copied.get_by_role("link", name="История загрузок")).to_have_count(0)
+                    expect(copied.get_by_role("link", name="Сверка", exact=True)).to_have_attribute(
+                        "href", "/intake-history?source=kad")
 
                     # Legacy IDs are imported when an old tab next loads this page.
                     slot = "sro-registry-uploads:7:organizations"
@@ -1477,8 +1478,8 @@ class AssignmentDraftRouteTests(unittest.TestCase):
         response = self.client.get("/debtors/91")
 
         self.assertEqual(response.status_code, 200)
-        self.assertIn(f"Предупреждение распознавания: {warning}", response.text)
-        self.assertIn("Сверьте поле с исходным документом", response.text)
+        self.assertIn(f'role="note">{warning}</small>', response.text)
+        self.assertEqual(response.text.count(warning), 1)
         self.assertIn('id="debtor-edit-form"', response.text)
         self.assertIn("data-unsaved-guard", response.text)
 

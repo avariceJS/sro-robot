@@ -66,7 +66,10 @@
     docket.addEventListener('change', () => {
       if (normalizedDocket()) docket.value = normalizedDocket();
     });
-    window.addEventListener('pageshow', scheduleLookup);
+    const single = form.closest('[role=tabpanel]');
+    const refresh = () => scheduleLookup({target: single?.hidden ? numbers : docket});
+    if (single) new MutationObserver(refresh).observe(single, {attributes: true, attributeFilter: ['hidden']});
+    window.addEventListener('pageshow', refresh);
   }
   const recovery = document.querySelector('#kad-receipt-recovery');
   if (status && recovery) {

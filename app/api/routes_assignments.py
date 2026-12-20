@@ -7,7 +7,7 @@ import re
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Annotated
-from urllib.parse import urlencode, urljoin, urlsplit
+from urllib.parse import urlencode, urljoin
 
 from sro_robot.config import Config
 from .. import training
@@ -752,20 +752,12 @@ def debtor_cards_page(
     registry = "organizations" if registry == "organizations" else "persons"
     statement = select(DebtorCardDraft).options(selectinload(DebtorCardDraft.source_task).load_only(
         Task.id, Task.browser_decision, Task.record_url, Task.dry_run, Task.preview_mode,
-        Task.scenario, Task.status, Task.approved_by_id, Task.preview_destination,
+        Task.scenario, Task.status, Task.approved_by_id, Task.preview_destination, *tasks.RECORD_BINDING_FIELDS,
     ))
     if source_task is None:
         kinds = ("legal_entity", "sole_proprietor") if registry == "organizations" else ("person",)
         statement = statement.where(DebtorCardDraft.entity_kind.in_(kinds))
-    origin = urlsplit(Config.base_url)
-    saved_source = DebtorCardDraft.source_task.has(
-        (Task.browser_decision == "saved") & Task.dry_run.is_(False)
-        & Task.record_url.startswith(f"https://{origin.netloc}/", autoescape=True)
-        & Task.record_url.regexp_match(
-            "^" + re.escape(f"https://{origin.netloc}")
-            + r"/register/person_card[.]aspx[?]id=[A-Za-z0-9_.:{}-]+$", flags="i",
-        )
-    )
+    saved_source = DebtorCardDraft.source_task.has(tasks.saved_record_clause())
     uncertain_source = DebtorCardDraft.source_task.has(
         Task.browser_decision.in_(("save_unknown", "save_started", "save_requested", "preparing", "preview_failed", "saved", "existing_found"))
     )

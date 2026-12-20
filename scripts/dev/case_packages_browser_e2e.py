@@ -907,19 +907,19 @@ def main() -> int:
             write_synthetic_multipage_tiff(tiff_path)
             page.goto(base + "/debtors/intake", wait_until="networkidle")
             expect(page.locator("#kad-browser-status")).to_have_attribute("data-state", "unavailable")
-            expect(page.locator("#document-files")).to_be_hidden()
-            page.locator("#kad-manual-upload").click()
+            expect(page.locator("#document-files")).to_have_count(0)
+            page.get_by_role("link", name="Общая загрузка", exact=True).click()
             page.locator("#document-files").set_input_files(str(tiff_path))
             page.get_by_role("button", name="Загрузить").click()
             results_link = page.locator(
-                "#document-upload-status a[href*='/debtors/intake?intake=']"
+                "#document-upload-status a[href*='open_document=1']"
             )
             try:
                 results_link.click(timeout=30000)
             except PlaywrightTimeoutError as exc:
                 status = page.locator("#document-upload-status").inner_text()[:240]
                 raise AssertionError(f"Synthetic TIFF upload produced no results link: {status}") from exc
-            page.wait_for_url("**/debtors/intake?intake=*", timeout=30000)
+            page.wait_for_url("**/tasks/*?intake=*", timeout=30000)
             tiff_operation_id = int(parse_qs(urlsplit(page.url).query)["intake"][0])
             with SessionLocal() as db:
                 if db.scalar(select(UploadTransportChunkReceipt.operation_id).where(
@@ -2554,7 +2554,7 @@ def main() -> int:
                 allow_loopback(route)
 
             page.goto(base + "/debtors/intake", wait_until="networkidle")
-            page.locator("#kad-manual-upload").click()
+            page.get_by_role("link", name="Общая загрузка", exact=True).click()
             page.locator("#document-upload-form").evaluate(
                 "form => { form.dataset.filesPerRequest = '1'; }"
             )
@@ -2611,8 +2611,8 @@ def main() -> int:
             recovery_page.get_by_role("link", name="Продолжить эту партию").click()
             recovery_page.wait_for_url(re.compile(rf"resume_batch={shared_batch_id}(?:#|$)"))
             expect(recovery_page.locator("#document-upload-status")).to_contain_text("Партия выбрана")
-            expect(recovery_page.locator("#upload-batch-options")).to_have_attribute("open", "")
-            if urlsplit(recovery_page.url).query != f"resume_batch={shared_batch_id}":
+            expect(recovery_page.locator("#upload-batch-recovery")).to_be_visible()
+            if parse_qs(urlsplit(recovery_page.url).query) != {"registry": ["mixed"], "resume_batch": [shared_batch_id]}:
                 raise AssertionError("Batch work continuation did not retain the exact batch ID")
             with SessionLocal() as db:
                 counts_after_batch_selection = (
@@ -2826,25 +2826,30 @@ def main() -> int:
             if ([batch["id"] for batch in second_page["batches"]] != expected_batch_ids[50:]
                     or second_page["has_more"]):
                 raise AssertionError("Shared upload batch pagination did not expose every older batch")
+            pending_batches = page.evaluate("""async () => {
+                const load = async page => (await (await fetch("/upload-batches?unfinished=true&page=" + page)).json()).batches;
+                return [...await load(0), ...await load(1)];
+            }""")
+            if [b["id"] for b in pending_batches] != [
+                b["id"] for b in first_page["batches"] + second_page["batches"]
+                if any(not c["accepted"] for c in b["chunks"])
+            ]:
+                raise AssertionError("Recovery must include only incomplete plans, filtered before pagination")
             empty_batch_id = registered_batches["raceIds"][0]
             page.goto(base + f"/upload-batches/{empty_batch_id}/work", wait_until="networkidle")
             expect(page.locator("a[data-operation-id]")).to_have_count(0)
             expect(page.get_by_text("В этой партии пока нет принятых частей", exact=False)).to_be_visible()
             page.goto(base + "/debtors/intake", wait_until="networkidle")
-            page.locator("#kad-manual-upload").click()
+            page.get_by_role("link", name="Общая загрузка", exact=True).click()
             older_batches = page.locator("#upload-batch-recovery").get_by_role(
                 "button", name="Старее →", include_hidden=True
             )
             expect(older_batches).to_have_count(1)
-            expect(older_batches).to_be_hidden()
-            page.get_by_text("Продолжить прежнюю загрузку", exact=True).click()
             expect(older_batches).to_be_visible()
             older_batches.click()
-            oldest_visible_id = second_page["batches"][0]["id"]
+            oldest_visible_id = pending_batches[50]["id"]
             expect(
-                page.locator("#upload-batch-recovery").get_by_role("button").filter(
-                    has_text=oldest_visible_id[:8]
-                )
+                page.locator("#upload-batch-recovery tr").filter(has_text=oldest_visible_id[:8])
             ).to_have_count(1)
             page.locator("#upload-batch-recovery").get_by_role("button", name="Новее →").click()
 
@@ -2864,12 +2869,8 @@ def main() -> int:
                 }""",
                 first_race_id,
             )
-            page.locator("#upload-batch-recovery").get_by_role("button").filter(
-                has_text=first_race_id[:8]
-            ).click()
-            page.locator("#upload-batch-recovery").get_by_role("button").filter(
-                has_text=second_race_id[:8]
-            ).click()
+            page.locator(f'button[data-resume-batch="{first_race_id}"]').click()
+            page.locator(f'button[data-resume-batch="{second_race_id}"]').click()
             expect(page.locator("#document-upload-status")).to_contain_text("Партия выбрана")
             page.wait_for_timeout(1000)
             page.locator("#document-upload-form").evaluate(
@@ -2898,8 +2899,20 @@ def main() -> int:
             expect(page.locator("#document-upload-status")).to_contain_text(
                 "Все части приняты", timeout=30000
             )
-            upload_results = page.locator("#document-upload-status").get_by_role("link", name="Список заданий", exact=True)
-            ordinary_repeat_href = upload_results.get_attribute("href") or ""
+            upload_results = page.locator("#document-upload-status").get_by_role(
+                "link", name="Открыть документ", exact=True
+            )
+
+            def receipt_location():
+                target = upload_results.get_attribute("href") or ""
+                if not target.startswith(base + "/upload-batches/") or "open_document=1" not in target:
+                    raise AssertionError("Single file did not link to its receipt")
+                response = page.request.get(target, max_redirects=0)
+                if response.status != 303:
+                    raise AssertionError("Single-file receipt did not resolve to one task")
+                return response.headers["location"]
+
+            ordinary_repeat_href = receipt_location()
             ordinary_repeat_operation_ids = [
                 int(operation_id)
                 for operation_id in parse_qs(urlsplit(ordinary_repeat_href).query).get("intake", [""])[0].split(",")
@@ -2924,7 +2937,7 @@ def main() -> int:
             expect(page.locator("#document-upload-status")).to_contain_text(
                 "Все части приняты", timeout=30000
             )
-            replay_href = upload_results.get_attribute("href") or ""
+            replay_href = receipt_location()
             replay_operation_ids = [
                 int(operation_id)
                 for operation_id in parse_qs(urlsplit(replay_href).query).get("intake", [""])[0].split(",")
@@ -2979,9 +2992,7 @@ def main() -> int:
                 "synthetic lost registration acknowledgement", timeout=30000
             )
             lost_registration_id = page.evaluate("window.__lostUploadRegistration.id")
-            lost_registration_button = page.locator("#upload-batch-recovery").get_by_role("button").filter(
-                has_text=lost_registration_id[:8]
-            )
+            lost_registration_button = page.locator(f'button[data-resume-batch="{lost_registration_id}"]')
             expect(lost_registration_button).to_be_visible()
             lost_registration_button.click()
             expect(page.locator("#document-upload-status")).to_contain_text("Партия выбрана")
@@ -2992,7 +3003,7 @@ def main() -> int:
             expect(page.locator("#document-upload-status")).to_contain_text(
                 "Все части приняты", timeout=30000
             )
-            new_run_href = upload_results.get_attribute("href") or ""
+            new_run_href = receipt_location()
             new_run_operation_ids = [
                 int(operation_id)
                 for operation_id in parse_qs(urlsplit(new_run_href).query).get("intake", [""])[0].split(",")
@@ -3017,7 +3028,7 @@ def main() -> int:
             expect(page.locator("#document-upload-status")).to_contain_text(
                 "Все части приняты", timeout=30000
             )
-            post_new_run_href = upload_results.get_attribute("href") or ""
+            post_new_run_href = receipt_location()
             post_new_run_operation_ids = [
                 int(operation_id)
                 for operation_id in parse_qs(urlsplit(post_new_run_href).query).get("intake", [""])[0].split(",")
@@ -3042,7 +3053,7 @@ def main() -> int:
             expect(page.locator("#document-upload-status")).to_contain_text(
                 "Все части приняты", timeout=30000
             )
-            next_new_run_href = upload_results.get_attribute("href") or ""
+            next_new_run_href = receipt_location()
             next_new_run_operation_ids = [
                 int(operation_id)
                 for operation_id in parse_qs(urlsplit(next_new_run_href).query).get("intake", [""])[0].split(",")
@@ -3061,7 +3072,7 @@ def main() -> int:
             expect(page.locator("#document-upload-status")).to_contain_text(
                 "Все части приняты", timeout=30000
             )
-            latest_repeat_href = upload_results.get_attribute("href") or ""
+            latest_repeat_href = receipt_location()
             latest_repeat_ids = [
                 int(operation_id)
                 for operation_id in parse_qs(urlsplit(latest_repeat_href).query).get("intake", [""])[0].split(",")
@@ -3102,6 +3113,7 @@ def main() -> int:
             common_upload.goto(base + "/debtors/intake?registry=mixed")
             submit = common_upload.get_by_role("button", name="Загрузить документы", exact=True)
             expect(submit).to_be_hidden()
+            expect(common_upload.locator("#upload-options")).to_be_hidden()
             common_upload.evaluate("""bytes => {
               const clipboardData = new DataTransfer();
               clipboardData.items.add(new File([Uint8Array.from(bytes)], "synthetic-clipboard.pdf", {
@@ -3112,10 +3124,20 @@ def main() -> int:
               }));
             }""", list(_synthetic_pdf("Synthetic common upload from clipboard")))
             expect(common_upload.locator("#drop-selection")).to_have_text("Выбрано файлов: 1")
+            expect(common_upload.locator("#upload-options summary")).to_be_visible()
             expect(common_upload.get_by_role("link", name="Открыть результаты", exact=True)).to_have_count(0)
             submit.click()
-            common_upload.get_by_role("link", name="Открыть результаты", exact=True).click(timeout=15000)
-            common_upload.wait_for_url("**/upload-batches/*/work")
+            document_link = common_upload.locator("#document-upload-status").get_by_role(
+                "link", name="Открыть документ", exact=True
+            )
+            target = document_link.get_attribute("href", timeout=15000)
+            document_link.click()
+            common_upload.wait_for_url("**/tasks/*?intake=*")
+            common_upload.goto(base + "/intake-history")
+            clipboard_row = common_upload.get_by_role("row").filter(has_text="synthetic-clipboard.pdf")
+            whole_batch = clipboard_row.get_by_role("link", name="Вся партия", exact=True)
+            expect(whole_batch).to_have_attribute("href", target.partition("?")[0])
+            whole_batch.click()
             expect(common_upload.get_by_role("heading", name="Результаты загрузки")).to_be_visible()
             common_upload.close()
 

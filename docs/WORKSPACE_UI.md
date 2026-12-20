@@ -58,12 +58,17 @@ Choose by title and date above the progress list. The next available case
 appears immediately while the previous PDF is in transit. **Отложить это дело**
 releases an unselected case. **Приостановить поиск** stops new admissions,
 leaving receipt reconciliation in place for current transfers.
-After interruption, a paused list shows its received PDFs and resume controls.
-Resume explicitly or remove that list after confirmation. Removing the list
-preserves received PDFs and numbers still waiting in the separate input queue.
-The search opens on **Одно дело**, with an optional act date, manual PDF
-choice and reprocessing. **Несколько дел или Excel** opens batch entry. Helper
-connection updates availability without switching tabs or moving focus.
+A paused list shows progress and unresolved transfers. Resume explicitly or
+remove the list after confirmation. Accepted PDFs stay available in **Сверка**.
+The helper still needs its receipt links to reconcile each transfer. Only
+unresolved items and recovery actions appear under the search. Completion
+offers the queue and a list export. A new search can replace a completed list.
+
+**Одно дело** takes a docket and an optional act date. **Несколько дел или
+Excel** opens list entry. Helper connection updates availability without
+switching tabs or moving focus. The normal search has no file picker,
+manual-mode switch or forced recognition option. The helper still asks for
+an explicit act choice when the evidence requires one.
 
 **Шаблон Excel** downloads a two-column workbook. **Загрузить Excel** reads
 the first sheet of an XLSX up to 1 MiB. Supply one docket per row under
@@ -73,15 +78,27 @@ the current list order and identifies unconfirmed imports. A separate export
 covers the current review page, up to 50 acts. Only verified SRO destinations
 become links. Download the list before replacing it with another one.
 
-**Сверка** opens the employee's accepted KAD receipts. On the intake page it
-opens in a separate tab. **К сверке** filters to pending field reviews.
-**Мои дела** and **Сверка** share totals over the entire personal
-queue before pagination. Both refresh every eight seconds. A page export
-uses the current filter and page. The main search-page review link names and opens
-the oldest pending act. Recent rows open their own act, newest first.
-**Выбрать другой акт** starts a separate manual selection with the same
-docket, no date filter and no reprocessing request. Only current personal
-reviews offer this shortcut. Older PDF generations remain under **Прочие**.
+**Сверка** opens the employee's personal KAD queue in the current tab.
+**Все** lists the newest receipts first. **К сверке** and **Сверить по
+порядку** start with the oldest pending receipt. **Сохранено у нас** shows
+approved tasks with a reviewed local card. **Сохранено в СРО** requires a
+confirmed, non-simulated record at the trusted origin for the matching
+person or firm. TEST uses its isolated registry and a distinct label.
+Existing matches, uncertain outcomes and ongoing operations stay separate.
+All four primary filters remain available at zero. Counts are employee-scoped
+and computed before pagination. Search by docket or participant narrows the
+visible page. Excel exports the entire page of the selected stage.
+
+Rows show the docket, participant, receipt time, current status and direct
+links. Open a row for the document, field checks and recovery actions.
+An inconclusive debtor match can affect several identifiers together.
+Explain that once in review. Retain the individual source checks for export.
+Only active processing enables the eight-second poll. Hidden tabs and focus
+inside the queue suspend polling. An unchanged version returns HTTP 204.
+
+**Выбрать другой акт** starts an explicit choice on the same docket without
+a date or a reprocessing request. This action is available on current personal
+reviews and eligible failed imports. Older PDF generations remain under **Прочие**.
 **Отложить с правками** keeps edits without
 approval and skips the task for this session (up to 100 recent holds).
 Open the row directly to finish it. A missing INN allows deferral or
@@ -99,10 +116,10 @@ identifies the newly opened act and the checklist belongs to that act.
 Saving locally from a registry or file review opens the resulting card.
 A conflict stays on the task.
 
-**Ошибки** shows a safe reason for failed KAD recognition. **Разобрать ошибку**
+**Ошибки** distinguishes recognition problems from SRO results needing reconciliation. **Разобрать ошибку**
 opens the source alongside recovery actions. After checking the PDF, retry
 the stored document, correct the first-page date when prompted, select a
-different act in KAD or open manual card creation in another tab. A retry
+different act in KAD or open manual card creation. A retry
 checks the stored hash and preserves the source and parent task. It can incur
 recognition costs. Duplicate submissions resolve to the same attempt. An older
 failure moves to **Прочие** when the employee receives a newer attempt.
@@ -110,9 +127,11 @@ failure moves to **Прочие** when the employee receives a newer attempt.
 card creation is independent and never closes a failure automatically.
 These controls do not resolve uncertain SRO writes.
 
-**Журнал всех заданий** covers all employees and input channels. Open it
-under **Документы** for cross-office work. **История загрузок** lists local
-file receipts. Selecting a batch leads directly to its scoped worklist.
+**История загрузок** is the shared file history reached from **Сверка** or
+**Общая загрузка**. It lists manual receipts for all employees. **Открыть
+задания** selects that operation. **Вся партия** opens its exact parent batch
+when available. Only a selected intake loads the task dashboard. Search never
+loads an office-wide review table.
 
 The worker can search SRO for a possible duplicate using the active
 employee session. It checks INN and name and verifies the returned identity.
@@ -121,13 +140,11 @@ external session, principal and task snapshot. Hints never authorize Add or
 Save. The submission repeats identity checks even after a clean search.
 
 Recognition proceeds on the server after each PDF is accepted. New common
-uploads also stop at field review. Older batch previews retain their recovery
-actions. **Загрузить PDF с компьютера** opens the local upload control.
-The workspace links to both debtor registries,
-appointments and mixed upload. The sidebar is the entry point for
-general section navigation. On small screens open **Разделы**. Keep
-contextual actions on the page when they open an upload control, carry
-forward a case or date, or return to a specific batch or OCR attempt.
+uploads stop at field review. Older batch previews retain their recovery
+actions. **Общая загрузка** handles file and folder input. The registry
+drop zones remain shortcuts for file intake. A failed KAD transfer can
+hand off a comparison request to general upload. A manually selected PDF
+keeps its own receipt. On small screens open **Разделы** to change sections.
 
 On desktop, select a name, case or date column in the debtor or assignment
 registry to sort the visible page. Select it again to reverse the order and
@@ -161,7 +178,7 @@ The personal intake history remains scoped to the employee's own receipts.
 KAD is the primary intake path. Both registries list pending KAD reviews
 above existing cards, using the destination stored during recognition.
 People go to **Физические лица** and companies and sole proprietors go to
-**Юрлица и ИП**. A **Требует проверки** row opens the source review and
+**Юрлица и ИП**. A **Сверить поля** link opens the source review and
 uses the same proposed fields. It is not eligible for appointment selection.
 Unclassified acts remain in KAD. Confirmation replaces the pending row with
 the internal card. There is no second copy of the pending identity.
@@ -188,9 +205,13 @@ Employees correct the fields and explicitly confirm or cancel. Confirmation
 may create or update an internal reviewed card under the
 normal duplicate and concurrency checks. OCR suggestions do not establish the
 debtor identity, authorize external actions, or replace review of the source.
-Use **Поиск в КАД** to reach the document list. To stop working
-on a particular import, use **Отклонить…** on its row and confirm. The office
-returns to the same list. Rejected imports retain the original and audit history.
+For a file import, open **История загрузок** and **Открыть задания**.
+Use **Отклонить…** on the row and confirm to return to the same list.
+For KAD, first open a pending personal act. **Отклонить…** opens a separate
+confirmation with access to the original. Rejection closes that shared task
+for every employee. The server rechecks the receipt, active version and
+review snapshot under the task lock. The original and history remain in
+**Закрыты**. Use **Отложить с правками** to pause personal work instead.
 
 In a person card, **Сохранить и выйти** saves the edits and returns to the
 registry.
@@ -239,8 +260,8 @@ a safe external assignment Add path are not qualified. An internal card or
 appointment must never be described as an external SRO record.
 
 For a new person card, review the original and the editable fields together.
-**Сохранить в нашей системе** keeps the result internal and returns KAD
-reviews to the pending list. **Сохранить в СРОАрбитре** authorizes a single
+**Сохранить у нас** keeps the result internal. In sequential review the
+next pending act opens automatically. **Сохранить в СРО** authorizes a single
 submission of these values, including corrections. This also stores the
 reviewed internal card. No screenshot confirmation follows. Recognition,
 opening a task and internal approval alone cannot authorize an external Save.

@@ -22,7 +22,6 @@ from ..services.artifacts import read_document
 from ..services.kad_import import ACT_DATE_CAPTION_UNVERIFIED, OFFICE_INSPECTION, SOURCE_KEY, STORED_PDF_DATE_CHECK, validate_source
 from ..services import bulk, kad_excel, kad_operations, kad_queue, kad_review
 from ..settings import settings
-from ..web.templates import templates
 from ..workers.queues import QueueUnavailable
 
 router = APIRouter(tags=["tasks"])
@@ -57,7 +56,7 @@ def results_excel(request: Request, page: int = 1, ready: bool = False,
                   user: User = Depends(current_user), db: Session = Depends(get_session)):
     history = bulk.personal_kad_history_page(db, user.id, min(max(page, 1), 100000),
                                               ready=ready, held=kad_review.held(request, user.id),
-                                              view=request.query_params.get("view"))
+                                              view=request.query_params.get("view"), export=True)
     return _excel_response(history["acts"])
 
 
@@ -71,18 +70,11 @@ def queue_excel(request: Request, employee: int = Form(...), token: str = Form(.
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from None
     ids = [int(row["task_url"].split("/")[-1]) for row in rows if row.get("task_url")]
-    history = bulk.personal_kad_history_page(db, user.id, 1, task_ids=ids, held=kad_review.held(request, user.id))
+    history = bulk.personal_kad_history_page(db, user.id, 1, task_ids=ids, held=kad_review.held(request, user.id), export=True)
     by_url = {f'/tasks/{act["task_id"]}': act for act in history["acts"]}
     return _excel_response([by_url.get(row.get("task_url"), {
         "case_number": row["caseNumber"], "act_date": row.get("actDate"), "status": "Приём PDF не подтверждён",
     }) for row in rows])
-
-
-@router.get("/kad-review/summary")
-def review_summary(request: Request, user: User = Depends(current_user), db: Session = Depends(get_session)):
-    overview = bulk.kad_overview(db, user.id, kad_review.held(request, user.id))
-    return templates.TemplateResponse(request, "_kad_summary.html", overview,
-                                      headers={"Cache-Control": "private, no-store"})
 
 
 @router.get("/kad-review/next")

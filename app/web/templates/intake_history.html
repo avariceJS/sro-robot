@@ -3,8 +3,8 @@
 {% block title %}История загрузок — СРО-робот{% endblock %}
 {% block content %}
 <header class="app-page-heading">
-  <div><h1>История загрузок</h1><p class="muted">Загрузки всех сотрудников</p></div>
-  <div class="actions"><a href="{{ url_for('intake_history_page').include_query_params(source='kad') }}">Мои поступления из КАД</a>
+  <div><h1>История загрузок</h1><p class="muted">Файлы всех сотрудников</p></div>
+  <div class="actions"><a href="{{ url_for('intake_history_page').include_query_params(source='kad') }}">← Сверка КАД</a>
     <a class="btn" data-variant="primary" href="/debtors/intake?registry=mixed#document-upload">{{ icon('mixed') }}Загрузить документы</a></div>
 </header>
 <form method="post" action="{{ url_for('intake_history_page') }}" class="panel filters app-filters search-only">
@@ -52,6 +52,9 @@
       </td>
       <td role="cell">
         <a class="btn" data-variant="primary" href="{{ url_for('tasks_page').include_query_params(intake=operation.operation_id) }}">Открыть задания</a>
+        {% if operation.batch_id %}
+        <a class="quiet-link" href="{{ url_for('upload_batch_work_page', batch_id=operation.batch_id) }}">Вся партия</a>
+        {% endif %}
         {% if operation.failed_count %}
         <a class="btn" data-variant="outline" href="{{ url_for('intake_ocr_attempts_page', operation_id=operation.operation_id) }}">Ошибки и попытки OCR ({{ operation.failed_count }})</a>
         {% endif %}

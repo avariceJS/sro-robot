@@ -46,9 +46,9 @@ def held(request, user_id):
 
 
 _REVIEW_FOCUS = {
-    "name": "ФИО", "role": "роль должника", "inn": "ИНН", "address": "адрес",
-    "kind": "тип адреса", "case": "номер дела", "date": "дата акта", "source": "оригинал",
-    "changed": "правки", "conflict": "расхождения",
+    "name": "ФИО", "inn": "ИНН", "address": "адрес",
+    "kind": "тип адреса", "case": "номер дела", "date": "дату акта",
+    "changed": "внесённые правки",
 }
 
 
@@ -59,9 +59,15 @@ def report(task):
             (task.recognized.get(name) or {}).get("value") or "").strip()
             for name, value in task.values.items() if name != "snils"):
         reasons.append("changed")
+    # Without a debtor section the ownership check also flags every identifier
+    # in that section. Keep the individual checks in the export and at the fields.
+    focus = [key for key in reasons if key in _REVIEW_FOCUS]
+    if "role" in reasons:
+        focus = [key for key in focus if key not in ("name", "inn", "address", "kind")]
     return {
         "reasons": [LABELS[key] for key in reasons if key in LABELS],
-        "focus": [_REVIEW_FOCUS[key] for key in reasons if key in _REVIEW_FOCUS],
+        "check_owner": "role" in reasons,
+        "focus": [_REVIEW_FOCUS[key] for key in focus],
         "second_matches": evidence.get("second") == "same",
         "second": {"same": "Повторный разбор совпал", "different": "Есть расхождения",
                    "unavailable": "Повторный разбор недоступен"}.get(evidence.get("second"), ""),
@@ -151,8 +157,6 @@ def hints(db, user_id: int, batch):
 def describe(task, hint, deferred, *, local=False):
     decision = task.browser_decision
     details = report(task)
-    if task.scenario == "person_card" and task.status == TaskStatus.needs_review:
-        details["missing_inn"] = any(row.attr == "inn" and not row.value.strip() for row in fields.review_fields(task))
     existing = (task.preview_destination or {}).get("existing") if decision == "existing_found" else hint
     url = existing if tasks._verified_person_record_url(existing) else None
     if task.status in (TaskStatus.new, TaskStatus.recognizing):

@@ -56,10 +56,18 @@ def assert_active_section(page, expected: str) -> None:
 
 
 def open_upload_results(page, file_count: int) -> list[int]:
-    label = "Список заданий" if file_count == 1 else f"Открыть задания для {file_count} файлов"
-    page.get_by_role("link", name=label, exact=True).click(timeout=30000)
-    page.wait_for_url("**/debtors/intake?intake=*")
-    return [int(item) for item in parse_qs(urlsplit(page.url).query)["intake"][0].split(",")]
+    label = "Открыть документ" if file_count == 1 else "Открыть результаты"
+    page.locator("#document-upload-status").get_by_role("link", name=label, exact=True).click(timeout=30000)
+    if file_count == 1:
+        page.wait_for_url("**/tasks/*?intake=*")
+        ids = parse_qs(urlsplit(page.url).query)["intake"]
+    else:
+        page.wait_for_url("**/upload-batches/*/work")
+        ids = page.locator("a[data-operation-id]").evaluate_all("links => links.map(link => link.dataset.operationId)")
+    if not ids or not all(item.isdigit() for item in ids):
+        raise AssertionError("Missing intake receipt")
+    page.goto(urljoin(page.url, "/debtors/intake?intake=" + ",".join(ids)))
+    return [int(item) for item in ids]
 
 
 def wait_batch(operation_ids: list[int], expected_count: int, timeout: float = 1200) -> list[Task]:
@@ -192,7 +200,7 @@ def main() -> int:
         page = context.new_page()
         page.goto(base + "/debtors/intake", wait_until="networkidle")
         assert_active_section(page, "Поиск в КАД")
-        page.locator("#kad-manual-upload").click()
+        page.get_by_role("link", name="Общая загрузка", exact=True).click()
         page.locator('input[name="files"]').set_input_files(intake_paths)
         page.get_by_role("button", name="Загрузить").click()
         operation_ids = open_upload_results(page, expected_task_count)
@@ -391,7 +399,7 @@ def main() -> int:
 
         replay_page = context.new_page()
         replay_page.goto(base + "/debtors/intake", wait_until="networkidle")
-        replay_page.locator("#kad-manual-upload").click()
+        replay_page.get_by_role("link", name="Общая загрузка", exact=True).click()
         replay_page.locator('input[name="files"]').set_input_files(intake_paths)
         replay_page.get_by_role("button", name="Загрузить").click()
         replay_operation_ids = open_upload_results(replay_page, expected_task_count)
@@ -428,7 +436,7 @@ def main() -> int:
                 )
             repeat_page = context.new_page()
             repeat_page.goto(base + "/debtors/intake", wait_until="networkidle")
-            repeat_page.locator("#kad-manual-upload").click()
+            repeat_page.get_by_role("link", name="Общая загрузка", exact=True).click()
             repeat_page.locator('input[name="files"]').set_input_files(
                 str(args.corpus / repeated_source_item["filename"])
             )
@@ -488,7 +496,7 @@ def main() -> int:
         replay_page.wait_for_url("**/tasks/*")
         if parse_qs(urlsplit(replay_page.url).query).get("intake") != [intake_value]:
             raise AssertionError("Review did not preserve the exact replayed upload context")
-        assert_active_section(replay_page, "Общая загрузка")
+        assert_active_section(replay_page, "Сверка")
         preview_response = preview_response_info.value
         replay_page.locator('#source-image[data-loaded-page="1"]').wait_for()
         raster_readback = replay_page.request.get(preview_response.url)
@@ -591,7 +599,7 @@ def main() -> int:
                     entity_paths.append(pdf_path)
                 entity_page = context.new_page()
                 entity_page.goto(base + "/debtors/intake", wait_until="networkidle")
-                entity_page.locator("#kad-manual-upload").click()
+                entity_page.get_by_role("link", name="Общая загрузка", exact=True).click()
                 entity_page.locator('input[name="files"]').set_input_files([str(path) for path in entity_paths])
                 entity_page.get_by_role("button", name="Загрузить").click()
                 entity_operation_ids = open_upload_results(entity_page, len(entity_browser_cases))
