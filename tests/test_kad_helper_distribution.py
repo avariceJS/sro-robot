@@ -66,7 +66,7 @@ class KadHelperDistributionTests(unittest.TestCase):
         with ZipFile(BytesIO(raw)) as archive:
             self.assertEqual(set(archive.namelist()), set(FILES))
             manifest = json.loads(archive.read('manifest.json'))
-            self.assertEqual(manifest['version'], '0.3.13')
+            self.assertEqual(manifest['version'], '0.3.14')
             self.assertEqual(manifest['permissions'], ['storage', 'debugger', 'webRequest'])
             self.assertIn('http://localhost/*', manifest['host_permissions'])
             self.assertIn('person-office.js', next(item['js'] for item in manifest['content_scripts']
@@ -80,7 +80,7 @@ class KadHelperDistributionTests(unittest.TestCase):
         for browser in ('chrome', 'edge', 'firefox'):
             with self.subTest(browser=browser), ZipFile(BytesIO(store_archive(browser))) as archive:
                 manifest = json.loads(archive.read('manifest.json'))
-                self.assertEqual(manifest['version'], '0.3.13')
+                self.assertEqual(manifest['version'], '0.3.14')
                 self.assertEqual(set(archive.namelist()), set(FILES) - {'README.md', 'person-office.js', 'person-preview.js'})
                 self.assertEqual(manifest['host_permissions'], ['https://kad.arbitr.ru/*', STORE_ORIGIN + '/*'])
                 service = next(item for item in manifest['content_scripts'] if 'service.js' in item['js'])

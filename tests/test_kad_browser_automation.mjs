@@ -929,3 +929,42 @@ test('undated searches advance past empty pages and stop at the first page with 
   assert.deepEqual(result.candidates.map(item => item.href), [links[1].href]);
   assert.equal(result.inventoryComplete, false);
 });
+
+test('selective chronology leaves other instances closed only for an explicit choice', async () => {
+  for (const inspectSingle of [false, true]) {
+    const doc = makeDoc({href: CARD, title: CASE, bodyText: CASE});
+    const first = chronology(doc, CASE, [link(doc, 'First act', pdfUrl())]);
+    const second = chronology(doc, CASE, [link(doc, 'Other act', pdfUrl(CARD_ID, DOC_ID, 'other.pdf'))]);
+    const heading = new Element(CASE);
+    heading.ownerDocument = doc;
+    doc.querySelectorAll = selector => selector === 'h1, h2, h3, h4, [role=heading]' ? [heading]
+      : selector === '.b-chrono-item-header' ? [first.header, second.header] : [];
+    const result = await kad.runCard(doc, CASE, {...quickOptions(), selective: true, inspectSingle});
+    assert.equal(first.toggle.clicks, 1);
+    assert.equal(second.toggle.clicks, Number(inspectSingle));
+    assert.equal(!!result.moreInstances, !inspectSingle);
+    assert.equal(result.candidates.length, inspectSingle ? 2 : 1);
+    const all = await kad.runCard(doc, CASE, quickOptions());
+    assert.equal(all.candidates.length, 2);
+    assert.equal(first.toggle.clicks, 1);
+    assert.equal(second.toggle.clicks, 1);
+  }
+});
+
+test('selective chronology keeps looking when the visible date does not match', async () => {
+  for (const date of ['2024-02-29', '2024-02-28']) {
+    const {doc, options} = pagedChronology(['29.02.2024']);
+    const other = link(doc, 'Other matching act', pdfUrl(CARD_ID, DOC_ID, 'other.pdf'));
+    const event = new Element('', {'data-date': '28.02.2024'});
+    event.querySelector = () => null;
+    other.closest = () => event;
+    const extra = chronology(doc, CASE, [other]);
+    const original = doc.querySelectorAll;
+    doc.querySelectorAll = selector => selector === '.b-chrono-item-header'
+      ? [...original(selector), extra.header] : original(selector);
+    const result = await kad.runCard(doc, CASE, {...options, requestedDate: date, selective: true});
+    assert.equal(extra.toggle.clicks, Number(date === '2024-02-28'));
+    assert.ok(result.candidates.some(item => item.actDate === date));
+    assert.equal(!!result.moreInstances, date === '2024-02-29');
+  }
+});

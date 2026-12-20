@@ -37,7 +37,7 @@
       {{ tab('kad-list-input', 'Несколько дел или Excel') }}
     </nav>
     <div role="tabpanel" id="kad-single" aria-labelledby="kad-single-tab" tabindex="0">
-  <form id="kad-browser-search" data-kad-inspect-single="1" data-kad-verify-pdf-date="1" data-kad-employee="{{ user.id }}" data-kad-import-employee="1" action="{{ url_for('tasks_page') }}" method="get">
+  <form id="kad-browser-search" data-kad-reuse="1" data-kad-inspect-single="1" data-kad-verify-pdf-date="1" data-kad-employee="{{ user.id }}" data-kad-import-employee="1" action="{{ url_for('tasks_page') }}" method="get">
     {% if kad_retry_case and not kad_choose_another %}<p class="muted">Сверьте номер дела и дату с PDF.</p>{% endif %}
     <div class="kad-search-fields">
       <label for="kad-case-number">Номер дела

@@ -511,8 +511,7 @@
       .filter(node => visibleOutsideHelper(node, doc));
   }
 
-  function currentChronologyPage(doc, caseNumber) {
-    const sections = chronologySections(doc, caseNumber);
+  function currentChronologyPage(doc, caseNumber, sections = chronologySections(doc, caseNumber)) {
     if (sections.some(section => !section.expanded || !visibleOutsideHelper(section.items, doc))) return null;
     return chronologyPage(doc, sections)?.number ?? null;
   }
@@ -541,15 +540,19 @@
         if (!parsedCard || identity.card?.cardId !== parsedCard.cardId) fail("card-identity", "KAD card URL changed during verification");
         if (identity.ok) {
           identityVerified = true;
-          const sections = chronologySections(doc, q);
-          if (sections.length) {
-            for (const section of sections) {
-              if (!section.expanded && section.toggle && !clicked.has(section.toggle) && typeof section.toggle.click === "function") {
-                clicked.add(section.toggle);
-                didClick = true;
-                section.toggle.click();
-              }
-            }
+          const all = chronologySections(doc, q);
+          if (all.length) {
+            const closed = all.filter(section => !section.expanded);
+            const sections = options.selective ? all.filter(section => section.expanded) : all;
+            const expand = section => {
+              if (!section?.toggle || clicked.has(section.toggle) || typeof section.toggle.click !== "function") return;
+              clicked.add(section.toggle);
+              didClick = true;
+              inventorySignature = null;
+              section.toggle.click();
+            };
+            if (!options.selective) closed.forEach(expand);
+            else if (!sections.length) expand(closed[0]);
             const candidates = collectOpenChronologyCandidates(doc, q, parsedCard.href, sections);
             if (candidates) {
               const page = chronologyPage(doc, sections);
@@ -580,8 +583,13 @@
                   pagesAdvanced += 1;
                   didClick = true;
                   page.next.click();
+                } else if (options.selective && closed.length && (!candidates.length ||
+                    (requestedDate && !candidates.some(item => item.actDate === requestedDate)) ||
+                    (options.inspectSingle && candidates.length === 1))) {
+                  pageTransition = null;
+                  expand(closed[0]);
                 } else if (candidates.length) {
-                  return { state: "candidates", cardUrl: parsedCard.href, cardId: parsedCard.cardId, candidates, inventoryComplete: false, selectionRequired: true,
+                  return { ...(closed.length ? {moreInstances: true} : {}), state: "candidates", cardUrl: parsedCard.href, cardId: parsedCard.cardId, candidates, inventoryComplete: false, selectionRequired: true,
                     ...(page ? {chronologyPage: page.number} : {}) };
                 }
               }
@@ -598,5 +606,5 @@
 
   return { KadAutomationError, normalizeCase, validateCardUrl, inspectPage, installScriptErrorMonitor,
     snapshot, resultStateChanged, exactFreshIds, collectExactCaseLinks, collectPdfCandidates,
-    collectOpenChronologyCandidates, currentChronologyPage, searchControls, runSearch, runCard };
+    chronologySections, collectOpenChronologyCandidates, currentChronologyPage, searchControls, runSearch, runCard };
 });

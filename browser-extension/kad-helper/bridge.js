@@ -164,6 +164,15 @@
       await cleanup(sender.tab.id, binding, {taskUrl: message.taskUrl, cooldown: message.cooldown === true});
       return {ok: true};
     }
+    if (message.type === 'bridge-expand') {
+      if (binding.terminalReason || job?.phase !== 'documents' || !job.moreInstances || job.selectedUrl)
+        throw new Error('invalid_selection');
+      const response = await api.tabs.sendMessage(binding.tabId, {
+        type: 'service-expand', requestId: job.requestId,
+      }, {frameId: 0});
+      if (!response?.ok) throw new Error('invalid_selection');
+      return {phase: 'card'};
+    }
     if (message.type === 'bridge-select') {
       if (binding.terminalReason || job?.phase !== 'documents' || job.selectedUrl || P.inspectSingle(job) || job.candidateInventoryComplete !== false) throw new Error('invalid_selection');
       const selection = P.documentSelection(job.candidates || [], job.actDate, message.url, false, job.verifyPrintedDate);
@@ -203,11 +212,14 @@
     if (!status.flowControl && (job.gatewayResume || active?.retry ||
         (loading && job.searchClaimedAt && Date.now() - job.searchClaimedAt >= 15000)))
       status.flowControl = 'slow';
-    if (status.phase === 'acquiring' && active?.requestId === job.requestId && active.retry)
-      status.notice = 'КАД временно недоступен. Жду выдачу выбранного PDF…';
+    if (status.phase === 'acquiring' && active?.requestId === job.requestId) {
+      if (active.pacing) status.notice = 'Жду очереди загрузки PDF…';
+      else if (active.retry) status.notice = 'КАД временно недоступен. Жду выдачу выбранного PDF…';
+    }
     if (status.phase === 'documents')
       Object.assign(status, {caseNumber: job.caseNumber, requestedDate: job.actDate || null,
         ...(job.verifyPrintedDate ? {verifyPrintedDate: true} : {}),
+        ...(job.moreInstances ? {moreInstances: true} : {}),
         candidateInventoryComplete: false,
         candidates: job.candidates.map(({url, label, actDate}) => ({url, label, ...(actDate ? {actDate} : {})}))});
     if (job.phase === 'prepared' && Date.now() - job.startedAt >= 8000)
@@ -244,6 +256,25 @@
     }
     for (let attempt = 0; ; attempt++) {
       try {
+        // Wait before attaching to a tab. No KAD request is made while waiting.
+        while (true) {
+          if (signal.aborted) throw new Error('acquisition_cancelled');
+          const slot = await globalThis.SroKadSearchPause('pdf');
+          if (slot.retryAt) throw new Error('search-limit');
+          if (!slot.waitMs) break;
+          active.pacing = true;
+          await new Promise(resolve => setTimeout(resolve, slot.waitMs));
+        }
+        if (active.pacing && !failure) {
+          const proof = await api.tabs.sendMessage(tabId, {
+            type: 'pdf-current', requestId: job.requestId, url: job.selectedUrl,
+          }, {frameId: 0}).catch(() => null);
+          if (!proof?.ok) throw new Error(['challenge', 'rate-limited', 'search-limit'].includes(proof?.code)
+            ? proof.code : 'document_changed');
+        }
+        active.pacing = false;
+        const office = await api.tabs.get(job.bridge.serviceTab);
+        if (signal.aborted || serviceURL(office.url) !== job.bridge.origin) throw new Error('service_left');
         return await globalThis.SroKadNativePdf.capture({tabId, url: job.selectedUrl, signal,
           ...(failure ? {canNavigate} : {})});
       } catch (error) {
@@ -276,8 +307,6 @@
     controllers.set(tabId, controller);
     const active = {requestId: job.requestId, pageUrl: job.directUrl || job.cardUrl, selectedUrl: job.selectedUrl};
     acquisitions.set(tabId, active);
-    const owner = await api.tabs.get(job.bridge.serviceTab);
-    if (controller.signal.aborted || serviceURL(owner.url) !== job.bridge.origin) throw new Error('service_left');
     const bytes = await captureSelected(job, tabId, active, controller.signal);
     if (bytes.length > MAX) throw new Error('pdf_too_large');
     if (new TextDecoder().decode(bytes.slice(0, 5)) !== '%PDF-') throw new Error('not_pdf');

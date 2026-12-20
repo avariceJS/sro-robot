@@ -102,7 +102,10 @@ async function harness({initialPending = null, resumed = null, receiptQueue = []
       if (response instanceof Error) throw response;
       return response;
     }
-    if (url === '/kad-helper/import') {
+    if (url === '/kad-helper/saved') return {ok: true, json: async () => ({
+      acts: [{task: 91, label: 'Synthetic document', date: '2026-04-03'}],
+    })};
+    if (url === '/kad-helper/import' || url === '/kad-helper/reuse') {
       const response = importQueue.length ? importQueue.shift() : new Error('synthetic unknown POST result');
       if (response instanceof Error) throw response;
       return response;
@@ -1029,4 +1032,36 @@ test('batch 429 holds new work, checks receipts before retry, and respects pause
     if (['resume', 'receipt'].includes(mode)) assert.match(queue.control('state').textContent, /2 из 2/);
     else assert.match(queue.control('state').textContent, /Можно продолжить/);
   }
+});
+
+test('explicit saved act opens the existing task with no KAD search or PDF transfer', async () => {
+  const h = await harness({employee: '7', importQueue: [{ok: true, json: async () => ({task_url: '/tasks/91'})}]});
+  h.form.dataset.kadReuse = '1';
+  const submitted = h.submit();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.match(h.choices.children[1].textContent, /03.04.2026.*Synthetic document.*91/);
+  h.choices.children[1].listeners.click();
+  await submitted;
+  assert.deepEqual(h.location.assigned, ['/tasks/91']);
+  assert.deepEqual(h.requests.map(r => r.url), ['/kad-helper/saved', '/kad-helper/reuse']);
+  assert.equal(h.requests[1].options.body.get('task_id'), '91');
+  assert.equal(h.messages.some(m => m.type === 'bridge-start'), false);
+});
+
+test('queue binds a saved act choice to the row receipt without a browser search', async () => {
+  const queue = queueFixture();
+  const h = await harness({queue, employee: '7', importQueue: [{ok: true, json: async () => {
+    queue.items[0].task_url = '/tasks/91';
+    return {task_url: '/tasks/91'};
+  }}]});
+  h.form.dataset.kadReuse = '1';
+  queue.control('list').value = CASE;
+  await queue.click('start');
+  const started = queue.click('start');
+  await new Promise(resolve => setImmediate(resolve));
+  h.choices.children[1].listeners.click();
+  await started;
+  assert.equal(h.requests.find(r => r.url === '/kad-helper/reuse').options.body.get('run'), RUN);
+  assert.equal(h.messages.some(m => m.type === 'bridge-start'), false);
+  assert.equal(queue.control('start').hidden, true);
 });

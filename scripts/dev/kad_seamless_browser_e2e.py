@@ -214,7 +214,7 @@ def inspect_package(directory: Path, *, legacy: bool = False) -> dict[str, objec
         # real page's update-required branch without substituting a fake bridge.
         manifest["version"] = "0.2.12"
         manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    if manifest.get("version") != ("0.2.12" if legacy else "0.3.13"):
+    if manifest.get("version") != ("0.2.12" if legacy else "0.3.14"):
         raise AssertionError("Packaged helper version did not match the expected production pin")
     if manifest.get("host_permissions") != ["https://kad.arbitr.ru/*", OFFICE_ORIGIN + "/*"]:
         raise AssertionError("Store package includes a host other than canonical office and KAD origins")
@@ -815,6 +815,19 @@ def main() -> int:
                 history_context.close()
                 results["receipt_after_tab_closed"] = "fresh tab reopened only the signed-in employee's accepted act"
 
+                # Reuse the saved version first, then exercise a fresh search below.
+                before_reuse = fixture_counts.copy()
+                prod_page.goto(OFFICE_ORIGIN + "/debtors/intake", wait_until="domcontentloaded")
+                wait_for_status(prod_page, "Помощник подключён и совместим")
+                expand_single_search(prod_page)
+                case_input.fill(CASE)
+                date_input.fill(ACT_DATE)
+                submit.click()
+                candidates.get_by_role("button", name=re.compile(r"Использовать .*№" + str(task_id) + "$")).click()
+                prod_page.wait_for_url(f"**/tasks/{task_id}")
+                assert fixture_counts == before_reuse
+                results["saved_act"] = "opened the selected task without a KAD request"
+
                 # Exercise a wrong date and a separate explicit replay through the same form.
                 for requested_date in ("2026-02-11", ACT_DATE):
                     prod_page.goto(OFFICE_ORIGIN + "/debtors/intake", wait_until="domcontentloaded")
@@ -828,6 +841,7 @@ def main() -> int:
                         if fixture_counts["pdf"] != 1:
                             raise AssertionError("A different requested date opened a PDF")
                     else:
+                        candidates.get_by_role("button", name="Найти свежий документ в КАД").click()
                         selected_row.get_by_role("button", name="Выбрать этот PDF для распознавания").click(timeout=45000)
                         prod_page.wait_for_url(f"**/tasks/{task_id}", timeout=35000)
                         with SessionLocal() as db:

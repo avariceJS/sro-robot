@@ -59,7 +59,7 @@
     return {candidate: matches[0], reason: date ? 'unique_act_date' : 'only_visible_document'};
   }
   function inspectSingle(job) {
-    return job.inspectSingle === true && !!job.bridge && !job.actDate &&
+    return !job.moreInstances && job.inspectSingle === true && !!job.bridge && !job.actDate &&
       job.candidateInventoryComplete === false && job.candidates?.length === 1;
   }
   function documentSelection(candidates, requestedDate, selectedUrl, automatic, verifyPrintedDate = false) {

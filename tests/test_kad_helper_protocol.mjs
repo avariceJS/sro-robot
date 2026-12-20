@@ -361,7 +361,7 @@ test('Chrome reports person preview support only on local office record pages', 
 
 test('extension manifest declares compatible dual MV3 background formats and the Chrome debugger permission', async () => {
   const manifest = JSON.parse(await readFile(new URL('manifest.json', ROOT), 'utf8'));
-  assert.equal(manifest.version, '0.3.13');
+  assert.equal(manifest.version, '0.3.14');
   assert.equal(manifest.minimum_chrome_version, '121');
   assert.equal(manifest.browser_specific_settings.gecko.strict_min_version, '128');
   assert.deepEqual(manifest.background.scripts, ['protocol.js', 'native-pdf.js', 'bridge.js', 'person-preview.js', 'background.js']);
@@ -881,4 +881,28 @@ test('two loaded tabs cannot submit together and only a healthy response shorten
   await network.request(event);
   await network.response({...event, statusCode: 200});
   assert.equal(pace().nextAt - pace().claimedAt, 5000);
+});
+
+test('PDF navigation shares the card gate and PDF 429 applies Retry-After to subsequent cards', async () => {
+  const h = await harness({nativeCapture: async () => { throw Object.assign(new Error('rate-limited'), {retryAfter: '240'}); }});
+  const pause = h.context.SroKadSearchPause;
+  assert.ok((await pause(true)).claimedAt);
+  assert.ok((await pause('pdf')).waitMs > 0);
+  h.stored.delete('kadSearchPace');
+  assert.ok((await pause('pdf')).claimedAt);
+  assert.ok((await pause(true)).waitMs > 0);
+  h.stored.delete('kadSearchPace');
+  const origin = 'http://localhost:8000';
+  h.tabs.set(44, {id: 44, url: origin + '/'});
+  h.stored.set('service:44', {requestId: RUN, tabId: 1, origin});
+  h.stored.set('kad:1', {
+    requestId: RUN, caseNumber: CASE, phase: 'documents', startedAt: Date.now(),
+    bridge: {serviceTab: 44, origin}, cardUrl: CARD, candidateInventoryComplete: false,
+    candidates: [{url: PDF, label: 'Synthetic act'}], selectedUrl: PDF, selectionReason: 'employee_selected_visible_document',
+  });
+  const start = Date.now();
+  const response = await h.send({type: 'acquire', requestId: RUN}, h.sender(1, {url: CARD}));
+  assert.equal(response.code, 'rate-limited');
+  assert.equal(h.stored.get('kad:1').flowControl, 'stop');
+  assert.ok((await pause(true)).retryAt >= start + 240000);
 });

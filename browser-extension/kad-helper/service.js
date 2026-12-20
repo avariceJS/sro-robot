@@ -161,7 +161,7 @@
       return taskURL(await response.json());
     }
     async function complete(url) {
-      await send('bridge-finish', pending.requestId, {taskUrl: url}).catch(() => {});
+      if (!pending.local) await send('bridge-finish', pending.requestId, {taskUrl: url}).catch(() => {});
       pending = null; save();
       if (queueBusy) {
         completedRow = url;
@@ -247,7 +247,7 @@
       const candidates = Array.isArray(result.candidates) ? result.candidates : [];
       const verifyPrintedDate = result.verifyPrintedDate === true && !!result.requestedDate &&
         !candidates.some(item => item.actDate === result.requestedDate);
-      const signature = JSON.stringify([result.caseNumber, result.requestedDate, verifyPrintedDate, candidates]);
+      const signature = JSON.stringify([result.caseNumber, result.requestedDate, verifyPrintedDate, result.moreInstances, candidates]);
       if (signature === candidateSignature) return;
       candidateSignature = signature;
       choices.replaceChildren();
@@ -337,6 +337,23 @@
         (button.disabled ? otherDocuments : choices).append(row);
       }
       if (otherCount) choices.append(otherDocuments);
+      if (result.moreInstances) {
+        const expand = document.createElement('button');
+        expand.className = 'btn-secondary';
+        expand.type = 'button';
+        expand.textContent = 'Показать остальные инстанции';
+        expand.addEventListener('click', async () => {
+          if (expand.disabled || selectedAt || !pending || pending.cancelRequested || candidateSignature !== signature ||
+              (progress && (waiting.keys().next().value !== lane || progress.blocked()))) return;
+          for (const other of choices.querySelectorAll('button')) other.disabled = true;
+          status.textContent = 'Раскрываю остальные инстанции в той же карточке…';
+          try {
+            await send('bridge-expand', pending.requestId);
+            dismiss();
+          } catch (error) { candidateError = error; }
+        });
+        choices.append(expand);
+      }
       if (candidates.some(matchesDate) || progress) {
         const cancel = document.createElement('button');
         cancel.className = 'btn-secondary';
@@ -484,6 +501,46 @@
       save();
       return known;
     }
+    async function chooseSaved(params, row) {
+      const response = await fetch('/kad-helper/saved', {method: 'POST', credentials: 'same-origin',
+        redirect: 'error', body: params, signal: AbortSignal.timeout(15000)});
+      if (!response.ok) throw new Error('Не удалось проверить сохранённые акты. Обновите страницу.');
+      const {acts} = await response.json();
+      if (!acts.length) return null;
+      const intro = document.createElement('p');
+      intro.className = 'kad-choices-intro';
+      intro.textContent = 'Дело ' + params.get('case_number') + '. В Office есть сохранённые PDF. В КАД могут быть обновления.';
+      choices.append(intro);
+      let selection;
+      function option(title, value) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'kad-candidate-action';
+        button.textContent = title;
+        button.addEventListener('click', event => {
+          if (selection !== undefined || event?.detail > 1 || progress?.blocked() ||
+              (progress && waiting.keys().next().value !== lane)) return;
+          selection = value;
+        });
+        choices.append(button);
+      }
+      for (const act of acts) {
+        const action = params.get('reprocess') === 'true' ? 'Распознать заново' : 'Использовать';
+        const date = act.date ? act.date.split('-').reverse().join('.') : 'без даты';
+        option(action + ' · ' + date + ' · ' + act.label + ' · №' + act.task, act.task);
+      }
+      option('Найти свежий документ в КАД', null);
+      option(row ? 'Отложить это дело' : 'Отменить', false);
+      if (progress) {
+        progress.stage('Выберите источник');
+        waiting.set(lane, choices);
+        if (waiting.size === 1) present();
+      }
+      while (selection === undefined && !progress?.blocked()) await pause(150);
+      dismiss();
+      return selection;
+    }
+
     async function search(row = null, beforeTransfer = null, deferChoices = false) {
       if (busy) return;
       busy = true;
@@ -523,16 +580,55 @@
         if (pending) {
           const known = await receipt(keyFor(pending.requestId));
           if (known) { await complete(known); return; }
+          if (pending.local) throw new Error('Приём сохранённого акта пока не подтверждён.');
         } else {
           const query = searchQuery(caseNumber, actDate);
+          const reprocess = !row && form.elements.kad_reprocess?.checked === true;
+          let stored = null, params;
+          if (employee && form.dataset.kadReuse === '1' && !verifyPrintedDate && !manual) {
+            params = new URLSearchParams({employee, case_number: protocol.normalizeCase(caseNumber),
+              act_date: actDate || '', reprocess: String(reprocess)});
+            stored = await chooseSaved(params, row);
+            if (stored === false || progress?.blocked()) {
+              if (row) completedRow = {deferred: true};
+              status.textContent = 'Поиск отменён.';
+              return;
+            }
+            if (!row && (form.elements.case_number.value !== caseNumber ||
+                (form.elements.act_date?.value || null) !== actDate || form.elements.kad_manual_pick?.checked !== manual ||
+                (form.elements.kad_reprocess?.checked === true) !== reprocess))
+              throw new Error('Параметры изменились. Запустите поиск заново.');
+          }
           pending = {
             requestId: row?.requestId || crypto.randomUUID(),
             importStarted: false,
-            reprocess: !row && form.elements.kad_reprocess?.checked === true,
+            reprocess,
             ...(employee ? {employee} : {}),
             ...(row ? {queue: true} : query ? {query} : {}),
           };
           if (form.elements.kad_reprocess) form.elements.kad_reprocess.disabled = true;
+          if (stored) {
+            params.set('run', pending.requestId);
+            params.set('task_id', String(stored));
+            if (beforeTransfer) {
+              const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode('saved:' + stored));
+              releaseFirstTransfer = beforeTransfer(Array.from(new Uint8Array(hash), n => n.toString(16).padStart(2, '0')).join(''));
+            }
+            pending.local = pending.importStarted = true;
+            save();
+            posted = true;
+            const response = await fetch('/kad-helper/reuse', {method: 'POST', body: params,
+              credentials: 'same-origin', redirect: 'error', signal: AbortSignal.timeout(30000)});
+            if ([409, 422].includes(response.status)) {
+              releaseFirstTransfer?.();
+              pending = null; save();
+              if (!queueBusy && form.elements.kad_reprocess) form.elements.kad_reprocess.disabled = false;
+              throw new Error('Акт или учётная запись изменились. Проверьте задание или выберите PDF вручную.');
+            }
+            if (!response.ok) throw new Error('Проверьте приём сохранённого акта.');
+            await complete(taskURL(await response.json()));
+            return;
+          }
           save();
           admission = await startSearch();
         }

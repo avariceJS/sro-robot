@@ -128,6 +128,26 @@ docket and requested date for comparison in review. It does not create an
 automatic KAD receipt. Access barriers stop the list, and uncertain imports
 must be reconciled before the helper offers a manual repeat.
 
+### Reuse and selective loading (0.3.14)
+
+An Office form advertising `data-kad-reuse` checks the current employee's
+receipts before a new single or list search. Offer up to ten recent PDF
+versions with the same docket and requested date (including no date).
+Show the task, title and available date. The employee can choose a fresh
+search because KAD may replace bytes at the same URL. Manual selection and
+printed-date checks use the fresh path.
+
+On reuse, verify the stored PDF and its digest, check the selected version
+under the source lock and bind the request receipt to the existing task.
+No KAD or recognition request is needed. Explicit reprocessing creates a
+linked run from the same PDF. An uncertain transfer requires receipt checks.
+
+On a direct card, read expanded instances first. Expand one more if there
+is no matching act or a single visible result would trigger automatic
+inspection. Require explicit choice on partial lists. **Показать остальные
+инстанции** expands the remaining sections in place. Never treat a partial
+inventory as complete. Printed-date checks keep the full search path.
+
 ### Direct Office navigation (0.3.13)
 
 Single and list requests use the same public `/Card?number=<docket>` URL.
@@ -144,13 +164,16 @@ not authorize trying a different route.
 
 ### Shared search backoff (Chrome and Edge)
 
-Direct navigations use the same gate as the existing form path. Admission
+Card loads, form searches and selected PDF navigations share a profile gate.
+Before a delayed PDF navigation, revalidate the choice in its original tab.
+A PDF 429 stops the list, holds new requests for at least 60 seconds or
+longer per Retry-After, and never authorizes another PDF as a probe.
+The page's own resources and chronology requests are outside this gate. Admission
 precedes opening the tab. While waiting, only local extension messages run.
 Browsers without confirmed response events keep the longer interval.
 
-Space requests across tabs in a profile. Start
-immediately on an idle profile. Leave 15 seconds between claims while a
-response is outstanding, shortening to five after a confirmed HTTP 200.
+Start immediately on an idle profile. A card claim reserves 15 seconds,
+shortening to five after a confirmed HTTP 200. A PDF reserves five seconds.
 Keep the longer interval for ten minutes after a rate limit. Preparing
 another tab and reviewing an existing choice can overlap this wait.
 

@@ -11,6 +11,11 @@ to the authenticated office service. The browser retains an encrypted plan
 and recovery markers in office site storage, with no PDF bytes. Restore in
 the same browser profile. Accepted rows are checked against office receipts.
 
+Version 0.3.14 offers explicit reuse of a saved Office task before opening
+KAD. A fresh search loads instances on demand and allows full expansion
+in the same card. The profile shares admission for card and PDF requests.
+A PDF 429 stops acquisition and carries Retry-After into that gate.
+
 Version 0.3.13 opens the public KAD card by docket number for both single
 requests and lists. Office does not need a KAD home page or Find submission.
 The helper checks the docket in the page and obtains the case ID from print

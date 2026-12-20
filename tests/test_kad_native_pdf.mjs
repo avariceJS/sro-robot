@@ -216,8 +216,8 @@ test('scans every HTML chunk including markers split across boundaries and keeps
     const h = await harness();
     const pending = h.capture({tabId: 7, url: PDF_URL});
     beginFinalResponse(h);
-    h.headers.fire(details({url: PDF_REDIRECT, statusCode: status}));
-    await assert.rejects(pending, new RegExp(status === 429 ? 'rate-limited' : 'challenge'));
+    h.headers.fire(details({url: PDF_REDIRECT, statusCode: status, responseHeaders: [{name: 'Retry-After', value: '170'}]}));
+    await assert.rejects(pending, status === 429 ? {message: 'rate-limited', retryAfter: '170'} : /challenge/);
   }
 });
 

@@ -117,6 +117,43 @@ def docket_queue(
     return JSONResponse(state, headers={"Cache-Control": "no-store"})
 
 
+@router.post("/kad-helper/saved")
+def saved_acts(employee: int = Form(...), case_number: str = Form(..., max_length=64),
+               act_date: str = Form("", max_length=10), reprocess: bool = Form(False),
+               user: User = Depends(current_user), db: Session = Depends(get_session)):
+    if employee != user.id:
+        raise HTTPException(409, "Учётная запись изменилась.")
+    offers = [offer for _, source, offer in kad_operations.saved_acts(db, user.id, case_number, act_date or None)
+              if not reprocess or source["selectionReason"] != OFFICE_INSPECTION]
+    return JSONResponse({"acts": offers}, headers={"Cache-Control": "no-store"})
+
+
+@router.post("/kad-helper/reuse")
+def reuse_act(request: Request, employee: int = Form(...), case_number: str = Form(..., max_length=64),
+              task_id: int = Form(..., gt=0, le=9223372036854775807), run: str = Form(..., max_length=36),
+              act_date: str = Form("", max_length=10), reprocess: bool = Form(False),
+              user: User = Depends(current_user), db: Session = Depends(get_session)):
+    """Reuse only the selected local version. Fresh OCR requires explicit reprocessing."""
+    if employee != user.id:
+        raise HTTPException(409, "Учётная запись изменилась.")
+    for task, source, _ in kad_operations.saved_acts(db, user.id, case_number, act_date or None):
+        if task.id != task_id:
+            continue
+        document = task.document
+        try:
+            content, _, suffix = read_document(document.stored_path, document.content_hash,
+                                               training.upload_dir(), settings.upload_max_file_bytes)
+            if suffix != ".pdf" or not content.startswith(b"%PDF-") or b"%%EOF" not in content[-4096:]:
+                raise ValueError
+            source = validate_source({**source, "requestId": run}, allow_stored_pdf=True)
+        except (OSError, ValueError):
+            break
+        return _accept_pdf(db, user.id, run.replace("-", "").lower() + "0" * 16,
+                           source, content, request_id_from_scope(request.scope),
+                           reprocess=reprocess, saved_parent=task)
+    raise HTTPException(409, "Сохранённый акт недоступен или изменился. Откройте поиск заново.")
+
+
 @router.post("/kad-helper/import", name="kad_import")
 async def import_pdf(request: Request, user: User = Depends(current_user), db: Session = Depends(get_session)):
     async with request.form(max_files=1, max_fields=4, max_part_size=16384) as form:
@@ -151,7 +188,7 @@ async def import_pdf(request: Request, user: User = Depends(current_user), db: S
 
 def _accept_pdf(
     db: Session, user_id: int, key: str, source: dict, content: bytes, request_id: str | None,
-    *, reprocess: bool = False, stored_task: Task | None = None,
+    *, reprocess: bool = False, stored_task: Task | None = None, saved_parent: Task | None = None,
 ) -> dict:
     if not content.startswith(b"%PDF-") or b"%%EOF" not in content[-4096:]:
         raise HTTPException(422, "КАД не вернул целый PDF-документ")
@@ -171,10 +208,22 @@ def _accept_pdf(
             409,
             {"code": "kad_source_conflict", "message": str(exc)},
         ) from None
+    if saved_parent is not None:
+        # A concurrent import may have replaced the selected version under
+        # the same public URL. Never turn a local choice into a fresh import.
+        if reprocess:
+            matches = decision.parent_task_id == saved_parent.id
+        else:
+            matches = not decision.is_new and decision.task is not None and decision.task.id == saved_parent.id
+        if (not matches or saved_parent.status not in kad_operations.REUSABLE_STATUSES
+                or saved_parent.document.content_hash != digest or saved_parent.case_number != source["caseNumber"]):
+            db.rollback()
+            raise HTTPException(409, "Версия документа изменилась. Выберите акт заново.")
     if decision.is_new:
         operation = decision.operation
         try:
-            document = (stored_task.document if stored_task is not None
+            local = saved_parent or stored_task
+            document = (local.document if local is not None
                         else tasks.store_document(db, "kad-document.pdf", content, IntakeSource.kad, user_id))
         except (OSError, tasks.ExistingDocumentUnavailable):
             raise HTTPException(503, "Хранилище документа недоступно") from None
@@ -202,6 +251,9 @@ def _accept_pdf(
         if task is None:
             raise HTTPException(409, "Не удалось подтвердить результат предыдущего приёма")
         tasks.log_intake_replay(db, [task], user_id, request_id)
+        if saved_parent is not None:
+            db.commit()
+            return {"task_url": f"/tasks/{task.id}", "reused": True}
     intent = outbox.create_intake_intent(db, task_id=task.id, operation_id=operation.id, job_kind="ocr")
     db.commit()
     queued = True

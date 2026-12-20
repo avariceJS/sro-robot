@@ -9,7 +9,7 @@ from typing import Literal
 
 from sqlalchemy import and_, or_, select, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
-from sqlalchemy.orm import Session, aliased
+from sqlalchemy.orm import Session, aliased, selectinload
 from sro_robot.core.models import DebtorCard, card_from_fields
 
 from ..db.models import (
@@ -62,6 +62,42 @@ def latest_completed_run_clause():
         newer.source_identity_sha256 == KadSourceRun.source_identity_sha256,
         newer.generation > KadSourceRun.generation,
     ).exists()
+
+
+REUSABLE_STATUSES = (TaskStatus.needs_review, TaskStatus.approved, TaskStatus.done)
+
+
+def saved_acts(db: Session, user_id: int, number: str, act_date: str | None):
+    """Offer only this employee's completed imports, never a docket-only replay."""
+    receipt = KadImportRequestReceipt
+    owned = select(receipt.request_hash).where(
+        receipt.user_id == user_id, receipt.operation_id == Task.intake_operation_id,
+    ).exists()
+    # A newer pending or failed version also prevents reuse of an old PDF.
+    newer = aliased(KadSourceRun)
+    replaced = select(newer.id).where(
+        newer.source_identity_sha256 == KadSourceRun.source_identity_sha256,
+        newer.generation > KadSourceRun.generation,
+    ).exists()
+    query = (select(Task, KadSourceRun).join(KadSourceRun, KadSourceRun.task_id == Task.id)
+             .options(selectinload(Task.document))
+             .where(owned, Task.case_number == number,
+                    Task.status.in_(REUSABLE_STATUSES), ~replaced)
+             .order_by(Task.id.desc()).limit(10))
+    for task, run in db.execute(query):
+        prior = (task.recognized or {}).get(kad_import.SOURCE_KEY) or {}
+        try:
+            source = kad_import.validate_source(prior, allow_stored_pdf=True)
+        except ValueError:
+            continue
+        if (source["caseNumber"] != number or source.get("actDate") != act_date
+                or source_identity(source) != run.source_identity_sha256
+                or run.operation_id != task.intake_operation_id
+                or prior.get("sha256") != task.document.content_hash):
+            continue
+        selected = next(c for c in source["candidates"] if c["url"] == source["selectedUrl"])
+        yield task, source, {"task": task.id, "label": selected["label"],
+                             "date": act_date or selected.get("actDate")}
 
 
 def newer_review_for_run(db: Session, task_id: int) -> int | None:

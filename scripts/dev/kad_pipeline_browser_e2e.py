@@ -38,6 +38,9 @@ def main():
             route.fulfill(json={'matches': [{'task': 77, 'status': 'Сверка'}]})
         elif path == '/kad-review/import.xlsx':
             route.fulfill(json={'dockets': kad_excel.read(route.request.post_data_buffer)})
+        elif path == '/kad-helper/saved':
+            assert parse_qs(route.request.post_data)['employee'] == ['7']
+            route.fulfill(json={'acts': []})
         elif path == '/kad-helper/queue':
             args = parse_qs(route.request.post_data)
             assert args['employee'] == ['7'] and args['dated_queue'] == ['1']

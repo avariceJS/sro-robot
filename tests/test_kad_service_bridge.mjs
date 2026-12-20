@@ -83,6 +83,7 @@ async function harness({
     setTimeout: schedule, clearTimeout, btoa,
     navigator: {userAgent},
     SroKadWithLock: withLock,
+    SroKadSearchPause: async claim => claim ? {claimedAt: Date.now()} : null,
     SroKadNativePdf: {capture: captureImpl, ownsDocument: (url, original) => url === original},
   };
   sandbox.chrome = extensionApi;

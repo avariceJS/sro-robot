@@ -4,6 +4,14 @@
   const MAX_BYTES = 25 * 1024 * 1024;
   const MAX_HANDOFF_BYTES = 128 * 1024;
   const TIMEOUT_MS = 60000;
+  function rateLimit(headers) {
+    const error = new Error('rate-limited');
+    const value = Array.isArray(headers)
+      ? headers.find(h => h.name.toLowerCase() === 'retry-after')?.value
+      : Object.entries(headers || {}).find(([name]) => name.toLowerCase() === 'retry-after')?.[1];
+    if (typeof value === 'string') error.retryAfter = value;
+    return error;
+  }
   function httpFailure(status, headers, url) {
     const error = new Error('pdf_http');
     if (Number.isInteger(status) && status >= 100 && status <= 599) error.httpStatus = status;
@@ -299,7 +307,7 @@
             return;
           }
           if (status === 401 || status === 403) { fail('challenge'); return; }
-          if (status === 429) { fail('rate-limited'); return; }
+          if (status === 429) { fail(rateLimit(details.responseHeaders)); return; }
           if (status !== 200) { fail(httpFailure(status, details.responseHeaders, details.url)); return; }
           response.contentType = String((details.responseHeaders || []).find(h => String(h.name).toLowerCase() === 'content-type')?.value || '')
             .split(';', 1)[0].trim().toLowerCase();
@@ -481,7 +489,7 @@
           return;
         }
         if (status === 401 || status === 403) { fail('challenge'); return; }
-        if (status === 429) { fail('rate-limited'); return; }
+        if (status === 429) { fail(rateLimit(response.headers)); return; }
         if (status !== 200) { fail(httpFailure(status, response.headers, response.url)); return; }
         const mime = String(response.mimeType || '').split(';', 1)[0].trim().toLowerCase();
         record.mime = mime;

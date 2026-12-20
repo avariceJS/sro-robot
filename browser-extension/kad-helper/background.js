@@ -31,11 +31,14 @@ globalThis.SroKadSearchPause = (claim = false) => withLock(searchGate, async () 
   const now = Date.now();
   if (until && Math.max(until, probeUntil) > now) return {retryAt: Math.max(until, probeUntil), persistent};
   if (!claim) return null;
-  // Direct card loads and legacy Find submissions share the same gate.
+  // A PDF must never become the probe following a refused lookup.
+  if (claim === 'pdf' && until && now < until + 600000) return {retryAt: until, persistent: true};
+  // Card loads, Find and PDF navigations share the same gate.
   // Without an observed success retain the longer interval.
   const pace = (await extensionApi.storage.session.get(searchPace))[searchPace] || {};
   if (pace.nextAt > now) return {waitMs: Math.min(1000, pace.nextAt - now)};
-  const next = {claimedAt: now, nextAt: now + 15000, slowUntil: pace.slowUntil || 0};
+  const interval = claim === 'pdf' && !(pace.slowUntil > now) ? 5000 : 15000;
+  const next = {claimedAt: now, nextAt: now + interval, slowUntil: pace.slowUntil || 0};
   if (until && now < until + 600000) next.slowUntil = now + 600000;
   await extensionApi.storage.session.set({[searchPace]: next});
   // Only one tab can probe after a pause. A lost tab cannot lock out the profile.
@@ -269,10 +272,18 @@ async function handle(message, sender) {
       const flowControl = confirmedLimit ? 'cooldown' : ['challenge', 'rate-limited', 'search-limit'].includes(message.reason) ? 'stop'
         : message.reason?.startsWith('gateway-') ? 'slow' : 'row';
       job = {...job, phase: 'stopped', gatewayResume: false, keepTab, flowControl, reason: stopReasons[message.reason] || 'КАД не подтвердил документ или запуск остановлен. Откройте обычный режим расширения для проверки.'};
+    } else if (message.type === 'expand') {
+      if (job.phase !== 'documents' || !job.moreInstances || !onCardPage(job, url) || job.selectedUrl)
+        throw new Error('invalid_transition');
+      job = {...job, phase: 'card', expandAll: true, moreInstances: false, candidates: [], chronologyPage: undefined};
     } else if (message.type === 'candidates') {
       if (job.searchDenied) throw new Error(job.searchDenied);
       if (job.phase !== 'card' || !onCardPage(job, url)) throw new Error('invalid_transition');
-      if (job.directUrl) job = {...job, cardUrl: P.cardURL(message.cardUrl)};
+      if (job.directUrl) {
+        const cardUrl = P.cardURL(message.cardUrl);
+        if (job.expandAll && cardUrl !== job.cardUrl) throw new Error('document_changed');
+        job = {...job, cardUrl, moreInstances: !job.expandAll && message.moreInstances === true};
+      }
       if (message.inventoryComplete !== false) throw new Error('incomplete_inventory');
       const chronologyPage = message.chronologyPage;
       if (chronologyPage !== undefined && (!Number.isInteger(chronologyPage) || chronologyPage < 1 || chronologyPage > 9999)) {
@@ -300,11 +311,18 @@ async function handle(message, sender) {
       if (!onCardPage(job, url)) throw new Error('invalid_acquisition_page');
       try { job = await SroKadBridge.acquire(job, sender.tab.id); }
       catch (error) {
+        if (error?.message === 'rate-limited') await withLock(searchGate, async () => {
+          const previous = await gate();
+          const now = Date.now();
+          const until = Math.max(previous.until || 0, now + 60000,
+            retryDeadline([{name: 'retry-after', value: error.retryAfter}], now));
+          await gateStore.set({[searchGate]: {until, persistent: true}});
+        });
         const code = Object.hasOwn(stopReasons, error?.message) ? error.message : 'helper_state';
         const reason = code === 'pdf_http' && Number.isInteger(error.httpStatus)
           ? `КАД не выдал полный PDF (HTTP ${error.httpStatus}). Распознавание не запущено.`
           : stopReasons[code];
-        const flowControl = ['challenge', 'rate-limited', 'pdf_html_challenge'].includes(code) || [401, 403, 429].includes(error.httpStatus) ? 'stop'
+        const flowControl = ['challenge', 'rate-limited', 'search-limit', 'pdf_html_challenge'].includes(code) || [401, 403, 429].includes(error.httpStatus) ? 'stop'
           : ['pdf_http', 'pdf_timeout', 'pdf_network'].includes(code) ? 'slow' : 'row';
         job = {...job, phase: 'stopped', reason, pdfFailed: true, flowControl};
         await extensionApi.storage.session.set({[key]: job});

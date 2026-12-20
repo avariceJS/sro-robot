@@ -149,6 +149,50 @@ class KadSourceIdentityPostgreSQLTests(unittest.TestCase):
             kad_operations.complete_import(db, decision, task, user_id)
             return task.id
 
+    def test_saved_act_is_employee_scoped_and_reuses_the_exact_queue_receipt(self):
+        owner, colleague = self.users
+        actor = SimpleNamespace(id=owner)
+        self.addCleanup(setattr, app, "dependency_overrides", app.dependency_overrides.copy())
+        app.dependency_overrides[current_user] = lambda: actor
+        client = TestClient(app)
+
+        def post(path, **fields):
+            return client.post("/kad-helper/" + path, data={"employee": actor.id, **fields},
+                               headers={"Origin": "http://testserver"})
+
+        source = self.source()
+        number = source["caseNumber"]
+        task_id = self.create_run(owner, "1" * 48, source)
+        with session_scope() as db:
+            task = db.get(Task, task_id)
+            task.case_number = number
+            task.status = TaskStatus.needs_review
+        self.assertEqual(post("saved", case_number=number).json()["acts"],
+                         [{"task": task_id, "label": "Synthetic act", "date": None}])
+        self.assertFalse(post("saved", case_number=number, act_date="2026-03-01").json()["acts"])
+        plan = post("queue", dockets=number).json()
+        fields = dict(case_number=number, task_id=task_id, run=plan["items"][0]["requestId"])
+        actor.id = colleague
+        self.assertFalse(post("saved", case_number=number).json()["acts"])
+        self.assertEqual(post("reuse", **fields).status_code, 409)
+        actor.id = owner
+        with patch("app.api.routes_kad_import.read_document", side_effect=FileNotFoundError):
+            self.assertEqual(post("reuse", **fields).status_code, 409)
+        with patch("app.api.routes_kad_import.read_document", return_value=(self.pdf_bytes, "application/pdf", ".pdf")), \
+                patch("app.api.routes_kad_import.outbox.dispatch_required") as dispatch:
+            for _ in range(2):
+                response = post("reuse", **fields)
+                self.assertEqual(response.status_code, 200, response.text)
+                self.assertEqual(response.json(), {"task_url": f"/tasks/{task_id}", "reused": True})
+            dispatch.assert_not_called()
+            self.assertEqual(post("queue", token=plan["token"]).json()["items"][0]["task_url"], f"/tasks/{task_id}")
+            response = post("reuse", **{**fields, "run": str(uuid.uuid4())}, reprocess=True)
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertNotEqual(response.json()["task_url"], f"/tasks/{task_id}")
+            dispatch.assert_called_once()
+            self.assertFalse(post("saved", case_number=number).json()["acts"])
+            self.assertEqual(post("reuse", **{**fields, "run": str(uuid.uuid4())}).status_code, 409)
+
     def test_queue_reconciles_exact_employee_run_after_another_employee_prepared_the_act(self):
         owner, colleague = self.users
         actor = SimpleNamespace(id=colleague)

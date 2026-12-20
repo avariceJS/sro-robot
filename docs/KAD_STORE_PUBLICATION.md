@@ -17,7 +17,9 @@ The uploaded ZIP SHA-256 is
 The listing text was unchanged. The new read-only `webRequest` justification
 was saved. The updated Office disclosure is in source pending an Office release.
 
-The 0.3.13 source adds direct card navigation. Update the store description
+The 0.3.14 source includes 0.3.13 direct card navigation, employee-scoped
+Office PDF reuse, selective chronology expansion and shared PDF pacing.
+No new host permission is required. Update the store description
 and webRequest disclosure before submission. The filters cover the owned
 top-level card request by number and the earlier SearchInstances request.
 The worker matches the top frame, tab, URL and request before admitting

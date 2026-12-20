@@ -86,13 +86,15 @@
     status.textContent = text;
   }
   const sleep = () => send('tick');
-  let opening = false;
+  let opening = false, chosen = null;
   function documentIsCurrent(candidate, automatic) {
     if (abort.signal.aborted || location.href !== (job.directUrl || job.cardUrl)) return false;
     const {state} = A.inspectPage(document);
     if (state !== 'ok') throw Object.assign(new Error(state), {code: state});
-    if (job.chronologyPage && A.currentChronologyPage(document, job.caseNumber) !== job.chronologyPage) return false;
-    const current = A.collectOpenChronologyCandidates(document, job.caseNumber, job.cardUrl);
+    const sections = job.moreInstances
+      ? A.chronologySections(document, job.caseNumber).filter(section => section.expanded) : undefined;
+    if (job.chronologyPage && A.currentChronologyPage(document, job.caseNumber, sections) !== job.chronologyPage) return false;
+    const current = A.collectOpenChronologyCandidates(document, job.caseNumber, job.cardUrl, sections);
     if (!current) return false;
     const normalizedInventory = items => items.map(item => ({
       url: item.url || item.href, label: item.label, actDate: item.actDate || null,
@@ -116,6 +118,7 @@
       show('Передаю PDF в СРО Робот на распознавание…');
       // Confirm the revalidated choice before the native PDF handoff navigates
       // this content script away. The background owns acquisition and receipt.
+      chosen = {candidate, automatic};
       onReadyToAcquire?.();
       await send('acquire');
     } else location.assign(candidate.url);
@@ -160,6 +163,33 @@
       show(`PDF с указанной датой акта ${job.actDate} в видимой хронологии нет. Ничего не выбрано.`);
   }
   extensionApi.runtime.onMessage.addListener((message, _sender, reply) => {
+    if (message?.type === 'pdf-current') {
+      let ok = false;
+      try {
+        ok = _sender.id === extensionApi.runtime.id && !!chosen && message.requestId === job.requestId &&
+          message.url === chosen.candidate.url && documentIsCurrent(chosen.candidate, chosen.automatic);
+      } catch (error) {
+        reply({ok: false, code: error.code});
+        return false;
+      }
+      reply({ok});
+      return false;
+    }
+    if (message?.type === 'service-expand') {
+      if (_sender.id !== extensionApi.runtime.id || !job?.bridge || !job.moreInstances ||
+          message.requestId !== job.requestId || opening || abort.signal.aborted) {
+        reply({error: 'invalid_selection'});
+        return false;
+      }
+      opening = true;
+      send('expand').then(result => {
+        job = result.job;
+        opening = false;
+        reply({ok: true});
+        collectCard().catch(stopWithError);
+      }, () => { opening = false; reply({error: 'invalid_selection'}); });
+      return true;
+    }
     if (message?.type !== 'service-select') return false;
     if (!job?.bridge || message.requestId !== job.requestId || opening) {
       reply({error: 'invalid_selection'});
@@ -314,13 +344,17 @@
       show('Предыдущий запуск завершён или прерван. Новый поиск запускается из СРО Робот.');
       return;
     }
+    await collectCard();
+  }
+  async function collectCard() {
     show(`Проверяю карточку ${job.caseNumber} и раскрываю хронологию дела…`);
     const result = await A.runCard(document, job.caseNumber, {
       signal: abort.signal, cardUrl: job.directUrl || job.cardUrl, timeoutMs: 45000, sleep,
-      requestedDate: job.verifyPrintedDate ? null : job.actDate,
+      selective: !!job.directUrl && !job.expandAll && !job.verifyPrintedDate,
+      inspectSingle: job.inspectSingle, requestedDate: job.verifyPrintedDate ? null : job.actDate,
     });
     const candidates = result.candidates.map(item => ({url: item.href, label: item.label, ...(item.actDate ? {actDate: item.actDate} : {})}));
-    job = (await send('candidates', {candidates, cardUrl: result.cardUrl, inventoryComplete: result.inventoryComplete,
+    job = (await send('candidates', {candidates, moreInstances: result.moreInstances === true, cardUrl: result.cardUrl, inventoryComplete: result.inventoryComplete,
       ...(result.chronologyPage ? {chronologyPage: result.chronologyPage} : {})})).job;
     if (!abort.signal.aborted) await showDocuments(candidates);
   }
