@@ -165,8 +165,9 @@ class KadSourceIdentityPostgreSQLTests(unittest.TestCase):
         task_id = self.create_run(owner, "1" * 48, source)
         with session_scope() as db:
             task = db.get(Task, task_id)
+            self.assertTrue(tasks.claim_unleased_task(db, task))
             task.case_number = number
-            task.status = TaskStatus.needs_review
+            tasks.transition_task_status(task, TaskStatus.needs_review)
         self.assertEqual(post("saved", case_number=number).json()["acts"],
                          [{"task": task_id, "label": "Synthetic act", "date": None}])
         self.assertFalse(post("saved", case_number=number, act_date="2026-03-01").json()["acts"])
