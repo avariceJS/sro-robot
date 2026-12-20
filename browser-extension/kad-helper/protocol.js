@@ -22,6 +22,11 @@
     if (url.origin !== 'https://kad.arbitr.ru' || url.username || url.password) throw new Error('invalid_url');
     return url;
   }
+  function numberURL(value) {
+    // The docket grammar allows a single year separator. Do not send Office
+    // request IDs, dates or other workflow state to the public site.
+    return 'https://kad.arbitr.ru/Card?number=' + encodeURI(normalizeCase(value));
+  }
   function cardURL(value) {
     const url = kadURL(value);
     if (!new RegExp(`^/Card/${UUID}$`, 'i').test(url.pathname) || url.search || url.hash) throw new Error('invalid_card');
@@ -79,5 +84,5 @@
     if (date) params.set('act_date', date);
     return 'https://kad.arbitr.ru/#' + params;
   }
-  globalThis.SroKadProtocol = {accessMarker, normalizeCase, kadURL, cardURL, documentURL, requestId, actDate, automaticDocument, inspectSingle, documentSelection, launchURL};
+  globalThis.SroKadProtocol = {accessMarker, normalizeCase, kadURL, numberURL, cardURL, documentURL, requestId, actDate, automaticDocument, inspectSingle, documentSelection, launchURL};
 })();

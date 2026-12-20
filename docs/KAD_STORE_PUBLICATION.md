@@ -3,7 +3,7 @@
 ## State
 
 Production links to the unlisted [Chrome Web Store listing](https://chromewebstore.google.com/detail/gidpbdligakmphhjmnkndmhnemlppdhg),
-which serves version `0.3.11` as of 2026-12-16. The URL is configured in the web-only systemd
+with version `0.3.12` observed in the test Chrome profile on 2026-12-21. The URL is configured in the web-only systemd
 drop-in `sro-robot-web.service.d/90-kad-helper-store.conf`. Carry that setting to
 replacement hosts and verify **Установить помощник КАД** on the authenticated
 KAD search page after activation. Store publication, production configuration and a Windows
@@ -17,8 +17,10 @@ The uploaded ZIP SHA-256 is
 The listing text was unchanged. The new read-only `webRequest` justification
 was saved. The updated Office disclosure is in source pending an Office release.
 
-Search observation is filtered to the KAD SearchInstances endpoint.
-The worker matches the top frame, tab, document and request before admitting
+The 0.3.13 source adds direct card navigation. Update the store description
+and webRequest disclosure before submission. The filters cover the owned
+top-level card request by number and the earlier SearchInstances request.
+The worker matches the top frame, tab, URL and request before admitting
 recovery. It uses response status and Retry-After, without reading search
 bodies. Extension-local storage retains only backoff timing and a repeated
 denial flag for this feature. A single retry validates the original employee

@@ -18,7 +18,7 @@ function withLock(id, action) {
   return pending;
 }
 globalThis.SroKadWithLock = withLock;
-// Only a browser-confirmed denial of this document's own Find may be retried.
+// Only an owned, browser-confirmed 429 may authorize a retry.
 // Retain a deadline across worker restarts, never the request or response body.
 const searchGate = 'kadSearchBackoff';
 const gateStore = extensionApi.storage.local || extensionApi.storage.session;
@@ -31,9 +31,8 @@ globalThis.SroKadSearchPause = (claim = false) => withLock(searchGate, async () 
   const now = Date.now();
   if (until && Math.max(until, probeUntil) > now) return {retryAt: Math.max(until, probeUntil), persistent};
   if (!claim) return null;
-  // Pace the actual Find claims, even if several tabs finish loading together.
-  // Keep the first search alone until its response or the slow-search threshold.
-  if (!extensionApi.webRequest?.onResponseStarted || extensionApi.runtime.getBrowserInfo) return {claimedAt: now};
+  // Direct card loads and legacy Find submissions share the same gate.
+  // Without an observed success retain the longer interval.
   const pace = (await extensionApi.storage.session.get(searchPace))[searchPace] || {};
   if (pace.nextAt > now) return {waitMs: Math.min(1000, pace.nextAt - now)};
   const next = {claimedAt: now, nextAt: now + 15000, slowUntil: pace.slowUntil || 0};
@@ -51,24 +50,31 @@ function retryDeadline(headers, now) {
   return Number.isNaN(time) ? 0 : Math.min(time, 8640000000000000);
 }
 if (extensionApi.webRequest?.onResponseStarted && !extensionApi.runtime.getBrowserInfo) {
-  const filter = {urls: ['https://kad.arbitr.ru/Kad/SearchInstances*'], types: ['xmlhttprequest']};
+  const filter = {urls: ['https://kad.arbitr.ru/Kad/SearchInstances*', 'https://kad.arbitr.ru/Card?number=*'],
+    types: ['xmlhttprequest', 'main_frame']};
   const observe = (event, response) => {
     const {tabId, frameId, documentId, method, requestId, url, initiator} = event;
-    if (frameId !== 0 || !documentId || tabId < 0 || method !== 'POST' ||
-        initiator !== 'https://kad.arbitr.ru' || new URL(url).pathname !== '/Kad/SearchInstances') return;
+    if (frameId !== 0 || tabId < 0) return;
+    const direct = event.type === 'main_frame' && method === 'GET';
+    if (!direct && (!documentId || method !== 'POST' || initiator !== 'https://kad.arbitr.ru' ||
+        new URL(url).pathname !== '/Kad/SearchInstances')) return;
     return withLock(tabId, async () => {
       const key = keyFor(tabId);
       const job = (await extensionApi.storage.session.get(key))[key];
-      if (job?.phase !== 'searching' || !job.searchClaimedAt || job.searchDocument !== documentId ||
-          !job.bridge) return;
+      if (!job?.bridge || !job.searchClaimedAt) return;
+      if (direct ? job.phase !== 'card' || job.directUrl !== url
+                 : job.phase !== 'searching' || job.searchDocument !== documentId) return;
       if (!response) {
         const change = job.searchRequest ? {ambiguousSearch: true} : {searchRequest: requestId};
         if (job.searchDenied === 'search-limit') change.searchDenied = 'rate-limited';
         await extensionApi.storage.session.set({[key]: {...job, ...change}});
         return;
       }
-      if (event.statusCode === 401 || event.statusCode === 403) {
-        await extensionApi.storage.session.set({[key]: {...job, searchDenied: 'challenge'}});
+      if (event.statusCode === 401 || event.statusCode === 403 || (direct && event.redirectUrl)) {
+        // A redirect can leave the extension's permitted origin. Stop here
+        // even if the destination never loads a content script.
+        const stop = direct ? {phase: 'stopped', reason: stopReasons.challenge, flowControl: 'stop'} : {};
+        await extensionApi.storage.session.set({[key]: {...job, ...stop, searchDenied: 'challenge'}});
         return;
       }
       const exact = job.searchRequest === requestId && !job.ambiguousSearch;
@@ -99,6 +105,9 @@ if (extensionApi.webRequest?.onResponseStarted && !extensionApi.runtime.getBrows
     });
   };
   extensionApi.webRequest.onBeforeRequest.addListener(event => observe(event, false), filter);
+  extensionApi.webRequest.onBeforeRedirect?.addListener(event => {
+    if (event.type === 'main_frame') return observe(event, true);
+  }, filter);
   extensionApi.webRequest.onResponseStarted.addListener(event => observe(event, true), filter, ['responseHeaders']);
 }
 const stopReasons = {
@@ -175,11 +184,12 @@ const stopReasons = {
   'documents-timeout': 'В раскрытой хронологии не появились доступные PDF.',
 };
 
-function onGatewayPage(phase, page, cardUrl) {
-  if (phase === 'searching') return page.pathname === '/' && !page.search;
-  if (phase !== 'card') return false;
-  try { return P.cardURL(page.href) === cardUrl; }
-  catch { return false; }
+function onCardPage(job, page) {
+  return page.href === (job.directUrl || job.cardUrl);
+}
+function onGatewayPage(job, page) {
+  if (job.phase === 'searching') return page.pathname === '/' && !page.search;
+  return job.phase === 'card' && onCardPage(job, page);
 }
 async function handle(message, sender) {
   if (sender.id !== extensionApi.runtime.id || !Number.isInteger(sender.tab?.id) || sender.frameId !== 0) throw new Error('invalid_sender');
@@ -190,7 +200,7 @@ async function handle(message, sender) {
   let job = saved && Date.now() - saved.startedAt < TTL ? saved : null;
   if (saved && !job) await extensionApi.storage.session.remove(key);
   if (message.type === 'begin') {
-    if (url.pathname !== '/' || url.search) throw new Error('invalid_search_page');
+    if (job?.directUrl || url.pathname !== '/' || url.search) throw new Error('invalid_search_page');
     const id = P.requestId(message.requestId);
     if (job?.requestId === id && job.phase !== 'prepared') return {job, replay: true};
     const number = P.normalizeCase(message.caseNumber);
@@ -204,7 +214,7 @@ async function handle(message, sender) {
     if (message.type === 'tick') {
       if (job.searchDenied) throw new Error(job.searchDenied);
       if (!['searching', 'card'].includes(job.phase) ||
-          (job.phase === 'searching' ? url.pathname !== '/' || !!url.search : P.cardURL(url.href) !== job.cardUrl))
+          (job.phase === 'searching' ? url.pathname !== '/' || !!url.search : !onCardPage(job, url)))
         throw new Error('invalid_tick');
       // A short live message avoids Firefox's page-load deferral of content
       // timers. This is not a durable scheduler; a lost worker stops the run.
@@ -212,7 +222,7 @@ async function handle(message, sender) {
       return {ok: true};
     } else if (message.type === 'claim-search') {
       if (job.phase !== 'searching' || job.searchClaimedAt || job.gatewayResume ||
-          !onGatewayPage(job.phase, url)) throw new Error('invalid_transition');
+          !onGatewayPage(job, url)) throw new Error('invalid_transition');
       const pause = await globalThis.SroKadSearchPause(true);
       if (pause.waitMs) {
         if (!job.pacing) await extensionApi.storage.session.set({[key]: {...job, pacing: true}});
@@ -230,7 +240,8 @@ async function handle(message, sender) {
     } else if (message.type === 'gateway-reload') {
       // Same-document reload only. This does not repeat a submitted search and
       // does not apply to an access check or a rate limit.
-      if (!onGatewayPage(job.phase, url, job.cardUrl) || (job.phase === 'searching' && job.searchClaimedAt))
+      if (job.searchDenied) throw new Error(job.searchDenied);
+      if (!onGatewayPage(job, url) || (job.phase === 'searching' && job.searchClaimedAt))
         throw new Error('invalid_transition');
       const attempts = Number.isInteger(job.gatewayReloads) && job.gatewayReloads > 0 ? job.gatewayReloads : 0;
       if (message.reason === 'search-controls' && (job.phase !== 'searching' || attempts > 0))
@@ -240,7 +251,7 @@ async function handle(message, sender) {
       await extensionApi.storage.session.set({[key]: job});
       return {job, delayMs: GATEWAY_RELOAD_DELAYS_MS[attempts], reloadLimit: GATEWAY_RELOAD_LIMIT};
     } else if (message.type === 'gateway-resumed') {
-      if (!job.gatewayResume || !onGatewayPage(job.phase, url, job.cardUrl)) throw new Error('invalid_transition');
+      if (!job.gatewayResume || !onGatewayPage(job, url)) throw new Error('invalid_transition');
       job = {...job, gatewayResume: false};
     } else if (message.type === 'stop') {
       if (SroKadBridge.importStarted(sender.tab.id, message.requestId)) throw new Error('import_started');
@@ -253,12 +264,15 @@ async function handle(message, sender) {
         url.pathname === '/' && !url.search;
       const keepTab = manual || (job.phase === 'card' && ['documents-timeout', 'card-chronology'].includes(message.reason))
         || (job.phase === 'searching' && message.reason === 'timeout' && !!job.searchClaimedAt);
-      const flowControl = message.reason === 'search-limit' && job.searchDenied === 'search-limit' && job.phase === 'searching'
-        ? 'cooldown' : ['challenge', 'rate-limited', 'search-limit'].includes(message.reason) ? 'stop'
+      const confirmedLimit = message.reason === 'search-limit' && job.searchDenied === 'search-limit' &&
+        (job.phase === 'searching' || (job.directUrl && job.phase === 'card'));
+      const flowControl = confirmedLimit ? 'cooldown' : ['challenge', 'rate-limited', 'search-limit'].includes(message.reason) ? 'stop'
         : message.reason?.startsWith('gateway-') ? 'slow' : 'row';
       job = {...job, phase: 'stopped', gatewayResume: false, keepTab, flowControl, reason: stopReasons[message.reason] || 'КАД не подтвердил документ или запуск остановлен. Откройте обычный режим расширения для проверки.'};
     } else if (message.type === 'candidates') {
-      if (job.phase !== 'card' || P.cardURL(url.href) !== job.cardUrl) throw new Error('invalid_transition');
+      if (job.searchDenied) throw new Error(job.searchDenied);
+      if (job.phase !== 'card' || !onCardPage(job, url)) throw new Error('invalid_transition');
+      if (job.directUrl) job = {...job, cardUrl: P.cardURL(message.cardUrl)};
       if (message.inventoryComplete !== false) throw new Error('incomplete_inventory');
       const chronologyPage = message.chronologyPage;
       if (chronologyPage !== undefined && (!Number.isInteger(chronologyPage) || chronologyPage < 1 || chronologyPage > 9999)) {
@@ -274,7 +288,7 @@ async function handle(message, sender) {
       job = {...job, phase: 'documents', candidates, candidateInventoryComplete: false,
         ...(chronologyPage === undefined ? {} : {chronologyPage})};
     } else if (message.type === 'select') {
-      if (job.phase !== 'documents' || P.cardURL(url.href) !== job.cardUrl || !job.candidates.some(item => item.url === message.url)) throw new Error('invalid_selection');
+      if (job.phase !== 'documents' || !onCardPage(job, url) || !job.candidates.some(item => item.url === message.url)) throw new Error('invalid_selection');
       if (job.selectedUrl) throw new Error('invalid_selection');
       const inspect = P.inspectSingle(job);
       if ((message.automatic === true) !== inspect || job.candidateInventoryComplete !== false) throw new Error('invalid_auto_selection');
@@ -283,7 +297,7 @@ async function handle(message, sender) {
       if (selection.error) throw new Error(selection.error);
       job = {...job, selectedUrl: message.url, selectedAt: Date.now(), selectionReason: inspect ? 'office_pdf_inspection' : selection.reason};
     } else if (message.type === 'acquire') {
-      if (P.cardURL(url.href) !== job.cardUrl) throw new Error('invalid_acquisition_page');
+      if (!onCardPage(job, url)) throw new Error('invalid_acquisition_page');
       try { job = await SroKadBridge.acquire(job, sender.tab.id); }
       catch (error) {
         const code = Object.hasOwn(stopReasons, error?.message) ? error.message : 'helper_state';

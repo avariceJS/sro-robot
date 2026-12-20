@@ -54,6 +54,8 @@
     if (!tab || tab.pendingUrl || !tab.url) return;
     if (selected) {
       if (tab.status !== 'complete' || !globalThis.SroKadNativePdf.ownsDocument(tab.url, selected)) return;
+    } else if (job.directUrl) {
+      if (tab.url !== api.runtime.getURL('opening.html') && tab.url !== job.directUrl) return;
     } else if (tab.url !== api.runtime.getURL('opening.html') && tab.url !== job.cardUrl &&
                tab.url !== 'https://kad.arbitr.ru/' && tab.url !== P.launchURL(job.caseNumber, job.requestId, job.actDate)) return;
     await api.tabs.remove(id).catch(() => {});
@@ -115,9 +117,15 @@
       if (verifyPrintedDate && !actDate) throw new Error('invalid_act_date');
       const employee = message.employee;
       if (employee !== undefined && (typeof employee !== 'string' || !/^[1-9]\d{0,18}$/.test(employee))) throw new Error('invalid_service');
+      // Do not open a KAD tab while another lane owns the next navigation.
+      const directUrl = message.directCard === true ? P.numberURL(caseNumber) : null;
+      const claim = directUrl && await globalThis.SroKadSearchPause(true);
+      if (claim?.waitMs) return {phase: 'pacing', waitMs: claim.waitMs};
+      if (claim?.retryAt) return {phase: 'cooldown', ...claim};
       const tab = await api.tabs.create({url: api.runtime.getURL('opening.html'), active: false, windowId: sender.tab.windowId});
       binding = {requestId, ...(lane ? {lane} : {}), tabId: tab.id, origin, ...(employee ? {employee} : {})};
-      const job = {requestId, caseNumber, actDate, phase: 'prepared', startedAt: Date.now(),
+      const job = {requestId, caseNumber, actDate, phase: directUrl ? 'card' : 'prepared', startedAt: Date.now(),
+                   ...(directUrl ? {directUrl, searchClaimedAt: claim.claimedAt} : {}),
                    ...(message.inspectSingle === true && employee && !actDate ? {inspectSingle: true} : {}),
                    ...(verifyPrintedDate ? {verifyPrintedDate} : {}),
                    bridge: {serviceTab: sender.tab.id, origin, ...(lane ? {lane} : {})}};
@@ -126,12 +134,12 @@
         await api.storage.session.set({[key]: binding, [kadKey(tab.id)]: job});
         await showOpeningPage(tab.id);
         confirmed = true;
-        await api.tabs.update(tab.id, {url: P.launchURL(caseNumber, requestId, actDate)});
+        await api.tabs.update(tab.id, {url: directUrl || P.launchURL(caseNumber, requestId, actDate)});
       } catch (error) {
         await cleanup(sender.tab.id, binding, {keepTab: !confirmed});
         throw error;
       }
-      return {phase: 'searching'};
+      return {phase: job.phase === 'card' ? 'card' : 'searching'};
     }
     if (!binding || binding.origin !== origin || binding.requestId !== message.requestId) throw new Error('invalid_binding');
     const job = await get(kadKey(binding.tabId));
@@ -191,8 +199,9 @@
     if (job.flowControl === 'cooldown' && job.phase === 'stopped' && !binding.importStarted)
       Object.assign(status, job.pause);
     const active = acquisitions.get(binding.tabId);
+    const loading = job.phase === 'searching' || (job.directUrl && job.phase === 'card');
     if (!status.flowControl && (job.gatewayResume || active?.retry ||
-        (job.phase === 'searching' && job.searchClaimedAt && Date.now() - job.searchClaimedAt >= 15000)))
+        (loading && job.searchClaimedAt && Date.now() - job.searchClaimedAt >= 15000)))
       status.flowControl = 'slow';
     if (status.phase === 'acquiring' && active?.requestId === job.requestId && active.retry)
       status.notice = 'КАД временно недоступен. Жду выдачу выбранного PDF…';
@@ -265,7 +274,7 @@
       throw new Error('invalid_acquisition');
     const controller = new AbortController();
     controllers.set(tabId, controller);
-    const active = {requestId: job.requestId, cardUrl: job.cardUrl, selectedUrl: job.selectedUrl};
+    const active = {requestId: job.requestId, pageUrl: job.directUrl || job.cardUrl, selectedUrl: job.selectedUrl};
     acquisitions.set(tabId, active);
     const owner = await api.tabs.get(job.bridge.serviceTab);
     if (controller.signal.aborted || serviceURL(owner.url) !== job.bridge.origin) throw new Error('service_left');
@@ -310,7 +319,7 @@
   function cancel(tabId, requestId, url) {
     const active = acquisitions.get(tabId);
     try {
-      if (active && !active.importStarted && active.requestId === requestId && P.cardURL(url) === active.cardUrl)
+      if (active && !active.importStarted && active.requestId === requestId && P.kadURL(url).href === active.pageUrl)
         controllers.get(tabId)?.abort();
     } catch {} // An unrelated page/run cannot cancel the owned capture.
   }

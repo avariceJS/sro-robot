@@ -24,7 +24,7 @@ import sys
 import tempfile
 import time
 from io import BytesIO
-from urllib.parse import unquote, urljoin, urlsplit
+from urllib.parse import quote, unquote, urljoin, urlsplit
 from zipfile import ZipFile
 from zoneinfo import ZoneInfo
 
@@ -60,7 +60,7 @@ from app.services.kad_import import SOURCE_KEY, check_case
 from app.settings import settings
 from scripts.dev.kad_browser_fixtures import (
     ACT_DATE, CARD_ID, CASE, KAD_ORIGIN,
-    SELECTED_LABEL, SELECTED_PDF_PATH, card_fixture, search_fixture,
+    SELECTED_LABEL, SELECTED_PDF_PATH, card_fixture,
 )
 from scripts.dev.manual_card_assignment_browser_e2e import allow_loopback
 from sro_robot.core.extract import parse_file
@@ -214,7 +214,7 @@ def inspect_package(directory: Path, *, legacy: bool = False) -> dict[str, objec
         # real page's update-required branch without substituting a fake bridge.
         manifest["version"] = "0.2.12"
         manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    if manifest.get("version") != ("0.2.12" if legacy else "0.3.12"):
+    if manifest.get("version") != ("0.2.12" if legacy else "0.3.13"):
         raise AssertionError("Packaged helper version did not match the expected production pin")
     if manifest.get("host_permissions") != ["https://kad.arbitr.ru/*", OFFICE_ORIGIN + "/*"]:
         raise AssertionError("Store package includes a host other than canonical office and KAD origins")
@@ -357,16 +357,14 @@ def main() -> int:
                     connection.close()
                 return
             if parsed.scheme == "https" and parsed.hostname == "kad.arbitr.ru":
-                if request.is_navigation_request and parsed.path == "/":
+                if (request.is_navigation_request() and request.method == "GET"
+                        and parsed.path == "/Card" and parsed.query == "number=" + quote(fallback_case if gateway_unavailable else CASE)):
                     if gateway_unavailable:
                         gateway_loads += 1
                         route.fulfill(status=503, content_type="text/html", body="<h1>503 Service Unavailable</h1>")
                     else:
-                        fixture_counts["search"] += 1
-                        route.fulfill(status=200, content_type="text/html; charset=utf-8", body=search_fixture())
-                elif request.is_navigation_request and parsed.path == f"/Card/{CARD_ID}":
-                    fixture_counts["card"] += 1
-                    route.fulfill(status=200, content_type="text/html; charset=utf-8", body=card_fixture())
+                        fixture_counts["card"] += 1
+                        route.fulfill(status=200, content_type="text/html; charset=utf-8", body=card_fixture())
                 elif parsed.path == SELECTED_PDF_PATH:
                     if redirect_failure and not parsed.query:
                         rejected_redirects += 1
@@ -1225,7 +1223,7 @@ def main() -> int:
             if unexpected_requests:
                 raise AssertionError(f"Unexpected external or fixture requests: {unexpected_requests[:12]}")
             expected_counts = (
-                {"search": 4, "card": 4, "pdf": 2} if args.wait_for_ocr else {"search": 2, "card": 2, "pdf": 1}
+                {"search": 0, "card": 4, "pdf": 2} if args.wait_for_ocr else {"search": 0, "card": 2, "pdf": 1}
             )
             if pdf_gateway_failures != 1 or fixture_counts != expected_counts:
                 raise AssertionError(f"Synthetic KAD fixture sequence was not exact: {fixture_counts}")

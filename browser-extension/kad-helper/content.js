@@ -18,7 +18,7 @@
     });
     return;
   }
-  if (location.pathname !== '/' && !/^\/Card\/[0-9a-f-]+$/i.test(location.pathname)) return;
+  if (location.pathname !== '/' && location.pathname !== '/Card' && !/^\/Card\/[0-9a-f-]+$/i.test(location.pathname)) return;
   const abort = new AbortController();
   let job;
   let panel;
@@ -88,7 +88,7 @@
   const sleep = () => send('tick');
   let opening = false;
   function documentIsCurrent(candidate, automatic) {
-    if (abort.signal.aborted || location.href !== job.cardUrl) return false;
+    if (abort.signal.aborted || location.href !== (job.directUrl || job.cardUrl)) return false;
     const {state} = A.inspectPage(document);
     if (state !== 'ok') throw Object.assign(new Error(state), {code: state});
     if (job.chronologyPage && A.currentChronologyPage(document, job.caseNumber) !== job.chronologyPage) return false;
@@ -295,6 +295,7 @@
     }
     job = (await send('get')).job;
     if (!job) return;
+    if (job.directUrl && job.searchDenied) throw Object.assign(new Error(), {code: job.searchDenied});
     if (abort.signal.aborted && job.phase === 'searching') return send('stop', {reason: 'manual-search'});
     if (job.gatewayResume && job.phase === 'searching' && location.pathname === '/' && !location.search) {
       // Only the helper's own reload sets this flag. A manual refresh does not.
@@ -303,23 +304,23 @@
       await continueSearch();
       return;
     }
-    if (job.phase === 'documents' && location.href === job.cardUrl) {
+    if (job.phase === 'documents' && location.href === (job.directUrl || job.cardUrl)) {
       await showDocuments(job.candidates);
       return;
     }
-    if (job.gatewayResume && job.phase === 'card' && location.href === job.cardUrl)
+    if (job.gatewayResume && job.phase === 'card' && location.href === (job.directUrl || job.cardUrl))
       await send('gateway-resumed');
-    if (job.phase !== 'card' || location.href !== job.cardUrl) {
+    if (job.phase !== 'card' || location.href !== (job.directUrl || job.cardUrl)) {
       show('Предыдущий запуск завершён или прерван. Новый поиск запускается из СРО Робот.');
       return;
     }
     show(`Проверяю карточку ${job.caseNumber} и раскрываю хронологию дела…`);
     const result = await A.runCard(document, job.caseNumber, {
-      signal: abort.signal, cardUrl: job.cardUrl, timeoutMs: 45000, sleep,
+      signal: abort.signal, cardUrl: job.directUrl || job.cardUrl, timeoutMs: 45000, sleep,
       requestedDate: job.verifyPrintedDate ? null : job.actDate,
     });
     const candidates = result.candidates.map(item => ({url: item.href, label: item.label, ...(item.actDate ? {actDate: item.actDate} : {})}));
-    job = (await send('candidates', {candidates, inventoryComplete: result.inventoryComplete,
+    job = (await send('candidates', {candidates, cardUrl: result.cardUrl, inventoryComplete: result.inventoryComplete,
       ...(result.chronologyPage ? {chronologyPage: result.chronologyPage} : {})})).job;
     if (!abort.signal.aborted) await showDocuments(candidates);
   }

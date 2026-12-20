@@ -1,10 +1,10 @@
-"""Offline Chromium check for a hidden search 429 followed by a successful Find."""
+"""Offline Chromium check for a direct card 429 followed by a single successful navigation."""
 from io import BytesIO
 from pathlib import Path
 import sys
 import tempfile
 import time
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 from zipfile import ZipFile
 
 from playwright.sync_api import expect, sync_playwright
@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from app.kad_helper_package import STORE_ORIGIN, store_archive  # noqa: E402
 from scripts.dev.kad_browser_fixtures import (  # noqa: E402
-    CARD_ID, CASE, KAD_ORIGIN, SELECTED_LABEL, card_fixture, search_fixture,
+    CASE, KAD_ORIGIN, SELECTED_LABEL, card_fixture,
 )
 
 
@@ -27,10 +27,6 @@ def main():
     <form id="kad-browser-search" data-kad-employee="7">
     <input name="case_number"><button type="submit">Search</button></form>
     <p id="kad-browser-status"></p><div id="kad-candidate-choices"></div>""" + panel + '</details>'
-    search = search_fixture().replace("event=>{", "async event=>{").replace(
-        "const committed=document.querySelector",
-        "if (!(await fetch('/Kad/SearchInstances',{method:'POST'})).ok) return; const committed=document.querySelector",
-    )
 
     def route_request(route):
         url = urlsplit(route.request.url)
@@ -41,13 +37,13 @@ def main():
             route.fulfill(content_type='text/html', body=office)
         elif origin == STORE_ORIGIN and url.path == '/kad-helper/queue':
             route.fulfill(json={'token': 'sealed', 'items': [{'requestId': request_id, 'caseNumber': CASE}]})
-        elif origin == KAD_ORIGIN and url.path == '/':
-            route.fulfill(content_type='text/html', body=search)
-        elif origin == KAD_ORIGIN and url.path == '/Kad/SearchInstances':
+        elif (origin == KAD_ORIGIN and url.path == '/Card' and url.query == 'number=' + quote(CASE)
+              and route.request.is_navigation_request() and route.request.method == 'GET'):
             searches.append(time.monotonic())
-            route.fulfill(status=429 if len(searches) == 1 else 200, headers={'Retry-After': '61'}, body='{}')
-        elif origin == KAD_ORIGIN and url.path == f'/Card/{CARD_ID}':
-            route.fulfill(content_type='text/html', body=card_fixture())
+            if len(searches) == 1:
+                route.fulfill(status=429, headers={'Retry-After': '61'}, content_type='text/html', body='<p>Busy</p>')
+            else:
+                route.fulfill(content_type='text/html', body=card_fixture())
         else:
             errors.append(url.path)
             route.abort()
@@ -73,7 +69,7 @@ def main():
             start.click()
             expect(page.locator('#kad-queue-state')).to_contain_text('429', timeout=12000)
             assert len(searches) == 1
-            print('Observed HTTP 429 on unchanged search page. Waiting for Retry-After.', flush=True)
+            print('Observed HTTP 429 on direct navigation. Waiting for Retry-After.', flush=True)
             expect(page.locator('#kad-candidate-choices')).to_contain_text(SELECTED_LABEL, timeout=90000)
             assert len(searches) == 2 and searches[1] - searches[0] >= 61
             assert not errors, errors

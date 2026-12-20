@@ -152,7 +152,7 @@
     const visible = `${String(doc.title || "").trim().toLowerCase()}\n${body}`;
     if (["ошибка 429", "too many requests", "лимит запросов"].some(x => visible.includes(x)))
       return { state: "rate-limited" };
-    if (["captcha", "капча", "проверка, что вы не робот", "доступ ограничен", "access denied"].some(x => visible.includes(x)))
+    if (["captcha", "капча", "проверка, что вы не робот", "доступ ограничен", "доступ к сервису ограничен", "access denied"].some(x => visible.includes(x)))
       return { state: "challenge" };
     // The marker is advisory and stops a run. It cannot authorize any action.
     if (scriptErrors.includes("wasm") || doc.documentElement?.hasAttribute("data-sro-kad-wasm-failed"))
@@ -350,8 +350,33 @@
     } finally { monitor.dispose(); }
   }
 
+  function pageCard(doc, caseNumber) {
+    const href = doc.location?.href || doc.URL || "";
+    const canonical = validateCardUrl(href);
+    if (canonical) return canonical;
+    // Number URLs do not redirect. Resolve the ID from the card's own
+    // controls, independently of any PDF being considered for import.
+    const protocol = globalThis.SroKadProtocol;
+    if (!protocol || href !== protocol.numberURL(caseNumber)) return null;
+    const ids = new Set();
+    for (const link of doc.querySelectorAll('a[href*="/PrintCard/"], a[href*="/Calendar/CalendarExport?"]')) {
+      try {
+        const url = protocol.kadURL(link.href);
+        const print = /^\/PrintCard\/([^/]+)$/i.exec(url.pathname);
+        const calendar = url.pathname === "/Calendar/CalendarExport";
+        if (!print && !calendar) continue;
+        const values = print ? [print[1]] : url.searchParams.getAll("caseId");
+        if (values.length !== 1) return null;
+        const card = validateCardUrl("https://kad.arbitr.ru/Card/" + values[0]);
+        if (!card || card.cardId !== values[0].toLowerCase()) return null;
+        ids.add(card.cardId);
+      } catch { return null; }
+    }
+    return ids.size === 1 ? validateCardUrl("https://kad.arbitr.ru/Card/" + [...ids][0]) : null;
+  }
+
   function cardIdentity(doc, caseNumber) {
-    const card = validateCardUrl(doc.location?.href || doc.URL || "");
+    const card = pageCard(doc, caseNumber);
     if (!card) return { ok: false, card: null };
     const q = normalizeCase(caseNumber);
     const titleMatches = normalizeCase(doc.title || "") === q;
@@ -496,8 +521,8 @@
     const q = normalizeCase(caseNumber);
     if (!/^А\d+-\d+\/\d{4}$/.test(q)) fail("invalid-case", "Case number format is not supported");
     const { signal, requestedDate, timeoutMs = 15000, pollIntervalMs = 250, sleep = pause, now = () => Date.now(), cardUrl = doc.location?.href || doc.URL, settleMs = 2000, candidateSettleMs = 750 } = options;
-    const parsedCard = validateCardUrl(cardUrl);
-    if (!parsedCard) fail("invalid-card-url", "Current page is not a public KAD card URL");
+    let parsedCard = validateCardUrl(cardUrl);
+    if (!parsedCard && cardUrl !== globalThis.SroKadProtocol?.numberURL(q)) fail("invalid-card-url", "Current page is not a public KAD card URL");
     const monitor = installScriptErrorMonitor(doc.defaultView);
     try {
       const clicked = new WeakSet();
@@ -512,7 +537,8 @@
         const classification = inspectPage(doc, monitor.getErrors());
         if (classification.state !== "ok") fail(classification.state, `KAD page state: ${classification.state}`);
         const identity = cardIdentity(doc, q);
-        if (identity.card?.cardId !== parsedCard.cardId) fail("card-identity", "KAD card URL changed during verification");
+        if (!parsedCard && (doc.location?.href || doc.URL) === cardUrl) parsedCard = identity.card;
+        if (!parsedCard || identity.card?.cardId !== parsedCard.cardId) fail("card-identity", "KAD card URL changed during verification");
         if (identity.ok) {
           identityVerified = true;
           const sections = chronologySections(doc, q);

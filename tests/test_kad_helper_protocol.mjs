@@ -34,8 +34,10 @@ async function harness({network, browserOnly = false, withImportScripts = true, 
     debugger: network && {attach() {}},
     webRequest: network && {
       onBeforeRequest: {addListener(fn) { network.request = fn; }},
+      onBeforeRedirect: {addListener(fn) { network.redirect = fn; }},
       onResponseStarted: {addListener(fn, filter, extra) {
-        assert.equal(filter.urls.join(), 'https://kad.arbitr.ru/Kad/SearchInstances*');
+        assert.equal(filter.urls.join(), 'https://kad.arbitr.ru/Kad/SearchInstances*,https://kad.arbitr.ru/Card?number=*');
+        assert.equal(filter.types.join(), 'xmlhttprequest,main_frame');
         assert.equal(extra.join(), 'responseHeaders');
         network.response = fn;
       }},
@@ -264,6 +266,53 @@ test('replaying the same begin request is idempotent and starts no replacement s
   assert.equal(h.stored.get('kad:1').startedAt, first.job.startedAt);
 });
 
+test('Office direct card keeps private state out of the URL and checks tab, case and PDF ownership', async () => {
+  const h = await harness({network: {}});
+  const service = h.sender(44, {url: 'http://localhost:8000/'});
+  const start = {type: 'bridge-start', requestId: RUN, directCard: true,
+    caseNumber: CASE.replace('А', 'a'), actDate: '2026-02-10'};
+  assert.equal((await h.send(start, service)).phase, 'card');
+  const id = h.stored.get('service:44').tabId;
+  const url = 'https://kad.arbitr.ru/Card?number=' + encodeURI(CASE);
+  assert.equal(h.tabs.get(id).url, url);
+  assert.equal(h.stored.get('kad:' + id).actDate, start.actDate);
+  const second = await h.send({...start, lane: 1, requestId: OTHER_CARD_ID}, service);
+  assert.equal(second.phase, 'pacing');
+  assert.equal(h.tabs.size, 1);
+  const announce = (tabId, page, cardUrl, pdf) => h.send({type: 'candidates', requestId: RUN, cardUrl,
+    inventoryComplete: false, candidates: [{url: pdf, label: 'Act', actDate: start.actDate}]},
+    h.sender(tabId, {url: page}));
+  assert.ok((await announce(id + 1, url, CARD, PDF)).error);
+  assert.ok((await announce(id, url + '0', CARD, PDF)).error);
+  assert.ok((await announce(id, CARD, CARD, PDF)).error);
+  assert.ok((await announce(id, url, url, PDF)).error);
+  assert.ok((await announce(id, url, CARD, OTHER_CARD_PDF)).error);
+  const result = await announce(id, url, CARD, PDF);
+  assert.equal(result.job.cardUrl, CARD);
+  assert.equal(result.job.phase, 'documents');
+  const select = {type: 'select', requestId: RUN, url: PDF, automatic: false};
+  assert.ok((await h.send(select, h.sender(id, {url: CARD}))).error);
+  assert.equal((await h.send(select, h.sender(id, {url}))).job.selectedUrl, PDF);
+});
+
+test('a direct card redirect or access denial stops admission without a form search', async () => {
+  for (const statusCode of [302, 401, 403]) {
+    const network = {};
+    const h = await harness({network});
+    const from = h.sender(44, {url: 'http://localhost:8000/'});
+    await h.send({type: 'bridge-start', requestId: RUN, caseNumber: CASE, directCard: true}, from);
+    const id = h.stored.get('service:44').tabId;
+    const event = {tabId: id, frameId: 0, url: h.tabs.get(id).url, type: 'main_frame', method: 'GET', requestId: '1'};
+    await network.request(event);
+    if (statusCode === 302) await network.redirect({...event, statusCode, redirectUrl: 'https://kad.arbitr.ru/'});
+    else await network.response({...event, statusCode});
+    const result = await h.send({type: 'bridge-status', requestId: RUN}, from);
+    assert.equal(result.phase, 'stopped');
+    assert.equal(result.flowControl, 'stop');
+    assert.equal(h.tabs.size, 1);
+  }
+});
+
 test('background preserves a bridge through prepared-to-begin and reports replay only after transition', async () => {
   const h = await harness();
   const service = {
@@ -312,7 +361,7 @@ test('Chrome reports person preview support only on local office record pages', 
 
 test('extension manifest declares compatible dual MV3 background formats and the Chrome debugger permission', async () => {
   const manifest = JSON.parse(await readFile(new URL('manifest.json', ROOT), 'utf8'));
-  assert.equal(manifest.version, '0.3.12');
+  assert.equal(manifest.version, '0.3.13');
   assert.equal(manifest.minimum_chrome_version, '121');
   assert.equal(manifest.browser_specific_settings.gecko.strict_min_version, '128');
   assert.deepEqual(manifest.background.scripts, ['protocol.js', 'native-pdf.js', 'bridge.js', 'person-preview.js', 'background.js']);

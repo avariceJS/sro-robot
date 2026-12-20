@@ -515,7 +515,7 @@
           }
         }
         const startSearch = () => send('bridge-start', pending.requestId, {
-          caseNumber, actDate, ...(verifyPrintedDate ? {verifyPrintedDate} : {}),
+          caseNumber, actDate, directCard: true, ...(verifyPrintedDate ? {verifyPrintedDate} : {}),
           ...(!actDate && employee && !pending.reprocess && !form.elements.kad_manual_pick?.checked && form.dataset.kadInspectSingle === '1'
             ? {inspectSingle: true} : {}),
         });
@@ -541,6 +541,20 @@
         while (Date.now() - (selectedAt ?? searchStarted) < 5 * 60 * 1000) {
           if (pending.cancelRequested) break;
           if (candidateError) throw candidateError;
+          if (admission?.phase === 'pacing') {
+            if (progress?.blocked()) { pending.cancelRequested = true; break; }
+            if (!pending.waiting) { pending.waiting = true; save(); }
+            status.textContent = 'Жду очереди открытия карточки КАД…';
+            progress?.stage(status.textContent);
+            await pause(admission.waitMs);
+            if (pending.cancelRequested || progress?.blocked()) continue;
+            if (!row && (form.elements.case_number.value !== caseNumber ||
+                (form.elements.act_date?.value || null) !== actDate || form.elements.kad_manual_pick?.checked !== manual))
+              throw new Error('Параметры изменились. Проверьте дело и начните поиск заново.');
+            admission = await startSearch();
+            if (admission.phase !== 'pacing') { delete pending.waiting; save(); }
+            continue;
+          }
           const gated = admission?.phase === 'cooldown';
           result = gated ? admission : await send('bridge-status', pending.requestId);
           if (pending.cancelRequested) break;
@@ -631,7 +645,7 @@
           await pause(1000);
         }
         if (pending.cancelRequested) {
-          await finishCancelledSearch();
+          await finishCancelledSearch(admission?.phase === 'pacing');
           if (progress) completedRow = {deferred: true};
           status.textContent = 'Поиск остановлен. Уточните номер дела или дату и нажмите «Найти дело в КАД».';
           return;

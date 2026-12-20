@@ -10,33 +10,11 @@ SELECTED_LABEL = "Синтетическое определение о прин�
 SELECTED_PDF_PATH = f"/Kad/PdfDocument/{CARD_ID}/{ACT_ID_SELECTED}/selected-act.pdf"
 
 
-def search_fixture() -> str:
-    return f"""<!doctype html>
-<html lang="ru"><head><meta charset="utf-8"><title>Картотека арбитражных дел</title>
-<style>body{{font:16px sans-serif}} .tag{{display:inline-block}} i{{display:inline-block;width:18px;height:18px}}</style></head>
-<body><main><input placeholder="например, А50-5568/08">
-<div id="sug-cases"><div class="tag"><i class="b-icon add"></i></div></div>
-<div id="b-form-submit"><button type="submit">Найти</button></div>
-<div id="results"><p>Укажите атрибуты дела для поиска</p></div></main>
-<script>
-window.syntheticSearchSubmissions=0;
-const input=document.querySelector('input[placeholder="например, А50-5568/08"]');
-document.querySelector('#sug-cases .tag > i.b-icon.add').addEventListener('click',()=>{{
- const tag=document.createElement('span');tag.className='tag added';
- const committed=document.createElement('input');committed.value=input.value;tag.append(committed);
- document.querySelector('#sug-cases').append(tag);input.value='';
-}});
-document.querySelector('#b-form-submit button[type=submit]').addEventListener('click',event=>{{
- event.preventDefault();window.syntheticSearchSubmissions++;
- const committed=document.querySelector('#sug-cases .tag.added input').value;
- document.querySelector('#results').innerHTML=`<p>Найдено 1 дело</p><table><tbody><tr><td>${{committed}}</td><td><a href="https://kad.arbitr.ru/Card/{CARD_ID}">${{committed}}</a></td></tr></tbody></table>`;
-}});
-</script></body></html>"""
-
-
 def card_fixture() -> str:
     return f"""<!doctype html><html lang="ru"><head><meta charset="utf-8"><title>{CASE}</title></head>
-<body><h1>{CASE} · Арбитражный суд</h1><section>
+<body><h1>{CASE} · Арбитражный суд</h1>
+<a href="/PrintCard/{CARD_ID}">Печать</a>
+<a href="/Calendar/CalendarExport?caseId={CARD_ID}">Календарь</a><section>
 <div class="b-chrono-item-header"><span class="b-case-instance-number">{CASE}</span><button class="b-collapse js-collapse" type="button">Развернуть</button></div>
 <div class="js-chrono-items-container" style="display:none">
 <div class="js-chrono-items-wrapper"><article class="js-chrono-item" data-date="13.02.2026">Событие без PDF</article></div>

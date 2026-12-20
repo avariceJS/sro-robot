@@ -5,6 +5,7 @@ import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 
 const require = createRequire(import.meta.url);
+require('../browser-extension/kad-helper/protocol.js');
 const kad = require('../browser-extension/kad-helper/automation.js');
 const CASE = 'А99-12345/2099';
 const CARD = 'https://kad.arbitr.ru/Card/11111111-2222-3333-4444-555555555555';
@@ -538,6 +539,36 @@ test('runCard expands the matching chronology plus and returns only its PDF cand
   assert.equal(result.selectionRequired, true);
   assert.equal(section.toggle.clicks, 1);
   assert.equal(irrelevant.toggle.clicks, 0);
+});
+
+test('direct card verifies the docket and derives the UUID independently of the PDF', async () => {
+  const href = 'https://kad.arbitr.ru/Card?number=' + encodeURI(CASE);
+  const doc = makeDoc({href, title: CASE, bodyText: CASE});
+  const heading = new Element(CASE); heading.ownerDocument = doc;
+  const candidate = link(doc, 'Определение.pdf', pdfUrl());
+  const section = chronology(doc, CASE, [candidate], true);
+  const print = link(doc, 'Печать', CARD.replace('/Card/', '/PrintCard/'));
+  const calendar = link(doc, 'Дата', 'https://kad.arbitr.ru/Calendar/CalendarExport?caseId=' + CARD_ID);
+  const controls = [print, calendar];
+  doc.querySelectorAll = selector => selector === 'h1, h2, h3, h4, [role=heading]' ? [heading]
+    : selector === '.b-chrono-item-header' ? [section.header]
+    : selector.includes('/PrintCard/') ? controls : selector === 'a' ? [candidate] : [];
+  const result = await kad.runCard(doc, CASE, quickOptions());
+  assert.equal(result.cardUrl, CARD);
+  assert.equal(result.candidates[0].href, pdfUrl());
+  assert.equal(section.toggle.clicks, 0);
+  doc.title = 'А99-1/2099';
+  assert.deepEqual(kad.collectOpenChronologyCandidates(doc, CASE, CARD), []);
+  doc.title = CASE;
+  doc.location.href = href + '&number=' + encodeURI(CASE);
+  assert.deepEqual(kad.collectOpenChronologyCandidates(doc, CASE, CARD), []);
+  doc.location.href = href;
+  calendar.href = calendar.href.replace(CARD_ID, DOC_ID);
+  await assert.rejects(kad.runCard(doc, CASE, quickOptions()), e => e.code === 'card-identity');
+  controls.length = 0;
+  await assert.rejects(kad.runCard(doc, CASE, quickOptions()), e => e.code === 'card-identity');
+  doc.title = 'Доступ к сервису ограничен';
+  await assert.rejects(kad.runCard(doc, CASE, quickOptions()), e => e.code === 'challenge');
 });
 
 test('runCard leaves an already expanded matching chronology alone', async () => {

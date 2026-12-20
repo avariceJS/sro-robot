@@ -128,15 +128,33 @@ docket and requested date for comparison in review. It does not create an
 automatic KAD receipt. Access barriers stop the list, and uncertain imports
 must be reconciled before the helper offers a manual repeat.
 
-### Search backoff (0.3.12, Chrome and Edge)
+### Direct Office navigation (0.3.13)
 
-Chrome and Edge space actual Find claims across tabs in a profile. Start
+Single and list requests use the same public `/Card?number=<docket>` URL.
+Only the normalized docket goes into the URL. No home page, form POST or
+second navigation to a UUID is needed. The page can still load its own
+resources and chronology. Never promise a fixed total request count.
+
+Require the expected title and a matching heading or chronology number.
+Resolve one case UUID from the print or calendar controls independently
+of the PDF. Reject conflicting IDs. Preserve the canonical `/Card/<uuid>`
+in the Office source, check every PDF against it, and recheck the displayed
+inventory at selection. A redirect, access check or unverified card does
+not authorize trying a different route.
+
+### Shared search backoff (Chrome and Edge)
+
+Direct navigations use the same gate as the existing form path. Admission
+precedes opening the tab. While waiting, only local extension messages run.
+Browsers without confirmed response events keep the longer interval.
+
+Space requests across tabs in a profile. Start
 immediately on an idle profile. Leave 15 seconds between claims while a
 response is outstanding, shortening to five after a confirmed HTTP 200.
 Keep the longer interval for ten minutes after a rate limit. Preparing
 another tab and reviewing an existing choice can overlap this wait.
 
-A 429 from the ordinary search POST can leave the initial prompt unchanged.
+A 429 can arrive on the card GET or an older form POST.
 The worker observes the owned request through read-only webRequest events.
 It pauses new searches across the profile for at least 60 seconds and honors
 longer Retry-After seconds or dates. The Office tab displays the deadline.
@@ -151,7 +169,7 @@ These defaults are local policy. Never switch profiles to evade a restriction.
 Ambiguous denials, access challenges, unknown results and PDF failures do
 not authorize automatic Find retries. Never retry an import from this path.
 Offline check: `.venv/bin/python scripts/dev/kad_search_limit_browser_e2e.py`.
-It runs the packaged worker against routed fixtures with a real 61-second
+It tests the packaged direct URL against routed fixtures with a real 61-second
 Retry-After and stops at document choice.
 
 ### Parallel lists (0.3.11)
@@ -223,13 +241,13 @@ the HTTPS office build. Moving the office service to a VPS does not move
 KAD access to that host. Distribute the origin-pinned package separately
 and refresh open office pages after updating the extension.
 
-The initial navigation shows a local progress page. Once the KAD script
-starts, form preparation has 45 seconds. A recognizable incomplete form
+The initial navigation shows a local progress page. The older form path
+has 45 seconds to prepare its controls. A recognizable incomplete form
 can refresh once after a short recheck. A late form continues in place.
 Gateway errors still share a two-reload ceiling. Stop on an access check
 or throttling. Manual input hands control to the employee.
 
-The worker reserves one Find before dispatch. The result has a separate
+The older form path reserves one Find before dispatch. The result has a separate
 75-second wait within the five-minute office run. After an unconfirmed
 result timeout the browser releases the office binding and keeps the KAD
 tab open.

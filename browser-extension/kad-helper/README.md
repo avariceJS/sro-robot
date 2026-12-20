@@ -11,12 +11,13 @@ to the authenticated office service. The browser retains an encrypted plan
 and recovery markers in office site storage, with no PDF bytes. Restore in
 the same browser profile. Accepted rows are checked against office receipts.
 
-The helper opens a local progress page while KAD loads. It can
-refresh an incomplete search form once before Find. A slow result gets
-its own 75-second window. Unconfirmed results are never retried.
-In 0.3.12 Chrome and Edge observe the owned search response. A confirmed
-429 pauses new searches and allows one delayed retry with the same Office
-key after checking receipts. See `docs/KAD_HELPER_ADMIN.md`.
+Version 0.3.13 opens the public KAD card by docket number for both single
+requests and lists. Office does not need a KAD home page or Find submission.
+The helper checks the docket in the page and obtains the case ID from print
+or calendar links. Only a PDF belonging to this case can enter review.
+Do not start a form search after a failed direct navigation. Chrome and
+Edge honor the existing shared search pause on a confirmed 429. See
+`docs/KAD_HELPER_ADMIN.md`.
 
 Version 0.3.8 can recover the selected PDF after a confirmed temporary
 server error. It revisits the same public link at most twice. It does

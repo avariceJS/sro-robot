@@ -959,6 +959,22 @@ test('a slow gateway reduces concurrency and a challenge stops new admissions', 
   assert.equal(queue.control('state').textContent, 'challenge');
 });
 
+test('direct card admission waits locally and does not send a stale docket', async () => {
+  for (const changed of [false, true]) {
+    const h = await harness({employee: '7', probeReplies: {'bridge-start': [{phase: 'pacing', waitMs: 25}]},
+      bridgeStatus: {phase: 'stopped', reason: 'Done'}});
+    const done = h.submit();
+    await new Promise(resolve => setImmediate(resolve));
+    if (changed) h.form.elements.case_number.value = 'А55-1/2099';
+    await done;
+    const starts = h.messages.filter(m => m.type === 'bridge-start');
+    assert.equal(starts.length, changed ? 1 : 2);
+    assert.ok(starts.every(m => m.directCard === true && m.requestId === RUN));
+    assert.equal(h.requests.length, 0);
+    assert.equal(h.session.has(STORAGE_KEY), false);
+  }
+});
+
 test('single search retries only a confirmed 429 with the same key and a fresh employee check', async () => {
   for (const mode of ['retry', 'changed', 'cancel', 'persistent', 'receipt', 'session']) {
     const queue = queueFixture();
