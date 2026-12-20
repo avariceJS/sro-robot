@@ -23,9 +23,12 @@ bankruptcy subject can supply the source location. Keep uncertainty visible.
 A judge in the caption can suppress a registration even when the debtor's
 self-petition contains a complete biography. When the provider supplies an
 explicit registration, bind its full address and label quotes to the named
-petitioner's biography in the first-page caption. The caption can omit the
-INN when the proposal also omits it. Repeated addresses must agree. Keep the
-suggestion flagged for review with exact source offsets. Recovery without a
+petitioner's biography in the first-page caption. Locate the proposed address
+before splitting the surrounding facts so that street and unit commas stay
+inside the address. Personal facts may appear on either side in any order.
+The caption can omit the INN when the proposal also omits it. Repeated
+addresses must agree. Flag the suggestion for review with exact source
+offsets. Recovery without a
 provider value still requires an independently established role and matching
 INN. Agreement after projection does not prove the provider returned the
 address. See `tests/test_deepseek_recognition.py`.

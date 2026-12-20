@@ -146,6 +146,33 @@ class DeepSeekRecognitionTests(unittest.TestCase):
                     changed = {**data, key: {**data[key], **update}}
                     self.assertFalse(deepseek._to_card(changed, pages).address.value)
 
+    def test_repeated_registration_keeps_its_boundary_when_personal_facts_move(self):
+        name = "Ивановой Анны Петровны"
+        address = "г. Учебный, ул. Садовая, д. 18, кв. 21"
+        born, inn = "дата рождения: 03.04.1980", "ИНН 990000000041"
+        for separator, punctuation in ((", ", ": "), ("; ", " — "), (", ", " ")):
+            label = "адрес регистрации" + punctuation + address
+            data = fields(
+                last_name=("Иванова", name), first_name=("Анна", name), middle_name=("Петровна", name),
+                inn=("990000000041", inn), address=(address, address), address_kind=("registration", label),
+            )
+            for parts in ((born, label, inn), (inn, born, label), (label, born, inn)):
+                with self.subTest(separator=separator, punctuation=punctuation, parts=parts):
+                    petition = (f"заявление {name} ({separator.join(parts)}) "
+                                "о признании её несостоятельной (банкротом)")
+                    page = f"В составе судьи Примерова А.А., рассмотрев {petition}. УСТАНОВИЛ: {petition}"
+                    card = deepseek._to_card(data, [page])
+                    self.assertEqual(card.address.value, address)
+                    self.assertEqual(page[card.address.source_start:card.address.source_end], address)
+                    self.assertTrue(card.address.warning)
+                    for changed in (
+                        page.replace(inn, inn + ", ИНН 990000000115"),
+                        page.replace(inn, "представитель, " + inn),
+                        page.replace(label, label + ", строение 2"),
+                        page.replace(label, label + ", кв. 22", 1),
+                    ):
+                        self.assertFalse(deepseek._to_card(data, [changed]).address.value)
+
     def test_only_explicit_debtor_registration_is_kept(self):
         address = "г. Примерный, ул. Садовая, д. 1"
         for label in ("Адрес регистрации", "Место регистрации", "зарегистрирована по адресу",

@@ -493,12 +493,31 @@ _SELF_PETITION = re.compile(
 
 _PETITION_CAPTION = re.compile(
     r"\bзаявлени[ея]\s+(?P<name>[а-яё-]{2,60}(?:\s+[а-яё-]{2,60}){2})\s*\("
-    r"\s*(?:дата\s+рождения\s*:?\s*)?\d{2}\.\d{2}\.\d{4}(?:\s*г\.\s*р\.)?,\s*"
-    r"(?:место\s+рождения\s*:\s*[^();,]{1,140},\s*)?"
-    r"(?:ИНН\s*:?\s*(?P<inn>\d{12}),\s*)?(?:СНИЛС\s*:?\s*[\d\s-]{11,20},\s*)?"
-    rf"(?P<label>{REGISTRATION_LABEL}\s*:\s*(?P<address>[^();]{{5,250}}))\)\s*"
+    r"(?P<bio>[^()]{1,650})\)\s*"
     r"о\s+признании\s+(?:(?:его|ее|её|себя)\s+)?несостоятельн(?:ым|ой)\s*\(банкротом\)", re.I,
 )
+_REGISTRATION_START = re.compile(
+    rf"\b(?:{REGISTRATION_LABEL}|прописан\w*\s+по\s+адресу)\b\s*[:–—-]?\s*", re.I,
+)
+_BIOGRAPHY_FIELD = re.compile(
+    r"(?P<born>(?:дата\s+рождения\s*[:–—-]?\s*)?\d{2}\.\d{2}\.\d{4}(?:\s*г\.\s*р\.)?)"
+    r"|место\s+рождения\s*[:–—-]\s*(?P<place>[^,;]{1,140})"
+    r"|ИНН\s*[:№–—-]?\s*(?P<inn>\d{12})"
+    r"|СНИЛС\s*[:№–—-]?\s*(?P<snils>[\d\s-]{11,20})", re.I,
+)
+
+
+def _petition_facts(text: str) -> dict[str, str] | None:
+    """Only personal facts may surround the verified registration quote."""
+    facts = {}
+    for part in re.split(r"[,;]", text):
+        if not part.strip():
+            continue
+        field = _BIOGRAPHY_FIELD.fullmatch(part.strip())
+        if not field or field.lastgroup in facts:
+            return None
+        facts[field.lastgroup] = field[field.lastgroup]
+    return facts
 
 
 def _bind_petition_address(card: DebtorCard, extracted: dict) -> None:
@@ -515,13 +534,27 @@ def _bind_petition_address(card: DebtorCard, extracted: dict) -> None:
     if len(matches) != 1:
         return
     block = matches[0]
-    value = " ".join(block["address"].split())
+    value = " ".join(address["value"].split())
+    label = _REGISTRATION_START.search(first, block.start("bio"), block.end("bio"))
+    if not label or not 5 <= len(value) <= 250 or ";" in value:
+        return
+    literal = r"[^\S\f]+".join(re.escape(word) for word in value.split())
+    complete = re.compile(literal + r"(?=\s*(?:\)|[,;]\s*(?:ИНН|СНИЛС|место\s+рождения|дата\s+рождения)\b))", re.I)
+    occurrence = complete.match(first, label.end())
+    if not occurrence or occurrence.end() > block.end("bio"):
+        return
+    before = first[block.start("bio"):label.start()]
+    after = first[occurrence.end():block.end("bio")]
+    if before.strip() and not before.rstrip().endswith((",", ";")):
+        return
+    facts = _petition_facts(before + "," + after)
+    if not facts or "born" not in facts or facts.get("inn") != (card.inn.value or None):
+        return
+    quoted = first[label.start():occurrence.end()]
     if (not _outside_quotes(first, block.start()) or not _party_context_current(first, block.start())
             or not single_registration(block[0], value)
-            or " ".join(address["value"].split()) != value
             or " ".join((address.get("quote") or "").split()) != value
-            or " ".join((kind.get("quote") or "").split()) != " ".join(block["label"].split())
-            or block["inn"] != (card.inn.value or None)):
+            or " ".join((kind.get("quote") or "").split()) != " ".join(quoted.split())):
         return
     name = " ".join(block["name"].split())
     if any(" ".join((extracted[key].get("quote") or "").split()) != name for key in NAME_FIELDS):
@@ -539,13 +572,10 @@ def _bind_petition_address(card: DebtorCard, extracted: dict) -> None:
             or appointment_caption_subject_conflicts(card.raw_text, name, card.case_number.value)):
         return
     # Repetition is harmless only when the complete, delimited values agree.
-    labels = rf"\b(?:{REGISTRATION_LABEL}|прописан\w*\s+по\s+адресу)\s*[:–—-]?\s*"
-    for label in re.finditer(labels, card.raw_text, re.I):
-        tail = card.raw_text[label.end():label.end() + 251]
-        if ")" not in tail or " ".join(tail.split(")", 1)[0].split()) != value:
-            return
+    if any(not complete.match(card.raw_text, marker.end()) for marker in _REGISTRATION_START.finditer(card.raw_text)):
+        return
     card.address = Field(value, 0.55, source=ENGINE, warning="Сверьте адрес регистрации")
-    _set_field_location(card.address, card.raw_text, 0, *block.span("address"))
+    _set_field_location(card.address, card.raw_text, 0, *occurrence.span())
     keep_registration(card, block[0])
 
 
