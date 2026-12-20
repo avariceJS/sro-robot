@@ -368,6 +368,52 @@ class KadSourceIdentityPostgreSQLTests(unittest.TestCase):
             self.assertIn('id="kad-receipts"', fragment.text)
             self.assertNotIn('id="app-navigation"', fragment.text)
 
+    def test_personal_search_uses_visible_names_and_stage_before_paging(self):
+        owner, colleague = self.users
+        first = self.create_run(owner, "1" * 48, self.source())
+        second = self.create_run(owner, "2" * 48, self.source(str(uuid.uuid4())))
+        with session_scope() as db:
+            person = db.get(Task, first)
+            self.assertTrue(tasks.claim_unleased_task(db, person))
+            tasks.transition_task_status(person, TaskStatus.needs_review)
+            person.recognized = {**person.recognized, "last_name": {"value": "Старый"},
+                                 "first_name": {"value": "Антон"}}
+            person.values = {"last_name": "Семёнов"}
+            pending = db.get(Task, second)
+            pending.recognized = {**pending.recognized, "last_name": {"value": "Скрытый"}}
+
+        actor = SimpleNamespace(id=owner, full_name="Synthetic")
+        with patch.dict(app.dependency_overrides, {current_user: lambda: actor}), \
+                patch.object(bulk, "INTAKE_HISTORY_PAGE_SIZE", 1), \
+                TestClient(app, headers={"Origin": "http://testserver"}) as client:
+            url = "/intake-history?source=kad&view="
+
+            def search(term, view="all", page=1, **headers):
+                result = client.post(url + view, data={"kad_search": term, "page": page}, headers=headers)
+                self.assertEqual(result.status_code, 200)
+                return result.text
+
+            self.assertNotIn(f"/tasks/{first}?", client.get(url + "all").text)
+            found = search(" СЕМЕНОВ антон ")
+            self.assertIn(f"/tasks/{first}?", found)
+            self.assertNotIn(f"/tasks/{second}?", found)
+            self.assertNotIn("kad_search=", found)
+            self.assertNotIn("results.xlsx", found)
+            docket = "№ A41–12345/2026"
+            self.assertIn("Страница 2 из 2", search(docket, page=2))
+            self.assertIn(f"/tasks/{first}?", search(docket, "review"))
+            self.assertIn("совпадений нет", search("семенов", "processing"))
+            for term in ("Старый", "Скрытый", "_%", "<script>"):
+                result = search(term)
+                self.assertIn("совпадений нет", result)
+                self.assertNotIn('value="<script>"', result)
+            revision = found.split('"X-Queue-Version":"')[1].split('"')[0]
+            headers = {"HX-Request": "true", "HX-Target": "kad-receipts", "X-Queue-Version": revision}
+            self.assertEqual(client.post(url + "all", data={"kad_search": "СЕМЕНОВ антон"}, headers=headers).status_code, 204)
+            self.assertIn(f"/tasks/{second}?", search(docket, **headers))
+            actor.id = colleague
+            self.assertNotIn(f"/tasks/{first}?", search("семенов"))
+
     def test_kad_rejection_confirms_current_personal_review_and_preserves_receipt(self):
         owner, colleague = self.users
         task_id = self.create_run(owner, "1" * 48, self.source())

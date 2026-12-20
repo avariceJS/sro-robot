@@ -72,9 +72,9 @@ class ReviewCandidateTemplateTests(unittest.TestCase):
             self.assertFalse(errors)
             browser.close()
 
-    def test_compact_queue_filters_and_refreshes_without_interrupting_staff(self):
+    @staticmethod
+    def queue_fixture():
         from datetime import datetime, timezone
-        from urllib.parse import urlsplit
         from app.services.bulk import KAD_STAGES
 
         root = Path(__file__).parents[1] / "app/web/static"
@@ -96,6 +96,13 @@ class ReviewCandidateTemplateTests(unittest.TestCase):
                                        "local": 1, "saved": 1},
             acts=acts, revision="abc",
         )
+        return root, url, context
+
+    def test_compact_queue_filters_and_refreshes_without_interrupting_staff(self):
+        from urllib.parse import urlsplit
+
+        root, url, context = self.queue_fixture()
+        acts = context["acts"]
         markup = templates.env.get_template("kad_intake_history.html").render(context)
         acts[-1].update(stage="review", status="К сверке", review=True)
         context["totals"].update(review=28, processing=0)
@@ -152,6 +159,50 @@ class ReviewCandidateTemplateTests(unittest.TestCase):
             page.get_by_role("link", name="Сверка", exact=True).click()
             self.assertEqual(len(page.context.pages), 1)
             self.assertEqual(page.url, url)
+            browser.close()
+
+    def test_queue_search_never_inherits_a_previous_polls_query_or_page(self):
+        from urllib.parse import parse_qs, urlsplit
+
+        root, url, context = self.queue_fixture()
+        context.update(page=2, pages=2, total=60, query="А40")
+        context["totals"]["all"] = 60
+        markup = templates.env.get_template("kad_intake_history.html").render(context)
+        requests = []
+
+        def respond(route):
+            path = urlsplit(route.request.url).path
+            if path.startswith("/static/") and (root / path[8:]).is_file():
+                route.fulfill(path=root / path[8:])
+            elif path == "/intake-history" and route.request.method == "POST":
+                body = parse_qs(route.request.post_data)
+                requests.append((body, route.request.headers.get("x-queue-version")))
+                context.update(page=1, query=body["kad_search"][0])
+                if len(requests) == 2:
+                    context.update(pages=1, total=1, acts=context["acts"][-1:])
+                response = templates.env.get_template("_kad_receipts.html").render(context)
+                route.fulfill(content_type="text/html", body=response)
+            elif path == "/intake-history":
+                route.fulfill(content_type="text/html", body=markup)
+            else:
+                route.abort()
+
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch()
+            page = browser.new_page(offline=True, service_workers="block")
+            page.set_default_timeout(4000)
+            page.route("**/*", respond)
+            page.goto(url)
+            page.get_by_role("button", name="Назад", exact=True).click()
+            page.get_by_text("Страница 1 из 2").wait_for()
+            page.locator("#kad-lookup").fill("Семёнов")
+            page.locator("#kad-lookup").press("Enter")
+            page.get_by_text("Найдено дел: 1", exact=True).wait_for()
+            self.assertEqual(requests, [({"kad_search": ["А40"], "page": ["1"]}, None),
+                                        ({"kad_search": ["Семёнов"]}, None)])
+            self.assertEqual(page.url, url)
+            self.assertEqual(page.locator("#kad-receipts tbody tr").count(), 1)
+            self.assertFalse(page.locator("[data-review-sequence],.kad-export-page").count())
             browser.close()
 
     def test_staff_polling_waits_for_a_visible_tab(self):

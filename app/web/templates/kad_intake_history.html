@@ -1,12 +1,12 @@
 {% extends "base.html" %}
 {% block title %}Сверка КАД — СРО-робот{% endblock %}
 {% block content %}
-<header class="app-page-heading">
+<header class="app-page-heading kad-queue-heading">
   <h1>Сверка КАД</h1>
   <div class="actions">
     <a class="quiet-link" href="/intake-history">{{ icon('history') }}История загрузок</a>
     <a class="quiet-link" href="/debtors/intake/metrics">{{ icon('metrics') }}Статистика КАД</a>
-    <a class="btn" data-variant="outline" href="/debtors/intake">{{ icon('plus') }}Добавить дела</a>
+    <a class="btn" data-variant="outline" href="/debtors/intake" aria-label="Добавить дела">{{ icon('plus') }}Добавить дела</a>
   </div>
 </header>
 <p id="poll-warning" class="notice danger" role="status" hidden>Не удалось обновить очередь. Проверьте подключение.</p>

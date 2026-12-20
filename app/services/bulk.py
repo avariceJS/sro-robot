@@ -478,18 +478,46 @@ def next_kad_review(db, user_id, held):
     return db.scalar(_first_review(work))
 
 
+def _kad_row_matches(query):
+    """Search only the docket and participant displayed in the employee's queue."""
+    def value(key):
+        return func.coalesce(Task.values[key].astext, Task.recognized[key]["value"].astext, "")
+
+    docket = func.coalesce(func.nullif(Task.recognized[kad_import.SOURCE_KEY]["caseNumber"].astext, ""),
+                           Task.case_number, "")
+    participant = case(
+        (Task.status.in_((TaskStatus.new, TaskStatus.recognizing)), ""),
+        (Task.scenario == "person_card", func.concat(value("last_name"), value("first_name"), value("middle_name"))),
+        (Task.scenario == "entity_review", func.coalesce(func.nullif(value("legal_name"), ""), value("debtor_name"))),
+        else_="",
+    )
+    # Keep docket matching independent of keyboard layout and pasted punctuation.
+    original = "ёa‐‑‒–—−"
+    replacement = "еа------"
+    term = re.sub(r"[\s№]", "", query.lower().translate(str.maketrans(original, replacement)))
+
+    def matches(field):
+        text = func.translate(func.lower(field), original, replacement)
+        return func.regexp_replace(text, "[[:space:]№]", "", "g").contains(term, autoescape=True)
+
+    return matches(docket) | matches(participant)
+
+
 def personal_kad_history_page(db: Session, user_id: int, page: int, *, ready: bool = False,
-                              held=(), task_ids=None, view="all", export=False) -> dict:
+                              held=(), task_ids=None, view="all", export=False, query="") -> dict:
     from . import kad_review, training_registry
     view = "review" if ready else view if view in KAD_STAGES else "all"
     work = _kad_work(user_id, held, task_ids)
     totals = _kad_totals(db, work)
-    total = totals[view]
-    pages = max(1, math.ceil(total / INTAKE_HISTORY_PAGE_SIZE))
-    page = max(1, min(page, pages))
     scope = select(Task, work.c.received_at, work.c.stage).join(work, work.c.task_id == Task.id)
     if view != "all":
         scope = scope.where(work.c.stage.in_(("other", "previous")) if view == "other" else work.c.stage == view)
+    total = totals[view]
+    if query:
+        scope = scope.where(_kad_row_matches(query))
+        total = db.scalar(scope.with_only_columns(func.count(), maintain_column_froms=True))
+    pages = max(1, math.ceil(total / INTAKE_HISTORY_PAGE_SIZE))
+    page = max(1, min(page, pages))
     order = (work.c.received_at, Task.id) if view == "review" else (work.c.received_at.desc(), Task.id.desc())
     rows = db.execute(
         scope.options(load_only(Task.id, Task.case_number, Task.recognized, Task.status, Task.dry_run, Task.error,
@@ -553,7 +581,7 @@ def personal_kad_history_page(db: Session, user_id: int, page: int, *, ready: bo
         })
     stages = {**KAD_STAGES, "saved": "Сохранено в СРО · TEST"} if training.active() else KAD_STAGES
     return {"acts": acts, "page": page, "pages": pages, "view": view, "total": total,
-            "totals": totals, "stages": stages}
+            "totals": totals, "stages": stages, "query": query}
 
 
 def intake_ocr_attempts(db: Session, operation_id: int) -> dict:

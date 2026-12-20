@@ -11771,7 +11771,7 @@ ol.panel > li {
   margin: 0;
   padding: clamp(16px,2vw,26px);
 }
-.kad-entry-heading,.kad-toolbar,.kad-tabs,.kad-destinations,.kad-export-page,.kad-background-note {
+.kad-entry-heading,.kad-toolbar,.kad-tabs,.kad-destinations,.kad-background-note,#kad-search-form {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -11915,6 +11915,16 @@ ol.panel > li {
 .kad-export-page {
   margin-left: auto;
 }
+.kad-toolbar:has(input:not(:placeholder-shown)) :is([data-review-sequence],.kad-export-page) {
+  display: none;
+}
+#kad-search-form {
+  max-width: 100%;
+}
+#kad-lookup {
+  min-width: 0;
+  width: 240px;
+}
 .kad-destinations {
   flex-wrap: wrap;
   gap: 4px 12px;
@@ -11988,22 +11998,66 @@ ol.panel > li {
   }
 }
 @media (max-width: 740px) {
+  .kad-queue-heading {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 6px 8px;
+    margin-bottom: 12px;
+  }
+  .kad-queue-heading .actions {
+    display: contents;
+  }
+  .kad-queue-heading .actions a {
+    font-size: 13px;
+    min-height: 34px;
+    gap: 5px;
+  }
+  .kad-queue-heading .actions a:last-child {
+    grid-column: 2;
+    grid-row: 1;
+    justify-self: end;
+    padding-inline: 8px;
+  }
+  .kad-queue-heading .actions a:nth-child(2) {
+    justify-self: end;
+  }
   .kad-tabs {
     display: grid;
     grid-template-columns: repeat(2, minmax(0,1fr));
-    padding: 6px 14px;
+    padding: 3px 12px;
     gap: 0 12px;
   }
   .kad-tabs a {
     justify-content: space-between;
-    padding: 9px 0;
+    padding: 7px 0;
     font-size: 13px;
+    gap: 4px;
   }
-  .kad-export-page {
-    margin-left: 0;
+  .kad-tabs span {
+    min-width: 20px;
+    padding-inline: 4px;
   }
-  #kad-filter {
+  .kad-toolbar {
+    padding: 10px 12px;
+    gap: 8px 12px;
+  }
+  .kad-export-page span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+    border-width: 0;
+  }
+  #kad-filter,#kad-search-form,#kad-lookup {
     max-width: none;
+    width: 100%;
+  }
+  #kad-search-form button {
+    flex-shrink: 0;
   }
   .kad-receipts table,.kad-receipts tbody {
     display: block;
@@ -12061,6 +12115,21 @@ ol.panel > li {
   .kad-entry .actions button {
     flex: 1 1 145px;
     justify-content: center;
+  }
+}
+@media (max-width: 369px) {
+  .kad-queue-heading h1 {
+    font-size: 23px;
+  }
+  .kad-queue-heading .actions .icon {
+    display: none;
+  }
+  .kad-tabs {
+    gap: 0 8px;
+    padding-inline: 8px;
+  }
+  .kad-tabs a, .kad-tabs span {
+    font-size: 12px;
   }
 }
 #kad-receipts .app-table-wrap {

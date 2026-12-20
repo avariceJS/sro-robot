@@ -1,26 +1,45 @@
 {% from "received_time.html" import received_time %}
-<section id="kad-receipts" class="panel app-worklist kad-receipts" aria-label="Мои дела из КАД"
+{% set stage_url = '/intake-history?source=kad&view=' ~ view %}
+<section id="kad-receipts" class="panel app-worklist kad-receipts" aria-label="Мои дела из КАД" data-poll-preserve-focus>
+  <nav class="kad-tabs" aria-label="Этап обработки"
          {% if totals.processing %}
-         hx-get="/intake-history?source=kad&amp;page={{ page }}&amp;view={{ view }}"
-         hx-headers='{"X-Queue-Version":"{{ revision }}"}' hx-trigger="every 8s" hx-swap="outerHTML" data-poll-preserve-focus
+         hx-target="#kad-receipts" hx-sync="#kad-receipts:drop"
+         {% if query %}
+         hx-post="{{ stage_url }}" hx-vals='{{ {"kad_search": query, "page": page}|tojson }}'
+         {% else %}
+         hx-get="{{ stage_url }}&amp;page={{ page }}"
+         {% endif %}
+         hx-headers='{"X-Queue-Version":"{{ revision }}"}' hx-trigger="every 8s" hx-swap="outerHTML settle:0ms"
          {% endif %}>
-  <nav class="kad-tabs" aria-label="Этап обработки">
     {% for key,title in [('all','Все')] + stages.items()|list %}
     {% if totals[key] or key in ('all','review','local','saved',view) %}
     <a href="?source=kad&amp;view={{ key }}" data-stage="{{ key }}"{% if view == key %} aria-current="page"{% endif %}>{{ title }} <span>{{ totals[key] }}</span></a>
     {% endif %}{% endfor %}
   </nav>
-  {% if acts %}
+  {% if acts or query %}
   <div class="kad-toolbar">
-    {% if acts|length > 7 %}
-    <input id="kad-filter" class="input" type="search" maxlength="120" autocomplete="off" placeholder="Дело или участник{% if pages > 1 %} на странице{% endif %}" aria-label="Найти дело или участника на странице">
+    {% if pages > 1 or query %}
+    <form id="kad-search-form" method="post" action="{{ stage_url }}" hx-post="{{ stage_url }}"
+          hx-target="#kad-receipts" hx-swap="outerHTML settle:0ms" hx-sync="#kad-receipts:replace" role="search">
+      <input id="kad-lookup" class="input" type="search" maxlength="120" autocomplete="off" name="kad_search"
+             value="{{ query }}" placeholder="Дело или участник" aria-label="Найти дело или участника на всех страницах раздела">
+      <button class="btn" type="submit" data-variant="outline">Найти</button>
+    </form>
+    {% elif acts|length > 7 %}
+    <input id="kad-filter" class="input" type="search" maxlength="120" autocomplete="off" placeholder="Дело или участник" aria-label="Найти дело или участника">
     {% endif %}
+    {% if query %}
+    <span role="status">Найдено дел: {{ total }}</span><a href="{{ stage_url }}">Сбросить</a>
+    {% else %}
     {% if totals.review > 1 and view in ('all','review') %}
     <a href="/kad-review/next" class="btn" data-variant="primary" data-review-sequence>Сверить по порядку →</a>
     {% elif not totals.review and totals.held and view in ('all','review') %}<a href="?source=kad&amp;view=held">Перейти к отложенным →</a>
     {% endif %}
-    <a class="kad-export-page" href="/kad-review/results.xlsx?page={{ page }}&amp;view={{ view }}">Скачать страницу в Excel</a>
+    <a class="kad-export-page" href="/kad-review/results.xlsx?page={{ page }}&amp;view={{ view }}" aria-label="Скачать страницу в Excel"><span>Скачать страницу в </span>Excel</a>
+    {% endif %}
   </div>
+  {% endif %}
+  {% if acts %}
   <div class="table-container app-table-wrap"><table class="table" role="table">
     <thead role="rowgroup"><tr role="row">
       {% for title in ('Номер дела','Участник','Загружено','Статус','Действия') %}
@@ -55,7 +74,8 @@
   <p id="kad-filter-empty" role="status" class="empty-state" hidden>На этой странице совпадений нет.</p>
   {% else %}
   <div class="app-empty-state empty-state">
-    {% if not totals.all %}Поступлений из КАД пока нет.
+    {% if query %}В этом разделе совпадений нет.
+    {% elif not totals.all %}Поступлений из КАД пока нет.
     {% elif view == 'review' %}Нет дел, ожидающих сверки.
     {% elif view == 'saved' %}Подтверждённых сохранений в СРО пока нет.
     {% elif view == 'local' %}Сохранённых у нас карточек пока нет.
@@ -64,9 +84,15 @@
   {% endif %}
   {% if pages > 1 %}
   <nav class="pagination" aria-label="Страницы поступлений из КАД">
-    {% if page > 1 %}<a rel="prev" href="?source=kad&amp;view={{ view }}&amp;page={{ page-1 }}">Назад</a>{% endif %}
+    {% if page > 1 %}
+    {% if query %}<button type="submit" form="kad-search-form" name="page" value="{{ page-1 }}">Назад</button>
+    {% else %}<a rel="prev" href="{{ stage_url }}&amp;page={{ page-1 }}">Назад</a>{% endif %}
+    {% endif %}
     <span>Страница {{ page }} из {{ pages }}</span>
-    {% if page < pages %}<a rel="next" href="?source=kad&amp;view={{ view }}&amp;page={{ page+1 }}">Дальше</a>{% endif %}
+    {% if page < pages %}
+    {% if query %}<button type="submit" form="kad-search-form" name="page" value="{{ page+1 }}">Дальше</button>
+    {% else %}<a rel="next" href="{{ stage_url }}&amp;page={{ page+1 }}">Дальше</a>{% endif %}
+    {% endif %}
   </nav>
   {% endif %}
 </section>

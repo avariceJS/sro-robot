@@ -514,6 +514,7 @@ def kad_metrics_page(
 def intake_history_page_route(
     request: Request,
     filename_form: str = Form(default="", alias="filename"),
+    kad_search: str = Form(default="", max_length=120),
     page_form: str = Form(default="1", alias="page"),
     user: User = Depends(current_user),
     db: Session = Depends(get_session),
@@ -529,20 +530,23 @@ def intake_history_page_route(
     page = _positive_dashboard_id(raw_page)
     if page is None or page > MAX_PAGE_NUMBER:
         raise HTTPException(status_code=422, detail="Некорректная страница журнала загрузок")
-    if request.method == "GET" and request.query_params.get("source") == "kad":
+    if request.query_params.get("source") == "kad":
         history = bulk.personal_kad_history_page(
             db, user.id, page, ready=request.query_params.get("ready") == "1",
             held=kad_review.held(request, user.id), view=request.query_params.get("view"),
+            query=kad_search.strip() if request.method == "POST" else "",
         )
         headers = {"Cache-Control": "private, no-store"}
-        polling = request.headers.get("HX-Request") == "true" and request.headers.get("HX-Target") == "kad-receipts"
-        revision = hashlib.sha256(repr((user.id, training.active(), history)).encode()).hexdigest() if history["totals"]["processing"] else ""
-        if polling and revision and request.headers.get("X-Queue-Version") == revision:
+        fragment = request.headers.get("HX-Request") == "true" and request.headers.get("HX-Target") == "kad-receipts"
+        revision = ""
+        if history["totals"]["processing"]:
+            revision = hashlib.sha256(repr((user.id, training.active(), history)).encode()).hexdigest()
+        if fragment and revision and request.headers.get("X-Queue-Version") == revision:
             return Response(status_code=204, headers=headers)
         return templates.TemplateResponse(
-            request, "_kad_receipts.html" if polling else "kad_intake_history.html",
+            request, "_kad_receipts.html" if fragment else "kad_intake_history.html",
             {"user": user, **history, "revision": revision,
-             "kad_notice": None if polling else kad_review.take_result(request, user.id)},
+             "kad_notice": None if fragment else kad_review.take_result(request, user.id)},
             headers=headers,
         )
     history = bulk.intake_history_page(db, page, filename_query)

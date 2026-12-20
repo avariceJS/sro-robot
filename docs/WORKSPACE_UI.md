@@ -85,16 +85,22 @@ approved tasks with a reviewed local card. **Сохранено в СРО** requ
 confirmed, non-simulated record at the trusted origin for the matching
 person or firm. TEST uses its isolated registry and a distinct label.
 Existing matches, uncertain outcomes and ongoing operations stay separate.
-All four primary filters remain available at zero. Counts are employee-scoped
-and computed before pagination. Search by docket or participant narrows the
-visible page. Excel exports the entire page of the selected stage.
+All four primary filters remain available at zero. Counts belong to the
+employee and cover the entire stage. Search matches the displayed docket
+or participant, including corrected names. Single-page lists with eight or
+more rows filter immediately in the browser. In a larger queue, **Найти**
+searches the selected stage before pagination. Send the query in the POST
+body to keep names out of URLs. **Сбросить** or changing stage clears the
+search. Excel and sequential review apply to unfiltered lists only.
 
 Rows show the docket, participant, receipt time, current status and direct
 links. Open a row for the document, field checks and recovery actions.
 An inconclusive debtor match can affect several identifiers together.
 Explain that once in review. Retain the individual source checks for export.
-Only active processing enables the eight-second poll. Hidden tabs and focus
-inside the queue suspend polling. An unchanged version returns HTTP 204.
+Only active processing enables the eight-second poll. Hidden tabs, focus
+inside the queue and pending search edits suspend polling. Keep poll
+parameters outside the search form so a new query starts on page one.
+An unchanged version returns HTTP 204.
 
 **Выбрать другой акт** starts an explicit choice on the same docket without
 a date or a reprocessing request. This action is available on current personal

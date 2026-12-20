@@ -206,7 +206,7 @@ ol.panel > li { padding-block: 12px; }
 
 .app-content:has(> #kad-search) { max-width: 1080px; }
 .kad-entry.panel { margin: 0; padding: clamp(16px,2vw,26px); }
-.kad-entry-heading,.kad-toolbar,.kad-tabs,.kad-destinations,.kad-export-page,.kad-background-note {
+.kad-entry-heading,.kad-toolbar,.kad-tabs,.kad-destinations,.kad-background-note,#kad-search-form {
   display: flex; align-items: center; gap: 10px;
 }
 .kad-entry-heading { justify-content: space-between; }
@@ -254,6 +254,9 @@ ol.panel > li { padding-block: 12px; }
 .kad-tabs a:is(:hover,[aria-current]) { color: var(--office-accent); border-color: currentColor; text-decoration: none; }
 .kad-toolbar { min-height: 60px; padding-block: 14px; }
 .kad-export-page { margin-left: auto; }
+.kad-toolbar:has(input:not(:placeholder-shown)) :is([data-review-sequence],.kad-export-page) { display: none; }
+#kad-search-form { max-width: 100%; }
+#kad-lookup { min-width: 0; width: 240px; }
 .kad-destinations { flex-wrap: wrap; gap: 4px 12px; }
 .kad-receipts .table :is(th,td) { padding: 10px 12px; vertical-align: middle; font-size: 14px; }
 .kad-receipts td { overflow-wrap: anywhere; }
@@ -281,10 +284,18 @@ ol.panel > li { padding-block: 12px; }
   .kad-tabs { gap: 0 16px; }
 }
 @media (max-width: 740px) {
-  .kad-tabs { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); padding: 6px 14px; gap: 0 12px; }
-  .kad-tabs a { justify-content: space-between; padding: 9px 0; font-size: 13px; }
-  .kad-export-page { margin-left: 0; }
-  #kad-filter { max-width: none; }
+  .kad-queue-heading { display: grid; grid-template-columns: 1fr auto; gap: 6px 8px; margin-bottom: 12px; }
+  .kad-queue-heading .actions { display: contents; }
+  .kad-queue-heading .actions a { font-size: 13px; min-height: 34px; gap: 5px; }
+  .kad-queue-heading .actions a:last-child { grid-column: 2; grid-row: 1; justify-self: end; padding-inline: 8px; }
+  .kad-queue-heading .actions a:nth-child(2) { justify-self: end; }
+  .kad-tabs { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); padding: 3px 12px; gap: 0 12px; }
+  .kad-tabs a { justify-content: space-between; padding: 7px 0; font-size: 13px; gap: 4px; }
+  .kad-tabs span { min-width: 20px; padding-inline: 4px; }
+  .kad-toolbar { padding: 10px 12px; gap: 8px 12px; }
+  .kad-export-page span { @apply sr-only; }
+  #kad-filter,#kad-search-form,#kad-lookup { max-width: none; width: 100%; }
+  #kad-search-form button { flex-shrink: 0; }
   .kad-receipts table,.kad-receipts tbody { display: block; min-width: 0; }
   .kad-receipts thead { @apply sr-only; }
   .kad-receipts tr { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 5px 10px; padding: 12px 14px; border-top: 1px solid var(--border); }
@@ -297,6 +308,12 @@ ol.panel > li { padding-block: 12px; }
   .kad-receipts tr:has(.kad-destinations a:nth-child(3)) td:last-child { grid-column: 1/-1; justify-self: start; }
   .kad-entry .actions { gap: 8px; }
   .kad-entry .actions button { flex: 1 1 145px; justify-content: center; }
+}
+@media (max-width: 369px) {
+  .kad-queue-heading h1 { font-size: 23px; }
+  .kad-queue-heading .actions .icon { display: none; }
+  .kad-tabs { gap: 0 8px; padding-inline: 8px; }
+  .kad-tabs a, .kad-tabs span { font-size: 12px; }
 }
 #kad-receipts .app-table-wrap { max-height: none; }
 #kad-queue[open] #kad-list-summary { display: none; }

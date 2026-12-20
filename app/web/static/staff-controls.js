@@ -43,8 +43,6 @@
       if (!field) { query = ""; return; }
       if (field.value !== query) field.value = query;
       const term = normalize(query);
-      const sequence = document.querySelector("[data-review-sequence]");
-      if (sequence) sequence.hidden = Boolean(term);
       let found = false;
       for (const row of document.querySelectorAll("#kad-receipts tbody tr")) {
         row.hidden = term !== "" && ![row.cells[0], row.cells[1]].some(cell => normalize(cell.textContent).includes(term));
@@ -65,17 +63,22 @@
   }
   if (pollWarning) {
     let lastFragment;
+    function readingQueue(target) {
+      if (!target?.matches("[data-poll-preserve-focus]")) return false;
+      const field = target.querySelector("#kad-lookup");
+      return target.contains(document.activeElement) || (field && field.value !== field.defaultValue);
+    }
     document.addEventListener("htmx:beforeRequest", (event) => {
       const triggers = event.detail.elt.getAttribute("hx-trigger") || "";
-      const target = event.detail.elt;
+      const target = event.detail.target;
       if (/(?:^|,)\s*every\s/.test(triggers) && !event.detail.requestConfig?.triggeringEvent &&
-          (document.hidden || (target.matches("[data-poll-preserve-focus]") && target.contains(document.activeElement)))) {
+          (document.hidden || readingQueue(target))) {
         event.preventDefault();
       }
     });
     document.addEventListener("htmx:beforeSwap", event => {
       const target = event.detail.target;
-      if (target?.contains(document.activeElement) && target.matches("[data-poll-preserve-focus]")) event.preventDefault();
+      if (!event.detail.requestConfig?.triggeringEvent && readingQueue(target)) event.preventDefault();
       const { xhr, shouldSwap } = event.detail;
       if (xhr.status === 204) pollWarning.hidden = true;
       if (shouldSwap && xhr.status === 200 && target?.matches("#task-status, #task-dashboard")) {
