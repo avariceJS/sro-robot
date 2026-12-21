@@ -361,7 +361,7 @@ test('Chrome reports person preview support only on local office record pages', 
 
 test('extension manifest declares compatible dual MV3 background formats and the Chrome debugger permission', async () => {
   const manifest = JSON.parse(await readFile(new URL('manifest.json', ROOT), 'utf8'));
-  assert.equal(manifest.version, '0.3.14');
+  assert.equal(manifest.version, '0.3.15');
   assert.equal(manifest.minimum_chrome_version, '121');
   assert.equal(manifest.browser_specific_settings.gecko.strict_min_version, '128');
   assert.deepEqual(manifest.background.scripts, ['protocol.js', 'native-pdf.js', 'bridge.js', 'person-preview.js', 'background.js']);
@@ -511,8 +511,8 @@ test('capture rejection persists a stopped job and returns only an allowlisted e
 
   const response = await h.send({type: 'acquire', requestId: RUN}, h.sender(1, {url: CARD}));
   const saved = h.stored.get('kad:1');
-  assert.equal(response.code, 'helper_state');
-  assert.equal(response.error, 'Потеряна связь с состоянием запуска помощника.');
+  assert.equal(response.code, 'pdf_capture');
+  assert.equal(response.error, 'Не удалось начать передачу PDF.');
   assert.doesNotMatch(response.error, /synthetic raw native transport details/);
   assert.equal(saved.phase, 'stopped');
   assert.equal(saved.reason, response.error);

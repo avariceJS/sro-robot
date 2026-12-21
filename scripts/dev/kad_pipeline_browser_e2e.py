@@ -94,6 +94,9 @@ def main():
                 async enter() {}, leave() {}, async reconcile() {},
                 async run(row, beforeTransfer) {
                   seen.push(row.caseNumber);
+                  if (row.caseNumber === 'А8-2/2099') return {deferred: true};
+                  if (row.caseNumber === 'А8-3/2099' && seen.length === 3)
+                    throw Error('Потеряна связь с состоянием запуска помощника.');
                   if (seen.length === 1) await new Promise(resolve => { window.release = resolve; });
                   beforeTransfer('synthetic');
                   return accept(row);
@@ -170,6 +173,23 @@ def main():
         expect(page.locator('#kad-waiting')).to_contain_text('Ожидают поиска · 1')
         expect(page.locator('#kad-resume')).to_be_visible()
         assert page.evaluate('seen') == []
+        # Installed helpers can still emit the old generic error. Keep their
+        # original button, receipt reconciliation and explicit defer action.
+        page.evaluate("localStorage.clear()")
+        open_search()
+        numbers.fill('А8-1/2099\nА8-2/2099\nА8-3/2099')
+        page.click('#kad-add')
+        page.wait_for_function('!!window.release')
+        page.evaluate('release()')
+        retry = page.locator('#kad-queue-start')
+        expect(retry).to_have_text('Повторить поиск · А8-3/2099', timeout=9000)
+        expect(page.locator('#kad-queue-results li').nth(1)).to_contain_text('Отложено')
+        expect(page.locator('#kad-queue')).not_to_contain_text('состоянием запуска')
+        failed_row = page.locator('#kad-queue-results li').last
+        expect(failed_row.get_by_role('button', name='Отложить дело А8-3/2099')).to_be_visible()
+        retry.click()
+        expect(retry).to_have_text('Вернуться к отложенным')
+        assert page.evaluate('seen') == ['А8-1/2099', 'А8-2/2099', 'А8-3/2099', 'А8-3/2099']
         # Exercise the actual service and page scripts. Hold the first PDF
         # while choosing other cases, including a late addition to a live list.
         page.evaluate("localStorage.clear()")

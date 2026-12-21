@@ -176,7 +176,12 @@ const stopReasons = {
   pdf_viewer_shell: 'Chrome открыл просмотрщик, но помощник не получил исходный PDF. Передача остановлена.',
   not_pdf: 'Ответ КАД не содержит PDF-документ.',
   pdf_too_large: 'PDF превышает допустимый размер.',
-  helper_state: 'Потеряна связь с состоянием запуска помощника.',
+  invalid_binding: 'Поиск в этой вкладке завершён. Начните поиск дела ещё раз.',
+  service_busy: 'В этой вкладке уже идёт поиск. Продолжите его из списка.',
+  invalid_selection: 'Список документов изменился. Найдите дело ещё раз и выберите акт.',
+  pdf_not_ready: 'Браузер ещё не получил PDF. Повторите поиск дела.',
+  opening_timeout: 'Вкладка КАД не открылась вовремя. Повторите поиск дела.',
+  helper_state: 'Помощник не ответил. Обновите страницу и продолжите поиск.',
   timeout: 'КАД не подтвердил результат за 75 секунд. Документ не получен.',
   'search-controls': 'Форма поиска КАД не загрузилась. Номер дела не отправлен.',
   'search-button': 'Кнопка «Найти» недоступна. Номер дела не отправлен.',
@@ -318,7 +323,7 @@ async function handle(message, sender) {
             retryDeadline([{name: 'retry-after', value: error.retryAfter}], now));
           await gateStore.set({[searchGate]: {until, persistent: true}});
         });
-        const code = Object.hasOwn(stopReasons, error?.message) ? error.message : 'helper_state';
+        const code = Object.hasOwn(stopReasons, error?.message) ? error.message : 'pdf_capture';
         const reason = code === 'pdf_http' && Number.isInteger(error.httpStatus)
           ? `КАД не выдал полный PDF (HTTP ${error.httpStatus}). Распознавание не запущено.`
           : stopReasons[code];
@@ -326,7 +331,7 @@ async function handle(message, sender) {
           : ['pdf_http', 'pdf_timeout', 'pdf_network'].includes(code) ? 'slow' : 'row';
         job = {...job, phase: 'stopped', reason, pdfFailed: true, flowControl};
         await extensionApi.storage.session.set({[key]: job});
-        throw error;
+        throw new Error(code);
       }
     } else throw new Error('invalid_message');
   }

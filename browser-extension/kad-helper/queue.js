@@ -65,6 +65,8 @@ globalThis.SroKadQueue = function (panel, employee, bridge) {
     const accepted = items.filter(item => item.task_url).length;
     const complete = items.length > 0 && accepted === items.length;
     const next = nextRow();
+    const active = items.filter(item => !item.task_url && !saved.deferred?.includes(item.requestId));
+    const retry = !busy && next && !saved.retryAt && active.every(item => errors.has(item.requestId));
     entry.hidden = !!saved;
     control('hint').hidden = !!saved;
     input.disabled = busy;
@@ -74,6 +76,7 @@ globalThis.SroKadQueue = function (panel, employee, bridge) {
     start.disabled = busy;
     start.textContent = !saved ? 'Проверить список' : saved.transferring ? 'Проверить приём PDF'
       : !items.length ? 'Восстановить список' : !next ? 'Вернуться к отложенным'
+      : retry ? active.length === 1 ? 'Повторить поиск · ' + next.caseNumber : 'Повторить поиск'
       : accepted || saved.retryAt || saved.deferred?.length ? 'Продолжить поиск' : 'Начать поиск';
     pause.hidden = !pauseRun;
     pause.disabled = stopping;
@@ -211,8 +214,10 @@ globalThis.SroKadQueue = function (panel, employee, bridge) {
         await refresh();
         const receipt = items.find(item => item.requestId === id)?.task_url;
         if ((result?.deferred || result?.rowError) && !receipt && !Object.hasOwn(transfers(), id)) {
+          // attempted prevents automatic replay in this pass. Only an explicit
+          // deferral (or a pending document choice) belongs in the held list.
           if (result.rowError) errors.set(id, {message: result.rowError, recovery: result.recovery});
-          defer(id);
+          else defer(id);
         } else if (!receipt || receipt !== result) {
           throw new Error(Object.hasOwn(transfers(), id) ? 'Приём не подтверждён. Проверьте квитанцию перед продолжением.'
             : 'Поиск приостановлен. Проверьте результат текущего дела.');
@@ -311,6 +316,7 @@ globalThis.SroKadQueue = function (panel, employee, bridge) {
           return;
         }
         const checkOnly = !items.length || !!saved.transferring;
+        const returnToHeld = mode === 'start' && !checkOnly && !nextRow() && saved.deferred?.length;
         let unreadable = false;
         try { await refresh(); }
         catch (error) {
@@ -347,7 +353,9 @@ globalThis.SroKadQueue = function (panel, employee, bridge) {
             if (!window.confirm(`Без подтверждения приёма PDF — ${count}. Продолжить с теми же ключами? При утрате PDF помощник заново найдёт дело в КАД.`)) return;
           } else return;
         }
-        if (!nextRow() && saved.deferred?.length) write({...saved, deferred: [], manual: true});
+        // A late receipt can finish the last active row during refresh.
+        // Never reinterpret Continue as permission to release held cases.
+        if (returnToHeld) write({...saved, deferred: [], manual: true});
         await processRows(reserved);
       });
     } catch (error) {

@@ -935,7 +935,7 @@ test('overlapping transfers retain the correct unknown fingerprint on sibling re
   assert.equal(state().transferring, queue.items[2].requestId);
   assert.equal(state().fingerprint, 'hash-2');
   assert.equal(state().additional, undefined);
-  assert.deepEqual(state().deferred, [RUN]);
+  assert.equal(state().deferred, undefined);
   const failedRow = queue.control('results').children[0].children[1];
   assert.equal(failedRow.children[0].href, SELECTED_PDF);
   assert.equal(failedRow.children[0].textContent, CASE);
@@ -1064,4 +1064,51 @@ test('queue binds a saved act choice to the row receipt without a browser search
   assert.equal(h.requests.find(r => r.url === '/kad-helper/reuse').options.body.get('run'), RUN);
   assert.equal(h.messages.some(m => m.type === 'bridge-start'), false);
   assert.equal(queue.control('start').hidden, true);
+});
+
+test('one missed status reply does not abandon the run or repeat a command', async () => {
+  const h = await harness({
+    probeReplies: {'bridge-status': [{code: 'helper_state', error: 'temporary'}]},
+    importQueue: [{ok: true, json: async () => ({task_url: '/tasks/91'})}],
+  });
+  await h.submit();
+  assert.equal(h.messages.filter(m => m.type === 'bridge-status').length, 2);
+  assert.equal(h.messages.filter(m => m.type === 'bridge-start').length, 1);
+  assert.equal(h.requests.filter(r => r.url === '/kad-helper/import').length, 1);
+});
+
+test('retry a failed third lookup without admitting the deferred second row, even on a late receipt', async () => {
+  for (const late of [false, true]) {
+    const seen = [];
+    const queue = await parallelList(3, async row => {
+      seen.push(row.caseNumber);
+      if (seen.length === 1) return row.task_url = '/tasks/91';
+      if (seen.length === 2) return {deferred: true};
+      if (seen.length === 3) return {rowError: 'Не удалось получить PDF.'};
+      return row.task_url = '/tasks/93';
+    });
+    await queue.click('start');
+    const third = queue.items[2];
+    assert.deepEqual(JSON.parse(queue.data.get('sro-kad-queue-v1:7')).deferred, [queue.items[1].requestId]);
+    assert.match(queue.control('start').textContent, /Повторить поиск/);
+    if (late) third.task_url = '/tasks/93';
+    await queue.click('start');
+    assert.deepEqual(seen.slice(3), late ? [] : [third.caseNumber]);
+    assert.equal(queue.control('start').textContent, 'Вернуться к отложенным');
+  }
+});
+
+test('lost launch reply reconciles only the original run before transfer', async () => {
+  for (const active of [{requestId: RUN}, {requestId: null}, {requestId: RUN, importStarted: true},
+    {requestId: '00000000-0000-0000-0000-000000000001'}]) {
+    const h = await harness({
+      probeReplies: {'bridge-start': [{code: 'helper_state', error: 'temporary'}],
+        'bridge-resume': [{requestId: null}, active]},
+      importQueue: [{ok: true, json: async () => ({task_url: '/tasks/91'})}],
+    });
+    await h.submit();
+    assert.equal(h.messages.filter(m => m.type === 'bridge-start').length, 1);
+    assert.equal(h.requests.filter(r => r.url === '/kad-helper/import').length,
+      active.requestId === RUN && !active.importStarted ? 1 : 0);
+  }
 });

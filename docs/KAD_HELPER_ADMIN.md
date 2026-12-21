@@ -131,6 +131,21 @@ docket and requested date for comparison in review. It does not create an
 automatic KAD receipt. Access barriers stop the list, and uncertain imports
 must be reconciled before the helper offers a manual repeat.
 
+### Interrupted list searches (0.3.15 source)
+
+A missed status response permits one read of the same request in the same lane.
+A missing start reply can resume an exact non-importing binding. A lost
+selection reply requires an active acquisition of that same request and URL.
+None of these checks replays a command. Unknown POST outcomes still require
+receipt reconciliation. Only held choices or explicit deferrals enter the held
+list. A failed row waits for the next staff action, even when other rows finish.
+Continue cannot release held rows if a late receipt arrives during refresh.
+
+Office also translates the older generic interruption message and labels the
+existing helper action when one search remains. It never writes the helper's
+plan or clicks Retry on the employee's behalf. Test with
+`scripts/dev/kad_pipeline_browser_e2e.py` and the KAD service Node tests.
+
 ### Reuse and selective loading (0.3.14)
 
 An Office form advertising `data-kad-reuse` checks the current employee's

@@ -64,7 +64,9 @@
     // Let the local document commit before starting a potentially slow navigation.
     // Never issue a second navigation when the employee has left this page.
     const opening = api.runtime.getURL('opening.html');
-    for (let attempt = 0; attempt < 40; attempt++) {
+    // Background tabs can take longer than two seconds to commit under load.
+    // Wait for this exact local page, without launching another tab or request.
+    for (let attempt = 0; attempt < 120; attempt++) {
       const tab = await api.tabs.get(tabId);
       if (tab.pendingUrl && tab.pendingUrl !== opening) throw new Error('invalid_binding');
       if (tab.url === opening && tab.status === 'complete') return;
@@ -75,7 +77,7 @@
       if (tab.url && tab.url !== opening && tab.url !== 'about:blank') throw new Error('invalid_binding');
       await new Promise(resolve => setTimeout(resolve, 50));
     }
-    throw new Error('invalid_binding');
+    throw new Error('opening_timeout');
   }
   async function receive(message, sender) {
     const origin = serviceURL(sender.url, message.type);
@@ -179,7 +181,15 @@
       if (selection.error) throw new Error(selection.error);
       const response = await api.tabs.sendMessage(binding.tabId, {
         type: 'service-select', requestId: job.requestId, url: selection.candidate.url,
-      });
+      }, {frameId: 0}).catch(() => null);
+      if (!response) {
+        // Navigation can close the reply channel after the click. Never
+        // replay selection. Require an actual acquisition of this same act.
+        const active = acquisitions.get(binding.tabId);
+        if (active?.requestId === job.requestId && active.selectedUrl === selection.candidate.url)
+          return {phase: 'acquiring'};
+        throw new Error('invalid_selection');
+      }
       if (!response?.ok) throw new Error(response?.error || 'invalid_selection');
       return {phase: 'acquiring'};
     }

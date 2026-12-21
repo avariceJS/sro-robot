@@ -695,3 +695,37 @@ test('three independent KAD tabs reject crossed selections and clean up only the
   assert.equal(h.tabs.has(100), true);
   assert.equal(h.stored.size, 0);
 });
+
+test('lost selection reply resumes only an already acquiring matching PDF', async () => {
+  for (const acquired of [false, true]) {
+    const h = await harness();
+    const binding = await started(h);
+    const job = eligibleJob({...binding, serviceTab: 1});
+    const key = 'kad:' + binding.tabId;
+    h.stored.set(key, {...job, selectedUrl: undefined});
+    let commands = 0;
+    h.extensionApi.tabs.sendMessage = async () => {
+      commands++;
+      if (acquired) h.stored.set(key, await h.bridge.acquire(job, binding.tabId));
+      throw new Error('reply channel closed');
+    };
+    const select = h.bridge.receive({type: 'bridge-select', requestId: RUN, url: PDF_URL}, serviceSender());
+    if (acquired) {
+      assert.equal((await select).phase, 'acquiring');
+      const status = await h.bridge.receive({type: 'bridge-status', requestId: RUN}, serviceSender());
+      assert.equal(status.source.selectedUrl, PDF_URL);
+    } else await assert.rejects(select, /invalid_selection/);
+    assert.equal(commands, 1);
+  }
+});
+
+test('a slow local opening tab is verified before a single navigation', async () => {
+  const h = await harness({schedule: fn => fn()});
+  const get = h.extensionApi.tabs.get;
+  let reads = 0;
+  h.extensionApi.tabs.get = async id => ({
+    ...await get(id), status: ++reads > 45 ? 'complete' : 'loading',
+  });
+  await started(h);
+  assert.equal(reads, 46);
+});

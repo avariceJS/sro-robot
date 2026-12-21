@@ -131,23 +131,23 @@
       try {
         result = await api.runtime.sendMessage({type, requestId, ...(lane ? {lane} : {}), ...(employee ? {employee} : {}), ...extra});
       } catch {
-        throw new Error('Связь с помощником потеряна. Обновите страницу и сначала проверьте список заданий перед повтором.');
+        throw Object.assign(new Error('Связь с помощником потеряна. Обновите страницу и продолжите поиск.'), {code: 'helper_state'});
       }
       if (!result || result.error) {
         const error = new Error(result?.error || 'Расширение потеряло связь с запуском. Проверьте список заданий перед повтором.');
-        error.code = result?.code;
+        error.code = result ? result.code : 'helper_state';
         throw error;
       }
       return result;
     }
-    async function checkBridgeState(type) {
+    async function checkBridgeState(type, requestId) {
       try {
-        return await send(type);
+        return await send(type, requestId);
       } catch (error) {
         if (error.code !== 'helper_state') throw error;
-        // Only the startup reads can be repeated before a run is admitted.
+        // Repeat only a read, with the original lane and request identity.
         await pause(250);
-        return send(type);
+        return send(type, requestId);
       }
     }
     function taskURL(result) {
@@ -571,11 +571,21 @@
             return;
           }
         }
-        const startSearch = () => send('bridge-start', pending.requestId, {
-          caseNumber, actDate, directCard: true, ...(verifyPrintedDate ? {verifyPrintedDate} : {}),
-          ...(!actDate && employee && !pending.reprocess && !form.elements.kad_manual_pick?.checked && form.dataset.kadInspectSingle === '1'
-            ? {inspectSingle: true} : {}),
-        });
+        const startSearch = async () => {
+          const id = pending.requestId;
+          try {
+            return await send('bridge-start', id, {
+              caseNumber, actDate, directCard: true, ...(verifyPrintedDate ? {verifyPrintedDate} : {}),
+              ...(!actDate && employee && !pending.reprocess && !form.elements.kad_manual_pick?.checked && form.dataset.kadInspectSingle === '1'
+                ? {inspectSingle: true} : {}),
+            });
+          } catch (error) {
+            if (error.code !== 'helper_state') throw error;
+            const active = await checkBridgeState('bridge-resume');
+            if (active.requestId !== id || active.importStarted) throw error;
+            return {phase: 'searching'};
+          }
+        };
         let admission;
         if (pending) {
           const known = await receipt(keyFor(pending.requestId));
@@ -652,7 +662,7 @@
             continue;
           }
           const gated = admission?.phase === 'cooldown';
-          result = gated ? admission : await send('bridge-status', pending.requestId);
+          result = gated ? admission : await checkBridgeState('bridge-status', pending.requestId);
           if (pending.cancelRequested) break;
           if (candidateError) throw candidateError;
           if (result.phase === 'ready') break;
@@ -834,6 +844,11 @@
           if (!posted) releaseFirstTransfer?.();
           await send('bridge-finish', pending.requestId).catch(() => {});
           pending = null; save();
+          if (['helper_state', 'opening_timeout', 'invalid_binding', 'invalid_selection', 'pdf_not_ready'].includes(error.code)) {
+            if (error.code === 'helper_state')
+              status.textContent = row ? 'Поиск прервался до передачи PDF.' : 'PDF не передан. Повторите поиск дела.';
+            error.rowOnly = true;
+          }
           const recovery = error.recovery;
           if (error.pdfFailed) status.textContent += recovery
             ? ' Распознавание не запущено.'
@@ -883,7 +898,7 @@
         if (mode === 'restore' && !row.task_url) return;
         if (mode === 'defer' && !row.task_url) throw new Error('Сначала завершите прежний поиск.');
         const expired = active.importStarted && !row.task_url &&
-          (await send('bridge-status', id)).phase === 'stopped';
+          (await checkBridgeState('bridge-status', id)).phase === 'stopped';
         if (row.task_url || !active.requestId || expired) {
           if (active.requestId) await send('bridge-finish', id, {taskUrl: row.task_url});
           pending = null; save();

@@ -24,6 +24,32 @@
   try { restored = !!localStorage.getItem(currentKey); } catch { /* The helper reports unavailable storage. */ }
   let pending = [], token = '', running = false, auto = false, initialized = false;
 
+  // Store helpers through 0.3.14 use one message for several interruptions.
+  // Keep the extension's controls, transfer checks and encrypted plan intact.
+  function explainInterruption() {
+    const legacy = 'Потеряна связь с состоянием запуска помощника.';
+    const state = get('queue-state');
+    if (!list.textContent.includes(legacy) && state.textContent !== legacy) return;
+    const rows = Array.from(list.children).filter(row => !row.querySelector(':scope > a[href^="/tasks/"]'));
+    const active = rows.filter(row => row.lastElementChild.textContent !== 'Отложено');
+    const interrupted = active.filter(row => row.lastElementChild.firstChild?.nodeValue?.startsWith(legacy));
+    if (!interrupted.length && state.textContent !== legacy) return;
+    for (const row of interrupted) {
+      const text = row.lastElementChild.firstChild;
+      text.nodeValue = text.nodeValue.replace(legacy, 'Поиск прервался.');
+    }
+    if (start.disabled || start.hidden) return;
+    if (state.textContent === legacy) {
+      state.textContent = start.textContent === 'Проверить приём PDF'
+        ? 'Сначала проверьте, получен ли PDF.'
+        : 'Список сохранён. Продолжите поиск с места остановки.';
+    }
+    if (interrupted.length === 1 && active.length === 1 &&
+        ['Начать поиск', 'Продолжить поиск'].includes(start.textContent)) {
+      start.textContent = 'Повторить поиск · ' + active[0].firstElementChild.textContent;
+    }
+  }
+
   async function validate(fields) {
     const response = await fetch('/kad-helper/queue', {
       method: 'POST', credentials: 'same-origin', cache: 'no-store', redirect: 'error',
@@ -42,6 +68,7 @@
     submit.disabled = running;
     upload.disabled = running;
     const count = list.children.length;
+    if (count) explainInterruption();
     const accepted = receipts();
     const received = count > 0 && accepted === count;
     const finished = received && !start.disabled && !pending.length;
