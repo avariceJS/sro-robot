@@ -1151,6 +1151,11 @@ def task_page(
     db: Session = Depends(get_session),
 ):
     task = _require_task(db, task_id)
+    return render_task_page(request, task, user, db)
+
+
+def render_task_page(request, task, user, db, *, submission_error="", submitted=None):
+    task_id = task.id
     if task.scenario not in SCENARIOS:
         return templates.TemplateResponse(request, "error.html", {
             "user": user, "status": 409, "unsupported_task_id": task_id,
@@ -1198,6 +1203,10 @@ def task_page(
     submission_card = fields.card_of(task) if (
         not matching_debtor and person_submission.available(task, user)
     ) else None
+    if submitted is not None:
+        for field in review_fields:
+            if field.attr in submitted and not field.choices:
+                field.value = submitted[field.attr]
     return templates.TemplateResponse(
         request,
         "review.html",
@@ -1210,6 +1219,8 @@ def task_page(
                 if task.document is not None else ""
             ),
             "fields": review_fields,
+            "submission_error": submission_error,
+            "review_conflict_dirty": submitted is not None,
             "entity_card_fields": ENTITY_CARD_FIELDS,
             "disposition_review": disposition,
             "alternate_inn": alternate_inn,
@@ -1254,7 +1265,8 @@ def task_page(
             "test_record": training_registry.links(db, "card", [internal_card.id]).get(internal_card.id)
                            if training.active() and internal_card else None,
             "kad_notice": kad_review.take_result(request, user.id),
-            "pipeline": request.query_params.get("pipeline") == "1" and can_defer,
+            "pipeline": can_defer and (request.query_params.get("pipeline") == "1"
+                                      or (submitted is not None and request.query_params.get("return_to") == "next")),
             "can_defer": can_defer,
             "kad_check": kad_review.report(task) if (task.recognized or {}).get(kad_import.SOURCE_KEY) else None,
             "kad_hint": kad_review.hints(db, user.id, [task]).get(task.id)
@@ -1314,6 +1326,8 @@ def task_page(
             "review_intake_query": ",".join(str(value) for value in review_operation_ids or []),
             "ocr_review_operation_id": ocr_review_operation_id,
         },
+        status_code=409 if submission_error else 200,
+        headers={"Cache-Control": "private, no-store"} if submission_error else None,
     )
 
 

@@ -10,13 +10,13 @@ import secrets
 import time
 from urllib.parse import urlsplit
 
-from sqlalchemy import select
+from sqlalchemy import or_, select, text
 
 from sro_robot.platform.client import PERSON_GUID_QUERY, SroClient
 
 from .. import training
 from ..db.base import session_scope
-from ..db.models import Event, Task, TaskStatus, User
+from ..db.models import DebtorCardDraft, Event, Task, TaskStatus, User
 from ..settings import settings
 from . import assignments, auth, sro_person_preview, tasks
 from .artifacts import read_screenshot
@@ -357,6 +357,23 @@ def admit(db, task, user, mode: str, review_token: str, *, prepare_address: bool
 
 
 def _issue(db, task, user, mode, debtor, session_id, prepare_address=False):
+    # Different SRO logins can both see an empty registry before either Save.
+    # Serialize admission by name and check committed, unresolved submissions.
+    name = " ".join(debtor.display_name.casefold().split())
+    key = hashlib.sha256(("person-submit:" + name).encode()).digest()
+    db.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": int.from_bytes(key[:8], "big", signed=True)})
+    pending = db.execute(
+        select(DebtorCardDraft.display_name, DebtorCardDraft.inn)
+        .join(Task, Task.id == DebtorCardDraft.source_task_id)
+        .where(Task.id != task.id, Task.scenario == "person_card",
+               Task.preview_destination["submission"].as_string().is_not(None),
+               or_(Task.browser_decision.in_(("save_started", "save_unknown")),
+                   (Task.status.in_((TaskStatus.writing, TaskStatus.awaiting_preview)))
+                   & Task.browser_decision.not_in(("closed", "expired", "preview_failed", "existing_found", "saved"))))
+    )
+    if any((not debtor.inn or not inn) and " ".join(title.casefold().split()) == name
+           for title, inn in pending):
+        raise assignments.DraftNotReady("По этому ФИО уже есть незавершённая отправка. Проверьте её в сверке.")
     nonce = secrets.token_hex(24)
     task.preview_destination = {
         "debtor_card_id": debtor.id, "version": debtor.version,

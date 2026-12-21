@@ -287,9 +287,14 @@ class KadSourceIdentityPostgreSQLTests(unittest.TestCase):
         self.assertNotIn('name="kad_manual_pick" checked', client.get(f"/debtors/intake?choose_act_for={ids[0]}").text)
         with (patch("app.services.person_submission.enabled", return_value=True),
               patch("app.api.routes_tasks.enqueue_person_submission") as enqueue):
-            blocked = submit(ids[1], "save_to_sro", inn="")
+            blocked = submit(ids[1], "save_to_sro", inn="990000000042")
             self.assertEqual(blocked.status_code, 409)
-            self.assertIn("ИНН для проверки дублей", blocked.text)
+            self.assertIn("12-значным", blocked.text)
+            self.assertIn('id="inn" value="990000000042"', blocked.text)
+            self.assertIn('name="save_to_sro"', blocked.text)
+            self.assertIn('name="defer_kad"', blocked.text)
+            self.assertNotIn("откройте свежую форму", blocked.text)
+            self.assertRegex(blocked.text, r'name="review_token" value="[a-f0-9]{64}"')
             enqueue.assert_not_called()
         self.assertEqual(submit(ids[1], "defer_kad", inn="").headers["location"], "/kad-review/next?result=held")
         summary = client.get("/intake-history?source=kad").text

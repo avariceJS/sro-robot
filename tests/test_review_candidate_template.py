@@ -284,7 +284,7 @@ class ReviewCandidateTemplateTests(unittest.TestCase):
             **{**context, "internal_assignment": SimpleNamespace(id=2, values={"_kad_prepared": True})}))
         self.assertIn("Подтвердить только карточку", template.render(**context, review_conflict_dirty=True))
 
-    def test_missing_inn_leaves_draft_and_local_save_available_without_masking_source_warning(self):
+    def test_missing_inn_allows_name_search_without_masking_source_warning(self):
         root = Path(__file__).parents[1] / "app/web/static"
         task = SimpleNamespace(
             id=16, status=TaskStatus.needs_review, scenario="person_card", document=None,
@@ -312,12 +312,13 @@ class ReviewCandidateTemplateTests(unittest.TestCase):
             self.assertIn("return_to=next", draft.get_attribute("formaction"))
             self.assertTrue(page.locator("[name=save_and_exit]").is_enabled())
             self.assertTrue(page.locator("[name=prepare_assignment]").is_visible())
-            self.assertTrue(send.is_disabled())
-            self.assertIn("Без ИНН", page.locator("[data-inn-note]").inner_text())
-            for value, valid in (("990000000042", False), ("990-000 000041", True), ("", False)):
+            self.assertTrue(send.is_enabled())
+            self.assertIn("по ФИО", page.locator("[data-inn-note]").inner_text())
+            for value, valid in (("990000000042", False), ("990-000 000041", True), ("", True)):
                 page.fill("#inn", value)
                 self.assertEqual(send.is_enabled(), valid)
-                self.assertEqual(page.locator("[data-inn-note]").is_hidden(), valid)
+                self.assertEqual(page.locator("[data-inn-note]").is_hidden(), valid and bool(value))
+                self.assertEqual(page.locator("#inn").get_attribute("aria-invalid"), str(not valid).lower())
                 self.assertTrue(page.get_by_text("Реквизит также указан у управляющего", exact=False).is_visible())
             browser.close()
 

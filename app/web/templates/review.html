@@ -43,6 +43,7 @@
 {% set review_back_label = 'История загрузок' %}
 {% endif %}
 {% if review_back_url is defined %}<p><a href="{{ review_back_url }}">← {{ review_back_label }}</a></p>{% endif %}
+{% if submission_error %}<p class="notice danger" role="alert">{{ submission_error }}</p>{% endif %}
 {% if review_conflict %}
 <div class="panel field-warning" role="alert">
   <strong>{{ review_conflict_message or "Задание изменилось, введённые значения не сохранены." }}</strong>
@@ -652,7 +653,7 @@
     {% if ocr_review_operation_id %}<input type="hidden" name="ocr_review_operation" value="{{ ocr_review_operation_id }}">{% endif %}
     {% set unlinked = not matching_debtor and not previous_kad_assignment and not related_kad_task %}
     {% set direct_actions = direct_save_available and not open_sro_form_available and unlinked %}
-    {% set needs_inn = review_editable and direct_actions and task.scenario == 'person_card' and not test_mode %}
+    {% set check_inn = review_editable and direct_actions and task.scenario == 'person_card' %}
     <div class="review-field-list">
         {% set issuing_court = (task.recognized or {}).get('court') or {} %}
         {% set model_court = issuing_court.source == 'deepseek-flash' %}
@@ -689,7 +690,7 @@
         {% elif not ambiguous_date and not notice and f.warning and not f.value and (f.required or f.warning != 'поле не найдено') %}
           {% set notice = 'Проверьте реквизит в оригинале.' %}
         {% endif %}
-        {% set inn_guard = f.attr == 'inn' and needs_inn %}
+        {% set inn_guard = f.attr == 'inn' and check_inn %}
         {% set warning_id = 'review-warning-' ~ f.attr if notice else '' %}
         {% set company_field = task.scenario == 'entity_review' and f.attr in entity_card_fields.legal_entity %}
         {% set proprietor_field = task.scenario == 'entity_review' and f.attr in entity_card_fields.sole_proprietor %}
@@ -730,7 +731,7 @@
             {% endif %}
             {% if warning_id %}<small id="{{ warning_id }}" class="muted" role="note"{% if f.omission_note %} data-address-omission{% endif %}>{{ notice }}</small>{% endif %}
             {% if inn_guard %}
-            <small id="inn-note" data-inn-note role="status"{% if f.value %} hidden{% endif %}>Без ИНН можно сохранить только у нас.</small>
+            <small id="inn-note" data-inn-note role="status"{% if f.value %} hidden{% endif %}>Без ИНН проверим совпадения по ФИО.</small>
             {% endif %}
             {% if f.attr == 'inn' and alternate_inn %}
             <div class="field-warning">

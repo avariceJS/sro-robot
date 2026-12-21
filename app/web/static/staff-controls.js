@@ -350,8 +350,7 @@
   const innNote = document.getElementById("inn-note");
   if (innNote) {
     const inn = review.elements.namedItem("inn");
-    const send = review.elements.namedItem("save_to_sro");
-    const draft = review.elements.namedItem("defer_kad");
+    const send = review.elements.namedItem("save_to_sro") || review.elements.namedItem("save_to_test");
     const emptyMessage = innNote.textContent;
     const updateInn = () => {
       const number = inn.value.replace(/[\s-]/g, "");
@@ -359,12 +358,11 @@
       const valid = /^\d{12}$/.test(number) && new Set(number).size > 1
         && check([7,2,4,10,3,5,9,4,6,8]) === Number(number[10])
         && check([3,7,2,4,10,3,5,9,4,6,8]) === Number(number[11]);
-      send.disabled = !valid;
-      send.dataset.variant = valid ? "primary" : "outline";
-      if (draft) draft.dataset.variant = valid ? "outline" : "primary";
+      const invalid = Boolean(inn.value.trim()) && !valid;
+      send.disabled = invalid;
       innNote.hidden = valid;
-      innNote.textContent = inn.value.trim() ? "Проверьте 12 цифр ИНН или оставьте поле пустым для сохранения у нас." : emptyMessage;
-      inn.setAttribute("aria-invalid", String(!valid && Boolean(inn.value.trim())));
+      innNote.textContent = invalid ? "Проверьте 12 цифр ИНН. Если в акте его нет, оставьте поле пустым." : emptyMessage;
+      inn.setAttribute("aria-invalid", String(invalid));
     };
     inn.addEventListener("input", updateInn);
     inn.addEventListener("change", updateInn);

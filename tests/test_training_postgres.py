@@ -218,6 +218,29 @@ class TrainingTests(unittest.TestCase):
             self.assertEqual(before, counts())
             mode("test")
             self.assertIn("/test-registry/2", client.get("/test-registry").text)
+            # A different act with only a name must neither reuse a namesake
+            # nor require fictitious identifiers or an address.
+            with training.session() as db:
+                plain = Task(document_id=db.get(Task, task_id).document_id, scenario="person_card",
+                             profile="default", status=TaskStatus.needs_review, recognized={}, values={},
+                             case_number="А41-12346/2026", assignee_id=staff + training.OFFSET)
+                db.add(plain)
+                db.flush()
+                path = f"/tasks/{plain.id}/approve-internal-card"
+                bare = dict(review, case_number=plain.case_number, review_token=tasks.review_token(plain),
+                            save_to_test="1", inn="", address="", address_kind="")
+            duplicate = client.post(path, data=bare)
+            self.assertEqual(duplicate.status_code, 409)
+            self.assertIn("В тестовом реестре уже есть такое ФИО", duplicate.text)
+            self.assertNotIn("откройте свежую форму", duplicate.text)
+            self.assertIn('name="save_to_test"', duplicate.text)
+            created = client.post(path, data={**bare, "last_name": "Другой"})
+            self.assertEqual(created.status_code, 303, created.text[:200])
+            self.assertIn("Другой Иван Иванович", client.get(created.headers["location"]).text)
+            with training.session() as db:
+                stored = db.scalar(text("SELECT data FROM training_record WHERE id=:id"),
+                                   {"id": int(created.headers["location"].split("/")[-1])})
+                self.assertFalse(stored["inn"] or stored["address"] or stored["address_kind"])
             external.assert_not_called()
             write.assert_not_called()
             with training.workspace():

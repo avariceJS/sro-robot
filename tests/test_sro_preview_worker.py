@@ -255,6 +255,45 @@ class SroPreviewWorkerTests(unittest.TestCase):
         scenario._require_blank_new_card.assert_called_once_with(client, target)
         client.click_save.assert_not_called()
 
+    def test_name_only_submission_requires_confirmed_empty_search(self):
+        from sro_robot.core.models import DebtorCard, Field
+
+        card = DebtorCard(last_name=Field("Синтетический"), first_name=Field("Иван"))
+        client = MagicMock()
+        client.cfg.base_url = "https://synthetic.invalid"
+        listing = client.cfg.base_url + "/register/person_list.aspx"
+        client.page.url = listing
+        controls = {key: MagicMock() for key in ("search_input", "add_button", "search_button")}
+        client.el.side_effect = controls.__getitem__
+        controls["search_input"].input_value.return_value = card.fio
+        response = client.page.expect_navigation.return_value.__enter__.return_value.value
+        response.request.method, response.status, response.url = "POST", 200, listing
+        rows = client.page.locator.return_value
+        rows.count.return_value = 1
+        rows.inner_text.return_value = "Нет записей"
+        rows.evaluate_all.return_value = []
+        lookup = jobs.sro_person_preview.existing_target
+        with patch.object(jobs.sro_person_preview.PersonCardScenario, "registry"):
+            self.assertIsNone(lookup(client, card, before_add=True))
+            controls["search_input"].fill.assert_called_once_with(card.fio)
+            for hits in (["one"], ["one", "two"]):
+                rows.evaluate_all.return_value = hits
+                with self.assertRaises(SroError) as caught:
+                    lookup(client, card, before_add=True)
+                self.assertEqual(caught.exception.code, "person_card_possible_duplicate")
+            rows.evaluate_all.return_value = []
+            rows.inner_text.return_value = ""
+            with self.assertRaises(SroError) as caught:
+                lookup(client, card, before_add=True)
+            self.assertEqual(caught.exception.code, "person_lookup_invalid")
+            controls["search_input"].fill.reset_mock()
+            card.inn.value = "123"
+            with self.assertRaises(SroError):
+                lookup(client, card, before_add=True)
+            controls["search_input"].fill.assert_not_called()
+        client.goto.assert_not_called()
+        controls["add_button"].click.assert_not_called()
+
     def test_submit_checks_completed_search_and_unique_person_identity(self):
         client = MagicMock()
         base = "https://sroarbitr.sro-service.ru"

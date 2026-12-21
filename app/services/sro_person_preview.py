@@ -15,10 +15,13 @@ from . import auth, tasks
 
 def existing_target(client: SroClient, card: DebtorCard, *, before_add: bool = False) -> str | None:
     """Find one exact registry identity through ordinary read-only search."""
-    if not card.form_inn:
-        if before_add:
-            raise SroError("Person identity is missing", code="person_lookup_invalid")
+    if not card.form_inn and not before_add:
         return None
+    if before_add and not card.form_inn and (
+        (card.inn.value or "").strip() or not (card.last_name.value or "").strip()
+        or not (card.first_name.value or "").strip()
+    ):
+        raise SroError("Incomplete or invalid person identity", code="person_lookup_invalid")
     client.ensure_logged_in()
     scenario = PersonCardScenario()
     registry = scenario.registry(client)
@@ -27,7 +30,8 @@ def existing_target(client: SroClient, card: DebtorCard, *, before_add: bool = F
         # WebForms may leave the old rows visible until the POST finishes.
         # The name and the action link can point to the same person GUID.
         list_url = urljoin(client.cfg.base_url, scenario.list_path)
-        for query in (card.form_inn, card.fio):
+        queries = (card.form_inn, card.fio) if card.form_inn else (card.fio,)
+        for query in queries:
             client.el("search_input").fill(query)
             with client.page.expect_navigation(wait_until="domcontentloaded") as navigation:
                 client.el("search_button").click()
@@ -50,7 +54,8 @@ def existing_target(client: SroClient, card: DebtorCard, *, before_add: bool = F
         targets = [urljoin(client.page.url, hit.card_url) for hit in registry.search(card.form_inn)]
     if not targets:
         return None
-    if len(targets) != 1:
+    # Even a single namesake with an empty INN is not a verified identity.
+    if not card.form_inn or len(targets) != 1:
         raise SroError("Person registry lookup was ambiguous", code="person_card_possible_duplicate")
     url = targets.pop()
     if not tasks._verified_person_record_url(url):

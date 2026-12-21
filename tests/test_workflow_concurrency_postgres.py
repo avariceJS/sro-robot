@@ -2679,8 +2679,8 @@ class WorkflowConcurrencyPostgreSQLTests(unittest.TestCase):
                                  ("existing", "990000061260"), ("close", "990000061333"),
                                  ("resume", "990000061407"), ("direct", "990000061580"),
                                  ("residence", "990000061809"), ("unknown", "990000061654"),
-                                 ("drift", "990000061728")):
-                direct = outcome in ("direct", "residence", "unknown", "drift")
+                                 ("drift", "990000061728"), ("name_only", "")):
+                direct = outcome in ("direct", "residence", "unknown", "drift", "name_only")
                 child.reset_mock()
                 readback.reset_mock()
                 task_id = self.create_task_with_status(TaskStatus.needs_review)
@@ -2725,6 +2725,8 @@ class WorkflowConcurrencyPostgreSQLTests(unittest.TestCase):
                 if direct:
                     with session_scope() as db:
                         post = {**db.get(Task, task_id).values, "review_token": token, "save_to_sro": "1"}
+                    if outcome == "name_only":
+                        post.update(last_name="Безномеров", address="", address_kind="")
                     if outcome == "residence":
                         page = http.get(path).text
                         self.assertIn("Фактический адрес в СРО Арбитр не передаём", page)
@@ -2763,6 +2765,20 @@ class WorkflowConcurrencyPostgreSQLTests(unittest.TestCase):
                         self.assertEqual(current.values["address_kind"], expected)
                         self.assertEqual(internal.values["address_kind"]["value"] or "", expected)
                 nonce = enqueue.call_args.args[2]
+                if outcome == "name_only":
+                    other_id = self.create_task_with_status(TaskStatus.needs_review)
+                    with session_scope() as db:
+                        other = db.get(Task, other_id)
+                        other.scenario = "person_card"
+                        db.flush()
+                        other_token = tasks.review_token(other)
+                    attempts = enqueue.call_count
+                    other_response = http.post(f"/tasks/{other_id}/approve-internal-card", data={
+                        **post, "review_token": other_token, "case_number": "А40-54321/2026",
+                    })
+                    self.assertEqual(other_response.status_code, 409)
+                    self.assertIn("незавершённая отправка", other_response.text)
+                    self.assertEqual(enqueue.call_count, attempts)
                 delivery = path + "/submit-person/redeliver"
                 self.assertEqual(http.post(delivery, data={"nonce": nonce}).status_code, 303)
                 self.assertEqual(http.post(delivery, data={"nonce": "stale"}).status_code, 409)
@@ -2998,9 +3014,12 @@ class WorkflowConcurrencyPostgreSQLTests(unittest.TestCase):
                         self.assertEqual((task.browser_decision, task.record_url), ("saved", url))
                         self.assertTrue(db.scalar(select(tasks.saved_record_clause()).where(Task.id == task_id)))
                         self.assertEqual(adapter.events.count("operator_save"), 1)
-                        if outcome == "residence":
+                        if outcome in ("residence", "name_only"):
                             child.assert_not_called()
                             readback.assert_not_called()
+                            if outcome == "name_only":
+                                self.assertFalse(adapter.values.get("inn"))
+                                self.assertFalse(assignments.person_window_bound_card(db, task).inn)
                         else:
                             child.assert_called_once_with(adapter, "г. Тестовый, ул. Примерная, д. 1", "registration")
                             readback.assert_called_once()

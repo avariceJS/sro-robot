@@ -45,6 +45,19 @@ def save_card(db, actor, card, task=None):
     if card.entity_kind == "person":
         values["address_kind"] = (card.values.get("address_kind") or {}).get("value") or (
             person.address_kind.value if person else "")
+        # Two simultaneous test submissions must not both see an empty register.
+        _check(db)
+        db.execute(text("SELECT pg_advisory_xact_lock(hashtext('training:person'))"))
+        if db.scalar(text("""
+            SELECT 1 FROM training_record
+            WHERE kind='card' AND source_id<>:source AND data ? 'first_name'
+              AND (:no_inn OR coalesce(data->>'inn','')='')
+              AND lower(regexp_replace(title, '[[:space:]]+', ' ', 'g'))=lower(:name)
+            LIMIT 1
+        """), dict(source=card.id, no_inn=not values["inn"], name=" ".join(card.display_name.split()))):
+            raise assignments.DraftNotReady(
+                "В тестовом реестре уже есть такое ФИО. Проверьте совпадение. Новая запись не создана."
+            )
     return _save(db, actor, "card", card, card.display_name, values)
 
 

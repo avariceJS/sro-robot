@@ -107,10 +107,9 @@ a date or a reprocessing request. This action is available on current personal
 reviews and eligible failed imports. Older PDF generations remain under **Прочие**.
 **Отложить с правками** keeps edits without
 approval and skips the task for this session (up to 100 recent holds).
-Open the row directly to finish it. A missing INN allows deferral or
-confirmation of the local card. Only the latter finishes the review.
-Direct SRO submission requires a valid personal INN for duplicate checks.
-The form checks it before submission and the server independently enforces it.
+Open the row directly to finish it. A blank personal INN allows deferral,
+local approval and submission. A supplied INN must pass validation. TEST
+checks the isolated registry for namesakes when either card lacks an INN.
 A new person with direct submission
 available offers internal save or SRO submission followed by the next task.
 External submission proceeds in the background. Check the queue for the
@@ -141,7 +140,8 @@ when available. Only a selected intake loads the task dashboard. Search never
 loads an office-wide review table.
 
 The worker can search SRO for a possible duplicate using the active
-employee session. It checks INN and name and verifies the returned identity.
+employee session. It checks INN when supplied and falls back to the name.
+Name matches alone never establish an existing identity.
 Encrypted hints expire after one hour and are scoped to the employee,
 external session, principal and task snapshot. Hints never authorize Add or
 Save. The submission repeats identity checks even after a clean search.
@@ -279,10 +279,12 @@ submission of these values, including corrections. This also stores the
 reviewed internal card. No screenshot confirmation follows. Recognition,
 opening a task and internal approval alone cannot authorize an external Save.
 
-The submission requires a valid INN, a complete person review, address type
-when applicable and an active SRO session. Check for an existing person
-before Add. A verified match returns its link unchanged. Ambiguity stops
-processing. Add may leave a technical blank even if later steps fail.
+The submission requires a complete person review, address type when an
+address is present and an active SRO session. Without INN, search the
+reviewed name before Add. Only a completed search with an explicit empty
+result allows Add. Stop on any namesake, incomplete response or unresolved
+same-name submission. A verified INN and name match returns its link
+unchanged. Add may leave a technical blank even if later steps fail.
 Bind its GUID to the employee, external session, approved values and internal
 revision. Commit the one-shot claim before the first nested or main Save.
 Verify the saved fields and address on the same record before publishing

@@ -484,6 +484,12 @@ async def approve_internal_debtor_card(
             request_id=request_id_from_scope(request.scope),
         )
         db.commit()
+        if (isinstance(exc, assignments.DraftNotReady) and (simulated or direct)
+                and task.scenario == "person_card" and task.status in (TaskStatus.needs_review, TaskStatus.approved)
+                and tasks.review_token(task) == form.get("review_token")):
+            # Only put unsaved edits back on the exact snapshot they came from.
+            from .routes_tasks import render_task_page
+            return render_task_page(request, task, user, db, submission_error=str(exc), submitted=values)
         outcome = "не изменена" if isinstance(exc, assignments.DraftConflict) else "не создана"
         return review_conflict_response(
             request, task, user, db, values,

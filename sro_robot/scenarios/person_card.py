@@ -82,8 +82,6 @@ class PersonCardScenario(Scenario):
     @classmethod
     def submission_blockers(cls, card: DebtorCard) -> list[str]:
         blockers = cls.live_save_blockers(card)
-        if not card.form_inn:
-            blockers.append("ИНН для проверки дублей")
         if (card.address.value or "").strip() and card.address_kind.value not in ADDRESS_KIND_OPTIONS:
             blockers.append("Тип адреса")
         return blockers

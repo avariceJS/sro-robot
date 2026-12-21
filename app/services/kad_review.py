@@ -84,7 +84,8 @@ def _identity(task):
             or not (task.recognized or {}).get(kad_import.SOURCE_KEY) or not person_submission.enabled()):
         return None
     card = fields.card_of(task)
-    if card.form_inn and card.first_name.value and card.last_name.value:
+    if (card.first_name.value and card.last_name.value
+            and (card.form_inn or not (card.inn.value or "").strip())):
         return card
     return None
 
