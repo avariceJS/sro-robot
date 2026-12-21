@@ -25,6 +25,99 @@ class AssignmentDocumentTests(unittest.TestCase):
         )
         self.today = date(2026, 12, 9)
 
+    def test_folder_export_is_explicit_versioned_and_never_replaces_a_file(self):
+        requests = []
+
+        def respond(route):
+            if route.request.url.endswith("/package"):
+                route.fulfill(content_type="text/html; charset=utf-8", body="""
+                    <div id="package-folder" hidden>
+                      <select><option value="pdf">PDF</option><option value="original">DOCX</option></select>
+                      <button>Сохранить</button><small role="status"></small>
+                    </div>
+                    <a data-folder-file="extract.pdf" data-original="/extract/file/3?original=1&amp;current=1"
+                       href="/extract/file/3?current=1">PDF</a>
+                    <a data-folder-file="letter.pdf" href="/cover/file/1?current=1">PDF</a>
+                """)
+            elif "/file/" in route.request.url:
+                requests.append(route.request.url)
+                if len(requests) == 2:
+                    route.fulfill(status=409)
+                elif "original=1" in route.request.url:
+                    route.fulfill(content_type=documents.DOCX_MIME, body=b"PK-test")
+                else:
+                    route.fulfill(content_type="application/pdf", body=b"%PDF-test")
+            else:
+                route.abort()
+
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch()
+            page = browser.new_page(offline=True, service_workers="block")
+            page.route("**/*", respond)
+            page.goto("http://127.0.0.1/package")
+            page.evaluate("""() => {
+                window.showDirectoryPicker = () => Promise.reject(new DOMException("", "AbortError"));
+            }""")
+            page.add_script_tag(path=Path(__file__).parents[1] / "app/web/static/assignment-documents.js")
+            button = page.get_by_role("button")
+            status = page.get_by_role("status")
+            button.click()
+            expect(status).to_contain_text("отменено")
+            self.assertFalse(requests)
+            page.evaluate("""async () => {
+                const root = await navigator.storage.getDirectory();
+                window.folder = await root.getDirectoryHandle("Test", {create:true});
+                window.showDirectoryPicker = async () => window.folder;
+            }""")
+            button.click()
+            expect(status).to_contain_text("Обновите комплект")
+            self.assertTrue(page.evaluate("async () => (await folder.keys().next()).done"))
+            button.click()
+            expect(status).to_contain_text("2 из 2")
+            self.assertTrue(all(url.endswith("?current=1") for url in requests))
+            for name in ("extract.pdf", "letter.pdf"):
+                self.assertEqual(page.evaluate(
+                    "async name => (await (await folder.getFileHandle(name)).getFile()).text()", name
+                ), "%PDF-test")
+            button.click()
+            expect(status).to_contain_text("уже есть файл")
+            page.evaluate("async () => { window.folder = await folder.getDirectoryHandle('New', {create:true}); }")
+            page.get_by_role("combobox").select_option("original")
+            button.click()
+            expect(status).to_contain_text("2 из 2")
+            self.assertEqual(page.evaluate(
+                "async () => (await (await folder.getFileHandle('extract.docx')).getFile()).text()"
+            ), "PK-test")
+            browser.close()
+
+    def test_collection_only_fills_unoccupied_unnumbered_slots_for_verified_session_and_scope(self):
+        db = Mock()
+        db.get.return_value = SimpleNamespace(id=12, is_active=True)
+        with (
+            patch.object(routes, "SessionLocal") as session,
+            patch.object(routes, "_exclusive_sro") as lease,
+            patch.object(routes, "_require_assignment", return_value=self.draft),
+            patch.object(routes, "_file", side_effect=lambda db, aid, kind: object() if kind == "extract" else None),
+            patch.object(documents, "registry_preparation", return_value=SimpleNamespace(
+                scope="verified", docket=self.draft.case_number)),
+            patch.object(routes, "_receive_forms") as receive,
+        ):
+            session.return_value.__enter__.return_value = db
+            lease.return_value.__enter__.return_value = (12, 8, b"session", Mock())
+            routes._collect_verified_forms(2, 12, 7, "verified", "address")
+            routes._collect_verified_forms(2, 12, 8, "changed", "address")
+            with patch.object(routes.training, "active", return_value=True):
+                routes._collect_verified_forms(2, 12, 8, "verified", "address")
+            receive.assert_not_called()
+            routes._collect_verified_forms(2, 12, 8, "verified", "address")
+            receive.assert_called_once()
+            self.assertEqual(receive.call_args.kwargs["verified_address"], "address")
+            self.assertEqual([(form.kind, form.version) for form in receive.call_args.args[4]],
+                             [("cover_krasnodar", "0")])
+            self.draft.values["workflow_mode"] = "refusal"
+            routes._collect_verified_forms(2, 12, 8, "verified", "address")
+            self.assertEqual([form.kind for form in receive.call_args.args[4]], ["refusal_extract", "refusal_cover"])
+
     def test_numbered_print_reopens_only_after_a_preflight_validation_error(self):
         requests = []
 

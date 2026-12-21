@@ -10,7 +10,7 @@ from threading import BoundedSemaphore
 from urllib.parse import quote
 from zipfile import ZipFile
 
-from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, Form, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, RedirectResponse, Response
 from pdf2image.exceptions import PDFInfoNotInstalledError, PDFPageCountError
 from playwright.sync_api import Error as BrowserError
@@ -22,7 +22,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import UploadFile
 
 from .. import training
-from ..db.base import get_session
+from ..db.base import SessionLocal, get_session
 from ..db.models import AssignmentDocument, AssignmentDraft, DebtorCardDraft, User
 from sro_robot.core.validators import normalize_case_number
 from sro_robot.platform.assignment_print import (
@@ -259,6 +259,7 @@ def _exclusive_sro(db, user):
 def assignment_bindings(
     assignment_id: DatabaseId,
     selection: BindingRequest,
+    background: BackgroundTasks,
     user: User = Depends(current_user),
     db: Session = Depends(get_session),
 ):
@@ -268,6 +269,11 @@ def assignment_bindings(
     with _exclusive_sro(db, user) as (actor, session, state, current):
         started = False
         prepared_url = None
+
+        def verified(result, address):
+            # Run after closing the binding browser and releasing its account lease.
+            background.add_task(_collect_verified_forms, assignment_id, actor, session, selection.scope, address)
+            return {"result": result}
 
         def snapshot():
             draft = _require_assignment(db, assignment_id, lock=True)
@@ -296,7 +302,7 @@ def assignment_bindings(
                     if selection.action == "check" and submission.confirm_readback(
                             db, keys, assignment_id, actor, selection.scope, client.candidate):
                         db.commit()
-                    return {"result": "existing"}
+                    return verified("existing", client.candidate)
                 if selection.action == "check":
                     if snapshot() != data:
                         raise documents.DocumentError("Изменились реквизиты назначения.")
@@ -339,7 +345,7 @@ def assignment_bindings(
                         client.prepare_owned(prepared_url)
                         if client.candidate == prepared_url:
                             check_snapshot()
-                            return {"result": "existing"}
+                            return verified("existing", client.candidate)
                     else:
                         client.prepare_new(authorize, on_owned=record_owned)
                     screenshot = client.preview_screenshot()
@@ -360,7 +366,7 @@ def assignment_bindings(
                 client.prepare_owned(prepared_url)
                 if client.candidate == prepared_url:
                     check_snapshot()
-                    return {"result": "existing"}
+                    return verified("existing", client.candidate)
                 owned = client.save_prepared(authorize)
                 db.rollback()
             with AssignmentBindingClient(state) as reader:
@@ -371,7 +377,7 @@ def assignment_bindings(
                 raise documents.DocumentError("Изменились реквизиты назначения.")
             submission.confirm(db, keys, "assignment", assignment_id, actor, selection.scope)
             db.commit()
-            return {"result": "saved"}
+            return verified("saved", owned)
         except (SroError, BrowserError, OSError, documents.DocumentError, SQLAlchemyError, HTTPException) as exc:
             db.rollback()
             if selection.action == "prepare" and prepared_url:
@@ -488,39 +494,78 @@ def receive_assignment_forms(
         if external is None:
             raise HTTPException(409, "Войдите в СРО-робот заново, чтобы подключить СРОАрбитр.")
 
-        loaded: list[str] = []
-        errors: dict[str, str] = {}
-        try:
-            with AssignmentPrintClient(external[1]) as client:
-                address = client.find_assignment(docket)
-                for form in selection.forms:
-                    try:
-                        filename, content = client.download(
-                            address, docket, PRINT_FORMS[form.kind], byte_limit=documents.MAX_FILE_BYTES,
-                        )
-                    except SroError as exc:
-                        errors[form.kind] = str(exc)
-                        break
-                    try:
-                        start = _start_upload(
-                            db, user, assignment_id, form.kind, form.scope, form.version, filename, content,
-                        )
-                        if start is not None:
-                            case_number, user_id, particulars = start
-                            prepared = documents.prepare_document(
-                                filename, content, form.kind, case_number, **particulars,
-                            )
-                            _save_upload(db, user_id, assignment_id, form.kind, form.scope, form.version, prepared)
-                        loaded.append(form.kind)
-                    except (documents.DocumentError, HTTPException) as exc:
-                        db.rollback()
-                        errors[form.kind] = exc.detail if isinstance(exc, HTTPException) else str(exc)
-        except (SroError, BrowserError) as exc:
-            message = str(exc) if isinstance(exc, SroError) else "СРОАрбитр не ответил на запрос печати."
-            return JSONResponse({"loaded": loaded, "errors": errors, "detail": message}, status_code=502)
-        return JSONResponse({"loaded": loaded, "errors": errors})
+        return _receive_forms(db, user, assignment_id, docket, selection.forms, external[1])
     finally:
         _sro_print_slots.release()
+
+
+def _collect_verified_forms(assignment_id: int, actor: int, session: int, scope: str, address: str) -> None:
+    """Only unnumbered forms, only empty slots, after definitive external readback."""
+    if training.active() or not address:
+        return
+    try:
+        with SessionLocal() as db:
+            user = db.get(User, actor)
+            if not user or not user.is_active:
+                return
+            with _exclusive_sro(db, user) as (_, active_session, state, current):
+                if active_session != session:
+                    return
+                draft = _require_assignment(db, assignment_id, lock=True)
+                prepared = documents.registry_preparation(db, draft)
+                if prepared.scope != scope:
+                    return
+                forms = [
+                    SroFormSelection(kind=kind, scope=documents.document_scope(draft, kind), version="0")
+                    for kind in documents.document_plan(draft)
+                    if kind in PRINT_FORMS and _file(db, assignment_id, kind) is None
+                ]
+                db.rollback()
+                if forms:
+                    _receive_forms(db, user, assignment_id, prepared.docket, forms, state,
+                                   verified_address=address, current=current)
+    except (HTTPException, SQLAlchemyError, documents.DocumentError, OSError):
+        # The assignment is already confirmed. Missing forms can be requested separately.
+        return
+
+
+def _receive_forms(db, user, assignment_id, docket, forms, state, *, verified_address=None, current=None):
+    loaded: list[str] = []
+    errors: dict[str, str] = {}
+    try:
+        with AssignmentPrintClient(state) as client:
+            address = verified_address or client.find_assignment(docket)
+            for form in forms:
+                try:
+                    filename, content = client.download(
+                        address, docket, PRINT_FORMS[form.kind], byte_limit=documents.MAX_FILE_BYTES,
+                    )
+                except SroError as exc:
+                    errors[form.kind] = str(exc)
+                    break
+                try:
+                    if current:
+                        current()
+                    start = _start_upload(
+                        db, user, assignment_id, form.kind, form.scope, form.version, filename, content,
+                    )
+                    if start is not None:
+                        case_number, user_id, particulars = start
+                        prepared = documents.prepare_document(
+                            filename, content, form.kind, case_number, **particulars,
+                        )
+                        if current:
+                            current()
+                        _save_upload(db, user_id, assignment_id, form.kind, form.scope, form.version, prepared)
+                    loaded.append(form.kind)
+                except (documents.DocumentError, HTTPException) as exc:
+                    db.rollback()
+                    errors[form.kind] = exc.detail if isinstance(exc, HTTPException) else str(exc)
+    except (SroError, BrowserError) as exc:
+        message = str(exc) if isinstance(exc, SroError) else "СРОАрбитр не ответил на запрос печати."
+        return JSONResponse({"loaded": loaded, "errors": errors, "detail": message}, status_code=502)
+    return JSONResponse({"loaded": loaded, "errors": errors})
+
 
 
 @router.get("/eligibility/source", name="open_eligibility_source")

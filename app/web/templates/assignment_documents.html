@@ -44,17 +44,28 @@
       {% if not missing and state in ['pending', 'reviewed'] %}
       {% set download = url_for('download_assignment_document', assignment_id=draft.id, kind=kind, version=files[kind].version).include_query_params(current=1) %}
       <div class="court-package-downloads">
-        <a href="{{ download }}" class="btn" data-variant="ghost" data-size="sm" title="{{ label }}">Скачать PDF</a>
-        {% if kind in originals %}<a href="{{ download.include_query_params(original=1) }}" class="btn" data-variant="ghost" data-size="sm" title="{{ label }}">Скачать DOCX</a>{% endif %}
+        <a href="{{ download }}" class="btn" data-variant="ghost" data-size="sm" title="{{ label }}"
+           data-folder-file="{{ loop.index }}. {{ label }} — назначение {{ draft.id }}.pdf"
+           {% if kind in originals %}data-original="{{ download.include_query_params(original=1) }}"{% endif %}>Скачать PDF</a>
+        {% if kind in originals %}<a href="{{ download.include_query_params(original=1) }}" class="btn" data-variant="ghost" data-size="sm" title="{{ label }}">Оригинал DOCX</a>{% endif %}
       </div>
       {% endif %}
     </li>
     {% endfor %}
   </ul>
+  <div id="package-folder" hidden>
+    <select aria-label="Формат файлов" hidden>
+      <option value="original">Оригиналы</option>
+      <option value="pdf">PDF</option>
+    </select>
+    <button class="btn" data-variant="primary" type="button">Сохранить в папку</button>
+    <small>Включая файлы на сверке</small>
+    <small role="status"></small>
+  </div>
   {% if forms_ready and not missing %}
   <a class="btn" data-variant="outline" href="{{ url_for('download_assignment_package', assignment_id=draft.id).include_query_params(forms_only=1) }}">Скачать три формы СРО в ZIP</a>
   {% endif %}
-  <p class="muted">Файлы остаются в комплекте. Их можно скачать по одному сразу после загрузки. {% if draft.values.get('workflow_mode') != 'refusal' %}Добавьте подписанное согласие управляющего по делу. {% endif %}После сверки всех файлов можно скачать полный комплект PDF в ZIP.</p>
+  <p class="muted">Файлы хранятся на сервере. {% if draft.values.get('workflow_mode') != 'refusal' %}Подписанное согласие добавляется отдельно. {% endif %}Полный ZIP доступен после сверки.</p>
   <details class="office-disclosure">
     <summary>Где взять формы в СРОАрбитре</summary>
     {% if draft.values.get('workflow_mode') == 'refusal' %}

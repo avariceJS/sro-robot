@@ -1,5 +1,75 @@
 "use strict";
 
+const folderExport = document.getElementById("package-folder");
+if (folderExport && typeof window.showDirectoryPicker === "function") {
+  const links = Array.from(document.querySelectorAll("[data-folder-file]"));
+  const button = folderExport.querySelector("button");
+  const format = folderExport.querySelector("select");
+  if (format) format.hidden = !links.some(link => link.dataset.original);
+  const status = folderExport.querySelector("[role=status]");
+  folderExport.hidden = !links.length;
+  button.textContent += ` (${links.length})`;
+  button.addEventListener("click", async () => {
+    if (button.disabled) return;
+    button.disabled = true;
+    const originals = format?.value === "original";
+    if (format) format.disabled = true;
+    status.textContent = "";
+    let written = 0;
+    try {
+      const directory = await window.showDirectoryPicker({ mode: "readwrite" });
+      status.textContent = "Проверяем файлы…";
+      // Fetch the displayed versions before creating any local file.
+      const files = [];
+      for (const link of links) {
+        const docx = originals && link.dataset.original;
+        const response = await fetch(docx || link.href, {
+          mode: "same-origin", redirect: "error", cache: "no-store",
+        });
+        const mime = docx ? "application/vnd.openxmlformats-officedocument.wordprocessingml.document" : "application/pdf";
+        if (!response.ok || response.headers.get("content-type") !== mime) {
+          status.textContent = "Обновите комплект и проверьте доступность файлов.";
+          return;
+        }
+        const blob = await response.blob();
+        const signature = docx ? "PK" : "%PDF-";
+        if ((await blob.slice(0, signature.length).text()) !== signature) throw new Error("Invalid file");
+        const name = docx ? link.dataset.folderFile.replace(/\.pdf$/, ".docx") : link.dataset.folderFile;
+        files.push({ name, blob });
+      }
+      for (const { name } of files) {
+        try {
+          await directory.getFileHandle(name);
+          status.textContent = "В папке уже есть файл с таким именем. Выберите другую папку.";
+          return;
+        } catch (error) {
+          if (error.name !== "NotFoundError") throw error;
+        }
+      }
+      for (const { name, blob } of files) {
+        const handle = await directory.getFileHandle(name, { create: true });
+        if ((await handle.getFile()).size) throw new Error("File changed");
+        const stream = await handle.createWritable({ mode: "exclusive" });
+        try {
+          await stream.write(blob);
+          await stream.close();
+        } catch (error) {
+          await stream.abort().catch(() => {});
+          throw error;
+        }
+        written++;
+      }
+      status.textContent = `Сохранено в «${directory.name}» — ${written} из ${links.length}.`;
+    } catch (error) {
+      status.textContent = error.name === "AbortError" && !written ? "Сохранение отменено."
+        : `Сохранено ${written} из ${links.length}. Проверьте папку и доступ к ней.`;
+    } finally {
+      button.disabled = false;
+      if (format) format.disabled = false;
+    }
+  });
+}
+
 const singleUpload = document.querySelector("[data-court-file-upload]");
 if (singleUpload) {
   const submit = singleUpload.querySelector('button[type="submit"]');

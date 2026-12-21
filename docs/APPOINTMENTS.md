@@ -153,8 +153,13 @@ record. The status filter and page links also apply to that lookup.
 For an appointment, the package expects the protocol extract, the cover letter
 for the selected region (standard, Dagestan, Krasnodar or Arkhangelsk), the
 practitioner eligibility statement and the signed consent for this case. A
-refusal has its own extract and letter. Staff obtain the official forms in
-SROArbitr and supply the consent through their approved office channel.
+refusal has its own extract and letter. After a successful assignment Save
+and readback or a verified match in SROArbitr, Office requests the two
+unnumbered forms in the background. The job checks the employee session,
+saved scope and exact verified card URL. It fills empty slots only, leaves
+files pending review, and never starts numbered printing or sends files.
+Closing the browser does not cancel the server request. If interrupted,
+use the package to retrieve missing forms without repeating Save.
 In **Получить формы из СРОАрбитр**, select the extract, the configured cover
 letter, or both. The office uses the employee's authenticated SROArbitr session
 to find one saved appointment for the exact docket, checks the docket on that
@@ -177,7 +182,11 @@ unknown outcome.
 Add the signed consent separately.
 
 Current files can be downloaded directly in the package, including pending files
-for review. The separate forms ZIP contains the three reviewed PDFs without consent.
+for review. In browsers supporting the directory picker, **Сохранить в папку**
+writes available current originals or PDFs directly into a staff-selected
+directory on explicit request. An existing filename stops the export. Other
+browsers retain individual downloads and ZIP. No directory handle is stored.
+The separate forms ZIP contains the three reviewed PDFs without consent.
 The complete ZIP still requires all applicable checks, including current consent
 for candidacy. Refusals use the two-document package.
 

@@ -307,6 +307,7 @@ class SubmissionTests(unittest.TestCase):
     def setUp(self):
         from app.api import routes_assignment_documents as routes
         self.routes = routes
+        self.background = routes.BackgroundTasks()
         self.db = Mock()
         self.user = SimpleNamespace(id=1, sro_login="synthetic", is_active=True)
         self.db.get.return_value = self.user
@@ -342,7 +343,7 @@ class SubmissionTests(unittest.TestCase):
 
     def submit(self, action, token=""):
         request = self.routes.BindingRequest(scope=self.scope, action=action, token=token)
-        return self.routes.assignment_bindings(1, request, self.user, self.db)
+        return self.routes.assignment_bindings(1, request, self.background, self.user, self.db)
 
     def test_manual_requires_preview_then_fresh_readback_before_success(self):
         prepared = self.patch(submission, "prepared_effect")
@@ -381,6 +382,8 @@ class SubmissionTests(unittest.TestCase):
         self.browser.return_value.__enter__.side_effect = [self.writer, self.reader]
         self.writer.save_prepared.side_effect = save
         self.assertEqual(self.submit("save", preview["token"]), {"result": "saved"})
+        self.assertEqual(len(self.background.tasks), 1)
+        self.assertEqual(self.background.tasks[0].args, (1, 1, 1, self.scope, URL))
         self.writer.prepare_owned.assert_called_once_with(URL)
         self.writer.prepare_new.assert_called_once()
         save_claim.assert_called_once()
@@ -390,7 +393,7 @@ class SubmissionTests(unittest.TestCase):
     def test_assignment_binding_rejects_a_tab_from_another_employee(self):
         request = self.routes.BindingRequest(scope=self.scope, action="prepare", employee=self.user.id + 1)
         with self.assertRaises(self.routes.HTTPException) as stopped:
-            self.routes.assignment_bindings(1, request, self.user, self.db)
+            self.routes.assignment_bindings(1, request, self.background, self.user, self.db)
         self.assertEqual(stopped.exception.status_code, 409)
         self.browser.assert_not_called()
         self.db.commit.assert_not_called()
@@ -437,6 +440,8 @@ class SubmissionTests(unittest.TestCase):
         self.assertEqual(self.submit("prepare"), {"result": "existing"})
         self.writer.prepare_new.assert_not_called()
         self.writer.save_prepared.assert_not_called()
+        self.assertEqual(len(self.background.tasks), 1)
+        self.background.tasks.clear()
         self.writer.candidate = None
 
         def lost(authorize, on_owned):
@@ -447,6 +452,7 @@ class SubmissionTests(unittest.TestCase):
         with self.assertRaises(self.routes.HTTPException) as stopped:
             self.submit("prepare")
         self.assertNotIn("sensitive", stopped.exception.detail)
+        self.assertFalse(self.background.tasks)
         self.db.commit.assert_called_once()
         self.db.execute.assert_not_called()
         self.db.scalar.return_value = "reserved"

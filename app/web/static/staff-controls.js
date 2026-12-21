@@ -571,6 +571,7 @@
             }
           } else if (payload.result === "existing" || (action === "save" && payload.result === "saved")) {
             feedback.textContent = payload.result === "saved" ? "Назначение сохранено и проверено в СРОАрбитре." : "Назначение уже есть в СРОАрбитре. Реквизиты и связи совпадают.";
+            feedback.textContent += " Выписка и письмо загружаются в комплект, если их там ещё нет.";
           } else if (action === "check" && payload.result === "ready") {
             feedback.textContent = "Соответствующее назначение в СРОАрбитре не найдено.";
           } else {
