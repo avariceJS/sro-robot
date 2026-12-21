@@ -12,9 +12,11 @@ pilot are separate outcomes.
 
 The verified Chrome 0.3.14 package from Office tag `sro-v1.8.10` has SHA-256
 `dfb5804bbbebd29ef9d132978a9c63451a09c986cd534539f1e0c1a50e3a8134`.
-The manifest differs from 0.3.12 only in version. The current submission
-scope is the package alone. Preserve the listing and store declarations.
-Verify submission, approval and the installed version separately.
+The manifest differs from 0.3.12 only in version. On 2026-12-21 the
+publisher dashboard confirmed **Ожидает рассмотрения** for 0.3.14 with
+automatic publication on approval. The published package remained 0.3.12.
+Only the ZIP was replaced. All 179 description characters matched before
+and after submission. Verify approval and the installed version separately.
 
 The 0.3.14 source includes 0.3.13 direct card navigation, employee-scoped
 Office PDF reuse, selective chronology expansion and shared PDF pacing.
