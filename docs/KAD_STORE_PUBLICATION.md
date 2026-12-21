@@ -3,20 +3,20 @@
 ## State
 
 Production links to the unlisted [Chrome Web Store listing](https://chromewebstore.google.com/detail/gidpbdligakmphhjmnkndmhnemlppdhg),
-with version `0.3.12` observed in the store and test Chrome profile on
+with version `0.3.14` observed in the store and test Chrome profile on
 2026-12-21. The URL is configured in the web-only systemd
 drop-in `sro-robot-web.service.d/90-kad-helper-store.conf`. Carry that setting to
 replacement hosts and verify **Установить помощник КАД** on the authenticated
 KAD search page after activation. Store publication, production configuration and a Windows
 pilot are separate outcomes.
 
-The verified Chrome 0.3.14 package from Office tag `sro-v1.8.10` has SHA-256
-`dfb5804bbbebd29ef9d132978a9c63451a09c986cd534539f1e0c1a50e3a8134`.
-The manifest differs from 0.3.12 only in version. On 2026-12-21 the
-publisher dashboard confirmed **Ожидает рассмотрения** for 0.3.14 with
-automatic publication on approval. The published package remained 0.3.12.
-Only the ZIP was replaced. All 179 description characters matched before
-and after submission. Verify approval and the installed version separately.
+The verified Chrome 0.3.15 package from Office tag `sro-v1.8.15` has SHA-256
+`81cf1e024d4a2407279cb3b5af867e52c43eb15d7581fca5930d13afa8fa5599`.
+The manifest differs from 0.3.14 only in version. On 2026-12-21 the
+publisher dashboard confirmed **Ожидает рассмотрения** for 0.3.15 with
+automatic publication on approval. Only the ZIP was replaced. All 179
+description characters matched before and after submission. Verify approval
+and the installed version separately.
 
 The 0.3.14 source includes 0.3.13 direct card navigation, employee-scoped
 Office PDF reuse, selective chronology expansion and shared PDF pacing.
