@@ -250,6 +250,12 @@ def open_general_upload(page) -> None:
     page.get_by_role("heading", name="Общая загрузка", exact=True).wait_for()
 
 
+def expect_receipt_time(row, received_at: datetime, staff_timezone: ZoneInfo) -> None:
+    stamp = row.locator("time[data-local-time]")
+    expect(stamp).to_have_attribute("datetime", received_at.isoformat(timespec="seconds"))
+    expect(stamp).to_have_text(received_at.astimezone(staff_timezone).strftime("%d.%m.%Y %H:%M"))
+
+
 def assert_no_overflow(page, viewport_width: int) -> None:
     metrics = page.evaluate("""() => ({
       viewport: document.documentElement.clientWidth,
@@ -811,9 +817,7 @@ def main() -> int:
                 history_link = history_page.get_by_role("link", name=CASE, exact=True)
                 history_link.wait_for(timeout=5000)
                 history_row = history_page.get_by_role("row").filter(has=history_link)
-                expect(history_row.locator("time[data-local-time]")).to_have_text(
-                    kad_received_at.astimezone(staff_timezone).strftime("%d.%m.%Y %H:%M"),
-                )
+                expect_receipt_time(history_row, kad_received_at, staff_timezone)
                 assert_no_overflow(history_page, 390)
                 screenshot = evidence / "kad-intake-history-mobile.png"
                 history_page.screenshot(path=str(screenshot))
@@ -1140,6 +1144,7 @@ def main() -> int:
                         raise AssertionError("The rejected review retained an active identity reservation")
                     received = db.get(Task, corrected_task_id)
                     manual_received_at = received.intake_operation.created_at
+                    manual_operation_id = received.intake_operation_id
                     fallback_draft = db.scalar(select(AssignmentDraft).where(AssignmentDraft.source_task_id == corrected_task_id))
                     if not fallback_draft or fallback_draft.case_number != fallback_case or fallback_draft.debtor_card_id == candidate_id:
                         raise AssertionError("The manual source did not open a linked assignment for its own docket")
@@ -1147,9 +1152,11 @@ def main() -> int:
                         raise AssertionError("The assignment did not use the printed act date")
                 fallback_page.goto(base_url + "/intake-history", wait_until="domcontentloaded")
                 manual_row = fallback_page.get_by_role("row").filter(has_text="synthetic-corrected-fallback-act.pdf")
-                expect(manual_row.get_by_role("cell").first).to_have_text(
-                    manual_received_at.astimezone(staff_timezone).strftime("%d.%m.%Y %H:%M"),
+                expect_receipt_time(manual_row, manual_received_at, staff_timezone)
+                expect(manual_row.get_by_role("link", name="Открыть документ", exact=True)).to_have_attribute(
+                    "href", f"{base_url}/tasks/{corrected_task_id}?intake={manual_operation_id}&from_history=1",
                 )
+                assert_no_overflow(fallback_page, 390)
                 results["receipt_time"] = "both receipt histories used the browser timezone"
                 fallback_page.goto(base_url + "/debtors/intake?registry=assignments", wait_until="domcontentloaded")
                 expand_single_search(fallback_page)
