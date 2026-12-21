@@ -7,7 +7,7 @@ import json
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
-from urllib.parse import urlencode
+from urllib.parse import quote, urlencode
 
 from playwright.sync_api import sync_playwright
 from sqlalchemy import create_engine
@@ -228,6 +228,51 @@ class BindingTests(unittest.TestCase):
                 client._registration_row("77")
             browser.close()
 
+    def test_delayed_print_postback_preserves_the_single_authorization(self):
+        root, form = printing._ROOT, printing._FORM
+        html = f"""<form id="{root}pPrintReg" method="post">
+            <input name="__EVENTTARGET">
+            <input id="{root}hidden_PrintReg_id" name="{form}hidden_PrintReg_id" value="{GUID}">
+            <select id="{root}dd_doc_type" name="{form}dd_doc_type">
+              <option value="t">{printing._TEMPLATE}</option>
+            </select>
+            <input id="{root}txt_start_num" name="{form}txt_start_num">
+            <input id="{root}txt_qty" name="{form}txt_qty">
+            <a id="{root}BtnOkItemPrintReg"
+               href="javascript:__doPostBack('{printing._TARGET}','')">Печатать</a>
+            </form><script>function __doPostBack(target) {{
+              setTimeout(() => {{
+                const form = document.forms[0];
+                form.elements.__EVENTTARGET.value = target;
+                form.submit();
+              }}, 200);
+            }}</script>"""
+        client = printing.EligibilityPrintClient(b"{}")
+        authorize = Mock(return_value=True)
+        fetch = Mock(return_value=SimpleNamespace(status=200, headers={}, body=lambda: b"%PDF-1.6"))
+
+        def handle(route):
+            if route.request.url != PERSON:
+                return route.abort()
+            if route.request.method == "GET":
+                return route.fulfill(content_type="text/html; charset=utf-8", body=html)
+            client._guard_prepare_only_request(SimpleNamespace(
+                request=route.request, abort=route.abort, fetch=fetch, fulfill=route.fulfill,
+            ))
+
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch()
+            client.page = browser.new_page(offline=True, service_workers="block")
+            client.page.route("**/*", handle)
+            client.page.goto(PERSON)
+            with patch.object(client, "_dialog", return_value=(PERSON, GUID)):
+                _, content = client.download_numbered("Тест", "42", 45, 1, authorize, 100)
+            self.assertEqual(content, b"%PDF-1.6")
+            self.assertIsNone(client._print)
+            authorize.assert_called_once_with()
+            fetch.assert_called_once_with(max_redirects=0, max_retries=0, timeout=30_000)
+            browser.close()
+
     def test_printer_only_claims_the_mapped_numbered_post_once(self):
         client = printing.EligibilityPrintClient(b"{}")
         client.page = SimpleNamespace(url=PERSON, main_frame=object())
@@ -268,6 +313,23 @@ class BindingTests(unittest.TestCase):
         with self.assertRaises(SroError):
             client._receive(SimpleNamespace(status=302, headers={"location": export}), PERSON, 100)
         fetch.assert_called_once_with(export, max_redirects=0, max_retries=0, timeout=20_000)
+
+    def test_print_export_accepts_browser_encoding_only_for_the_exact_file(self):
+        client = printing.EligibilityPrintClient(b"{}")
+        client.page = Mock()
+        prefix = native._ORIGIN + "/register/gf.ashx?file="
+        filename = "Сведения о соответствии № 45.docx"
+        destination = prefix + filename + "&delete=y"
+        encoded = prefix + quote(filename) + "&delete=y"
+        reply = SimpleNamespace(status=302, headers={"location": destination})
+        fetch = client.page.context.request.get
+        fetch.return_value = SimpleNamespace(status=200, url=encoded, body=lambda: b"PK\x03\x04test")
+        self.assertEqual(client._receive(reply, PERSON, 100)[1], b"PK\x03\x04test")
+        for changed in (encoded.replace("45.docx", "46.docx"), encoded + "&extra=1",
+                        encoded.replace("%20", "%2F"), encoded.replace(".ru/", ".invalid/")):
+            fetch.return_value.url = changed
+            with self.assertRaises(SroError):
+                client._receive(reply, PERSON, 100)
 
 
 class AssignmentEffectTests(unittest.TestCase):

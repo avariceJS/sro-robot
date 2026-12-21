@@ -77,6 +77,7 @@ def _matching_cards(links: list[list[str]], docket: str) -> set[str]:
 class AssignmentPrintClient(SroClient):
     _block_service_workers = True
     _reject_redirects = False
+    _read_timeout_ms = 12_000
     _list_path = _LIST
     _card_path = _CARD
 
@@ -106,7 +107,7 @@ class AssignmentPrintClient(SroClient):
                 if self._reject_redirects:
                     # Interception applies only to the initial request in a redirect chain.
                     try:
-                        response = route.fetch(max_redirects=0, timeout=12_000)
+                        response = route.fetch(max_redirects=0, timeout=self._read_timeout_ms)
                     except BrowserError:
                         route.abort("blockedbyclient")
                         return

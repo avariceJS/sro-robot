@@ -538,9 +538,12 @@ allocated GUID and verified fields and bindings match. An unconfirmed
 result keeps the original claim. Do not reset receipts to retry.
 
 Remote read-only checks covered the empty search, court, debtor, manager,
-outgoing field mapping and registration dialog. Add, selection postbacks,
-Save and numbered export delivery have synthetic coverage only. No live
-write or numbered print has been used for verification. See
+outgoing field mapping and registration dialog. Add, selection postbacks
+and Save have synthetic coverage only. A live numbered request returned an
+export redirect. The client rejected the download URL and the claim remains
+held. Do not infer success or permission to replay from a prefilled number.
+Wait for the delayed guarded postback and accept browser encoding of the
+same export URL only. See
 `tests/test_assignment_binding.py`, `sro_robot/platform/assignment_binding.py`
 and `sro_robot/platform/eligibility_print.py`.
 

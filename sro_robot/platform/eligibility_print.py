@@ -2,7 +2,7 @@
 
 from html import unescape
 import re
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import quote, urljoin, urlsplit
 
 from .assignment_binding import _GUID, _EMPTY, _selected, check_practitioner
 from .assignment_print import (
@@ -20,6 +20,7 @@ _TEMPLATE = "информация о соответствии_1л"
 
 class EligibilityPrintClient(PractitionerCardClient):
     _print = _failure = _file = None
+    _read_timeout_ms = 45_000
 
     def _guard_prepare_only_request(self, route):
         request = route.request
@@ -68,7 +69,10 @@ class EligibilityPrintClient(PractitionerCardClient):
                 raise SroError("Не подтверждена ссылка на файл печати.")
             # Fetch just the export returned by this response. Never run its HTML or follow redirects.
             response = self.page.context.request.get(destination, max_redirects=0, max_retries=0, timeout=20_000)
-            if response.url != destination:
+            # Playwright percent-encodes Cyrillic and spaces in the returned
+            # URL. Compare the same export without decoding reserved escapes.
+            encoded = quote(destination, safe=":/?&=+%$!()*,-._~;@[]|^")
+            if not _export_url(response.url) or response.url not in (destination, encoded):
                 raise SroError("СРОАрбитр сменил адрес файла.")
         if response.status != 200:
             raise SroError("Не удалось получить сведения.")
@@ -79,6 +83,7 @@ class EligibilityPrintClient(PractitionerCardClient):
         return "Сведения о соответствии" + suffix, content
 
     def _dialog(self, name, registration):
+        self.page.set_default_navigation_timeout(self._read_timeout_ms + 10_000)
         address = self.find_practitioner(name, registration)
         if self.page.url != address:
             self.page.goto(address, wait_until="domcontentloaded")
@@ -151,7 +156,14 @@ class EligibilityPrintClient(PractitionerCardClient):
         self._print = address, expected, authorize, byte_limit
         self._failure = self._file = None
         try:
-            button.click(timeout=60_000)
+            # WebForms may schedule the postback after click() returns. Keep
+            # the one-shot authorization alive until its guarded response.
+            with self.page.expect_response(
+                lambda r: r.url == address and r.request.method == "POST"
+                and r.request.frame == self.page.main_frame and self._print is None,
+                timeout=65_000,
+            ):
+                button.click(timeout=60_000)
             if self._failure:
                 raise self._failure
             if self._print or not self._file:
