@@ -1416,7 +1416,7 @@ class HTTPApplicationIntegrationTests(unittest.TestCase):
         task = SimpleNamespace(
             id=907, status=TaskStatus.needs_review, scenario="entity_review", dry_run=True,
             preview_mode="live_session", intake_item_id=None, intake_operation_id=None,
-            error="", screenshots=[], browser_decision="", recognized={},
+            error="", screenshots=[], browser_decision="", recognized={}, values={},
             document=SimpleNamespace(filename="synthetic-entity-review.pdf"),
         )
         uncertain_field = SimpleNamespace(
@@ -1439,6 +1439,7 @@ class HTTPApplicationIntegrationTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertIn('value="Суд-пример"', response.text)
+        self.assertNotIn('name="save_to_sro"', response.text)
         self.assertNotIn("Проверьте заполненные поля по документу перед подтверждением.", response.text)
         self.assertNotIn("Варианты OCR расходятся", response.text)
         self.assertNotIn("Источник: вариант OCR", response.text)
