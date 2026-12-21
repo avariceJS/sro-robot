@@ -1,19 +1,20 @@
-"""Guarded preview of a new organization or sole-proprietor SRO card."""
+"""Guarded firm preview and employee-requested direct company submission."""
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from urllib.parse import urljoin, urlsplit
 
 from ..core.entity_extract import EntityDebtorCard
 from ..core.validators import digits, is_digit_presentation, valid_inn, valid_ogrn, valid_ogrnip
-from ..platform import SroError
+from ..platform import SearchHit, SroError
 from ..platform import client as client_module
 from ..platform.firm_address import (
     preview_address, save_address, verify_no_address_change, verify_saved_address,
 )
 from ..platform.firm_form import (
-    assert_blank_firm_baseline, capture_add_firm, firm_record_url,
+    assert_blank_firm_baseline, capture_add_firm, firm_guid_url, firm_record_url,
     read_firm_baseline, select_exact_option,
 )
 from ..platform.pages import FIRM_LIST_PATH, FIRM_SELECTORS
@@ -31,6 +32,15 @@ _LEGAL_FORMS = {
     "федеральное государственное унитарное предприятие": "ФГУП",
 }
 _KNOWN_OPF = {"ООО", "АО", "ПАО", "ЗАО", "ОАО", "МУП", "ФГУП", "АНО", "НП", "ИП"}
+
+
+def _company_name(name: str) -> str:
+    """Compare the same registered name with its full or abbreviated legal form."""
+    normalized = " ".join(re.sub(r'[«»„“”"]', " ", name.casefold().replace("ё", "е")).split())
+    for long, short in _LEGAL_FORMS.items():
+        if normalized.startswith(long + " "):
+            return short.casefold() + normalized[len(long):]
+    return normalized
 
 
 @dataclass
@@ -58,7 +68,7 @@ class FirmCardScenario(EntityReviewScenario):
             return "ИП"
         value = (card.legal_form.value or "").strip()
         if not value:
-            value = (card.legal_name.value or "").strip().split("«", 1)[0].strip()
+            value = _company_name(card.legal_name.value or "").partition(" ")[0]
         label = _LEGAL_FORMS.get(value.casefold(), value.upper())
         return label if label in _KNOWN_OPF and label != "ИП" else ""
 
@@ -113,13 +123,71 @@ class FirmCardScenario(EntityReviewScenario):
         # Other incomplete fields are handled by validate(card).
         return []
 
+    def _direct_lookup(self, client, card) -> Preflight:
+        """A missing row is not enough. Require a completed, counted search."""
+        if self._kind(card) != "legal_entity":
+            raise SroError("Direct submission is for companies only", code="firm_payload_invalid")
+        values = self._values(card)
+        client.ensure_logged_in()
+        registry = self.registry(client)
+        registry.open()
+        list_url = urljoin(client.cfg.base_url, self.list_path)
+        targets = set()
+        for key in ("firm_inn", "firm_ogrn", "firm_full_name"):
+            query = values[key]
+            if not query or (key == "firm_full_name" and targets):
+                continue
+            client.el("search_input").fill(query)
+            with client.page.expect_navigation(wait_until="domcontentloaded") as navigation:
+                client.el("search_button").click()
+            response = navigation.value
+            if (not response or response.request.method != "POST" or response.status != 200
+                    or response.url != list_url or client.page.url != list_url or not client.is_logged_in()
+                    or client.el("search_input").input_value().strip() != query):
+                raise SroError("Unconfirmed company search", code="firm_lookup_invalid")
+            links = set(client.page.locator("a[href*='firm_card.aspx?' i]").evaluate_all(
+                "(links) => links.map(link => link.href)"
+            ))
+            count = client.page.locator("#ctl00_pContent_txt_cnt")
+            total = " ".join(count.inner_text().split()) if count.count() == 1 else ""
+            if not links:
+                if total != "Нет записей":
+                    raise SroError("Unconfirmed empty company registry", code="firm_lookup_invalid")
+                continue
+            targets.update(links)
+            if len(targets) != 1 or not re.fullmatch(r"Найдено(?: записей:\s*1|:? 1 записей)\.?", total):
+                raise SroError("Multiple or incomplete matches", code="firm_card_possible_duplicate")
+        if not targets:
+            if not client.el("add_button").is_visible():
+                raise SroError("The company registry has no Add action", code="firm_lookup_invalid")
+            return Preflight()
+        url = targets.pop()
+        if not firm_guid_url(url, client.cfg.base_url):
+            raise SroError("Invalid company link", code="firm_lookup_invalid")
+        client.goto(url)
+        if client.page.url != url or not client.is_logged_in():
+            raise SroError("Unexpected company card", code="firm_lookup_invalid")
+        names = {_company_name(client.el(k).input_value()) for k in ("firm_short_name", "firm_full_name")}
+        expected = {_company_name(values[k]) for k in ("firm_short_name", "firm_full_name")}
+        if client.el("firm_inn").input_value().strip() != values["firm_inn"]:
+            raise SroError("Company tax identifier does not agree", code="firm_card_possible_duplicate")
+        ogrn = client.el("firm_ogrn").input_value().strip()
+        if names.isdisjoint(expected - {""}) or (ogrn and values["firm_ogrn"] and ogrn != values["firm_ogrn"]):
+            raise SroError("Company name or OGRN conflicts with the registered INN", code="firm_inn_conflict")
+        return Preflight(duplicates=[SearchHit(values["firm_full_name"], url)], duplicate_identity_confirmed=True)
+
     def preflight(self, client, card: EntityDebtorCard, *,
                   allow_partial: bool = False,
                   owned_record_url: str | None = None,
-                  expected_baseline: dict[str, str] | None = None) -> Preflight:
+                  expected_baseline: dict[str, str] | None = None,
+                  direct: bool = False) -> Preflight:
+        if direct and (allow_partial or owned_record_url is not None or expected_baseline is not None):
+            raise SroError("Invalid direct lookup options", code="firm_lookup_invalid")
         missing = self.validate_prepare(card) if allow_partial else self.validate(card)
         if missing:
             return Preflight(missing=missing)
+        if direct:
+            return self._direct_lookup(client, card)
         if owned_record_url is not None and (
             not firm_record_url(owned_record_url, client.cfg.base_url)
             or not isinstance(expected_baseline, dict)
@@ -266,11 +334,15 @@ class FirmCardScenario(EntityReviewScenario):
         verify_no_address_change(client, 0)
 
     def run(self, client, card: EntityDebtorCard, gate: ReviewGate | None = None,
-            *, on_add=None, owned_record_url: str | None = None,
+            *, on_add=None, before_add=None, owned_record_url: str | None = None,
             expected_baseline: dict[str, str] | None = None,
-            expected_destination: dict[str, str] | None = None) -> FirmScenarioResult:
+            expected_destination: dict[str, str] | None = None,
+            direct: bool = False) -> FirmScenarioResult:
         preparing = owned_record_url is None
-        saving = not preparing and gate is not None
+        if direct and (not callable(before_add) or not preparing or self._kind(card) != "legal_entity" or client.operator_save_enabled
+                       or not callable(getattr(gate, "claim_direct_save", None)) or expected_destination is not None):
+            raise SroError("Direct company submission not authorized", code="firm_save_not_authorized")
+        saving = direct or (not preparing and gate is not None)
         missing = self.validate(card) if saving else self.validate_prepare(card)
         if missing:
             raise SroError("Firm form lacks verified fields: " + ", ".join(missing), code="firm_payload_invalid")
@@ -279,7 +351,7 @@ class FirmCardScenario(EntityReviewScenario):
         if not client_module.FIRM_PREVIEW_QUALIFIED:
             raise SroError("Firm Add persistence is not yet reconciled", code="firm_add_unqualified")
         if preparing:
-            if not callable(on_add) or gate is not None or expected_baseline is not None:
+            if not callable(on_add) or (not direct and gate is not None) or expected_baseline is not None:
                 raise SroError("Firm Add requires a durable ownership callback", code="firm_add_unqualified")
         elif (on_add is not None
               or not firm_record_url(owned_record_url, client.cfg.base_url)
@@ -289,10 +361,29 @@ class FirmCardScenario(EntityReviewScenario):
         client.ensure_logged_in()
         client.register_selectors(self.selectors)
         if preparing:
-            client.require_owned_firm_add_armed()
+            if not direct:
+                client.require_owned_firm_add_armed()
             registry = self.registry(client)
             registry.open()
-            add_url = registry.click_add()
+            if direct:
+                with client.page.expect_response(
+                    lambda response: response.request.method == "POST"
+                    and response.request.is_navigation_request()
+                    and response.request.frame == client.page.main_frame
+                    and response.url == urljoin(client.cfg.base_url, self.list_path),
+                    timeout=client.cfg.timeout_ms,
+                ) as add:
+                    before_add()
+                    client.require_owned_firm_add_armed()
+                    registry.click_add()
+                if not client.owned_firm_add_observed() or not 200 <= add.value.status < 400:
+                    raise SroError("Unconfirmed firm Add", code="new_firm_identity_unbound")
+                client.page.wait_for_url(lambda url: firm_guid_url(url, client.cfg.base_url))
+                add_url = client.page.url
+                if not client.is_logged_in():
+                    raise SroError("Firm login changed", code="new_firm_identity_unbound")
+            else:
+                add_url = registry.click_add()
             client.el("firm_short_name").wait_for(state="visible", timeout=client.cfg.timeout_ms)
             client.settle()
             baseline = capture_add_firm(client, add_url)
@@ -340,11 +431,13 @@ class FirmCardScenario(EntityReviewScenario):
                 client.fill(key, values[key])
                 result.filled[key] = values[key]
         self._verify(client, values, opf, opf_value)
-        result.screenshots.append(str(client.shot("firm_identifiers_filled")))
+        if not direct:
+            result.screenshots.append(str(client.shot("firm_identifiers_filled")))
         client.el("firm_general_tab").click()
         client.settle()
         self._verify(client, values, opf, opf_value)
-        result.screenshots.insert(0, str(client.shot("firm_general_filled")))
+        if not direct:
+            result.screenshots.insert(0, str(client.shot("firm_general_filled")))
         if (card.address.value or "").strip() and not saving:
             address_filled, address_shot = preview_address(
                 client, card.address.value, card.address_kind.value or "",
@@ -356,13 +449,20 @@ class FirmCardScenario(EntityReviewScenario):
         preview_url = client.page.url
         snapshot = self._snapshot(client)
 
-        decision = gate.ask(result.screenshots) if gate else "close"
+        if direct:
+            if preview_url != result.owned_draft_url or not client.is_logged_in():
+                raise SroError("The live firm card changed", code="firm_readback_mismatch")
+            decision = gate.claim_direct_save(preview_url)
+            if decision == "save":
+                client.authorize_new_firm_save(preview_url)
+        else:
+            decision = gate.ask(result.screenshots) if gate else "close"
         if decision != ("save" if saving else "close"):
             raise SroError("Unknown firm review decision", code="firm_decision_invalid")
         if decision == "save":
             if not getattr(client, "operator_save_enabled", False):
                 raise SroError("Firm Save requires operator approval", code="firm_save_not_authorized")
-            if not expected_destination or result.destination_snapshot != expected_destination:
+            if not direct and (not expected_destination or result.destination_snapshot != expected_destination):
                 raise SroError("Firm destination changed; create a new preview", code="firm_preview_drift")
             if client.page.url != preview_url or not client.is_logged_in():
                 raise SroError("SRO firm form changed before Save", code="firm_preview_drift")
@@ -389,7 +489,8 @@ class FirmCardScenario(EntityReviewScenario):
             result.ok = result.saved = True
             result.record_url = client.page.url
             result.message = "Карточка организации создана"
-            result.screenshots.append(str(client.shot("firm_saved")))
+            if not direct:
+                result.screenshots.append(str(client.shot("firm_saved")))
             return result
 
         client.click_close()

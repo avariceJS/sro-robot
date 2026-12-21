@@ -54,6 +54,7 @@ MANUAL_LOGIN_TIMEOUT_S = 180
 PERSON_GUID_QUERY = re.compile(r"id=[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.I)
 PERSON_SAVE_TARGET = "ctl00$pContent$BtnItemPersonOk"
 PERSON_SAVE_SELECTOR = "#ctl00_pContent_BtnItemPersonOk"
+FIRM_ADD_TARGET = "ctl00$pContent$BtnAddPerson"
 FIRM_SAVE_TARGET = "ctl00$pContent$BtnItemFirmOk"
 FIRM_SAVE_SELECTOR = "#ctl00_pContent_BtnItemFirmOk"
 FIRM_ADDRESS_ADD_TARGET = "ctl00$pContent$TabContainer1$TabPanel6$ctrl_contact1$btnAddAddress"
@@ -228,10 +229,16 @@ class SroClient:
             return
         path = target.path.casefold()
         content_type = getattr(request, "headers", {}).get("content-type", "")
-        multipart_person = (path == "/register/person_card.aspx" and isinstance(content_type, str)
-                            and content_type.partition(";")[0].strip().lower() == "multipart/form-data")
-        if multipart_person:
-            if request.url not in {
+        multipart = isinstance(content_type, str) and content_type.partition(";")[0].strip().lower() == "multipart/form-data"
+        multipart_person = multipart and path == "/register/person_card.aspx"
+        multipart_firm = multipart and path in {"/register/firm_card.aspx", "/register/firm_list.aspx"}
+        if multipart_person or multipart_firm:
+            if multipart_firm and path == "/register/firm_card.aspx" and request.url not in {
+                self._new_firm_form_url, self._owned_firm_form_url, self._owned_firm_preview_url,
+            }:
+                route.abort("blockedbyclient")
+                return
+            if multipart_person and request.url not in {
                 self._new_person_form_url, self._owned_person_form_url, self._owned_person_preview_url,
                 self._live_person_address_preview_url, self._operator_save_url,
             }:
@@ -246,11 +253,13 @@ class SroClient:
             route.abort("blockedbyclient")
             return
         control_fields = [key for key in values if re.search(r"(?:^|[$_])btn", key, re.I)]
-        if multipart_person and (len(values.get("__EVENTARGUMENT", [])) > 1
-                                 or any(key.upper() in {"__EVENTTARGET", "__EVENTARGUMENT"}
-                                        and key not in {"__EVENTTARGET", "__EVENTARGUMENT"} for key in values)
-                                 or any(len(values[key]) != 1 for key in control_fields)
-                                 or (event_target and control_fields)):
+        if (multipart_person or multipart_firm) and (
+            len(values.get("__EVENTARGUMENT", [])) > 1
+            or any(key.upper() in {"__EVENTTARGET", "__EVENTARGUMENT"}
+                   and key not in {"__EVENTTARGET", "__EVENTARGUMENT"} for key in values)
+            or any(len(values[key]) != 1 for key in control_fields)
+            or (event_target and control_fields)
+        ):
             route.abort("blockedbyclient")
             return
         address_save_state = self._resumed_person_address_save_state
@@ -261,6 +270,9 @@ class SroClient:
         )
         if named_address_save:
             event_target = PERSON_ADDRESS_SAVE_TARGET
+        if (multipart_firm and not event_target and control_fields == [FIRM_ADDRESS_SAVE_TARGET]
+                and self._firm_address_save_pending and self._firm_address_save_click_used):
+            event_target = FIRM_ADDRESS_SAVE_TARGET
         if address_save_state in {"preview", "authorized"}:
             address_controls = {PERSON_ADDRESS_ADD_TARGET, PERSON_ADDRESS_CANCEL_TARGET}
             if address_save_state == "authorized":
@@ -364,7 +376,7 @@ class SroClient:
             and self._firm_add_pending
             and not self._firm_add_used
             and self._new_firm_form_url is None
-            and event_target == "ctl00$pContent$BtnAddFirm"
+            and event_target == FIRM_ADD_TARGET
             and not any(values.get("__EVENTARGUMENT", []))
         ) or (
             path == "/register/firm_card.aspx"
@@ -432,7 +444,7 @@ class SroClient:
                 else:
                     route.abort("blockedbyclient")
                 return
-            if path == "/register/firm_list.aspx" and event_target == "ctl00$pContent$BtnAddFirm":
+            if path == "/register/firm_list.aspx" and event_target == FIRM_ADD_TARGET:
                 # Burn the committed Add claim before network. An uncertain
                 # response cannot cause another technical record on retry.
                 self._firm_add_pending = False
@@ -819,6 +831,26 @@ class SroClient:
         if not self._firm_add_pending or self._firm_add_used:
             raise SroError("Owned firm Add was not armed after task claim")
 
+    def owned_firm_add_observed(self) -> bool:
+        return self.owned_add_required and self._firm_add_used and not self._firm_add_pending
+
+    def authorize_new_firm_save(self, form_url: str) -> None:
+        """Promote this exact Add only after the durable direct Save decision."""
+        from .firm_form import firm_guid_url
+
+        if (not self.owned_firm_add_observed() or self.operator_save_enabled
+                or form_url != self._new_firm_form_url or self.page.url != form_url
+                or not firm_guid_url(form_url, self.cfg.base_url)
+                or self._operator_save_url is not None or self._operator_save_used
+                or self._firm_address_add_pending or self._firm_address_add_used):
+            raise SroError("The live firm form does not match the authorized Add")
+        self.operator_save_enabled = True
+        try:
+            self.bind_owned_firm_form(form_url)
+        except Exception:
+            self.operator_save_enabled = False
+            raise
+
     def arm_owned_firm_address_add(self) -> None:
         """Allow one nested address editor open on this owned preview GUID."""
         from .firm_form import firm_record_url
@@ -1022,7 +1054,10 @@ class SroClient:
         self._firm_address_save_click_used = True
         self._firm_address_save_pending = True
         try:
-            self.page.locator(FIRM_ADDRESS_SAVE_SELECTOR).click()
+            with self.page.expect_response(
+                lambda response: response.request == self._firm_address_save_request, timeout=20_000,
+            ):
+                self.page.locator(FIRM_ADDRESS_SAVE_SELECTOR).click()
             self.settle(1.0)
             response = (self._firm_address_save_request.response()
                         if self._firm_address_save_request else None)
@@ -1280,7 +1315,10 @@ class SroClient:
         self._operator_save_used = True
         self._operator_save_request_pending = True
         try:
-            self.page.locator(FIRM_SAVE_SELECTOR).click()
+            with self.page.expect_response(
+                lambda response: response.request == self._operator_save_request, timeout=20_000,
+            ):
+                self.page.locator(FIRM_SAVE_SELECTOR).click()
             self.settle(1.0)
             response = self._operator_save_request.response() if self._operator_save_request else None
             if response is None or not 200 <= response.status < 400:

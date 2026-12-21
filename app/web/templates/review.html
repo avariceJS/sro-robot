@@ -258,10 +258,15 @@
 
 {% set submission = (task.preview_destination or {}).get('submission') %}
 {% set direct_save = submission and task.preview_destination.mode == 'direct' %}
+{% set firm_failure = direct_save and task.scenario == 'entity_review' and task.error %}
+{% macro firm_alert() %}
+  <p class="notice danger" role="alert">{{ task.error }}</p>
+  <a class="btn" data-variant="outline" href="https://sroarbitr.sro-service.ru/register/firm_list.aspx" target="_blank" rel="noopener noreferrer">Открыть реестр организаций СРОАрбитра</a>
+{% endmacro %}
 {% set resuming_submission = submission and not submission_resume and task.status == TaskStatus.awaiting_preview and task.browser_decision in ('resume_requested', 'preparing') %}
 {% if submission_card and approval_current %}
 <section class="panel" id="sro-submission">
-  <h2>Новая карточка физлица в СРОАрбитре</h2>
+  <h2>Новая карточка {{ 'организации' if task.scenario == 'entity_review' else 'физлица' }} в СРОАрбитре</h2>
   <p>Проверьте значения в полях ниже и нажмите «Сохранить в СРОАрбитре».</p>
 </section>
 {% endif %}
@@ -276,11 +281,16 @@
 
 {% if (not recognition_only or manual_sro_preview_enabled|default(false)) and task.status == TaskStatus.writing and (task.error or direct_retry) and not task.screenshots %}
 <div class="panel panel-preview"{% if submission %} id="sro-preview"{% endif %}>
+  {% if firm_failure %}{{ firm_alert() }}{% endif %}
   {% if direct_retry %}
   <form method="post" action="{{ url_for('retry_direct_person', task_id=task.id) }}">
     <input type="hidden" name="nonce" value="{{ submission }}">
     <input type="hidden" name="employee" value="{{ user.id }}">
     <input type="hidden" name="review_token" value="{{ review_token }}">
+    {% if firm_inn_conflict %}
+    <p>После исправления расхождения в реестре повторите проверку по ИНН.</p>
+    <button type="submit" class="btn" data-variant="primary">Проверить и сохранить в СРО</button>
+    {% else %}
     {% if direct_retry == 'reconcile' %}
     <p>Сохранение не начиналось. Не удалось установить, открывался ли пустой бланк. Проверьте реестр СРОАрбитра перед повтором.</p>
     <label><input type="checkbox" name="reconciled" value="1" required> Я проверил, что в СРОАрбитре не осталось карточки или пустого бланка от этой попытки.</label>
@@ -291,6 +301,7 @@
     {% endif %}
     <p>При повторе робот заново проверит дубли и сохранит карточку в СРОАрбитре.</p>
     <button type="submit" class="btn" data-variant="primary">Попробовать снова</button>
+    {% endif %}
   </form>
   {% elif submission %}<p>Проверьте состояние карточки в СРОАрбитре. Повторная отправка остановлена.</p>
   {% elif recognition_only and manual_sro_preview_enabled %}<p>Ручная подготовка формы остановлена до появления снимков. Сохранение отключено. Проверьте состояние задания и предыдущей попытки; автоматический повтор не предлагается.</p>
@@ -360,7 +371,8 @@
           {% include '_sro_person_preview.html' %}
         {% endwith %}
       {% endif %}
-      {% if submission and internal_card and not internal_assignment and task.browser_decision in ('existing_found', 'closed', 'expired', 'preview_failed') %}
+      {% if submission and internal_card and not internal_assignment and
+         (existing_sro_url or (task.scenario == 'person_card' and task.browser_decision in ('existing_found', 'closed', 'expired', 'preview_failed'))) %}
       <form method="post" action="{{ url_for('create_assignment_after_sro_save', task_id=task.id) }}">
         <input type="hidden" name="employee" value="{{ user.id }}">
         <button type="submit" class="btn" data-variant="primary">Создать назначение в Office</button>
@@ -368,7 +380,7 @@
       {% endif %}
       {% if task.document %}<a class="btn" data-variant="outline" href="{{ url_for('task_document', task_id=task.id) }}">Скачать оригинал</a>{% endif %}
       {% set rejected_document = internal_card and task.status == TaskStatus.rejected and internal_card.preparation_state == 'prepared' %}
-      {% set show_assignment = internal_assignment and not saved_person_url and not staged_assignment %}
+      {% set show_assignment = internal_assignment and not saved_sro_url and not staged_assignment %}
       {% if internal_card and (rejected_document or reviewed_card or not (show_assignment or previous_kad_assignment)) %}
       <a class="btn" data-variant="outline" href="{{ url_for('debtor_card_page', debtor_id=internal_card.id) }}">{{ 'Данные отклонённого документа' if rejected_document else 'Карточка должника' }}</a>
       {% endif %}
@@ -461,9 +473,11 @@
             or (task.screenshots[1]|string).endswith('_person_address_filled.png')) %}
   {% set person_album = person_album and not hide_editor %}
   <div class="panel panel-preview" id="sro-preview">
-    <h2>{% if existing_person_url %}Карточка уже есть в СРОАрбитре{% elif direct_save %}Карточка в СРОАрбитре{% elif resuming_submission or submission_resume %}Продолжение работы с бланком СРОАрбитра{% elif task.preview_mode == 'durable_closed' and task.owned_add_state == 'bound' %}Техническая карточка СРО с фотографиями{% else %}Заполненная форма СРОАрбитра{% endif %}</h2>
+    <h2>{% if existing_sro_url %}Карточка уже есть в СРОАрбитре{% elif direct_save %}Карточка в СРОАрбитре{% elif resuming_submission or submission_resume %}Продолжение работы с бланком СРОАрбитра{% elif task.preview_mode == 'durable_closed' and task.owned_add_state == 'bound' %}Техническая карточка СРО с фотографиями{% else %}Заполненная форма СРОАрбитра{% endif %}</h2>
+    {% if firm_failure %}{{ firm_alert() }}{% else %}
     <p role="status">
-      {% if existing_person_url %}ФИО и ИНН совпали. Новая запись не создавалась, найденная карточка не менялась.
+      {% if existing_sro_url %}{{ 'Реквизиты организации' if task.scenario == 'entity_review' else 'ФИО и ИНН' }} совпали. Новая запись не создавалась, найденная карточка не менялась.
+      {% elif task.browser_decision == 'existing_found' %}Новая запись не создавалась. Проверьте найденную запись в СРОАрбитре.
       {% elif resuming_submission %}{% if task.error %}{{ task.error }}{% elif request.query_params.get('sro_delivery') == 'unknown' %}Получение команды не подтверждено.{% elif address_write in ('requested', 'started') and not address_review_only %}Сохраняем адрес в СРОАрбитре и проверяем запись.{% else %}Проверяем бланк и готовим новые снимки.{% endif %}
       {% elif address_review_only and task.preview_destination.get('empty_address_review') == task.preview_destination.get('submission') %}В разделе «Контакты» нет адреса. Сохранение карточки приостановлено.
       {% elif submission_resume %}{% if address_unconfirmed %}Запись адреса не подтверждена.{% elif address_saved %}Office проверит основную форму и сохранённый адрес, затем подготовит новые снимки.{% else %}Office проверит, что бланк пуст, и подготовит новые снимки для сверки.{% endif %}
@@ -485,6 +499,7 @@
       {% else %}Проверьте снимки заполненной формы.
       {% endif %}
     </p>
+    {% endif %}
     {% if registration_correction %}
     <form class="actions" method="post" action="{{ url_for('resume_person_card', task_id=task.id) }}">
       <input type="hidden" name="preview_token" value="{{ preview_token }}">
@@ -503,15 +518,15 @@
       {% endif %}
     </form>
     {% endif %}
-    {% if existing_person_url %}
-    <a class="btn" data-variant="outline" href="{{ existing_person_url }}" target="_blank" rel="noopener noreferrer">Открыть найденную карточку</a>
+    {% if existing_sro_url %}
+    <a class="btn" data-variant="outline" href="{{ existing_sro_url }}" target="_blank" rel="noopener noreferrer">Открыть найденную карточку</a>
     {% endif %}
-    {% if saved_person_url %}
+    {% if saved_sro_url %}
     <div class="actions">
-      <a class="btn" data-variant="outline" href="{{ saved_person_url }}" target="_blank" rel="noopener noreferrer">Открыть карточку в СРОАрбитре</a>
+      <a class="btn" data-variant="outline" href="{{ saved_sro_url }}" target="_blank" rel="noopener noreferrer">Открыть карточку в СРОАрбитре</a>
       {% if internal_assignment %}
       <a class="btn" data-variant="primary" href="{{ url_for('assignment_page', assignment_id=internal_assignment.id) }}">Открыть назначение</a>
-      {% else %}
+      {% elif task.scenario == 'person_card' or direct_save %}
       <form method="post" action="{{ url_for('create_assignment_after_sro_save', task_id=task.id) }}">
         <input type="hidden" name="employee" value="{{ user.id }}">
         <button type="submit" class="btn" data-variant="primary">Создать назначение</button>
@@ -531,7 +546,7 @@
     {% endif %}
     {% if task.preview_mode == 'durable_closed' and mixed_batch_work_url %}<p><a href="{{ mixed_batch_work_url }}">Вернуться в папку партии для сохранения</a></p>{% endif %}
     {% if existing_card_test_mode and task.preview_mode != 'durable_closed' %}<p class="field-warning" role="note">Тестовый режим существующих карточек: проверка дубликатов отключена, сохранение в СРОАрбитр недоступно.</p>{% endif %}
-    {% if task.screenshots and not resuming_submission and not existing_person_url %}
+    {% if task.screenshots and not resuming_submission and not existing_sro_url %}
     {% if submission_resume %}<p class="muted">Снимки предыдущего предпросмотра</p>{% endif %}
     {% set shot_hashes = task.preview_screenshot_sha256|default([], true) %}
     {% set address_shot_title = 'Контакты' if saved_address_shot or observed_address_shot or postback_address_shot else 'Адрес для переноса в СРОАрбитр' %}
@@ -769,7 +784,7 @@
       {% if direct_actions %}
       <button type="submit" formaction="{{ advance_action }}" formmethod="post" class="btn" data-variant="primary" name="{{ 'save_to_test' if test_mode else 'save_to_sro' }}" value="1">{{ 'Сохранить в СРО' if pipeline or can_defer else 'Сохранить в СРОАрбитре' }}</button>
       {% if test_mode %}<p class="muted">Карточка сохранится в тестовой базе и тестовом СРОАрбитре.</p>
-      {% else %}<p class="muted">Запись в СРО сразу после проверки дублей.</p>{% endif %}
+      {% else %}<p class="muted" data-direct-save-note>Запись в СРО сразу после проверки дублей.</p>{% endif %}
       {% if can_prepare_assignment %}
       {% if assignment_needs_act_check %}<p class="assignment-check">Проверьте резолютивную часть PDF перед назначением.</p>{% endif %}
       <button type="submit" formaction="{{ review_action }}" formmethod="post" name="prepare_assignment" value="1" class="btn" data-variant="outline">Сохранить и открыть назначение</button>

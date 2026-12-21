@@ -574,7 +574,7 @@ def personal_kad_history_page(db: Session, user_id: int, page: int, *, ready: bo
             "stage": stage,
             "card_id": cards.get(task.id),
             "test_record": test_record,
-            "existing_url": existing if tasks._verified_person_record_url(existing) else None,
+            "existing_url": tasks.verified_existing_url(task, existing),
             "assignment_id": assignments.get(task.id),
             **details,
             "group_title": kad_review.GROUPS[details["group"]] if details and stage in ("review", "held") else status,

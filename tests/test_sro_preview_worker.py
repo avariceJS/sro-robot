@@ -10,8 +10,9 @@ from app.db.models import Task, TaskStatus
 from app.services import person_submission
 from app.workers import jobs
 from app.services.sro_account_lock import SroAccountBusy
+from sro_robot.platform import SearchHit
 from sro_robot.platform.errors import SroError
-from sro_robot.scenarios.base import ScenarioResult
+from sro_robot.scenarios.base import Preflight, ScenarioResult
 from sro_robot.scenarios.legal_card import FirmScenarioResult
 
 
@@ -408,6 +409,163 @@ class SroPreviewWorkerTests(unittest.TestCase):
                 owned_fail=owned_fail, existing_target=existing_target, new_target=new_target,
                 target_ready=target_ready,
             )
+
+    @contextmanager
+    def firm_submission(self):
+        claim = jobs.task_service.claim_sro_preview
+        with (
+            self.worker() as w,
+            patch.object(person_submission, "enabled", return_value=True),
+            patch.object(person_submission, "matches", return_value=True) as matches,
+            patch.object(person_submission, "FirmSubmissionGate") as gate_factory,
+        ):
+            w.task.scenario = "entity_review"
+            w.task.approved_by_id = 17
+            w.task.screenshots = []
+            w.task.preview_destination = dict(submission="nonce", mode="direct", guarded_add=True, expires=10**10)
+            w.db.get.side_effect = lambda model, _id, **kw: (
+                w.task if model is Task else SimpleNamespace(sro_login="synthetic")
+            )
+            w.card_of.side_effect = None
+            w.card = w.card_of.return_value = SimpleNamespace(entity_kind=SimpleNamespace(value="legal_entity"))
+            w.client.cfg.base_url = "https://sroarbitr.sro-service.ru/default.aspx"
+            w.scenario.list_path = "/register/firm_list.aspx"
+            w.scenario.save_blockers.return_value = []
+            w.scenario.preflight.return_value = Preflight()
+            w.scenario.run.side_effect = None
+            w.claim.side_effect = claim
+            w.matches, w.firm_gate = matches, gate_factory
+            yield w
+
+    def test_direct_firm_uses_one_claimed_add_and_passes_the_live_gate_without_photos(self):
+        with self.firm_submission() as w:
+            gate = w.firm_gate.return_value
+            order = []
+            gate.claim_direct_add.side_effect = lambda: order.append("claim")
+            w.client.arm_owned_firm_add.side_effect = lambda: order.append("arm")
+            url = "https://sroarbitr.sro-service.ru/register/firm_card.aspx?id=01234567-89ab-cdef-0123-456789012345"
+            w.scenario.run.return_value = FirmScenarioResult(ok=True, saved=True, record_url=url)
+            def run(*args, before_add, **kwargs):
+                before_add()
+                return w.scenario.run.return_value
+            w.scenario.run.side_effect = run
+            jobs.submit_person(304, 17, "nonce")
+            jobs.submit_person(304, 17, "nonce")
+            self.assertEqual(order, ["claim", "arm"])
+            w.factory.assert_called_once_with(dry_run=True, prepare_only=True, session_state=b"synthetic-session",
+                                              operator_save_enabled=False, owned_add_required=True)
+            w.scenario.preflight.assert_called_once_with(w.client, w.card, direct=True)
+            w.firm_gate.assert_called_once_with(304, 17, "nonce", w.client)
+            w.scenario.run.assert_called_once_with(w.client, w.card, gate=gate, on_add=gate.record_new_form,
+                                                   before_add=w.scenario.run.call_args.kwargs["before_add"], direct=True)
+            w.complete.assert_called_once_with(w.db, w.task, w.scenario.run.return_value, 17)
+            w.begin_durable.assert_not_called()
+            w.existing_target.assert_not_called()
+            w.client.arm_owned_person_add.assert_not_called()
+
+    def test_firm_submission_is_direct_only_and_never_opens_a_browser_for_wrong_binding(self):
+        for reason in ("manual", "ip", "durable", "employee", "nonce", "session", "prior_add", "unguarded", "address_only"):
+            with self.subTest(reason=reason), self.firm_submission() as w:
+                if reason == "manual":
+                    w.task.preview_destination["mode"] = "manual"
+                elif reason == "ip":
+                    w.card.entity_kind.value = "sole_proprietor"
+                elif reason == "durable":
+                    w.task.preview_mode = "durable_closed"
+                elif reason == "employee":
+                    w.task.approved_by_id = 18
+                elif reason == "nonce":
+                    w.task.preview_destination["submission"] = "other"
+                elif reason == "session":
+                    w.matches.return_value = False
+                elif reason == "prior_add":
+                    w.task.owned_add_state = "bound"
+                elif reason == "unguarded":
+                    del w.task.preview_destination["guarded_add"]
+                else:
+                    w.task.preview_destination["address_write"] = "requested"
+                jobs.submit_person(304, 17, "nonce")
+                w.factory.assert_not_called()
+                w.firm_gate.assert_not_called()
+                w.complete.assert_not_called()
+
+    def test_firm_existing_requires_unique_confirmed_identity_and_trusted_guid(self):
+        path = "firm_card.aspx?id=01234567-89ab-cdef-0123-456789012345"
+        hit = SearchHit("Synthetic", path)
+        with self.firm_submission() as w:
+            w.scenario.preflight.return_value = Preflight(duplicates=[hit], duplicate_identity_confirmed=True)
+            w.task.error = "СРОАрбитр занят."
+            jobs.submit_person(304, 17, "nonce")
+            self.assertEqual(w.task.status, TaskStatus.awaiting_preview)
+            self.assertEqual(w.task.browser_decision, "existing_found")
+            self.assertEqual(w.task.error, "")
+            self.assertEqual(w.task.preview_destination["existing"], "https://sroarbitr.sro-service.ru/register/" + path)
+            self.assertTrue(w.task.dry_run)
+            w.firm_gate.assert_not_called()
+            w.scenario.run.assert_not_called()
+            w.complete.assert_not_called()
+        with self.firm_submission() as w:
+            w.scenario.preflight.return_value = Preflight(duplicates=[hit], duplicate_identity_confirmed=True)
+            w.matches.side_effect = [True, False]
+            with self.assertLogs(jobs.logger, level="ERROR"), self.assertRaises(jobs.SroJobExecutionError):
+                jobs.submit_person(304, 17, "nonce")
+            self.assertNotIn("existing", w.task.preview_destination)
+            w.firm_gate.assert_not_called()
+            w.fail.assert_called_once()
+        for report in (
+            Preflight(missing=["ИНН"]),
+            Preflight(duplicates=[hit]),
+            Preflight(duplicates=[hit, hit], duplicate_identity_confirmed=True),
+            Preflight(duplicates=[SearchHit("Synthetic", "https://invalid.example/register/" + path)],
+                      duplicate_identity_confirmed=True),
+            Preflight(duplicates=[SearchHit("Synthetic", "firm_card.aspx?id=x")], duplicate_identity_confirmed=True),
+        ):
+            with self.subTest(report=report), self.firm_submission() as w:
+                w.scenario.preflight.return_value = report
+                with self.assertLogs(jobs.logger, level="ERROR"), self.assertRaises(jobs.SroJobExecutionError):
+                    jobs.submit_person(304, 17, "nonce")
+                w.firm_gate.assert_not_called()
+                w.scenario.run.assert_not_called()
+                w.fail.assert_called_once()
+
+    def test_firm_identifier_conflict_keeps_specific_message_without_add_or_retry(self):
+        with self.firm_submission() as w:
+            w.scenario.preflight.side_effect = SroError("conflict", code="firm_inn_conflict")
+            with self.assertLogs(jobs.logger, level="ERROR"), self.assertRaises(jobs.SroJobExecutionError):
+                jobs.submit_person(304, 17, "nonce")
+            w.scenario.preflight.assert_called_once()
+            w.fail.assert_called_once_with(w.db, w.task, 17, failure_code="firm_inn_conflict")
+            w.firm_gate.assert_not_called()
+            w.client.arm_owned_firm_add.assert_not_called()
+
+    def test_firm_timeout_can_only_retry_the_read_only_search(self):
+        with self.firm_submission() as w:
+            w.scenario.preflight.side_effect = jobs.BrowserTimeout("synthetic")
+            with self.assertLogs(jobs.logger, level="ERROR"), self.assertRaises(jobs.SroJobExecutionError):
+                jobs.submit_person(304, 17, "nonce")
+            self.assertEqual(w.scenario.preflight.call_count, 2)
+            w.firm_gate.assert_not_called()
+            w.fail.assert_called_once_with(w.db, w.task, 17, failure_code="firm_lookup_invalid")
+            w.client.arm_owned_firm_add.assert_not_called()
+        with self.firm_submission() as w:
+            w.scenario.run.side_effect = jobs.BrowserTimeout("synthetic")
+            with self.assertLogs(jobs.logger, level="ERROR"), self.assertRaises(jobs.SroJobExecutionError):
+                jobs.submit_person(304, 17, "nonce")
+            w.owned_fail.assert_not_called()
+            w.client.arm_owned_firm_add.assert_not_called()
+            w.fail.assert_called_once()
+        with self.firm_submission() as w:
+            def lost(*args, before_add, **kwargs):
+                before_add()
+                raise jobs.BrowserTimeout("synthetic")
+            w.scenario.run.side_effect = lost
+            with self.assertLogs(jobs.logger, level="ERROR"), self.assertRaises(jobs.SroJobExecutionError):
+                jobs.submit_person(304, 17, "nonce")
+            jobs.submit_person(304, 17, "nonce")
+            w.owned_fail.assert_called_once_with(w.db, w.task, 17)
+            w.fail.assert_called_once()
+            w.client.arm_owned_firm_add.assert_called_once()
+            w.complete.assert_not_called()
 
     def test_claim_loser_never_opens_browser_or_marks_owner_failure(self):
         with self.worker(claim=False) as w:

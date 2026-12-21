@@ -1194,17 +1194,22 @@ def render_task_page(request, task, user, db, *, submission_error="", submitted=
     can_defer = (task.status == TaskStatus.needs_review and kad_import.SOURCE_KEY in (task.recognized or {})
                  and bulk.can_review_kad(db, user.id, task.id))
     address_hint = fields.partial_address_hint(task, review_fields, selected_occurrence) or {}
-    saved_person_url = tasks.saved_sro_record_url(task) if task.scenario == "person_card" else None
-    if saved_person_url and internal_card is None:
-        saved_person_url = None
-    existing_url = (getattr(task, "preview_destination", None) or {}).get("existing")
+    saved_sro_url = tasks.saved_sro_record_url(task) if internal_card else None
+    existing_sro_url = None
+    if internal_card and (saved_sro_url or task.browser_decision == "existing_found"):
+        record_url = assignments.debtor_card_progress(internal_card, task)["record_url"]
+        if saved_sro_url:
+            saved_sro_url = record_url
+        else:
+            existing_sro_url = record_url
     autostart = person_preview_autostart(request, task, user.id) if person_window_available(task) else ""
     submission_card = fields.card_of(task) if (
         not matching_debtor and person_submission.available(task, user)
     ) else None
     if submitted is not None:
         for field in review_fields:
-            if field.attr in submitted and not field.choices:
+            if field.attr in submitted and (not field.choices or not submitted[field.attr]
+                                            or submitted[field.attr] in dict(field.choices)):
                 field.value = submitted[field.attr]
     return templates.TemplateResponse(
         request,
@@ -1236,11 +1241,8 @@ def render_task_page(request, task, user, db, *, submission_error="", submitted=
             "preparation_reason": preparation.get("reason", ""),
             "review_token": tasks.review_token(task),
             "preview_token": tasks.preview_token(task) if task.status == TaskStatus.awaiting_preview else "",
-            "saved_person_url": saved_person_url,
-            "existing_person_url": existing_url if (
-                existing_url and internal_card and task.browser_decision == "existing_found"
-                and tasks._verified_person_record_url(existing_url) and assignments.submitted_person_source(task)
-            ) else None,
+            "saved_sro_url": saved_sro_url,
+            "existing_sro_url": existing_sro_url,
             "can_request_blank": (person_window_available(task) and getattr(task, "approved_by_id", None) == user.id
                                   and tasks.can_request_person_blank(task, user.id)),
             "person_chrome_autostart": autostart,
@@ -1248,6 +1250,8 @@ def render_task_page(request, task, user, db, *, submission_error="", submitted=
                                 if autostart or getattr(task, "browser_decision", "") == "chrome_ready" else ""),
             "submission_retry": person_submission.can_redeliver(task, user.id),
             "direct_retry": person_submission.direct_retry(db, task, user),
+            "firm_inn_conflict": (task.scenario == "entity_review" and task.browser_decision == "preview_failed"
+                                  and task.error == tasks.SRO_PREVIEW_FAILURE_MESSAGES["firm_inn_conflict"]),
             "submission_resume": person_submission.can_resume(task, user),
             "registration_correction": (
                 fields.card_of(task).address.value if person_submission.can_correct_registration(task, user) else None
@@ -1272,7 +1276,7 @@ def render_task_page(request, task, user, db, *, submission_error="", submitted=
                         if (task.recognized or {}).get(kad_import.SOURCE_KEY) else None,
             "direct_save_available": (training.active() and task.scenario in ("person_card", "entity_review")
                                       and task.status in (TaskStatus.needs_review, TaskStatus.approved)) or (
-                person_submission.enabled() and task.scenario == "person_card"
+                person_submission.enabled() and person_submission.supports_direct(task)
                 and getattr(task, "preview_mode", None) == "live_session"
                 and getattr(user, "is_active", False) and bool((getattr(user, "sro_login", "") or "").strip())
                 and (task.status == TaskStatus.needs_review or submission_card is not None)

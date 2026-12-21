@@ -1337,7 +1337,13 @@ def claim_sro_preview(db: Session, task: Task, user_id: int, *, open_sro_form: b
                      and task.scenario in ("person_card", "entity_review")
                      and getattr(scenario_of(task), "supports_prepare", False))
     else:
-        qualified = task.scenario == "person_card"
+        dest = getattr(task, "preview_destination", None) or {}
+        qualified = task.scenario == "person_card" or (
+            not open_sro_form and task.scenario == "entity_review"
+            and task.preview_mode == "live_session" and task.approved_by_id == user_id
+            and dest.get("mode") == "direct" and dest.get("submission") and dest.get("guarded_add") is True
+            and task.owned_add_state == "not_started"
+        )
     if (
         (task.status != TaskStatus.writing and not (open_sro_form and person_window_in_progress(task)))
         or not qualified
@@ -1423,12 +1429,18 @@ def claim_owned_sro_add(
             or task.owned_add_state != "not_started"
             or not task.dry_run):
         return False
+    _start_owned_add(db, task, user_id, principal_sha256)
+    return True
+
+
+def _start_owned_add(db: Session, task: Task, user_id: int, principal_sha256: str) -> None:
+    if task.owned_add_state != "not_started":
+        raise InvalidTaskTransition("An SRO Add has already been claimed")
     task.owned_add_state = "started"
     task.owned_add_actor_id = user_id
     task.owned_add_started_at = db.scalar(select(func.clock_timestamp()))
     task.owned_principal_sha256 = principal_sha256
     db.flush()
-    return True
 
 
 def complete_owned_sro_add(
@@ -2323,6 +2335,22 @@ def _verified_firm_record_url(url: str) -> bool:
         return False
 
 
+def _verified_direct_firm_url(url: str) -> bool:
+    from sro_robot.platform.firm_form import firm_guid_url
+    return isinstance(url, str) and len(url) <= 1024 and firm_guid_url(url, Config.base_url)
+
+
+def verified_existing_url(task: Task, url: str) -> str | None:
+    if getattr(task, "scenario", None) == "entity_review":
+        dest = getattr(task, "preview_destination", None) or {}
+        if (task.browser_decision == "existing_found" and dest.get("submission")
+                and dest.get("mode") == "direct" and dest.get("existing") == url
+                and _verified_direct_firm_url(url)):
+            return url
+        return None
+    return url if _verified_person_record_url(url) else None
+
+
 def _verified_task_record_url(task: Task, url: str) -> bool:
     if task.scenario == "person_card":
         return _verified_person_record_url(url)
@@ -2375,6 +2403,10 @@ def complete_sro_preview(db: Session, task: Task, result, user_id: int) -> bool:
         dest = getattr(task, "preview_destination", None) or {}
         if not (result.ok and result.saved and _verified_task_record_url(task, result.record_url)
                 and (not dest.get("submission") or dest.get("form") == result.record_url)
+                and (task.scenario != "entity_review" or not dest.get("submission") or (
+                    _verified_direct_firm_url(result.record_url) and _owned_binding_matches(task)
+                    and task.owned_draft_url == result.record_url and task.owned_add_actor_id == user_id
+                    and dest.get("principal") == task.owned_principal_sha256))
                 and (getattr(task, "preview_mode", "live_session") != "durable_closed"
                      or (_owned_binding_matches(task) and result.record_url == task.owned_draft_url
                          and _role_attestation_matches(db, task, preview_token(task))))):
@@ -2447,7 +2479,13 @@ SRO_PREVIEW_FAILURE_MESSAGES = {
     "firm_card_exists": "Карточка организации уже существует в СРОАрбитре. Новая карточка не создавалась.",
     "firm_card_possible_duplicate": "В СРОАрбитре найдены возможные совпадения организации. Проверьте их перед созданием новой карточки.",
     "firm_add_unqualified": "Открытие нового бланка организации в СРО не подтверждено. Подготовка остановлена до сверки реестра.",
-    "firm_preview_drift": "Данные организации или выбранный тип формы изменились после снимка. Сохранение остановлено; требуется новый проверенный снимок.",
+    "firm_preview_drift": "Реквизиты или форма организации изменились. Сверьте карточку в СРОАрбитре.",
+    "firm_inn_conflict": "В СРОАрбитре у организации с этим ИНН другое название или ОГРН. Сверьте карточку с судебным актом. Новая запись не создавалась.",
+    "firm_lookup_invalid": "Не удалось проверить организацию в реестре СРОАрбитра. Создание не начиналось.",
+    "new_firm_identity_unbound": "Не удалось подтвердить номер нового бланка организации. Сверьте реестр.",
+    "new_firm_not_blank": "В бланке организации уже есть данные. Сверьте карточку в СРОАрбитре.",
+    "firm_readback_mismatch": "СРОАрбитр не подтвердил реквизиты организации. Сверьте карточку.",
+    "firm_address_save_unknown": "СРОАрбитр не подтвердил адрес организации. Сверьте карточку.",
     "person_lookup_invalid": "Не удалось проверить существующую карточку в реестре СРО. Новая форма не открывалась.",
     "new_person_url_invalid": "СРО открыл неожиданную страницу вместо новой карточки.",
     "new_person_identity_unbound": "Не удалось связать открытую форму СРО с добавлением новой карточки.",
@@ -2482,8 +2520,8 @@ def fail_sro_preview(db: Session, task: Task, user_id: int, *, failure_code: str
             failure_code, "Подготовка или закрытие формы СРО не завершены; требуется проверка."
         )
         destination = getattr(task, "preview_destination", None) or {}
-        if (task.status == TaskStatus.writing and task.scenario == "person_card" and task.dry_run
-                and destination.get("submission") and _verified_person_record_url(destination.get("form"))):
+        if (task.status == TaskStatus.writing and task.dry_run and destination.get("submission")
+                and _verified_task_record_url(task, destination.get("form"))):
             transition_task_status(task, TaskStatus.awaiting_preview)
         kind = "preview_failed"
     log(db, task, kind, user_id=user_id)

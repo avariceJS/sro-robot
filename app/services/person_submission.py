@@ -1,4 +1,4 @@
-"""Bind one employee decision to one isolated person form and verified result."""
+"""Bind one employee decision to one isolated debtor form and verified result."""
 
 from __future__ import annotations
 
@@ -32,8 +32,15 @@ def enabled() -> bool:
                 or settings.sro_local_person_window)
 
 
+def supports_direct(task) -> bool:
+    return bool(task and (task.scenario == "person_card" or (
+        task.scenario == "entity_review" and card_of(task).entity_kind.value == "legal_entity"
+    )))
+
+
 def available(task, user) -> bool:
-    return bool(enabled() and task.status == TaskStatus.approved and task.scenario == "person_card"
+    return bool(enabled() and task.status == TaskStatus.approved and supports_direct(task)
+                and (task.scenario == "person_card" or task.owned_add_state == "not_started")
                 and task.preview_mode == "live_session" and task.approved_by_id == user.id
                 and not (task.browser_decision or task.screenshots or task.preview_destination or task.record_url)
                 and getattr(user, "is_active", False) and getattr(user, "sro_login", "").strip())
@@ -330,6 +337,20 @@ def admit(db, task, user, mode: str, review_token: str, *, prepare_address: bool
         raise ValueError("Откройте актуальное задание под учётной записью, подтвердившей поля.")
     scenario = scenario_of(task)
     card = card_of(task)
+    if task.scenario == "entity_review":
+        if mode != "direct" or address_kind or prepare_address:
+            raise ValueError("Для организации доступно только прямое сохранение.")
+        missing = scenario.validate(card) + scenario.save_blockers(card)
+        if missing:
+            raise ValueError("Проверьте поля для СРОАрбитра. " + ", ".join(missing))
+        external = auth.active_external_state(db, user.id, settings.secret_key)
+        if not external:
+            raise ValueError("Войдите заново для подключения к СРОАрбитру.")
+        debtor = assignments.create_debtor_card_from_task(db, task.id, user.id)
+        # Reuse the reviewed source card. Unique INN/OGRN constraints and its
+        # row lock serialize a second employee's admission across acts.
+        tasks.mark_writing(db, task, dry_run=True)
+        return _issue(db, task, user, mode, debtor, external[0])
     if address_kind:
         if (not (card.address.value or "").strip() or card.address_kind.value
                 or address_kind != "registration"):
@@ -365,23 +386,24 @@ def admit(db, task, user, mode: str, review_token: str, *, prepare_address: bool
 
 
 def _issue(db, task, user, mode, debtor, session_id, prepare_address=False):
-    # Different SRO logins can both see an empty registry before either Save.
-    # Serialize admission by name and check committed, unresolved submissions.
-    name = " ".join(debtor.display_name.casefold().split())
-    key = hashlib.sha256(("person-submit:" + name).encode()).digest()
-    db.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": int.from_bytes(key[:8], "big", signed=True)})
-    pending = db.execute(
-        select(DebtorCardDraft.display_name, DebtorCardDraft.inn)
-        .join(Task, Task.id == DebtorCardDraft.source_task_id)
-        .where(Task.id != task.id, Task.scenario == "person_card",
-               Task.preview_destination["submission"].as_string().is_not(None),
-               or_(Task.browser_decision.in_(("save_started", "save_unknown")),
-                   (Task.status.in_((TaskStatus.writing, TaskStatus.awaiting_preview)))
-                   & Task.browser_decision.not_in(("closed", "expired", "preview_failed", "existing_found", "saved"))))
-    )
-    if any((not debtor.inn or not inn) and " ".join(title.casefold().split()) == name
-           for title, inn in pending):
-        raise assignments.DraftNotReady("По этому ФИО уже есть незавершённая отправка. Проверьте её в сверке.")
+    if task.scenario == "person_card":
+        # Different SRO logins can both see an empty registry before either Save.
+        # Serialize admission by name and check committed, unresolved submissions.
+        name = " ".join(debtor.display_name.casefold().split())
+        key = hashlib.sha256(("person-submit:" + name).encode()).digest()
+        db.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": int.from_bytes(key[:8], "big", signed=True)})
+        pending = db.execute(
+            select(DebtorCardDraft.display_name, DebtorCardDraft.inn)
+            .join(Task, Task.id == DebtorCardDraft.source_task_id)
+            .where(Task.id != task.id, Task.scenario == "person_card",
+                   Task.preview_destination["submission"].as_string().is_not(None),
+                   or_(Task.browser_decision.in_(("save_started", "save_unknown")),
+                       (Task.status.in_((TaskStatus.writing, TaskStatus.awaiting_preview)))
+                       & Task.browser_decision.not_in(("closed", "expired", "preview_failed", "existing_found", "saved"))))
+        )
+        if any((not debtor.inn or not inn) and " ".join(title.casefold().split()) == name
+               for title, inn in pending):
+            raise assignments.DraftNotReady("По этому ФИО уже есть незавершённая отправка. Проверьте её в сверке.")
     nonce = secrets.token_hex(24)
     task.preview_destination = {
         "debtor_card_id": debtor.id, "version": debtor.version,
@@ -419,19 +441,29 @@ def _direct_approved(db, task, actor) -> bool:
                 and (decision.payload or {}).get("preview_token") == _direct_token(task))
 
 
+def _bound_card(db, task, *, lock=False):
+    if task.scenario == "entity_review":
+        return assignments.firm_submission_card(db, task, lock=lock)
+    return assignments.person_window_bound_card(db, task, lock=lock)
+
+
 def matches(db, task, actor, nonce, session_id) -> bool:
     dest = task.preview_destination or {}
     if not (enabled() and nonce and dest.get("submission") == nonce and dest.get("mode") in ("manual", "direct")
-            and task.preview_mode == "live_session" and task.scenario == "person_card"
+            and task.preview_mode == "live_session" and supports_direct(task)
             and actor and actor.is_active and actor.sro_login and task.approved_by_id == actor.id
             and dest.get("principal") == tasks._sro_principal_digest(actor.sro_login)
             and dest.get("session_id") == session_id and tasks.approval_matches(db, task)):
         return False
-    if not dest.get("resume") and not _allowed_address(task, card_of(task)):
+    if task.scenario == "entity_review":
+        if (dest["mode"] != "direct" or dest.get("guarded_add") is not True
+                or dest.get("resume") or dest.get("prepare_address")):
+            return False
+    elif not dest.get("resume") and not _allowed_address(task, card_of(task)):
         return False
     if dest["mode"] == "direct" and (time.time() >= dest.get("expires", 0) or not _direct_approved(db, task, actor)):
         return False
-    debtor = assignments.person_window_bound_card(db, task, lock=True)
+    debtor = _bound_card(db, task, lock=True)
     return bool(debtor and debtor.source_task_id == task.id and debtor.version == dest.get("version"))
 
 
@@ -448,16 +480,18 @@ def direct_retry(db, task, user, *, lock=False):
     expired = delivery_expired(task)
     if (dest.get("mode") != "direct" or not (expired or (task.browser_decision == "preview_failed" and task.error))
             or training.active() or not enabled()
-            or task.scenario != "person_card" or task.preview_mode != "live_session"
+            or not supports_direct(task) or task.preview_mode != "live_session"
             or not user.is_active or not user.sro_login or task.approved_by_id != user.id
             or dest.get("principal") != tasks._sro_principal_digest(user.sro_login)
-            or not dest.get("submission") or not tasks.person_window_debtor_id(task)
+            or not dest.get("submission") or not dest.get("debtor_card_id")
+            or (task.scenario == "entity_review" and (
+                task.owned_add_state != "not_started" or dest.get("guarded_add") is not True))
             or not (set(dest) == fields or (set(dest) == fields | {"guarded_add"} and dest["guarded_add"] is True))
             or not _direct_approved(db, task, user) or not tasks.approval_matches(db, task)
             or db.scalar(select(Event.id).where(Event.task_id == task.id,
                          Event.kind.in_(("preview_save_started", "preview_save_unknown"))).limit(1))):
         return None
-    debtor = assignments.person_window_bound_card(db, task, lock=lock)
+    debtor = _bound_card(db, task, lock=lock)
     if not debtor or debtor.source_task_id != task.id or debtor.version != dest["version"]:
         return None
     # Older workers could open a blank without persisting the GUID on timeout.
@@ -478,14 +512,16 @@ def retry_direct(db, task, user, nonce, review_token, reconciled):
         raise ValueError("Войдите заново для подключения к СРОАрбитру.")
     card = card_of(task)
     scenario = scenario_of(task)
-    if not _allowed_address(task, card) or scenario.validate(card) or scenario.submission_blockers(card):
+    blockers = (scenario.save_blockers(card) if task.scenario == "entity_review"
+                else not _allowed_address(task, card) or scenario.submission_blockers(card))
+    if scenario.validate(card) or blockers:
         raise ValueError("Проверьте поля для СРОАрбитра.")
-    debtor = assignments.person_window_bound_card(db, task)
+    debtor = _bound_card(db, task)
     task.error = ""
     return _issue(db, task, user, "direct", debtor, external[0])
 
 
-class SubmissionGate(DbReviewGate):
+class _SubmissionGate(DbReviewGate):
     def __init__(self, task_id, user_id, nonce, client):
         super().__init__(task_id, user_id=user_id)
         self.nonce = nonce
@@ -496,12 +532,65 @@ class SubmissionGate(DbReviewGate):
         external = auth.active_external_state(db, self.user_id, settings.secret_key)
         return bool(external and matches(db, task, db.get(User, self.user_id), self.nonce, external[0]))
 
+class FirmSubmissionGate(_SubmissionGate):
+    """Persist the exact Add identity before filling. Never retry a claimed effect."""
+
+    def claim_direct_add(self) -> None:
+        with session_scope() as db:
+            task = db.get(Task, self.task_id, with_for_update=True)
+            dest = task.preview_destination or {}
+            if (task.browser_decision != "preparing" or task.scenario != "entity_review"
+                    or "add_started" in dest or "form" in dest or not self._current(db, task)):
+                raise tasks.InvalidTaskTransition("Direct organization Add was not authorized")
+            self._principal = db.get(User, self.user_id).sro_login
+            tasks._start_owned_add(db, task, self.user_id, dest["principal"])
+            task.preview_destination = {**dest, "add_started": True}
+
+    def _observed(self, url):
+        return (tasks._verified_direct_firm_url(url) and self.client.owned_firm_add_observed()
+                and self.client._new_firm_form_url == url == self.client.page.url)
+
+    def record_new_form(self, url: str, baseline: dict[str, str]) -> None:
+        from sro_robot.platform.firm_form import assert_blank_firm_baseline
+        if not self._observed(url):
+            raise tasks.InvalidTaskTransition("Unidentified organization form")
+        assert_blank_firm_baseline(baseline)
+        with session_scope() as db:
+            task = db.get(Task, self.task_id, with_for_update=True)
+            dest = task.preview_destination or {}
+            # Even if the session changed after Add, preserve its one returned
+            # identity. A fresh check below must still authorize any Save.
+            if (task.scenario != "entity_review" or dest.get("submission") != self.nonce
+                    or dest.get("add_started") is not True or dest.get("form")
+                    or not tasks.complete_owned_sro_add(db, task, self.user_id, self._principal, url, baseline)):
+                raise tasks.InvalidTaskTransition("Organization Add receipt was not recorded")
+            task.preview_destination = {**dest, "form": url}
+
+    def claim_direct_save(self, url: str) -> str:
+        with session_scope() as db:
+            task = db.get(Task, self.task_id, with_for_update=True)
+            dest = task.preview_destination or {}
+            if (task.scenario != "entity_review" or task.browser_decision != "preparing"
+                    or dest.get("add_started") is not True or dest.get("form") != url
+                    or task.owned_draft_url != url or task.owned_add_actor_id != self.user_id
+                    or task.owned_principal_sha256 != dest.get("principal")
+                    or not tasks._owned_binding_matches(task) or not self._observed(url)
+                    or not self._current(db, task)):
+                raise tasks.InvalidTaskTransition("Direct organization Save was not authorized")
+            tasks.transition_task_status(task, TaskStatus.awaiting_preview)
+            task.browser_decision = "save_started"
+            tasks.log(db, task, "preview_save_started", user_id=self.user_id,
+                      payload={"preview_token": _direct_token(task)})
+        return "save"
+
+
+class SubmissionGate(_SubmissionGate):
     def claim_direct_add(self) -> None:
         """Commit before arming Add, including the window before a GUID is known."""
         with session_scope() as db:
             task = db.get(Task, self.task_id, with_for_update=True)
             dest = task.preview_destination or {}
-            if (task.browser_decision != "preparing" or dest.get("mode") != "direct"
+            if (task.browser_decision != "preparing" or task.scenario != "person_card" or dest.get("mode") != "direct"
                     or "add_started" in dest or "form" in dest or not self._current(db, task)):
                 raise tasks.InvalidTaskTransition("Direct person Add was not authorized")
             task.preview_destination = {**dest, "add_started": True}

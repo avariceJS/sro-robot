@@ -3,12 +3,17 @@
 from __future__ import annotations
 
 import unittest
+from html import escape
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from playwright.sync_api import sync_playwright
+
 from sro_robot.core.entity_extract import EntityDebtorCard
 from sro_robot.core.models import Field
+from sro_robot.platform.client import FIRM_SAVE_TARGET, SroClient
 from sro_robot.platform.errors import SroError
+from sro_robot.platform.webforms import form_fields
 from sro_robot.platform.registry import SearchHit
 from sro_robot.platform.firm_form import (
     assert_blank_firm_baseline, capture_add_firm, firm_record_url, read_firm_baseline,
@@ -233,6 +238,129 @@ class FirmAdapterTests(unittest.TestCase):
         self.assertEqual(ownership[0][0], form.add_url)
         self.assertNotIn("fill:firm_inn", ownership[0][2])
         return result, ownership[0][1]
+
+    def test_direct_company_browser_verifies_empty_search_before_one_add_and_save(self):
+        origin = "https://synthetic.invalid"
+        url = origin + "/register/firm_card.aspx?id=11111111-2222-3333-4444-555555555555"
+        listing = origin + "/register/firm_list.aspx"
+        card = self.card()
+        scenario = FirmCardScenario()
+        client = SroClient(cfg=SimpleNamespace(base_url=origin, timeout_ms=3000, selectors={}),
+                           prepare_only=True, owned_add_required=True)
+        client.settle = lambda *_: None
+        client.shot = lambda *_: self.fail("Direct submission must not capture a screenshot")
+        events, saved = [], {}
+        count = ""
+        add = "ctl00$pContent$BtnAddPerson"
+        search = "ctl00$pContent$ctrl_search$BtnSearch"
+
+        def button(key, event):
+            return f'<button name="__EVENTTARGET" value="{event}" id="{client.sel(key)[1:]}">OK</button>'
+
+        def handle(route):
+            request = route.request
+            fields = {}
+            if request.method == "POST":
+                fields = form_fields(request.headers["content-type"], request.post_data_buffer)
+                events.append(fields["__EVENTTARGET"][0])
+            html = '<meta charset="utf-8">Вы вошли как Тест'
+            if request.url == listing:
+                if fields.get("__EVENTTARGET") == [add]:
+                    html += f'<script>location.href="{url}"</script>'
+                else:
+                    html += f'<form method="post"><input id="{client.sel("search_input")[1:]}" name="q" '
+                    html += f'value="{escape(fields.get("q", [""])[0])}">'
+                    html += button("search_button", search)
+                    if not saved:
+                        html += button("add_button", add)
+                    html += "</form>"
+                    html += f'<span id="ctl00_pContent_txt_cnt">{count}</span>'
+                    if saved:
+                        html += f'<a href="{url}">Карточка</a><a href="{url}">Открыть</a>'
+            elif request.url == url:
+                if fields:
+                    self.assertEqual(fields["__EVENTTARGET"], [FIRM_SAVE_TARGET])
+                    saved.update({k: v[0] for k, v in fields.items()})
+                html += '<form method="post" enctype="multipart/form-data">'
+                for key in (*scenario._values(card), "firm_previous_name", "firm_comment"):
+                    html += f'<input id="{client.sel(key)[1:]}" name="{key}" value="{escape(saved.get(key, ""))}">'
+                for key, labels in (("firm_opf", ["ООО", "АО"]), ("firm_status", ["Оформление", "Должник"])):
+                    html += f'<select id="{client.sel(key)[1:]}" name="{key}">'
+                    for label in labels:
+                        selected = "selected" if saved.get(key) == label else ""
+                        html += f"<option {selected}>{label}</option>"
+                    html += "</select>"
+                for key in ("firm_general_tab", "firm_identifiers_tab"):
+                    html += f'<button type="button" id="{client.sel(key)[1:]}">Вкладка</button>'
+                html += button("save_button", FIRM_SAVE_TARGET) + "</form>"
+            else:
+                self.fail("Unexpected navigation")
+            route.fulfill(content_type="text/html; charset=utf-8", body=html)
+
+        def record(address, baseline):
+            self.assertEqual(address, url)
+            assert_blank_firm_baseline(baseline)
+            events.append("owned")
+
+        def claim(address):
+            self.assertEqual(address, url)
+            self.assertFalse(client.operator_save_enabled)
+            events.append("claim")
+            return "save"
+
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch()
+            client.page = browser.new_page(offline=True, service_workers="block")
+            client.page.set_default_timeout(3000)
+            client.register_selectors({**scenario.selectors, "save_button": "#ctl00_pContent_BtnItemFirmOk"})
+            client.page.route("**/*", handle)
+            client.page.route("**/*", lambda route: client._guard_prepare_only_request(SimpleNamespace(
+                request=route.request, abort=route.abort, continue_=route.fallback)))
+            client.page.goto(listing)
+            with self.assertRaisesRegex(SroError, "Unconfirmed empty"):
+                scenario.preflight(client, card, direct=True)
+            count = "Нет записей"
+            self.assertFalse(scenario.preflight(client, card, direct=True).duplicates)
+            result = scenario.run(client, card, gate=SimpleNamespace(claim_direct_save=claim),
+                                  before_add=client.arm_owned_firm_add, on_add=record, direct=True)
+            self.assertEqual(events, [search] * 4 + [add, "owned", "claim", FIRM_SAVE_TARGET])
+            self.assertTrue(result.saved)
+            self.assertEqual(result.record_url, url)
+            self.assertEqual(result.screenshots, [])
+            count = "Найдено записей: 1"
+            report = scenario.preflight(client, card, direct=True)
+            self.assertTrue(report.duplicate_identity_confirmed)
+            self.assertEqual([hit.card_url for hit in report.duplicates], [url])
+            count = "Найдено 1 записей"
+            saved["firm_short_name"] = ""
+            saved["firm_full_name"] = 'Общество с ограниченной ответственностью "Пример"'
+            saved["firm_ogrn"] = ""
+            self.assertTrue(scenario.preflight(client, card, direct=True).duplicate_identity_confirmed)
+            for name, ogrn in (("ООО Другая компания", ""), ("ООО Пример", "0000000000000")):
+                saved.update(firm_full_name=name, firm_ogrn=ogrn)
+                with self.assertRaises(SroError) as conflict:
+                    scenario.preflight(client, card, direct=True)
+                self.assertEqual(conflict.exception.code, "firm_inn_conflict")
+            self.assertEqual(events.count(add), 1)
+            self.assertEqual(events.count(FIRM_SAVE_TARGET), 1)
+            browser.close()
+
+    def test_registration_form_can_be_read_from_the_reviewed_name(self):
+        card = self.card()
+        card.legal_form = Field()
+        for name in ('ООО "Пример"', "общество с ограниченной ответственностью Пример", "ООО«Пример»"):
+            card.legal_name = Field(name, 1, "synthetic")
+            self.assertEqual(FirmCardScenario().validate(card), [])
+
+    def test_direct_submission_refuses_ip_partial_payload_or_missing_gate_before_add(self):
+        form = _FirmForm()
+        gate = SimpleNamespace(claim_direct_save=lambda url: "save")
+        partial = self.card()
+        partial.inn = Field()
+        for card, decision in ((self.card("sole_proprietor"), gate), (self.card(), None), (partial, gate)):
+            with self.assertRaises(SroError):
+                self.scenario(form).run(form, card, gate=decision, before_add=lambda: None, on_add=lambda *_: None, direct=True)
+            self.assertEqual(form.events, [])
 
     def test_identified_add_requires_exact_provenance_and_blank_form(self):
         form = _FirmForm()

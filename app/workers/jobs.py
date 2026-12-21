@@ -6,6 +6,7 @@ import logging
 import os
 from pathlib import Path
 import time
+from urllib.parse import urljoin
 
 from playwright.sync_api import TimeoutError as BrowserTimeout
 
@@ -327,9 +328,36 @@ def preparation_error_text(exc: Exception) -> str:
     return text
 
 
+def _existing_submission_target(client, scenario, card, *, firm: bool, direct: bool) -> str | None:
+    """Resolve duplicates while Add is disarmed. Only search may be repeated."""
+    for attempt in range(2):
+        try:
+            if not firm:
+                return sro_person_preview.existing_target(client, card, before_add=True)
+            report = scenario.preflight(client, card, direct=True)
+            break
+        except BrowserTimeout as timeout:
+            if not direct:
+                raise
+            if attempt:
+                code = "firm_lookup_invalid" if firm else "person_lookup_timeout"
+                raise SroError("Registry lookup timed out", code=code) from timeout
+    if not report.ok:
+        raise SroError("Firm search was incomplete", code="firm_lookup_invalid")
+    if not report.duplicates and not report.duplicate_identity_confirmed:
+        return None
+    if len(report.duplicates) != 1 or not report.duplicate_identity_confirmed:
+        raise SroError("Ambiguous firm identity", code="firm_card_possible_duplicate")
+    registry = urljoin(client.cfg.base_url, scenario.list_path)
+    target = urljoin(registry, report.duplicates[0].card_url)
+    if not task_service._verified_direct_firm_url(target):
+        raise SroError("Invalid firm registry target", code="firm_lookup_invalid")
+    return target
+
+
 def _prepare_sro_form_locked(task_id: int, user_id: int, *, open_sro_form: bool = False,
                              blank_request: str | None = None, submission: str | None = None) -> None:
-    """Prepare a person form in its admitted preview mode.
+    """Prepare a reviewed card in its admitted preview or submission mode.
 
     Durable previews publish the screenshot only after the fresh blank form has
     been read back and closed. Only a separate live submission may authorize Save.
@@ -357,9 +385,11 @@ def _prepare_sro_form_locked(task_id: int, user_id: int, *, open_sro_form: bool 
             ):
                 return
             destination = getattr(task, "preview_destination", None) or {}
+            direct_firm = bool(submission and task.scenario == "entity_review"
+                               and destination.get("mode") == "direct")
             if submission != destination.get("submission") or (submission and (
                     open_sro_form or not person_submission.enabled() or task.approved_by_id != user_id
-                    or task.scenario != "person_card" or task.preview_mode != "live_session")):
+                    or task.preview_mode != "live_session")):
                 return
             durable_preview = getattr(task, "preview_mode", "live_session") == "durable_closed"
             if open_sro_form and (durable_preview or test_mode or settings.sro_recognition_only
@@ -373,7 +403,7 @@ def _prepare_sro_form_locked(task_id: int, user_id: int, *, open_sro_form: bool 
                 return
             if durable_preview and getattr(task, "preview_purpose", "") != "new_record_review":
                 return
-            if not durable_preview and task.scenario != "person_card":
+            if not durable_preview and task.scenario != "person_card" and not direct_firm:
                 return
             if not durable_preview and not task_service.approval_matches(db, task):
                 logger.warning("SRO form preview withheld task_id=%s reason=approval_mismatch", task_id)
@@ -382,7 +412,13 @@ def _prepare_sro_form_locked(task_id: int, user_id: int, *, open_sro_form: bool 
             if durable_preview and not getattr(scenario, "supports_prepare", False):
                 return
             card = card_of(task)
-            if (not durable_preview and not test_mode and not settings.sro_recognition_only
+            if direct_firm and (card.entity_kind.value != "legal_entity" or test_mode
+                                or task.owned_add_state != "not_started"
+                                or any(key in destination for key in (
+                                    "add_started", "form", "resume", "prepare_address", "address_write",
+                                    "native_address_preview", "address_receipt", "prior_address_attempt"))):
+                return
+            if (not durable_preview and not direct_firm and not test_mode and not settings.sro_recognition_only
                     and (blockers := scenario.live_save_blockers(card))):
                 task.error = blockers[0]
                 db.commit()
@@ -421,7 +457,9 @@ def _prepare_sro_form_locked(task_id: int, user_id: int, *, open_sro_form: bool 
             destination = getattr(task, "preview_destination", None) or {}
             prepare_address = destination.get("prepare_address") is True
             if submission and (
-                    time.time() >= destination["expires"] or scenario.submission_blockers(card_of(task))
+                    time.time() >= destination["expires"]
+                    or (scenario.save_blockers(card_of(task)) if direct_firm
+                        else scenario.submission_blockers(card_of(task)))
                     or destination.get("address_write") == "unknown"
                     or (prepare_address and (
                         resuming or destination.get("mode") != "manual" or destination.get("form")
@@ -456,6 +494,7 @@ def _prepare_sro_form_locked(task_id: int, user_id: int, *, open_sro_form: bool 
             # that locked approval snapshot, not the pre-claim ORM contents.
             card = card_of(task)
             if (task.scenario not in ("person_card", "entity_review")
+                    or (direct_firm and card.entity_kind.value != "legal_entity")
                     or (durable_preview and not getattr(scenario, "supports_prepare", False))
                     or (scenario.validate_prepare(card) if durable_preview
                         else scenario.validate(card))):
@@ -481,24 +520,20 @@ def _prepare_sro_form_locked(task_id: int, user_id: int, *, open_sro_form: bool 
                         )
                     return
                 if submission:
-                    try:
-                        existing = sro_person_preview.existing_target(client, card, before_add=True)
-                    except BrowserTimeout:
-                        # Only repeat the read-only search. Add is still disarmed.
-                        if destination.get("mode") != "direct":
-                            raise
-                        try:
-                            existing = sro_person_preview.existing_target(client, card, before_add=True)
-                        except BrowserTimeout as timeout:
-                            raise SroError("Registry lookup timed out", code="person_lookup_timeout") from timeout
+                    existing = _existing_submission_target(
+                        client, scenario, card, firm=direct_firm, direct=destination.get("mode") == "direct",
+                    )
                     if existing:
                         with session_scope() as db:
                             current = db.get(Task, task_id, with_for_update=True)
-                            if (current.browser_decision != "preparing" or not person_submission.matches(
+                            session = auth_service.active_external_state(db, user_id, settings.secret_key)
+                            if (not session or session[0] != external_session_id
+                                    or current.browser_decision != "preparing" or not person_submission.matches(
                                     db, current, db.get(User, user_id), submission, external_session_id)):
-                                raise RuntimeError("Person identity changed during lookup")
+                                raise RuntimeError("Debtor identity changed during lookup")
                             current.preview_destination = {**current.preview_destination, "existing": existing}
                             current.browser_decision = "existing_found"
+                            current.error = ""
                             if not resuming:
                                 task_service.transition_task_status(current, TaskStatus.awaiting_preview)
                         return
@@ -543,6 +578,16 @@ def _prepare_sro_form_locked(task_id: int, user_id: int, *, open_sro_form: bool 
                     scenario.verify_owned_blank_after_close(
                         client, bound_url, bound_baseline,
                     )
+                elif direct_firm:
+                    gate = person_submission.FirmSubmissionGate(task_id, user_id, submission, client)
+                    def claim_firm_add() -> None:
+                        nonlocal owned_add_claimed
+                        gate.claim_direct_add()
+                        owned_add_claimed = True
+                        client.arm_owned_firm_add()
+
+                    result = scenario.run(client, card, gate=gate, before_add=claim_firm_add,
+                                          on_add=gate.record_new_form, direct=True)
                 elif submission:
                     gate = person_submission.SubmissionGate(task_id, user_id, submission, client)
                     if resuming:
@@ -591,14 +636,14 @@ def _prepare_sro_form_locked(task_id: int, user_id: int, *, open_sro_form: bool 
         finally:
             # Drop the worker's decrypted copy as soon as the ephemeral browser closes.
             external_state = None
-        if not result.ok:
-            raise RuntimeError("person preview outcome was not verified")
+        if not result.ok or (direct_firm and not result.saved):
+            raise RuntimeError("SRO card outcome was not verified")
         if durable_preview and result.saved:
             raise RuntimeError("durable preparation unexpectedly saved a record")
         with session_scope() as db:
             task = db.get(Task, task_id)
             if task is None:
-                raise RuntimeError("person preview task disappeared")
+                raise RuntimeError("SRO card task disappeared")
             if durable_preview:
                 task_service.begin_durable_sro_preview(
                     db, task, result.screenshots, user_id,
@@ -607,7 +652,7 @@ def _prepare_sro_form_locked(task_id: int, user_id: int, *, open_sro_form: bool 
                     ),
                 )
             elif not task_service.complete_sro_preview(db, task, result, user_id):
-                raise RuntimeError("person preview outcome could not be recorded")
+                raise RuntimeError("SRO card outcome could not be recorded")
     except Exception as exc:
         # Never requeue an uncertain Save. Durable save_started survives a
         # crash, and failure handling requires read-only reconciliation.

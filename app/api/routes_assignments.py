@@ -422,6 +422,9 @@ async def approve_internal_debtor_card(
         )
         db.commit()
         return review_conflict_response(request, task, user, db, values)
+    if (direct and task.scenario == "entity_review" and task.status == TaskStatus.approved
+            and not person_submission.available(task, user)):
+        raise HTTPException(409, "Сохранение недоступно. Проверьте сотрудника и состояние карточки.")
     try:
         advance = request.query_params.get("return_to") == "next"
         if defer or advance:
@@ -485,7 +488,8 @@ async def approve_internal_debtor_card(
         )
         db.commit()
         if (isinstance(exc, assignments.DraftNotReady) and (simulated or direct)
-                and task.scenario == "person_card" and task.status in (TaskStatus.needs_review, TaskStatus.approved)
+                and task.scenario in ("person_card", "entity_review")
+                and task.status in (TaskStatus.needs_review, TaskStatus.approved)
                 and tasks.review_token(task) == form.get("review_token")):
             # Only put unsaved edits back on the exact snapshot they came from.
             from .routes_tasks import render_task_page
@@ -548,11 +552,16 @@ def create_assignment_after_sro_save(
     if task is None:
         raise HTTPException(404, "Задание не найдено")
     tasks.lock_task_for_update(db, task)
-    if task.scenario != "person_card" or not (tasks.saved_sro_record_url(task) or (
-            assignments.submitted_person_source(task)
-            and task.browser_decision in ("existing_found", "closed", "expired", "preview_failed"))):
+    firm_source = assignments.submitted_firm_source(task)
+    saved = bool(task.scenario == "person_card" and tasks.saved_sro_record_url(task))
+    reviewed = (
+        assignments.verified_firm_submission(task)
+        or (assignments.submitted_person_source(task)
+            and task.browser_decision in ("existing_found", "closed", "expired", "preview_failed"))
+    )
+    if not (saved or reviewed):
         raise HTTPException(409, "Сохранение карточки в СРОАрбитре ещё не подтверждено")
-    card_id = tasks.person_window_debtor_id(task)
+    card_id = task.preview_destination["debtor_card_id"] if firm_source else tasks.person_window_debtor_id(task)
     if card_id is None:
         card_id = db.scalar(select(DebtorCardDraft.id).where(DebtorCardDraft.source_task_id == task_id))
     if card_id is None:
@@ -1170,8 +1179,13 @@ def _render_debtor_card_page(
         source_task is not None and source_task.status == TaskStatus.approved
         and tasks.approval_matches(db, source_task)
     )
+    card_progress = assignments.debtor_card_progress(card, source_task)
     direct_sro_review = (
-        card_entity_kind == "person" and source_task_approved and (training.active() or person_submission.available(source_task, user))
+        source_task_approved and (
+            (card_entity_kind == "person" and (training.active() or person_submission.available(source_task, user)))
+            or (card_entity_kind == "legal_entity" and source_task.scenario == "entity_review"
+                and not training.active() and person_submission.available(source_task, user))
+        )
     )
     source_card = (fields.card_of(source_task) if card_entity_kind == "person" and source_task_approved
                    and source_task.scenario == "person_card" else None)
@@ -1241,10 +1255,11 @@ def _render_debtor_card_page(
                 if source_task is not None and source_task.document is not None else ""
             ),
             "source_task_approved": source_task_approved,
+            "firm_submission": card_entity_kind == "legal_entity" and assignments.submitted_firm_source(source_task),
             "direct_sro_review": direct_sro_review,
             "address_note": address_note,
             "source_review_token": tasks.review_token(source_task) if source_task is not None else "",
-            "card_progress": assignments.debtor_card_progress(card, source_task),
+            "card_progress": card_progress,
             "sro_source_matches_card": sro_source_matches_card,
             "source_assignment": source_assignment,
             "revisions": revisions,
@@ -1300,9 +1315,10 @@ async def save_debtor_card(
         raise HTTPException(status_code=422, detail="Неизвестное действие")
     try:
         if action in {"close", "assignment", "preview", "sro_review", "sro_save"}:
-            if card is None or card.entity_kind != "person":
-                raise assignments.DraftNotReady("Карточка физического лица недоступна")
-            return _perform_person_card_action(request, db, user, card, version, values, action, form)
+            if card is None or not (card.entity_kind == "person" or (
+                    card.entity_kind == "legal_entity" and action == "sro_save")):
+                raise assignments.DraftNotReady("Действие недоступно для этой карточки")
+            return _perform_source_card_action(request, db, user, card, version, values, action, form)
         if action == "test_save":
             source = db.get(Task, card.source_task_id) if card and card.source_task_id else None
             if source:
@@ -1348,7 +1364,7 @@ async def save_debtor_card(
     return RedirectResponse(f"/debtors/{debtor_id}?saved=1", status_code=303)
 
 
-def _perform_person_card_action(request, db, user, card, version, values, action, form):
+def _perform_source_card_action(request, db, user, card, version, values, action, form):
     """Save once as part of the selected office action; never repeat an external attempt."""
     direct = action == "sro_save"
     if direct:
@@ -1386,8 +1402,9 @@ def _perform_person_card_action(request, db, user, card, version, values, action
         db.commit()
         return RedirectResponse(f"/assignments/{draft.id}", status_code=303)
 
-    if source_task is None or source_task.scenario != "person_card":
-        raise assignments.DraftNotReady("Для заполнения СРО требуется исходное судебное задание физического лица")
+    expected_scenario = "entity_review" if card.entity_kind == "legal_entity" else "person_card"
+    if source_task is None or source_task.scenario != expected_scenario:
+        raise assignments.DraftNotReady("Для заполнения СРО требуется исходное судебное задание должника")
     if action == "sro_review" and not (approved_source and person_submission.available(source_task, user)):
         raise assignments.DraftConflict("Задание изменилось. Откройте актуальную карточку")
     if not approved_source:
@@ -1412,7 +1429,9 @@ def _perform_person_card_action(request, db, user, card, version, values, action
             raise
         except ValueError as exc:
             raise assignments.DraftNotReady(str(exc)) from exc
-        if tasks.person_window_debtor_id(source_task) != updated.id:
+        bound_id = (source_task.preview_destination.get("debtor_card_id") if card.entity_kind == "legal_entity"
+                    else tasks.person_window_debtor_id(source_task))
+        if bound_id != updated.id:
             raise assignments.DraftConflict("Изменилась привязка карточки")
         db.commit()
         return _deliver_submission(source_task.id, user.id, nonce)

@@ -70,7 +70,8 @@ PERSON_SELECTORS: dict[str, str] = {
 # operator approval path may address BtnItemFirmOk.
 FIRM_SELECTORS: dict[str, str] = {
     "result_links": "a[href*='firm_card.aspx?id=']",
-    "add_button": "#ctl00_pContent_BtnAddFirm",
+    # The firm list uses the same WebForms control name as the person list.
+    "add_button": "#ctl00_pContent_BtnAddPerson",
     "close_button": "#ctl00_pContent_BtnItemFirmCancel",
     "firm_general_tab": "#__tab_ctl00_pContent_TabContainer1_TabPanel1",
     "firm_identifiers_tab": "#__tab_ctl00_pContent_TabContainer1_TabPanel2",

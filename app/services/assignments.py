@@ -887,6 +887,9 @@ def assignment_from_other_intake(
     preview = ((_kad_person_preview(task) or submitted_person_source(task))
                and task_service.person_window_debtor_id(task) == debtor_id
                and task_service.approval_matches(db, task))
+    if verified_firm_submission(task):
+        linked = firm_submission_card(db, task)
+        preview = linked is not None and linked.id == debtor_id and task_service.approval_matches(db, task)
     if task.status != TaskStatus.approved and not preview and not (
             getattr(task, "scenario", None) == "person_card" and task_service.saved_sro_record_url(task)):
         raise DraftConflict("Подтвердите реквизиты акта, чтобы открыть существующее назначение.")
@@ -914,7 +917,9 @@ def assignment_from_other_intake(
         or docket != normalize_case_number(draft.case_number)
         or act_date != prior_values.get("doc_date") or act_date != draft.values.get("case_date")
         or (prior.status != TaskStatus.approved and not (
-            getattr(prior, "scenario", None) == "person_card" and task_service.saved_sro_record_url(prior)))
+            (getattr(prior, "scenario", None) == "person_card" and task_service.saved_sro_record_url(prior))
+            or (verified_firm_submission(prior) and firm_submission_card(db, prior) is not None
+                and prior.preview_destination["debtor_card_id"] == debtor_id)))
         or not task_service.approval_matches(db, prior)
     ):
         raise DraftConflict("Для этого PDF уже есть назначение. Сверьте прежнее назначение и реквизиты акта.")
@@ -934,6 +939,43 @@ def submitted_person_source(task: Task | None) -> bool:
     ) and (getattr(task, "preview_destination", None) or {}).get("submission")
         and task.preview_mode == "live_session" and task.approved_by_id
         and task_service.person_window_debtor_id(task))
+
+
+def submitted_firm_source(task: Task | None) -> bool:
+    dest = getattr(task, "preview_destination", None) or {}
+    return bool(task and getattr(task, "scenario", None) == "entity_review"
+                and dest.get("submission") and dest.get("mode") == "direct"
+                and task.preview_mode == "live_session" and task.approved_by_id
+                and task.status in (TaskStatus.writing, TaskStatus.awaiting_preview)
+                and type(dest.get("debtor_card_id")) is int and type(dest.get("version")) is int)
+
+
+def verified_firm_submission(task: Task | None) -> bool:
+    return bool(submitted_firm_source(task) and (
+        task_service.saved_sro_record_url(task)
+        or task_service.verified_existing_url(task, task.preview_destination.get("existing"))
+    ))
+
+
+def _firm_matches_source(task: Task, debtor: DebtorCardDraft) -> bool:
+    if (not submitted_firm_source(task) or debtor.source_task_id != task.id
+            or debtor.entity_kind != "legal_entity" or debtor.preparation_state != "reviewed"
+            or task.preview_destination["debtor_card_id"] != debtor.id
+            or task.preview_destination["version"] != debtor.version):
+        return False
+    card = card_of(task)
+    return bool(card.entity_kind.value == "legal_entity"
+                and debtor.display_name == (card.legal_name.value or "").strip()
+                and debtor.inn and debtor.inn == digits(card.inn.value or "")
+                and (debtor.ogrn or "") == digits(card.ogrn.value or ""))
+
+
+def firm_submission_card(db: Session, task: Task, *, lock: bool = False) -> DebtorCardDraft | None:
+    if not submitted_firm_source(task):
+        return None
+    debtor = db.get(DebtorCardDraft, task.preview_destination["debtor_card_id"],
+                    with_for_update=lock, populate_existing=True)
+    return debtor if debtor and _firm_matches_source(task, debtor) else None
 
 
 def _kad_person_preview(task: Task | None) -> bool:
@@ -1026,7 +1068,8 @@ def create_assignment_draft(
         and (task_service.person_window_debtor_id(source_task) or
              (debtor.id if debtor.source_task_id == source_task.id else None)) == debtor.id
     )
-    preview_source = office_handoff and (_kad_person_preview(source_task) or submitted_person_source(source_task))
+    preview_source = office_handoff and (_kad_person_preview(source_task) or submitted_person_source(source_task)
+                                         or verified_firm_submission(source_task))
     if office_handoff:
         if source_task is None or (source_task.status != TaskStatus.approved and not (saved_person_source or preview_source)):
             raise DraftNotReady("Нужна проверенная карточка должника по этому акту")
@@ -1322,10 +1365,11 @@ def create_assignment_draft_once(
                 task_service.assert_review_token(db, source_task, source_review_token)
             except ValueError as exc:
                 raise DraftConflict("Исходное задание изменилось. Проверьте актуальные данные") from exc
-            if submitted_person_source(source_task):
+            if submitted_person_source(source_task) or submitted_firm_source(source_task):
                 if source_task.browser_decision not in ("existing_found", "closed", "expired", "preview_failed", "saved"):
                     raise DraftNotReady("Сначала проверьте результат операции в СРОАрбитре.")
-                current = person_window_bound_card(db, source_task, lock=True)
+                current = (firm_submission_card(db, source_task, lock=True) if submitted_firm_source(source_task)
+                           else person_window_bound_card(db, source_task, lock=True))
                 if (current is None or current.id != debtor_id or current.version != expected_version
                         or not submitted_card_values_match(current, values)):
                     raise DraftConflict("Карточка изменилась после подготовки формы. Сверьте данные с заданием.")
@@ -1335,7 +1379,7 @@ def create_assignment_draft_once(
                 if ((source_task.status != TaskStatus.approved and not _kad_person_preview(source_task))
                         or not task_service.approval_matches(db, source_task)):
                     raise DraftNotReady("Сначала подтвердите актуальные данные в исходном задании КАД")
-        if not submitted_person_source(source_task):
+        if not (submitted_person_source(source_task) or submitted_firm_source(source_task)):
             saved_card = update_debtor_card(db, debtor_id, user_id, expected_version, values, confirm=True)
             if source_task is not None and not _kad_person_preview(source_task):
                 sync_card_to_approved_task(db, saved_card, source_task, user_id, request_id)
@@ -1350,7 +1394,7 @@ def create_assignment_draft_once(
             ),
             "source_court": assignment_prefill_preview(source_card.values.get("court") or {})["value"],
         }
-        if is_kad_person_source(source_task) or submitted_person_source(source_task):
+        if is_kad_person_source(source_task) or submitted_person_source(source_task) or submitted_firm_source(source_task):
             source_options.update(office_handoff=True, initial_status="awaiting_information")
     assignment = create_assignment_draft(db, debtor_id, user_id, **source_options)
     receipt = db.get(AssignmentCreateRequest, request_hash)
@@ -1391,9 +1435,13 @@ def sync_card_to_approved_task(db: Session, card: DebtorCardDraft, task: Task,
 def debtor_card_progress(card: DebtorCardDraft, source_task: Task | None) -> dict[str, str]:
     """Separate unfinished office work from the one-time data validation state."""
     record_url = task_service.saved_sro_record_url(source_task)
-    if record_url:
+    if record_url and (not submitted_firm_source(source_task) or _firm_matches_source(source_task, card)):
         return {"state": "created", "label": "Карточка создана", "badge": "reviewed", "record_url": record_url}
     decision = getattr(source_task, "browser_decision", "") if source_task else ""
+    if decision == "existing_found" and submitted_firm_source(source_task) and _firm_matches_source(source_task, card):
+        url = task_service.verified_existing_url(source_task, source_task.preview_destination.get("existing"))
+        if url:
+            return {"state": "existing", "label": "Найдена в СРОАрбитре", "badge": "reviewed", "record_url": url}
     if decision == "existing_found" and submitted_person_source(source_task):
         url = source_task.preview_destination.get("existing")
         if (task_service._verified_person_record_url(url) and source_task.preview_destination["version"] == card.version
@@ -1518,6 +1566,12 @@ def update_debtor_card(
         raise DraftConflict("Карточку уже изменил другой сотрудник; обновите страницу")
     if unchanged:
         return debtor
+    # The task locks this card before binding it. Read without inverting that
+    # lock order, keeping the unique identifiers reserved throughout delivery.
+    if entity_kind == "legal_entity" and getattr(debtor, "source_task_id", None) is not None:
+        source = db.get(Task, debtor.source_task_id, populate_existing=True)
+        if submitted_firm_source(source):
+            raise DraftConflict("Карточка связана с отправкой в СРОАрбитр. Проверьте результат в сверке.")
     _lock_inn(db, normalized_inn)
     if normalized_inn and normalized_inn != debtor.inn:
         duplicate = db.scalar(
@@ -1705,7 +1759,8 @@ def check_assignment_source(db: Session, source: Task | None, case_number: str, 
     _check_pending_blank(source)
     saved_person = bool(values.get(_OFFICE_HANDOFF) is True and task_service.saved_sro_record_url(source)
                         and source.scenario == "person_card")
-    preview = (values.get(_OFFICE_HANDOFF) is True and _kad_person_preview(source)) or submitted_person_source(source)
+    preview = ((values.get(_OFFICE_HANDOFF) is True and _kad_person_preview(source))
+               or submitted_person_source(source) or verified_firm_submission(source))
     if (source is None or (source.status != TaskStatus.approved and not (saved_person or preview))
             or not task_service.approval_matches(db, source)):
         raise DraftNotReady("Сначала подтвердите актуальные данные в исходном задании КАД")
@@ -1719,6 +1774,12 @@ def check_assignment_debtor(
 ) -> None:
     if debtor is None or debtor.preparation_state != "reviewed":
         raise DraftNotReady("Подтвердите связанную карточку должника перед завершением назначения")
+    if submitted_firm_source(source):
+        if not verified_firm_submission(source):
+            raise DraftNotReady("Сначала проверьте результат сохранения организации в СРОАрбитре.")
+        if not _firm_matches_source(source, debtor) or not task_service.approval_matches(db, source):
+            raise DraftNotReady("Карточка организации изменилась. Сверьте её с исходным заданием.")
+        return
     if submitted_person_source(source):
         if (source.id != debtor.source_task_id or task_service.person_window_debtor_id(source) != debtor.id
                 or source.preview_destination.get("version") != debtor.version

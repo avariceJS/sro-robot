@@ -159,7 +159,7 @@ def describe(task, hint, deferred, *, local=False):
     decision = task.browser_decision
     details = report(task)
     existing = (task.preview_destination or {}).get("existing") if decision == "existing_found" else hint
-    url = existing if tasks._verified_person_record_url(existing) else None
+    url = tasks.verified_existing_url(task, existing)
     if task.status in (TaskStatus.new, TaskStatus.recognizing):
         group = "pending"
     elif task.status in (TaskStatus.failed, TaskStatus.rejected) or decision in ("preview_failed", "save_unknown"):

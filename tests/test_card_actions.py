@@ -9,6 +9,7 @@ from fastapi import FastAPI
 from fastapi.responses import RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.testclient import TestClient
+from starlette.datastructures import URL
 
 from app.api import routes_assignments, routes_tasks
 from app.api.deps import current_user
@@ -160,6 +161,106 @@ class PersonCardActionRouteTests(unittest.TestCase):
             }, follow_redirects=False)
         self.assertEqual(response.headers["location"], "/tasks/55#sro-preview")
         self.assertEqual(update.call_args.args[4]["address_kind"], "registration")
+        self.db.commit.assert_called_once()
+        enqueue.assert_called_once_with(55, 7, "nonce")
+
+    def test_reviewed_company_can_be_sent_by_approver_and_conflict_links_to_registry(self):
+        task = _person_task()
+        task.scenario = "entity_review"
+        task.values = {"entity_kind": "legal_entity", "legal_name": "ООО Тест"}
+        task.intake_item_id = task.intake_operation_id = None
+        task.case_number, task.profile, task.document_id = "А99-1/2099", "default", 1
+        task.owned_add_state, task.error = "not_started", ""
+        employee = SimpleNamespace(id=7, login="user", full_name="Synthetic", is_active=True, sro_login="synthetic")
+        request = SimpleNamespace(scope={}, query_params={}, url=URL("/tasks/55"),
+                                  url_for=lambda route_name, **kwargs: URL("/" + route_name))
+        card = _person_card()
+        card.entity_kind = "legal_entity"
+
+        def render():
+            self.db.query.return_value.filter_by.return_value.one_or_none.side_effect = [card, None]
+            return routes_tasks.render_task_page(request, task, employee, self.db).body.decode()
+
+        with (patch.object(routes_tasks.person_submission, "enabled", return_value=True),
+              patch.object(routes_tasks.settings, "sro_recognition_only", False),
+              patch.object(routes_tasks.tasks, "approval_matches", return_value=True)):
+            self.assertIn('name="save_to_sro"', render())
+            task.approved_by_id = 8
+            self.assertNotIn('name="save_to_sro"', render())
+            task.approved_by_id = 7
+            task.status, task.browser_decision = TaskStatus.writing, "preview_failed"
+            task.error = routes_tasks.tasks.SRO_PREVIEW_FAILURE_MESSAGES["firm_inn_conflict"]
+            task.preview_destination = {"mode": "direct", "submission": "nonce", "debtor_card_id": 5, "version": 3}
+            with patch.object(routes_tasks.person_submission, "direct_retry", return_value="retry"):
+                conflict = render()
+            self.assertIn(task.error, conflict)
+            self.assertIn('href="https://sroarbitr.sro-service.ru/register/firm_list.aspx"', conflict)
+            self.assertIn("Проверить и сохранить в СРО", conflict)
+            self.assertNotIn("Создать назначение в Office", conflict)
+            self.assertNotIn("Попробовать снова", conflict)
+
+    def test_company_handoff_requires_success_and_uses_bound_debtor(self):
+        task = _person_task()
+        task.scenario = "entity_review"
+        task.values = {"entity_kind": "legal_entity"}
+        task.status, task.browser_decision = TaskStatus.writing, "preview_failed"
+        task.preview_destination = {"mode": "direct", "submission": "nonce", "debtor_card_id": 5, "version": 3}
+        self.db.get.return_value = task
+        with (patch.object(routes_tasks.tasks, "lock_task_for_update"),
+              patch.object(assignments, "create_assignment_draft", return_value=SimpleNamespace(id=81)) as create):
+            endpoint = "/tasks/55/saved-person-assignment"
+            response = self.client.post(endpoint, data={"employee": "7"}, follow_redirects=False)
+            self.assertEqual(response.status_code, 409)
+            create.assert_not_called()
+            task.status, task.browser_decision = TaskStatus.awaiting_preview, "existing_found"
+            task.preview_destination["existing"] = (
+                "https://sroarbitr.sro-service.ru/register/firm_card.aspx?id=11111111-2222-3333-4444-555555555555"
+            )
+            response = self.client.post(endpoint, data={"employee": "7"}, follow_redirects=False)
+            self.assertEqual(response.headers["location"], "/assignments/81")
+            create.assert_called_once_with(self.db, 5, 7, source_task_id=55,
+                                           initial_status="awaiting_information", office_handoff=True)
+
+    def test_reviewed_company_uses_current_card_and_preserves_its_address_type(self):
+        task = _person_task()
+        task.scenario = "entity_review"
+        task.owned_add_state = "not_started"
+        card = _person_card()
+        values = {name: "" for name in assignments.ENTITY_CARD_FIELDS["legal_entity"]}
+        values.update(legal_name="ООО Тест", legal_form="ООО", address_kind="postal", address="Тестовая")
+        task.values = {**values, "entity_kind": "legal_entity"}
+        card.entity_kind = "legal_entity"
+        card.display_name = values["legal_name"]
+        card.values = {k: {"value": v} for k, v in task.values.items()}
+        self.db.get.side_effect = [card, task, card, task]
+        self.app.dependency_overrides[current_user] = lambda: SimpleNamespace(
+            id=7, login="synthetic", full_name="Synthetic employee", sro_login="synthetic", is_active=True,
+        )
+
+        def admit(db, source, user, mode, token, **options):
+            self.assertEqual((mode, options), ("direct", {"prepare_address": False}))
+            source.preview_destination = {"debtor_card_id": card.id}
+            return "nonce"
+
+        with (patch.object(routes_assignments.person_submission, "enabled", return_value=True),
+              patch.object(routes_assignments.tasks, "lock_task_for_update"),
+              patch.object(routes_assignments.tasks, "approval_matches", return_value=True),
+              patch.object(assignments, "update_debtor_card", return_value=card) as update,
+              patch.object(assignments, "sync_card_to_approved_task") as sync,
+              patch.object(routes_assignments.person_submission, "admit", side_effect=admit),
+              patch.object(routes_tasks, "enqueue_person_submission") as enqueue):
+            page = self.client.get("/debtors/5").text
+            self.assertIn('value="sro_save">Сохранить в СРОАрбитре', page)
+            self.assertIn('name="source_review_token"', page)
+            self.assertNotIn('name="sro_address_kind"', page)
+            self.assertNotIn('value="preview"', page)
+            response = self.client.post("/debtors/5", data={
+                "version": "3", "action": "sro_save", "source_review_token": routes_assignments.tasks.review_token(task),
+                "employee": "7", **values,
+            }, follow_redirects=False)
+        self.assertEqual(response.headers["location"], "/tasks/55#sro-preview")
+        self.assertEqual(update.call_args.args[4], values)
+        sync.assert_called_once()
         self.db.commit.assert_called_once()
         enqueue.assert_called_once_with(55, 7, "nonce")
 

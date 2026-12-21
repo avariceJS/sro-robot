@@ -40,7 +40,7 @@
   {% if error == "duplicate" %}<p class="field-warning" role="alert">Такая карточка уже существует или реквизиты совпали с другой карточкой.</p>{% endif %}
   {% if notice %}<p role="status">Исправления сохранены.</p>{% endif %}
   {% from "card_labels.html" import card_labels as labels %}
-  {% if rejected_preparation %}
+  {% if rejected_preparation or firm_submission %}
   <dl class="form-grid office-fields">
     {% for name in entity_fields %}
       {% if loop.first %}<h2 class="office-form-heading">Реквизиты должника</h2>
@@ -54,7 +54,8 @@
   <form id="debtor-edit-form" method="post" action="{{ url_for('save_debtor_card', debtor_id=card.id) }}" class="form-grid office-fields" data-unsaved-guard data-unsaved-initially-dirty="{{ 'true' if form_initially_dirty else 'false' }}">
     <input type="hidden" name="employee" value="{{ user.id }}">
     <input type="hidden" name="version" value="{{ form_values.get('version', card.version) }}">
-    {% if card.entity_kind == 'person' %}<input type="hidden" name="request_key" value="{{ assignment_request_key }}"><input type="hidden" name="source_review_token" value="{{ source_review_token }}">{% endif %}
+    {% if person %}<input type="hidden" name="request_key" value="{{ assignment_request_key }}">{% endif %}
+    {% if person or direct_sro_review %}<input type="hidden" name="source_review_token" value="{{ source_review_token }}">{% endif %}
     {% for name in entity_fields %}
       {% if loop.first %}<h2 class="office-form-heading">Реквизиты должника</h2>
       {% elif name == 'address' %}<h2 class="office-form-heading">Адресные данные</h2>
@@ -68,7 +69,7 @@
         {% elif name in ("address", "case_number", "court") %}<textarea class="textarea" name="{{ name }}" rows="2" maxlength="{{ max_length }}">{{ value }}</textarea>
         {% else %}<input class="input" type="text" name="{{ name }}" maxlength="{{ max_length }}" value="{{ value }}">{% endif %}
       </label>{% set field_warning = (card.values.get(name) or {}).get("warning") %}{% if name == 'address' and address_note %}<small class="muted" role="note" data-address-omission>{{ address_note }}</small>{% elif field_warning == 'поле не найдено' %}<small class="muted" role="note">Нет в документе или не распознано</small>{% elif field_warning and field_warning not in ('Сверьте значение с оригиналом', 'Кандидат OCR; проверьте по оригиналу перед подтверждением.') %}<small class="muted" role="note">{{ field_warning }}</small>{% endif %}</p>
-      {% if name == 'address' and direct_sro_review %}
+      {% if name == 'address' and person and direct_sro_review %}
         <input type="hidden" name="sro_address_kind" value="registration">
       {% endif %}
     {% endfor %}
@@ -97,7 +98,9 @@
       {% endif %}
       {% else %}
       <button class="btn" data-variant="outline" type="submit" name="action" value="draft">Сохранить черновик</button><button class="btn" data-variant="primary" type="submit" name="action" value="confirm">Подтвердить данные</button>
-      {% if test_mode %}<button class="btn" data-variant="primary" type="submit" name="action" value="test_save">Сохранить в СРОАрбитре</button>{% endif %}
+      {% if test_mode or direct_sro_review %}
+      <button class="btn" data-variant="primary" type="submit" name="action" value="{{ 'test_save' if test_mode else 'sro_save' }}">Сохранить в СРОАрбитре</button>
+      {% endif %}
       {% endif %}
     </div>
   </form>
@@ -142,7 +145,14 @@
     {% if card.preparation_state != "reviewed" %}
     <p class="field-warning">Перед созданием назначения подтвердите карточку должника.</p>
     {% endif %}
-    {% if card.preparation_state == "reviewed" and source_task_approved and not source_assignment %}
+    {% if firm_submission and not card_progress.record_url and not source_assignment %}
+    <a class="btn" data-variant="primary" href="{{ url_for('task_page', task_id=source_task.id) }}">Проверить отправку в СРОАрбитр</a>
+    {% elif card.preparation_state == "reviewed" and firm_submission and card_progress.record_url and not source_assignment %}
+    <form method="post" action="{{ url_for('create_assignment_after_sro_save', task_id=source_task.id) }}">
+      <input type="hidden" name="employee" value="{{ user.id }}">
+      <button class="btn" data-variant="primary" type="submit">Создать назначение по акту</button>
+    </form>
+    {% elif card.preparation_state == "reviewed" and source_task_approved and not source_assignment %}
     <form method="post" action="{{ url_for('link_assignment_to_debtor', task_id=source_task.id, debtor_id=card.id) }}">
       <input type="hidden" name="employee" value="{{ user.id }}">
       <button class="btn" data-variant="primary" type="submit">Создать назначение по проверенному судебному заданию</button>

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from urllib.parse import parse_qs, urlsplit
 
 from .errors import SroError
@@ -33,6 +34,15 @@ def firm_record_url(url: str, base_url: str) -> bool:
         and ";" not in target.query
         and not target.fragment
     )
+
+
+def firm_guid_url(url: str, base_url: str) -> bool:
+    """Direct submission can bind only a canonical, non-zero record GUID."""
+    if not isinstance(url, str) or not firm_record_url(url, base_url):
+        return False
+    query = urlsplit(url).query
+    return bool(re.fullmatch(r"id=[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", query, re.I)
+                and query != "id=00000000-0000-0000-0000-000000000000")
 
 
 def read_firm_baseline(client) -> dict[str, str]:

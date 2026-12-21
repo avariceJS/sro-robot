@@ -372,7 +372,13 @@
   const debtorKind = review?.querySelector('select[name="entity_kind"]');
   if (debtorKind) {
     const optionalRows = review.querySelectorAll("[data-review-field-kind]");
+    const send = review.elements.namedItem("save_to_sro");
+    const note = review.querySelector("[data-direct-save-note]");
     const showApplicableFields = () => {
+      if (send) {
+        send.hidden = send.disabled = debtorKind.value !== "legal_entity";
+        if (note) note.hidden = send.hidden;
+      }
       for (const row of optionalRows) {
         const input = row.querySelector("input,textarea");
         row.hidden = Boolean(debtorKind.value && debtorKind.value !== row.dataset.reviewFieldKind

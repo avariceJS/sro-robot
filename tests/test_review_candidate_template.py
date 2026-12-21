@@ -284,6 +284,47 @@ class ReviewCandidateTemplateTests(unittest.TestCase):
             **{**context, "internal_assignment": SimpleNamespace(id=2, values={"_kad_prepared": True})}))
         self.assertIn("Подтвердить только карточку", template.render(**context, review_conflict_dirty=True))
 
+    def test_company_review_offers_direct_save_before_and_after_internal_approval(self):
+        from app.services.assignments import ENTITY_CARD_FIELDS
+
+        root = Path(__file__).parents[1] / "app/web/static"
+        task = SimpleNamespace(
+            id=16, status=TaskStatus.needs_review, scenario="entity_review", document=None,
+            approved_by_id=1, browser_decision="", preview_mode="live_session", recognized={},
+            screenshots=[], preview_destination={},
+        )
+        context = dict(
+            task=task, TaskStatus=TaskStatus, user=SimpleNamespace(id=1), direct_save_available=True,
+            fields=[dict(attr="entity_kind", title="Тип", value="legal_entity", required=True,
+                         choices=[("legal_entity", "Организация"), ("sole_proprietor", "ИП")]),
+                    dict(attr="inn", title="ИНН", value="9900000000")],
+            entity_card_fields=ENTITY_CARD_FIELDS, request=SimpleNamespace(query_params={}, url=URL("/tasks/16")),
+            url_for=lambda name, **kwargs: URL("/" + name),
+            ocr_retry_context=SimpleNamespace(incoming_run=None, outgoing_run=None),
+        )
+        template = templates.env.get_template("review.html")
+        markup = template.render(**context, can_defer=True, pipeline=True)
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch()
+            page = browser.new_page(offline=True)
+            page.set_content(markup)
+            page.add_script_tag(path=root / "staff-controls.js")
+            send = page.locator("[name=save_to_sro]")
+            self.assertTrue(send.is_visible() and send.is_enabled())
+            self.assertIn("return_to=next", send.get_attribute("formaction"))
+            self.assertEqual(page.locator("#inn-note").count(), 0)
+            page.select_option("#entity_kind", "sole_proprietor")
+            self.assertTrue(send.is_hidden() and send.is_disabled())
+            page.select_option("#entity_kind", "legal_entity")
+            self.assertTrue(send.is_visible() and send.is_enabled())
+            browser.close()
+        task.status = TaskStatus.approved
+        reviewed = template.render(**context, approval_current=True, submission_card=True,
+                                   internal_card=SimpleNamespace(id=3, preparation_state="reviewed"))
+        self.assertIn('name="save_to_sro"', reviewed)
+        self.assertIn("Новая карточка организации", reviewed)
+        self.assertNotIn("Новая карточка физлица", reviewed)
+
     def test_missing_inn_allows_name_search_without_masking_source_warning(self):
         root = Path(__file__).parents[1] / "app/web/static"
         task = SimpleNamespace(

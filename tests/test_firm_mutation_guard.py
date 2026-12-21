@@ -49,10 +49,57 @@ class FirmMutationGuardTests(unittest.TestCase):
         client.settle = MagicMock()
         return client
 
+    def test_direct_authorization_requires_a_consumed_add_and_its_exact_guid(self):
+        client = self.client(operator_save_enabled=False)
+        url = BASE + "/register/firm_card.aspx?id=11111111-2222-3333-4444-555555555555"
+        client.page.url = url
+        with self.assertRaises(SroError):
+            client.authorize_new_firm_save(url)
+        client.arm_owned_firm_add()
+        self.assertFalse(client.owned_firm_add_observed())
+        _route(client, "/register/person_list.aspx", {"__EVENTTARGET": "ctl00$pContent$BtnAddPerson"}).abort.assert_called_once()
+        _route(client, "/register/firm_list.aspx", {"__EVENTTARGET": "ctl00$pContent$BtnAddFirm"}).abort.assert_called_once()
+        _route(client, "/register/firm_list.aspx", {"__EVENTTARGET": "ctl00$pContent$BtnAddPerson"})
+        self.assertTrue(client.owned_firm_add_observed())
+        for wrong in (FORM, url.replace("11111111", "22222222"), url + "&id=other"):
+            client._new_firm_form_url = wrong
+            with self.assertRaises(SroError):
+                client.authorize_new_firm_save(wrong)
+            self.assertFalse(client.operator_save_enabled)
+        client._new_firm_form_url = url
+        client.authorize_new_firm_save(url)
+        self.assertEqual(client._owned_firm_form_url, url)
+        with self.assertRaises(SroError):
+            client.authorize_new_firm_save(url)
+
+    def test_multipart_firm_save_rejects_mixed_targets_and_one_shot_replay(self):
+        client = self.client()
+        client.bind_owned_firm_form(FORM)
+        client.arm_operator_firm_save(FORM)
+        client._operator_save_request_pending = True
+
+        def post(url, fields):
+            route = MagicMock()
+            body = "".join(f'--test\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'
+                           for k, v in fields) + "--test--\r\n"
+            route.request = SimpleNamespace(
+                method="POST", url=url, headers={"content-type": "multipart/form-data; boundary=test"},
+                post_data_buffer=body.encode(), frame=client.page.main_frame,
+            )
+            client._guard_prepare_only_request(route)
+            return route
+
+        save = [("__EVENTTARGET", FIRM_SAVE_TARGET)]
+        post(FORM + "x", save).abort.assert_called_once()
+        post(FORM, save + [(FIRM_ADDRESS_SAVE_TARGET, "save")]).abort.assert_called_once()
+        post(FORM, save + save).abort.assert_called_once()
+        post(FORM, save).continue_.assert_called_once()
+        post(FORM, save).abort.assert_called_once()
+
     def test_only_firm_search_add_close_are_allowed_without_save(self):
         client = self.client()
         search = "ctl00$pContent$ctrl_search$BtnSearch"
-        add = "ctl00$pContent$BtnAddFirm"
+        add = "ctl00$pContent$BtnAddPerson"
         close = "ctl00$pContent$BtnItemFirmCancel"
         _route(client, "/register/firm_list.aspx", {"__EVENTTARGET": search}).continue_.assert_called_once()
         add_client = self.client(operator_save_enabled=False, owned_add_required=True)
@@ -68,7 +115,7 @@ class FirmMutationGuardTests(unittest.TestCase):
         for path, payload in (
             ("/register/firm_card.aspx?id=fresh-opaque", {"__EVENTTARGET": FIRM_SAVE_TARGET}),
             ("/register/firm_card.aspx?id=fresh-opaque", {"__EVENTTARGET": "ctl00$pContent$BtnOkItemFirmFinder"}),
-            ("/register/firm_list.aspx", {"__EVENTTARGET": search, "ctl00$pContent$BtnAddFirm": "Add"}),
+            ("/register/firm_list.aspx", {"__EVENTTARGET": search, "ctl00$pContent$BtnAddPerson": "Add"}),
             ("/register/firm_list.aspx", {"__EVENTTARGET": add, "__EVENTARGUMENT": "unexpected"}),
         ):
             with self.subTest(payload=payload):
@@ -78,7 +125,7 @@ class FirmMutationGuardTests(unittest.TestCase):
         client = self.client()
         with patch("sro_robot.platform.client.FIRM_PREVIEW_QUALIFIED", False):
             _route(client, "/register/firm_list.aspx", {
-                "__EVENTTARGET": "ctl00$pContent$BtnAddFirm",
+                "__EVENTTARGET": "ctl00$pContent$BtnAddPerson",
             }).abort.assert_called_once_with("blockedbyclient")
             client._new_firm_form_url = FORM
             with self.assertRaises(SroError):

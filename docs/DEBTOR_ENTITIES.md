@@ -65,7 +65,25 @@ An employee can create an internal appointment by selecting a reviewed card at
 `/assignments/new`. The employee chooses the card; there is no automatic match
 by debtor name or case number. Only eligible case-number and court values may be
 prefilled. Other appointment details remain for employee entry and review.
-Neither card review nor appointment creation invokes an external SRO operation.
+Local confirmation and appointment drafting alone do not submit a card.
+
+## Direct company submission
+
+Employees can explicitly submit a reviewed legal entity from the source review
+or its approved internal card in live mode. Sole proprietors stay on their
+separate path. Require a reviewed name, legal form and valid company INN.
+Check OGRN when supplied. The registry must confirm completed searches before
+Add. A unique matching INN and normalized name with no conflicting OGRN opens
+the existing record without editing it. Different names or conflicting OGRNs
+require reconciliation. Recheck the registry before any new attempt.
+
+Bind the employee, active session, approval and debtor revision before Add,
+then bind the returned blank GUID and baseline before filling. Save once and
+read back that record without a screenshot step. Keep an uncertain Add or
+Save for reconciliation. Only a verified existing match or saved receipt
+enables handoff from this submission to an appointment.
+See `sro_robot/scenarios/legal_card.py`, `tests.test_legal_card_adapter`
+and PostgreSQL `test_direct_company_submission`.
 
 ## Qualification boundary
 
@@ -74,9 +92,9 @@ unusual naming, and unrepresented court layouts is not established by the
 parser's syntax checks. It does not verify government registry records or
 structurally model address parts. Internal cards do not yet model multiple
 addresses, contacts, bank accounts, employees, membership, or registration
-history. Live organization/IP SRO forms, external field semantics, selectors,
-and save/readback behavior are not qualified. Preserve these limits when adding
-fields or external operations.
+history. Live company list and card controls were inspected read-only.
+New company Add and Save were tested on synthetic WebForms pages only.
+Live external writes and sole-proprietor submission remain unqualified.
 
 Implementation: `sro_robot/core/entity_extract.py`,
 `sro_robot/scenarios/entity_review.py`, and `app/services/assignments.py`.
