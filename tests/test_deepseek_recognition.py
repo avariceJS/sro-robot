@@ -132,6 +132,29 @@ class DeepSeekRecognitionTests(unittest.TestCase):
         task = Task(scenario="person_card", recognized=card_to_fields(card))
         self.assertTrue(person_submission._allowed_address(task, card))
 
+    def test_staff_registration_survives_recognition_warnings_only_for_the_approved_values(self):
+        value = "г. Учебный, д. 4"
+        label = "Адрес регистрации: " + value
+        data = fields(address=(value, value), address_kind=("registration", label))
+        for page in ("В составе судьи Примерова, рассмотрев заявление Тестова (" + label + ")",
+                     "Не удалось найти цитату на странице"):
+            with self.subTest(page=page):
+                card = deepseek._to_card(data, [page])
+                self.assert_review_only(card, value)
+                task = Task(scenario="person_card", status=TaskStatus.needs_review,
+                            recognized=card_to_fields(card), values={})
+                shown = {row.attr: row.value for row in review_fields(task)}
+                task.values = tasks._review_values(task, shown)
+                self.assertFalse(person_submission._allowed_address(task, card))
+                task.approved_by_id = 1
+                task.status = TaskStatus.approved
+                self.assertTrue(person_submission._allowed_address(task, card))
+                self.assertTrue(automatic_preparation_reason(card))
+                task.values["address_kind"] = "postal"
+                self.assertFalse(person_submission._allowed_address(task, card))
+                task.values.update(address=value + "А", address_kind="registration")
+                self.assertFalse(person_submission._allowed_address(task, card))
+
     def test_proposed_registration_is_bound_to_the_petitioner_before_review(self):
         address = "123456, Учебный край, г. Примерный, ул. Садовая, д. 4А"
         label = "адрес регистрации: " + address

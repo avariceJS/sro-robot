@@ -34,9 +34,13 @@ postal or unclassified address is shown as a note outside the registration
 input. Employee changes and clears take precedence. Existing records and
 local fallback retain their original semantics.
 
-External preparation still requires a registration. Unconfirmed model
-addresses cannot authorize an SROArbitr action. Keep the existing identity
-and approval checks. See `tests/test_deepseek_recognition.py`,
+In employee review, the registration input is authoritative. An explicit
+Save to SRO approves the displayed or edited value, including an unchanged
+proposal carrying a recognition warning. The worker checks the same employee,
+approval digest, address, registration type and bound card. A warning on a
+matching case number cannot veto this decision. A conflicting case or
+participant remains a separate identity conflict. No model proposal alone
+authorizes an external action. See `tests/test_deepseek_recognition.py`,
 `tests/test_review_candidate_template.py` and `app/services/person_submission.py`.
 
 The current review screens show the proposed fields and supporting excerpts.

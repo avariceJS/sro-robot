@@ -433,13 +433,16 @@ def person_address_note(task, value, kind, excerpt="", *, internal=False) -> str
         reason = (registration_note(original["value"], original.get("source_excerpt"))
                   if original.get("value") else original.get("warning"))
         return reason if reason in (RESIDENCE_ONLY, POSTAL_ONLY) else NO_REGISTRATION
+    saved = getattr(task, "values", None) or {}
+    if internal and kind == "registration" and saved.get("address_kind") == kind and saved.get("address") == value:
+        return ""
     if _address_comparison_key(original.get("value") or "") == _address_comparison_key(value):
         if original.get("source") == DEEPSEEK_ADDRESS:
             proposed_kind = (recognized.get("address_kind") or {}).get("value")
             if proposed_kind != "registration":
                 return {"actual": RESIDENCE_ONLY, "postal": POSTAL_ONLY}.get(proposed_kind, NO_REGISTRATION)
-            # A proposal may be reviewed and saved locally without qualifying
-            # as independently supported evidence for external submission.
+            # Show the proposal for review. Unreviewed and recovery paths
+            # still require independent evidence.
             if internal:
                 return ""
             if original.get("warning"):
@@ -481,7 +484,7 @@ def review_fields(task: Task) -> list[ReviewField]:
     return office_review_with_occurrence(task)[0]
 
 
-def matches_source_case(task: Task, shown_number: str, expected: str | None = None) -> bool:
+def matches_source_case(task: Task, shown_number: str, expected: str | None = None, *, reviewed: bool = False) -> bool:
     recorded_case = (task.recognized or {}).get("case_number")
     if recorded_case is None:
         recorded_case = {}
@@ -490,7 +493,7 @@ def matches_source_case(task: Task, shown_number: str, expected: str | None = No
     source_number = recorded_case.get("value")
     if source_number is not None and not isinstance(source_number, str):
         return False
-    if source_number and recorded_case.get("warning"):
+    if not reviewed and source_number and recorded_case.get("warning"):
         return False
     source_number = normalize_case_number(source_number or "")
     if expected is not None and (not isinstance(expected, str) or normalize_case_number(expected) != source_number):
@@ -532,7 +535,7 @@ def assert_bound_address_matches(task: Task, values: dict[str, str]) -> None:
         if not isinstance(original, str) or _address_comparison_key(original) != address:
             continue
         matches_bound_address = True
-        if (matches_source_case(task, values.get("case_number", ""), evidence["source_case_number"])
+        if (matches_source_case(task, values.get("case_number", ""), evidence["source_case_number"], reviewed=True)
                 and _matches_address_identifiers(fields, supplied)):
             return
     if matches_bound_address:

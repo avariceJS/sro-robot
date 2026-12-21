@@ -2693,6 +2693,15 @@ class WorkflowConcurrencyPostgreSQLTests(unittest.TestCase):
                         task.recognized = {"address": {"value": "г. Тестовый, ул. Примерная, д. 1",
                                            "source_excerpt": ("место жительства" if outcome == "residence" else "адрес регистрации")
                                            + ": г. Тестовый,\nул. Примерная, д. 1"}}
+                    if outcome in ("direct", "manual"):
+                        address = "г. Тестовый, ул. Примерная, д. 1"
+                        task.recognized = {
+                            "address": {"value": address, "source": "deepseek_address",
+                                        "warning": "Сверьте адрес регистрации и его принадлежность должнику",
+                                        "source_excerpt": "В составе судьи Примерова, рассмотрев заявление "
+                                                          "Тестова Ивана Петровича (адрес регистрации: " + address + ")"},
+                            "address_kind": {"value": "registration"},
+                        }
                     db.flush()
                     tasks.save_values(db, task, {
                         "last_name": "Тестов", "first_name": "Иван", "middle_name": "Петрович",

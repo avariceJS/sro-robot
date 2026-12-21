@@ -99,10 +99,18 @@ def _allowed_address(task, card) -> bool:
     dest = getattr(task, "preview_destination", None) or {}
     if dest.get("resume") and dest.get("prior_address_attempt"):
         return dest.get("address_kind") == "registration" and _correction_has_evidence(task, card)
-    return not card.address.value or (
-        card.address_kind.value == "registration"
-        and not person_address_note(task, card.address.value, card.address_kind.value)
-    )
+    address = card.address.value
+    kind = card.address_kind.value
+    if not address:
+        return True
+    if kind != "registration":
+        return False
+    # Admission and the worker verify the approval digest and actor separately.
+    # An unchanged employee-confirmed field still carries the original OCR warning.
+    values = getattr(task, "values", None) or {}
+    if getattr(task, "approved_by_id", None) and "address" in values:
+        return values["address"] == address and values.get("address_kind") == kind
+    return not person_address_note(task, address, kind)
 
 
 def prepare_address_on_create(task, card) -> bool:
@@ -330,7 +338,7 @@ def admit(db, task, user, mode: str, review_token: str, *, prepare_address: bool
         tasks.approve(db, task, user.id)
         card = card_of(task)
     if not _allowed_address(task, card):
-        raise ValueError("Откройте сверку заново. В СРО Арбитр передаём только адрес регистрации.")
+        raise ValueError("Проверьте поле «Адрес регистрации». Если в акте его нет, оставьте поле пустым.")
     missing = scenario.validate(card) + scenario.submission_blockers(card)
     if missing:
         raise ValueError("Проверьте поля для СРОАрбитра. " + ", ".join(missing))

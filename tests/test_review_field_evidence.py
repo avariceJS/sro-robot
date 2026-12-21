@@ -35,6 +35,21 @@ class ReviewFieldEvidenceTests(unittest.TestCase):
         task.status = TaskStatus.awaiting_preview
         self.assertEqual(shown()["address"].value, address)
 
+    def test_staff_can_enter_a_registration_that_was_only_an_unclassified_hint(self):
+        value = "г. Учебный, д. 12"
+        task = SimpleNamespace(scenario="person_card", status=TaskStatus.needs_review, values={},
+                               recognized={"address": {"value": value, "source_excerpt": "Адрес: " + value}})
+        def shown():
+            return next(row.value for row in review_fields(task) if row.attr == "address")
+
+        self.assertEqual(shown(), "")
+        for kind in ("actual", "postal"):
+            self.assertFalse(tasks._review_values(task, {"address": value, "address_kind": kind})["address"])
+        task.values = tasks._review_values(task, {"address": value, "address_kind": "registration"})
+        self.assertEqual(shown(), value)
+        task.values = tasks._review_values(task, {"address": "", "address_kind": "registration"})
+        self.assertEqual((shown(), task.values["address_kind"]), ("", ""))
+
     def test_worklist_participant_uses_names_without_repeating_other_document_fields(self) -> None:
         person = SimpleNamespace(
             scenario="person_card",
@@ -239,6 +254,8 @@ class ReviewFieldEvidenceTests(unittest.TestCase):
         self.assertTrue(rows["address"].warning)
         self.assertIsNotNone(automatic_preparation_reason(card))
         submission = {name: row.value for name, row in rows.items()}
+        task.recognized["case_number"]["warning"] = "Сверьте номер дела"
+        office_fields.assert_bound_address_matches(task, submission)
         for changed in (
             {"case_number": "А99-456/2026"},
             {"inn": "990014232035"},
