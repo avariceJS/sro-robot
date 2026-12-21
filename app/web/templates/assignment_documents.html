@@ -47,7 +47,7 @@
         <a href="{{ download }}" class="btn" data-variant="ghost" data-size="sm" title="{{ label }}"
            data-folder-file="{{ loop.index }}. {{ label }} — назначение {{ draft.id }}.pdf"
            {% if kind in originals %}data-original="{{ download.include_query_params(original=1) }}"{% endif %}>Скачать PDF</a>
-        {% if kind in originals %}<a href="{{ download.include_query_params(original=1) }}" class="btn" data-variant="ghost" data-size="sm" title="{{ label }}">Оригинал DOCX</a>{% endif %}
+        {% if kind in originals %}<a href="{{ download.include_query_params(original=1) }}" class="btn" data-variant="ghost" data-size="sm" title="Оригинал — {{ label }}">Скачать DOCX</a>{% endif %}
       </div>
       {% endif %}
     </li>
