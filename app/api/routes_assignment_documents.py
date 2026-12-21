@@ -159,6 +159,7 @@ def assignment_documents_page(
         "files": files,
         "originals": {kind for kind, file in files.items() if Path(file.filename).suffix.casefold() == ".docx"},
         "forms_ready": "consent" in plan and all(state == "reviewed" for kind, _, state in rows if kind != "consent"),
+        "print_requested": "eligibility" in plan and not training.active() and submission.print_requested(db, assignment_id),
         "numbered_enabled": not training.active() and person_submission.enabled() and draft.status == "ready_for_review",
         "eligibility_scope": None if training.active() else next((slot["scope"] for slot in upload_slots if slot["kind"] == "eligibility"), None),
         "sro_slots": [] if training.active() else [
@@ -270,9 +271,10 @@ def assignment_bindings(
         started = False
         prepared_url = None
 
-        def verified(result, address):
+        def verified(result, address, *, confirmed_save=False):
             # Run after closing the binding browser and releasing its account lease.
-            background.add_task(_collect_verified_forms, assignment_id, actor, session, selection.scope, address)
+            background.add_task(_collect_verified_forms, assignment_id, actor, session, selection.scope, address,
+                                confirmed_save=confirmed_save)
             return {"result": result}
 
         def snapshot():
@@ -302,6 +304,7 @@ def assignment_bindings(
                     if selection.action == "check" and submission.confirm_readback(
                             db, keys, assignment_id, actor, selection.scope, client.candidate):
                         db.commit()
+                        return verified("existing", client.candidate, confirmed_save=True)
                     return verified("existing", client.candidate)
                 if selection.action == "check":
                     if snapshot() != data:
@@ -377,7 +380,7 @@ def assignment_bindings(
                 raise documents.DocumentError("Изменились реквизиты назначения.")
             submission.confirm(db, keys, "assignment", assignment_id, actor, selection.scope)
             db.commit()
-            return verified("saved", owned)
+            return verified("saved", owned, confirmed_save=True)
         except (SroError, BrowserError, OSError, documents.DocumentError, SQLAlchemyError, HTTPException) as exc:
             db.rollback()
             if selection.action == "prepare" and prepared_url:
@@ -400,67 +403,84 @@ def receive_eligibility(
     db: Session = Depends(get_session),
 ):
     require_form_employee(selection.employee, user.id)
-    kind = "eligibility"
     if selection.first + selection.copies - 1 > 999999999:
         raise HTTPException(422, "Проверьте последний номер экземпляра.")
     with _exclusive_sro(db, user) as (actor, _, state, current):
-        started = False
+        return _receive_eligibility(db, user, assignment_id, actor, state, current, selection.scope,
+                                    selection.version, first=selection.first, copies=selection.copies)
 
-        def checked_manager():
-            draft = _require_assignment(db, assignment_id, lock=True)
-            current()
-            file = _file(db, assignment_id, kind)
-            _require_current(db, draft, kind, selection.scope, selection.version, file)
-            if file and file.scope_digest == selection.scope:
-                raise HTTPException(409, "Сведения уже есть в комплекте.")
-            manager = resolve_practitioner(draft.values.get("practitioner_reference", ""))
-            if (draft.status != "ready_for_review" or draft.values.get("workflow_mode") != "normal"
-                    or not manager or not (manager.get("registry_number") or "").strip("0")
-                    or manager["name"] != draft.values.get("practitioner")):
-                raise HTTPException(409, "Завершите назначение с проверенным управляющим.")
-            return manager
 
-        manager = checked_manager()
-        db.rollback()
-        keys = submission.print_keys(assignment_id, selection.first, selection.copies)
+def _receive_eligibility(db, user, assignment_id, actor, state, current, scope, version, *,
+                         first=None, copies=None, registry_scope=None):
+    kind = "eligibility"
+    keys = None
 
-        def authorize():
-            nonlocal started
-            if started or checked_manager() != manager:
+    def checked_manager():
+        draft = _require_assignment(db, assignment_id, lock=True)
+        current()
+        if registry_scope is not None and documents.registry_preparation(db, draft).scope != registry_scope:
+            raise HTTPException(409, "Назначение изменилось.")
+        file = _file(db, assignment_id, kind)
+        _require_current(db, draft, kind, scope, version, file)
+        if file and file.scope_digest == scope:
+            raise HTTPException(409, "Сведения уже есть в комплекте.")
+        manager = resolve_practitioner(draft.values.get("practitioner_reference", ""))
+        if (draft.status != "ready_for_review" or draft.values.get("workflow_mode") != "normal"
+                or not manager or not (manager.get("registry_number") or "").strip("0")
+                or manager["name"] != draft.values.get("practitioner")):
+            raise HTTPException(409, "Завершите назначение с проверенным управляющим.")
+        return manager
+
+    manager = checked_manager()
+    if submission.print_requested(db, assignment_id):
+        raise HTTPException(409, "Печать уже запрашивали. Сверьте результат в СРОАрбитре.")
+    db.rollback()
+
+    def authorize(number, count):
+        nonlocal keys
+        if registry_scope is not None:
+            if count != 1 or not 1 <= number <= 999999999:
                 return False
-            submission.claim(db, keys, "eligibility", assignment_id, actor, selection.scope)
-            started = True
-            return checked_manager() == manager
+        elif (number, count) != (first, copies):
+            return False
+        if keys is not None or checked_manager() != manager:
+            return False
+        reserved = submission.print_keys(assignment_id, number, count)
+        submission.claim(db, reserved, "eligibility", assignment_id, actor, scope)
+        keys = reserved
+        valid = checked_manager() == manager
+        db.rollback()
+        return valid
 
-        try:
-            with EligibilityPrintClient(state) as client:
-                filename, content = client.download_numbered(
-                    manager["name"], manager["registry_number"], selection.first, selection.copies,
-                    authorize, documents.MAX_FILE_BYTES,
-                )
-            db.rollback()
-            if not started:
-                raise SroError("Печать не подтверждена.")
-            start = _start_upload(db, user, assignment_id, kind, selection.scope, selection.version, filename, content)
-            if not start:
-                raise documents.DocumentError("Состав комплекта изменился.")
-            case_number, _, particulars = start
-            prepared = documents.prepare_document(filename, content, kind, case_number, **particulars)
-            if checked_manager() != manager:
-                raise documents.DocumentError("Изменился управляющий.")
-            submission.confirm(db, keys, "eligibility", assignment_id, actor, selection.scope)
-            _save_upload(db, actor, assignment_id, kind, selection.scope, selection.version, prepared)
-            return {"result": "received"}
-        except (SroError, BrowserError, OSError, documents.DocumentError, SQLAlchemyError, HTTPException) as exc:
-            db.rollback()
-            if started:
-                raise HTTPException(409, "Проверьте комплект и результат печати в СРОАрбитре. "
-                                    "Не запрашивайте номера повторно. Если файла нет, загрузите его вручную.") from None
-            if isinstance(exc, HTTPException):
-                raise
-            if isinstance(exc, (SroError, documents.DocumentError)):
-                raise HTTPException(409, str(exc)) from None
-            raise HTTPException(502, "Не удалось открыть форму печати в СРОАрбитре.") from None
+    try:
+        with EligibilityPrintClient(state) as client:
+            filename, content = client.download_numbered(
+                manager["name"], manager["registry_number"], first, copies,
+                authorize, documents.MAX_FILE_BYTES,
+            )
+        db.rollback()
+        if keys is None:
+            raise SroError("Печать не подтверждена.")
+        start = _start_upload(db, user, assignment_id, kind, scope, version, filename, content)
+        if not start:
+            raise documents.DocumentError("Состав комплекта изменился.")
+        case_number, _, particulars = start
+        prepared = documents.prepare_document(filename, content, kind, case_number, **particulars)
+        if checked_manager() != manager:
+            raise documents.DocumentError("Изменился управляющий.")
+        submission.confirm(db, keys, "eligibility", assignment_id, actor, scope)
+        _save_upload(db, actor, assignment_id, kind, scope, version, prepared)
+        return {"result": "received"}
+    except (SroError, BrowserError, OSError, documents.DocumentError, SQLAlchemyError, HTTPException) as exc:
+        db.rollback()
+        if keys is not None:
+            raise HTTPException(409, "Проверьте комплект и результат печати в СРОАрбитре. "
+                                "Не запрашивайте номера повторно. Если файла нет, загрузите его вручную.") from None
+        if isinstance(exc, HTTPException):
+            raise
+        if isinstance(exc, (SroError, documents.DocumentError)):
+            raise HTTPException(409, str(exc)) from None
+        raise HTTPException(502, "Не удалось открыть форму печати в СРОАрбитре.") from None
 
 
 @router.post("/from-sro", name="receive_assignment_forms")
@@ -499,8 +519,9 @@ def receive_assignment_forms(
         _sro_print_slots.release()
 
 
-def _collect_verified_forms(assignment_id: int, actor: int, session: int, scope: str, address: str) -> None:
-    """Only unnumbered forms, only empty slots, after definitive external readback."""
+def _collect_verified_forms(assignment_id: int, actor: int, session: int, scope: str, address: str,
+                            *, confirmed_save: bool = False) -> None:
+    """A historical match alone must never initiate numbered printing."""
     if training.active() or not address:
         return
     try:
@@ -515,15 +536,22 @@ def _collect_verified_forms(assignment_id: int, actor: int, session: int, scope:
                 prepared = documents.registry_preparation(db, draft)
                 if prepared.scope != scope:
                     return
+                plan = documents.document_plan(draft)
+                eligibility = None
+                if confirmed_save and "eligibility" in plan and _file(db, assignment_id, "eligibility") is None:
+                    eligibility = documents.document_scope(draft, "eligibility")
                 forms = [
                     SroFormSelection(kind=kind, scope=documents.document_scope(draft, kind), version="0")
-                    for kind in documents.document_plan(draft)
+                    for kind in plan
                     if kind in PRINT_FORMS and _file(db, assignment_id, kind) is None
                 ]
                 db.rollback()
                 if forms:
                     _receive_forms(db, user, assignment_id, prepared.docket, forms, state,
                                    verified_address=address, current=current)
+                if eligibility:
+                    _receive_eligibility(db, user, assignment_id, actor, state, current, eligibility, "0",
+                                         registry_scope=scope)
     except (HTTPException, SQLAlchemyError, documents.DocumentError, OSError):
         # The assignment is already confirmed. Missing forms can be requested separately.
         return

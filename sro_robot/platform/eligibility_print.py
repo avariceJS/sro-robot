@@ -1,4 +1,4 @@
-"""One employee-numbered export on a verified practitioner registration."""
+"""One guarded numbered export on a verified practitioner registration."""
 
 from html import unescape
 import re
@@ -142,18 +142,27 @@ class EligibilityPrintClient(PractitionerCardClient):
         if not template or row != selected:
             raise SroError("Не подтверждены шаблон и регистрация управляющего.")
         expected = {_FORM + "dd_doc_type": template, _FORM + "hidden_PrintReg_id": row}
+        proposed = first is None and copies is None
+        numbers = []
         for key, number in (("txt_start_num", first), ("txt_qty", copies)):
             field = dialog.locator("#" + _ROOT + key)
-            field.fill(str(number))
-            field.blur()
+            if not field.is_visible() or not field.is_enabled():
+                raise SroError("Параметры печати недоступны.")
+            if not proposed:
+                field.fill(str(number))
+                field.blur()
             formatted = field.input_value()
-            if not re.fullmatch(str(number) + r"(?:[,.]0+)?", formatted):
-                raise SroError("СРОАрбитр изменил номер или количество экземпляров.")
+            match = re.fullmatch(r"([1-9][0-9]{0,8})(?:[,.]0+)?", formatted)
+            if not match or (not proposed and int(match[1]) != number):
+                raise SroError("Проверьте номер и количество экземпляров.")
+            numbers.append(int(match[1]))
             expected[_FORM + key] = formatted
+        if proposed and numbers[1] != 1:
+            raise SroError("Автоматически можно запросить только один экземпляр.")
         button = dialog.locator("#" + _ROOT + "BtnOkItemPrintReg")
         if button.get_attribute("href") != f"javascript:__doPostBack('{_TARGET}','')":
             raise SroError("Не подтверждена команда печати.")
-        self._print = address, expected, authorize, byte_limit
+        self._print = address, expected, lambda: authorize(*numbers), byte_limit
         self._failure = self._file = None
         try:
             # WebForms may schedule the postback after click() returns. Keep

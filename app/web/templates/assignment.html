@@ -73,6 +73,9 @@
         <a id="assignment-sro-original" target="_blank" rel="noopener noreferrer" aria-label="Открыть снимок назначения в полном размере">
           <img id="assignment-sro-shot" alt="Заполненная форма назначения в СРОАрбитре">
         </a>
+        {% if draft.values.get('workflow_mode') == 'normal' %}
+        <p>После сохранения Office запросит выписку, письмо и один экземпляр сведений о соответствии с номером, предложенным СРОАрбитром.</p>
+        {% endif %}
         <button type="button" class="btn" data-variant="primary" id="assignment-confirm" hidden>Сохранить назначение в СРОАрбитре</button>
       </div>
     </div>

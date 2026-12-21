@@ -157,7 +157,16 @@ refusal has its own extract and letter. After a successful assignment Save
 and readback or a verified match in SROArbitr, Office requests the two
 unnumbered forms in the background. The job checks the employee session,
 saved scope and exact verified card URL. It fills empty slots only, leaves
-files pending review, and never starts numbered printing or sends files.
+files pending review and never sends files. A confirmed candidate Save also
+starts one eligibility export. This includes first reconciliation of the
+same staff member's previously unconfirmed Save. A historical match, preview,
+training session or refusal cannot trigger that export. The server reads
+the proposed first number and count after selecting the exact template.
+It accepts one copy with a positive integral number of at most nine digits.
+It never increments a repeated proposal or substitutes another number.
+The assignment and number must both be claimed before dispatch. A collision
+leaves the other forms intact. If a request may already have reached the
+vendor, reconcile and attach the original without reprinting.
 Closing the browser does not cancel the server request. If interrupted,
 use the package to retrieve missing forms without repeating Save.
 In **Получить формы из СРОАрбитр**, select the extract, the configured cover
@@ -169,8 +178,9 @@ identified, use its existing print menu and upload the originals manually.
 A present file for the current document scope remains in the package.
 
 The print menu distinguishes candidate and refusal forms and lists one shared
-cover for Krasnodar, Dagestan and Arkhangelsk. For a completed candidate, enter the allocated
-first number and copy count in the eligibility slot. These are separate from
+cover for Krasnodar, Dagestan and Arkhangelsk. If no eligibility request has
+been dispatched, staff can enter an independently allocated first number
+and copy count in the eligibility slot. These are separate from
 the outgoing document number. A single registration row, verified name and
 register number, exact template **информация о соответствии_1л** and matching
 posted values are required. The server imports the returned original and

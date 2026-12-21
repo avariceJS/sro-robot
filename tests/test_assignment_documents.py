@@ -101,6 +101,7 @@ class AssignmentDocumentTests(unittest.TestCase):
             patch.object(documents, "registry_preparation", return_value=SimpleNamespace(
                 scope="verified", docket=self.draft.case_number)),
             patch.object(routes, "_receive_forms") as receive,
+            patch.object(routes, "_receive_eligibility") as numbered,
         ):
             session.return_value.__enter__.return_value = db
             lease.return_value.__enter__.return_value = (12, 8, b"session", Mock())
@@ -114,8 +115,17 @@ class AssignmentDocumentTests(unittest.TestCase):
             self.assertEqual(receive.call_args.kwargs["verified_address"], "address")
             self.assertEqual([(form.kind, form.version) for form in receive.call_args.args[4]],
                              [("cover_krasnodar", "0")])
+            numbered.assert_not_called()
+            routes._collect_verified_forms(2, 12, 8, "verified", "address", confirmed_save=True)
+            numbered.assert_called_once()
+            self.assertEqual(numbered.call_args.args[-2:], (documents.document_scope(self.draft, "eligibility"), "0"))
+            self.assertEqual(numbered.call_args.kwargs["registry_scope"], "verified")
+            numbered.reset_mock()
+            with patch.object(routes, "_file", return_value=object()):
+                routes._collect_verified_forms(2, 12, 8, "verified", "address", confirmed_save=True)
             self.draft.values["workflow_mode"] = "refusal"
-            routes._collect_verified_forms(2, 12, 8, "verified", "address")
+            routes._collect_verified_forms(2, 12, 8, "verified", "address", confirmed_save=True)
+            numbered.assert_not_called()
             self.assertEqual([form.kind for form in receive.call_args.args[4]], ["refusal_extract", "refusal_cover"])
 
     def test_numbered_print_reopens_only_after_a_preflight_validation_error(self):

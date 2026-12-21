@@ -269,8 +269,31 @@ class BindingTests(unittest.TestCase):
                 _, content = client.download_numbered("Тест", "42", 45, 1, authorize, 100)
             self.assertEqual(content, b"%PDF-1.6")
             self.assertIsNone(client._print)
-            authorize.assert_called_once_with()
+            authorize.assert_called_once_with(45, 1)
             fetch.assert_called_once_with(max_redirects=0, max_retries=0, timeout=30_000)
+            authorize.reset_mock()
+            fetch.reset_mock()
+            client.page.close()
+            client.page = browser.new_page(offline=True, service_workers="block")
+            client.page.route("**/*", handle)
+            client.page.goto(PERSON)
+            start = client.page.locator("#" + root + "txt_start_num")
+            qty = client.page.locator("#" + root + "txt_qty")
+            with patch.object(client, "_dialog", return_value=(PERSON, GUID)):
+                for number, copies in [("", "1"), ("0", "1"), ("1.5", "1"), ("1000000000", "1"),
+                                       ("23", "2"), ("23", ""), ("23", "1,01")]:
+                    start.fill(number)
+                    qty.fill(copies)
+                    with self.assertRaises(SroError):
+                        client.download_numbered("Тест", "42", None, None, authorize, 100)
+                authorize.assert_not_called()
+                fetch.assert_not_called()
+                start.fill("123,00")
+                qty.fill("1.00")
+                _, content = client.download_numbered("Тест", "42", None, None, authorize, 100)
+                self.assertEqual(content, b"%PDF-1.6")
+                authorize.assert_called_once_with(123, 1)
+                fetch.assert_called_once()
             browser.close()
 
     def test_printer_only_claims_the_mapped_numbered_post_once(self):
@@ -446,6 +469,7 @@ class SubmissionTests(unittest.TestCase):
         self.assertEqual(self.submit("save", preview["token"]), {"result": "saved"})
         self.assertEqual(len(self.background.tasks), 1)
         self.assertEqual(self.background.tasks[0].args, (1, 1, 1, self.scope, URL))
+        self.assertTrue(self.background.tasks[0].kwargs["confirmed_save"])
         self.writer.prepare_owned.assert_called_once_with(URL)
         self.writer.prepare_new.assert_called_once()
         save_claim.assert_called_once()
@@ -503,6 +527,7 @@ class SubmissionTests(unittest.TestCase):
         self.writer.prepare_new.assert_not_called()
         self.writer.save_prepared.assert_not_called()
         self.assertEqual(len(self.background.tasks), 1)
+        self.assertFalse(self.background.tasks[0].kwargs["confirmed_save"])
         self.background.tasks.clear()
         self.writer.candidate = None
 
@@ -550,11 +575,70 @@ class SubmissionTests(unittest.TestCase):
                             scope=self.scope, prepared_url=URL, save_started_at=True, confirmed_at=None),
         ]
         self.assertEqual(self.submit("check"), {"result": "existing"})
+        self.assertTrue(self.background.tasks[0].kwargs["confirmed_save"])
         self.writer.verify_saved.assert_called_once_with(owned=URL)
         self.db.execute.assert_called_once()
         self.db.commit.assert_called_once()
         self.writer.prepare_new.assert_not_called()
         self.writer.save_prepared.assert_not_called()
+
+    def test_confirmed_collection_claims_proposed_number_once_even_when_response_is_lost(self):
+        routes = self.routes
+        self.patch(routes, "SessionLocal").return_value.__enter__.return_value = self.db
+        self.patch(routes.training, "active").return_value = False
+        self.patch(routes, "_file").side_effect = lambda db, aid, kind: None if kind == "eligibility" else object()
+        self.patch(routes.documents, "document_scope").return_value = "b" * 64
+        self.patch(routes, "_require_current")
+        self.patch(routes, "resolve_practitioner").return_value = self.manager
+        self.patch(routes, "_start_upload").return_value = (DOCKET, 1, {})
+        prepare = self.patch(routes.documents, "prepare_document")
+        store = self.patch(routes, "_save_upload")
+        receive = self.patch(routes, "_receive_forms")
+        browser = self.patch(routes, "EligibilityPrintClient")
+        download = browser.return_value.__enter__.return_value.download_numbered
+        engine = create_engine("sqlite://")
+        self.addCleanup(engine.dispose)
+        AssignmentSroEffect.__table__.create(engine)
+        with Session(engine) as receipts:
+            self.db.scalar.side_effect = receipts.scalar
+            self.db.add.side_effect = receipts.add
+            self.db.execute.side_effect = receipts.execute
+            self.db.commit.side_effect = receipts.commit
+            self.db.rollback.side_effect = receipts.rollback
+            store.side_effect = lambda *args: receipts.commit()
+
+            def collect(aid):
+                routes._collect_verified_forms(aid, 1, 1, self.scope, URL, confirmed_save=True)
+
+            def issue(name, registration, first, copies, authorize, limit):
+                self.assertEqual((name, registration, first, copies), (self.manager["name"], "1", None, None))
+                self.assertFalse(authorize(123, 2))
+                self.assertTrue(authorize(123, 1))
+                self.assertFalse(authorize(123, 1))
+                raise SroError("lost")
+
+            download.side_effect = issue
+            collect(1)
+            collect(1)
+            download.assert_called_once()
+            for key in submission.print_keys(1, 123, 1):
+                self.assertIsNone(receipts.get(AssignmentSroEffect, key).confirmed_at)
+            receipts.expunge_all()
+            collect(2)  # Same number is blocked across assignments.
+            self.assertFalse(submission.print_requested(receipts, 2))
+            store.assert_not_called()
+
+            def success(name, registration, first, copies, authorize, limit):
+                self.assertTrue(authorize(124, 1))
+                return "official.pdf", b"official"
+
+            download.side_effect = success
+            collect(2)
+            receive.assert_not_called()
+            prepare.assert_called_once_with("official.pdf", b"official", "eligibility", DOCKET)
+            store.assert_called_once_with(self.db, 1, 2, "eligibility", "b" * 64, "0", prepare.return_value)
+            for key in submission.print_keys(2, 124, 1):
+                self.assertIsNotNone(receipts.get(AssignmentSroEffect, key).confirmed_at)
 
     def test_numbered_receipt_and_file_share_commit_and_refuse_stale_catalogue(self):
         routes = self.routes
@@ -569,7 +653,8 @@ class SubmissionTests(unittest.TestCase):
         request = routes.NumberedRequest(scope=self.scope, first=41, copies=2, version="0")
 
         def issue(*args):
-            self.assertTrue(args[4]())
+            self.assertFalse(args[4](42, 2))
+            self.assertTrue(args[4](41, 2))
             self.db.commit.assert_called_once()
             return "test.pdf", b"test"
 

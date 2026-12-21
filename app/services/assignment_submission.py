@@ -139,6 +139,12 @@ def start_prepared_save(db, keys, assignment_id, user_id, scope, owned):
     db.commit()
 
 
+def print_requested(db, assignment_id):
+    return db.scalar(select(AssignmentSroEffect.key).where(
+        AssignmentSroEffect.key == digest("eligibility", assignment_id)
+    )) is not None
+
+
 def print_keys(assignment_id, first, copies):
     return [digest("eligibility", assignment_id)] + [
         digest("eligibility-number", n) for n in range(first, first + copies)
