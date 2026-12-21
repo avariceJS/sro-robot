@@ -1309,7 +1309,7 @@
       runRefreshes();
     }
 
-    function showResults(id, justUploaded = false) {
+    function showResults(id, justUploaded = false, position = 0) {
       if (!validBatch(id)) return;
       container.querySelector(`[data-batch="${id}"]`)?.remove();
       const panel = document.createElement("div");
@@ -1322,7 +1322,7 @@
       close.setAttribute("aria-label", "Скрыть результаты загрузки");
       close.onclick = () => { panel.remove(); storeBatch(id, null); };
       panel.append(list, close);
-      container.prepend(panel);
+      container.insertBefore(panel, container.children[position] || null);
 
       let last = "";
       let timer;
@@ -1339,26 +1339,43 @@
           if (!response.ok) throw new Error();
           const received = await response.json();
           if (current !== generation || !panel.isConnected) return;
-          const rows = received.filter((row) => row.card_reviewed !== true);
+          const rows = received.filter((row) => row.card_reviewed !== true && row.status !== "rejected");
           if (!rows.length && received.length) {
             panel.remove();
             storeBatch(id, null);
-            if (justUploaded && !busy && !status.textContent) {
+            if (justUploaded && !busy && !status.textContent && received.every(row => row.card_reviewed)) {
               status.textContent = received.length === 1 ? "Карточка уже сохранена." : "Карточки уже сохранены.";
             }
             return;
           }
           justUploaded = false;
-          const snapshot = JSON.stringify(rows);
+          const resumeNeeded = rows.some(row => row.task_id === null);
+          const compact = rows.length > 3;
+          const overview = compact && [
+            ["В работе", rows.filter(file => ["new", "recognizing"].includes(file.status)).length],
+            ["К сверке", rows.filter(file => file.status === "needs_review").length],
+            ["Ошибки", rows.filter(file => file.status === "failed").length],
+          ].filter(([, count]) => count).map(([title, count]) => `${title}: ${count}`).join(" · ");
+          const snapshot = JSON.stringify(compact ? [rows[0].filename, rows.length, overview, resumeNeeded] : rows);
           if (snapshot !== last) {
-            list.replaceChildren(...rows.map((row) => {
+            // The batch page owns longer lists. Keep direct review links for a few remaining files.
+            list.replaceChildren(...(compact ? rows.slice(0, 1) : rows).map((row) => {
               const item = document.createElement("li");
               const name = document.createElement("strong");
-              name.textContent = row.filename;
               const label = document.createElement("span");
+              if (compact) {
+                name.textContent = `${row.filename} и ещё ${rows.length - 1}`;
+                label.textContent = overview;
+                const link = document.createElement("a");
+                link.href = `/upload-batches/${id}/work`;
+                link.textContent = "Открыть результаты";
+                item.append(name, label, link);
+                return item;
+              }
+              name.textContent = row.filename;
               label.textContent = ({
-                new: "В очереди", recognizing: "Распознаём…", needs_review: "Распознано",
-                failed: "Не удалось распознать", duplicate: "Возможный дубль", rejected: "Отклонено",
+                new: "В очереди", recognizing: "Распознаём…", needs_review: "К сверке",
+                failed: "Не удалось распознать", duplicate: "Возможный дубль",
                 approved: "Проверено", writing: "В обработке", awaiting_preview: "На проверке", done: "Готово",
               })[row.status] || "Загрузка не подтверждена";
               item.append(name, label);
@@ -1370,7 +1387,7 @@
               }
               return item;
             }));
-            if (rows.some((row) => row.task_id === null)) {
+            if (resumeNeeded) {
               const resume = document.createElement("button");
               resume.type = "button";
               resume.textContent = "Выбрать те же файлы и продолжить";
@@ -1422,14 +1439,15 @@
       for (const panel of Array.from(container.children)) {
         if (!orders.has(panel.dataset.batch)) panel.remove();
       }
-      const batches = [...orders.keys()].sort((a, b) => orders.get(a) - orders.get(b));
-      for (const id of batches) {
+      const batches = [...orders.keys()].sort((a, b) => orders.get(b) - orders.get(a));
+      for (const [position, id] of batches.entries()) {
         const panel = container.querySelector(`[data-batch="${id}"]`);
         if (panel) {
-          if (container.firstElementChild !== panel) container.prepend(panel);
+          const target = container.children[position];
+          if (target !== panel) container.insertBefore(panel, target || null);
           panel.dispatchEvent(new Event("refresh-results"));
         } else {
-          showResults(id);
+          showResults(id, false, position);
         }
       }
     }

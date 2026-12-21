@@ -11366,6 +11366,9 @@ tbody tr:hover,tbody tr:focus-within {
   margin: 0;
   padding: 16px 20px;
 }
+.mixed-batch-progress:empty {
+  display: none;
+}
 .mixed-batch-group h3 {
   margin: 0;
   font-size: 15px;
@@ -11505,7 +11508,13 @@ th[aria-sort] button,th[data-sort] button:hover {
   flex-wrap: wrap;
 }
 .batch-tools label {
+  display: grid;
+  gap: 5px;
   flex: 1 1 200px;
+  min-width: 0;
+}
+.batch-tools :is(input,select) {
+  width: 100%;
   min-width: 0;
 }
 .batch-tools label:first-child {
@@ -11517,12 +11526,53 @@ th[aria-sort] button,th[data-sort] button:hover {
 .batch-tools span:empty {
   display: none;
 }
-.role-guidance {
-  margin: 0;
-  padding: 10px 20px;
-  font-size: 14px;
-  background: var(--warn-bg);
-  color: var(--warning);
+.mixed-batch-row-title strong,.batch-receipts td {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.mixed-batch-row[data-state=approved] .mixed-batch-state {
+  color: var(--success);
+}
+.mixed-batch-row[data-state=needs_review] .mixed-batch-state {
+  color: var(--review);
+}
+@media (max-width: 800px) {
+  .batch-receipts :is(table,tbody) {
+    display: block;
+    min-width: 0;
+  }
+  .batch-receipts thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+    border-width: 0;
+  }
+  .batch-receipts tr {
+    display: grid;
+    padding: 12px 0;
+    gap: 6px;
+    border-bottom: 1px solid var(--border);
+  }
+  .batch-receipts td {
+    display: block;
+    padding: 0;
+    white-space: normal;
+    border: 0;
+  }
+  .batch-receipts td[data-label] {
+    display: grid;
+    grid-template-columns: 90px minmax(0,1fr);
+    gap: 6px;
+  }
+  .batch-receipts td[data-label]::before {
+    content: attr(data-label);
+    color: var(--office-muted);
+  }
 }
 .role-check {
   font-size: 13px;

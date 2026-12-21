@@ -65,9 +65,11 @@ test("applicant rows show assignment needs without SRO preparation language", ()
   assert.equal(mixedBatches.assignmentStatusText({ reason: "explicit_person_debtor", assignment_url: "/assignments/3" }), "");
 });
 
-test("recognition-only preview status does not imply SRO photos or save", () => {
-  assert.equal(mixedBatches.recognitionStatusText({ status: "awaiting_preview" }), "Распознано; поля требуют проверки");
-  assert.equal(mixedBatches.recognitionStatusText({ status: "recognizing" }), "Распознаётся");
+test("recognition lists distinguish pending review, approval and closed documents without claiming an SRO write", () => {
+  for (const [status, label] of Object.entries({
+    recognizing: "Распознаётся", needs_review: "К сверке", awaiting_preview: "К сверке", writing: "К сверке",
+    approved: "Данные проверены", rejected: "Отклонено", duplicate: "Найден дубль", done: "Обработка завершена",
+  })) assert.equal(mixedBatches.recognitionStatusText({ task_id: 12, status }), label);
 });
 
 test("save confirmation includes the exact selected count", () => {

@@ -1202,6 +1202,22 @@ class AssignmentDraftRouteTests(unittest.TestCase):
                     expect(copied.get_by_role("link", name="Сверка", exact=True)).to_have_attribute(
                         "href", "/intake-history?source=kad")
 
+                    if method == "paste":
+                        progress.extend({"filename": f"more-{n}.png", "task_id": n, "status": "needs_review"}
+                                        for n in range(12, 40))
+                        progress[-1]["status"] = "failed"
+                        copied.reload()
+                        results = copied.locator(".registry-results")
+                        expect(results.locator("li")).to_have_count(1)
+                        expect(results).to_contain_text("К сверке: 29 · Ошибки: 1")
+                        expect(results.get_by_role("link", name="Открыть результаты")).to_have_attribute(
+                            "href", f"/upload-batches/{batch}/work")
+                        for item in progress[4:]:
+                            item["status"] = "rejected"
+                        copied.reload()
+                        expect(results.locator("li a")).to_have_count(2)
+                        expect(results).not_to_contain_text("more-")
+
                     # Legacy IDs are imported when an old tab next loads this page.
                     slot = "sro-registry-uploads:7:organizations"
                     page.evaluate("key => sessionStorage.setItem(key, 'b'.repeat(32))", slot)

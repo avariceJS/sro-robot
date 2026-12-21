@@ -84,6 +84,7 @@ tbody tr:hover,tbody tr:focus-within { background: var(--muted); }
 .mixed-batch-folders,.record-index { margin-bottom: 20px; }
 .mixed-batch { padding: 0; }
 .mixed-batch-progress,.mixed-batch-toolbar { margin: 0; padding: 16px 20px; }
+.mixed-batch-progress:empty { display: none; }
 .mixed-batch-group h3 { margin: 0; font-size: 15px; padding: 12px 20px; background: var(--muted); border-top: 1px solid var(--border); }
 .mixed-batch-row,.mixed-batch-row-head { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); align-items: center; gap: 8px 18px; }
 .mixed-batch-row { grid-template-columns: minmax(0,2fr) minmax(0,1fr); border-top: 1px solid var(--border); padding: 14px 20px; font-size: 14px; }
@@ -125,11 +126,22 @@ th[aria-sort=ascending] button::after { content: "↑"; }
 th[aria-sort=descending] button::after { content: "↓"; }
 th[aria-sort] button,th[data-sort] button:hover { color: var(--office-accent); }
 .batch-tools { display: flex; padding: 18px 20px 0; gap: 12px; align-items: end; flex-wrap: wrap; }
-.batch-tools label { flex: 1 1 200px; min-width: 0; }
+.batch-tools label { display: grid; gap: 5px; flex: 1 1 200px; min-width: 0; }
+.batch-tools :is(input,select) { width: 100%; min-width: 0; }
 .batch-tools label:first-child { flex-grow: 3; }
 .batch-tools span { padding-bottom: 8px; }
 .batch-tools span:empty { display: none; }
-.role-guidance { margin: 0; padding: 10px 20px; font-size: 14px; background: var(--warn-bg); color: var(--warning); }
+.mixed-batch-row-title strong,.batch-receipts td { min-width: 0; overflow-wrap: anywhere; }
+.mixed-batch-row[data-state=approved] .mixed-batch-state { color: var(--success); }
+.mixed-batch-row[data-state=needs_review] .mixed-batch-state { color: var(--review); }
+@media (max-width: 800px) {
+  .batch-receipts :is(table,tbody) { display: block; min-width: 0; }
+  .batch-receipts thead { @apply sr-only; }
+  .batch-receipts tr { display: grid; padding: 12px 0; gap: 6px; border-bottom: 1px solid var(--border); }
+  .batch-receipts td { display: block; padding: 0; white-space: normal; border: 0; }
+  .batch-receipts td[data-label] { display: grid; grid-template-columns: 90px minmax(0,1fr); gap: 6px; }
+  .batch-receipts td[data-label]::before { content: attr(data-label); color: var(--office-muted); }
+}
 .role-check { font-size: 13px; font-weight: 560; color: var(--warning); }
 .mixed-batch-actions .review-link { font-weight: 610; }
 .mixed-batch-actions a:not(.review-link) { color: var(--office-muted); }

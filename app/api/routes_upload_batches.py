@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import re
 import secrets
@@ -247,6 +248,7 @@ def upload_batch_work_page(
             "operations": operations,
             "missing_chunks": [chunk for chunk in state["chunks"] if not chunk["accepted"]],
             "mixed": mixed,
+            "initial_state": json.dumps(mixed, ensure_ascii=False, separators=(",", ":")),
             "mixed_all_counts": mixed_all["counts"],
             "mixed_api_url": str(mixed_api_url),
             "selected_registry": selected_registry,
@@ -260,6 +262,7 @@ def upload_batch_work_page(
                 for rows in mixed_all["groups"].values() for row in rows
             ),
         },
+        headers={"Cache-Control": "private, no-store"},
     )
 
 

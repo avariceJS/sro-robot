@@ -4,7 +4,7 @@
      hx-trigger="every 2s"
      hx-swap="outerHTML"
      {% endif %}>
-  {% if operation_ids %}
+  {% if operation_ids|length > 1 %}
   <p class="worklist-note" role="status">Пакет загрузки · операций: {{ operation_ids|length }}</p>
   {% endif %}
 
@@ -64,14 +64,14 @@
             {% if intake_query %}{% set task_link = task_link.include_query_params(intake=intake_query) %}{% endif %}
             <a class="primary-link" id="task-dashboard-open-{{ row.task.id }}" href="{{ task_link }}">{{ 'Проверить' if row.task.status == 'needs_review' else 'Открыть' }}</a>
             {% if row.internal_card_id %}
-            <a href="{{ url_for('debtor_card_page', debtor_id=row.internal_card_id) }}">Внутренняя карточка</a>
+            <a href="{{ url_for('debtor_card_page', debtor_id=row.internal_card_id) }}">{{ 'Данные документа' if row.task.status == 'rejected' and row.internal_card_state == 'prepared' else 'Внутренняя карточка' }}</a>
             {% elif row.preparation_reason == "possible_duplicate" and row.possible_card_id %}
             <a href="{{ url_for('debtor_card_page', debtor_id=row.possible_card_id) }}">Проверить возможный дубль</a>
             {% endif %}
             {% if row.assignment_id %}<a href="{{ url_for('assignment_page', assignment_id=row.assignment_id) }}">Назначение</a>{% endif %}
             {% if row.can_reject %}<a class="muted" href="{{ url_for('task_confirm_reject', task_id=row.task.id).include_query_params(from_list='1', **worklist_query) }}">Отклонить…</a>{% endif %}
           </div>
-          {% if row.internal_card_id and row.internal_card_state == "prepared" and row.task.status != "needs_review" %}<small>Подготовлена, требуется проверка</small>
+          {% if row.internal_card_id and row.internal_card_state == "prepared" and row.task.status == "approved" %}<small>Карточку нужно проверить</small>
           {% elif row.internal_card_id and row.internal_card_state == "reviewed" %}<small>Проверена сотрудником</small>{% endif %}
         </td>
       </tr>

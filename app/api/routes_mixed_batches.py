@@ -5,7 +5,6 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
@@ -15,7 +14,7 @@ from sqlalchemy.orm import Session
 from ..db.base import get_session
 from ..db.models import AssignmentDraft, Event, MixedBatchPrepareIntent, Task, TaskStatus, UploadTransportBatch, User
 from ..settings import settings
-from ..services import batch_actions, fields, mixed_intake, tasks, upload_transport
+from ..services import batch_actions, mixed_intake, tasks, upload_transport
 from ..workers.queues import QueueUnavailable, enqueue_sro_durable_save, enqueue_sro_form_preview
 from .deps import current_user, require_form_employee
 
@@ -97,20 +96,10 @@ def mixed_batch_state(db: Session, batch_id: str, user_id: int) -> dict:
             row["status"] = display_task.status.value if display_task is not None else None
             row["task_url"] = f"/tasks/{display_task.id}?registry={registry}" if display_task is not None else None
             row["source_url"] = f"/tasks/{display_task.id}/document" if display_task is not None else None
-            row["source_preview_url"] = (
-                f"/tasks/{display_task.id}/document/preview"
-                if display_task is not None and display_task.document_id is not None else None
-            )
-            row["preview_url"] = row["task_url"]
             row["screenshots"] = [
                 {"url": f"/tasks/{display_task.id}/shot/{index}", "alt": f"Снимок формы {index + 1}"}
                 for index, _ in enumerate(display_task.screenshots or [])
             ] if display_task is not None else []
-            review_rows = fields.review_fields(display_task) if display_task is not None else []
-            row["data_summary"] = "\n".join(
-                f"{field.title}: {field.value[:512]}"
-                for field in review_rows if field.value
-            )
             intent = intents_by_index.get(row["file_index"])
             row["prepare_status"] = intent.status if intent is not None else "not_requested"
             owned_add_state = getattr(task, "owned_add_state", None) if task is not None else None
@@ -130,7 +119,8 @@ def mixed_batch_state(db: Session, batch_id: str, user_id: int) -> dict:
                 row["reason"] in {
                     "explicit_person_debtor", "explicit_entity_debtor", "review_person_candidate",
                 }
-                and (task is None or task.approved_by_id is None)
+                and display_task is not None and display_task.approved_by_id is None
+                and display_task.status in (TaskStatus.needs_review, TaskStatus.writing, TaskStatus.awaiting_preview)
             )
             if owned_add_state == "unknown":
                 technical_state = "add_unknown"
@@ -247,7 +237,6 @@ def mixed_batch_state(db: Session, batch_id: str, user_id: int) -> dict:
                 "Кандидат неполон; проверьте поля по источнику" if fresh_eligibility["reason"] == "proposal_incomplete" else
                 "Уточните роль или проверьте текущее состояние задания"
             )
-            row["source_kind"] = Path(row["filename"]).suffix.casefold()
             if settings.sro_recognition_only:
                 row["can_prepare"] = False
                 row["prepare_retry"] = False
@@ -309,7 +298,7 @@ def filtered_mixed_batch_state(state: dict, registry: str | None) -> dict:
     if registry is None:
         return state
     rows = state["groups"][registry]
-    return {**state, "groups": {registry: rows}, "counts": {registry: len(rows)},
+    return {**state, "groups": {registry: rows}, "counts": {registry: len(rows)}, "all_counts": state["counts"],
             "total": len(rows), "registry": registry}
 
 

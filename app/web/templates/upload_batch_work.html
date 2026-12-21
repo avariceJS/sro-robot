@@ -1,11 +1,14 @@
 {% extends "base.html" %}
 {% block title %}Партия загрузки — СРО-робот{% endblock %}
 {% block content %}
-<p><a href="{{ url_for('tasks_page').include_query_params(registry='mixed') }}#document-upload">← Общая загрузка</a></p>
 <section class="page-heading app-page-heading">
   <div>
     <h1 id="mixed-batch-title">Результаты загрузки</h1>
-    <p>{% if operations %}Принято частей: {{ operations|length }} из {{ batch.chunk_count }}.{% else %}В этой партии пока нет принятых частей.{% endif %}</p>
+    {% if batch.chunk_count > 1 or missing_chunks %}<p>{% if operations %}Принято частей: {{ operations|length }} из {{ batch.chunk_count }}.{% else %}В этой партии пока нет принятых частей.{% endif %}</p>{% endif %}
+  </div>
+  <div class="actions">
+    <a class="quiet-link" href="{{ url_for('intake_history_page') }}">{{ icon('history') }}История загрузок</a>
+    <a class="btn" data-variant="outline" href="{{ url_for('tasks_page').include_query_params(registry='mixed') }}#document-upload">{{ icon('plus') }}Загрузить ещё</a>
   </div>
 </section>
 
@@ -22,37 +25,17 @@
 </div>
 {% endif %}
 
-{% if not selected_registry and operations %}
-<details class="panel">
-  <summary>Квитанции загрузки</summary>
-  <div class="table-container"><table class="table">
-  <thead><tr><th>Часть</th><th>Принята</th><th>Сотрудник</th><th>Файлы</th><th>Задания</th></tr></thead>
-  <tbody>
-    {% for operation in operations %}
-    <tr>
-      <td>{{ operation.index + 1 }}</td>
-      <td>{{ operation.accepted_at.strftime('%d.%m.%Y %H:%M') if operation.accepted_at.strftime is defined else operation.accepted_at }}</td>
-      <td>{{ operation.accepted_by }}</td>
-      <td><ul>{% for filename in operation.files %}<li>{{ filename }}</li>{% endfor %}</ul></td>
-      <td><a class="btn" data-variant="primary" href="{{ operation.tasks_url }}" data-operation-id="{{ operation.operation_id }}">Открыть задания операции #{{ operation.operation_id }}</a>
-        {% if operation.parent_tasks_url %}<br><small>Повтор обработки для <a href="{{ operation.parent_tasks_url }}" data-parent-operation-id="{{ operation.parent_operation_id }}">исходной операции #{{ operation.parent_operation_id }}</a></small>{% endif %}
-      </td>
-    </tr>
-    {% endfor %}
-  </tbody>
-</table></div>
-</details>
-{% endif %}
-
 {% if mixed %}
 <nav class="mixed-batch-folders" aria-label="Папки этой партии">
   <a href="{{ url_for('upload_batch_work_page', batch_id=batch.id) }}"{% if not selected_registry %} aria-current="page"{% endif %}>Все документы</a>
-  <a href="{{ url_for('upload_batch_work_page', batch_id=batch.id).include_query_params(registry='persons') }}"{% if selected_registry == 'persons' %} aria-current="page"{% endif %}>Физические лица · {{ mixed_all_counts.persons }}</a>
-  <a href="{{ url_for('upload_batch_work_page', batch_id=batch.id).include_query_params(registry='organizations') }}"{% if selected_registry == 'organizations' %} aria-current="page"{% endif %}>Юридические лица и ИП · {{ mixed_all_counts.organizations }}</a>
-  <a href="{{ url_for('upload_batch_work_page', batch_id=batch.id).include_query_params(registry='assignments') }}"{% if selected_registry == 'assignments' %} aria-current="page"{% endif %}>Назначения · {{ mixed_all_counts.assignments }}</a>
+  {% for key, title in [('persons','Физические лица'),('organizations','Юридические лица и ИП'),('assignments','Назначения')] %}
+  <a href="{{ url_for('upload_batch_work_page', batch_id=batch.id).include_query_params(registry=key) }}"
+     data-folder="{{ key }}" data-title="{{ title }}"{% if selected_registry == key %} aria-current="page"{% endif %}>{{ title }} · {{ mixed_all_counts[key] }}</a>
+  {% endfor %}
 </nav>
 <section class="mixed-batch" id="mixed-batch"
          data-employee="{{ user.id }}"
+         data-initial-state="{{ initial_state }}"
          data-batch-id="{{ mixed.batch_id }}"
          data-api-url="{{ mixed_api_url }}"
          data-prepare-url="{{ mixed_prepare_url }}"
@@ -65,7 +48,9 @@
     <label>Поиск в партии<input class="input" type="search" data-batch-query placeholder="Имя файла" autocomplete="off"></label>
     <label>Состояние<select class="select" data-batch-filter>
       <option value="">Все документы</option>
-      <option value="needs_review">Требуют проверки</option>
+      <option value="needs_review">К сверке</option>
+      <option value="approved">Проверены</option>
+      <option value="rejected">Отклонены</option>
       <option value="pending">Ожидают обработки</option>
       <option value="failed">Ошибки</option>
     </select></label>
@@ -76,6 +61,28 @@
   <div data-mixed-content aria-live="polite"></div>
 </section>
 <script src="{{ url_for('static', path='mixed-batches.js') }}?v={{ review_asset_versions.get('mixed-batches.js', '') }}" defer></script>
+{% endif %}
+
+{% if not selected_registry and operations %}
+<details class="panel">
+  <summary>Квитанции загрузки</summary>
+  <div class="table-container batch-receipts"><table class="table">
+  <thead><tr><th>Часть</th><th>Принята</th><th>Сотрудник</th><th>Файлы</th><th>Задания</th></tr></thead>
+  <tbody>
+    {% for operation in operations %}
+    <tr>
+      <td data-label="Часть">{{ operation.index + 1 }}</td>
+      <td data-label="Принята">{{ operation.accepted_at.strftime('%d.%m.%Y %H:%M') if operation.accepted_at.strftime is defined else operation.accepted_at }}</td>
+      <td data-label="Сотрудник">{{ operation.accepted_by }}</td>
+      <td data-label="Файлы"><ul>{% for filename in operation.files %}<li>{{ filename }}</li>{% endfor %}</ul></td>
+      <td><a class="btn" data-variant="primary" href="{{ operation.tasks_url }}" data-operation-id="{{ operation.operation_id }}">Открыть задания</a>
+        {% if operation.parent_tasks_url %}<br><small>Повтор обработки для <a href="{{ operation.parent_tasks_url }}" data-parent-operation-id="{{ operation.parent_operation_id }}">исходной операции #{{ operation.parent_operation_id }}</a></small>{% endif %}
+      </td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table></div>
+</details>
 {% endif %}
 
 {% if missing_chunks %}
@@ -97,5 +104,5 @@
   </form>
 </details>
 {% endif %}
-<script src="{{ url_for('static', path='upload-batch-work.js') }}?v={{ review_asset_versions['upload-batch-work.js'] }}" defer></script>
+{% if not missing_chunks %}<script src="{{ url_for('static', path='upload-batch-work.js') }}?v={{ review_asset_versions['upload-batch-work.js'] }}" defer></script>{% endif %}
 {% endblock %}

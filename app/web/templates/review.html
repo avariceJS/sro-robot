@@ -10,7 +10,10 @@
 {% block title %}Задание {{ task.id }} — СРО-робот{% endblock %}
 {% block content %}
 <p id="poll-warning" class="notice danger" aria-live="polite" hidden>Не удалось обновить состояние. Данные на экране могли устареть.</p>
-{% set review_editable = task.status in (TaskStatus.needs_review, TaskStatus.approved) and not review_conflict and not person_chrome_autostart %}
+{% set reviewed_card = task.status == TaskStatus.approved and approval_current and internal_card and internal_card.preparation_state == 'reviewed' %}
+{% set staged_assignment = internal_assignment and (internal_assignment.values|default({})).get('_kad_prepared') %}
+{% set source_only = reviewed_card and not (direct_save_available or open_sro_form_available or staged_assignment or review_conflict or review_conflict_dirty or internal_card_error) %}
+{% set review_editable = task.status in (TaskStatus.needs_review, TaskStatus.approved) and not source_only and not review_conflict and not person_chrome_autostart %}
 {% set registry_tasks_url = url_for('tasks_page').include_query_params(**({'registry': request.query_params.get('registry')} if request.query_params.get('registry') else {})) %}
 {% set kad_source = (task.recognized or {}).get('_kad_source_v1') %}
 {% set next_act = kad_source and pipeline and kad_notice and kad_notice.task != task.id %}
@@ -20,8 +23,9 @@
 {% set review_back_url = url_for('intake_ocr_attempts_page', operation_id=ocr_review_operation_id) %}
 {% set review_back_label = "К истории попыток OCR этой загрузки" %}
 {% elif review_intake_query %}
-{% set review_back_url = registry_tasks_url.include_query_params(intake=review_intake_query, status='needs_review') %}
-{% set review_back_label = "К проверке выбранной загрузки" %}
+{% set review_back_url = registry_tasks_url.include_query_params(intake=review_intake_query) %}
+{% if task.status == TaskStatus.needs_review %}{% set review_back_url = review_back_url.include_query_params(status='needs_review') %}{% endif %}
+{% set review_back_label = "К проверке выбранной загрузки" if task.status == TaskStatus.needs_review else "К заданиям загрузки" %}
 {% elif from_registry in ('persons', 'organizations') %}
 {% set review_back_url = '/debtors?registry=' ~ from_registry %}
 {% set review_back_label = 'К реестру физлиц' if from_registry == 'persons' else 'К реестру юрлиц и ИП' %}
@@ -359,15 +363,17 @@
       </form>
       {% endif %}
       {% if task.document %}<a class="btn" data-variant="outline" href="{{ url_for('task_document', task_id=task.id) }}">Скачать оригинал</a>{% endif %}
-      {% if internal_card and task.status == TaskStatus.rejected and internal_card.preparation_state == 'prepared' %}
-      <a class="btn" data-variant="outline" href="{{ url_for('debtor_card_page', debtor_id=internal_card.id) }}">Данные отклонённого документа</a>
-      {% elif internal_assignment and not saved_person_url and not (internal_assignment.values|default({})).get('_kad_prepared') %}
+      {% set rejected_document = internal_card and task.status == TaskStatus.rejected and internal_card.preparation_state == 'prepared' %}
+      {% set show_assignment = internal_assignment and not saved_person_url and not staged_assignment %}
+      {% if internal_card and (rejected_document or reviewed_card or not (show_assignment or previous_kad_assignment)) %}
+      <a class="btn" data-variant="outline" href="{{ url_for('debtor_card_page', debtor_id=internal_card.id) }}">{{ 'Данные отклонённого документа' if rejected_document else 'Карточка должника' }}</a>
+      {% endif %}
+      {% if not rejected_document %}
+      {% if show_assignment %}
       <a class="btn" data-variant="outline" href="{{ url_for('assignment_page', assignment_id=internal_assignment.id) }}"{% if person_chrome_autostart %} data-after-preview{% endif %}>Открыть назначение</a>
       {% elif previous_kad_assignment %}
       <a class="btn" data-variant="outline" href="{{ url_for('assignment_page', assignment_id=previous_kad_assignment) }}">Открыть назначение по предыдущей версии PDF</a>
-      {% elif internal_card %}
-      <a class="btn" data-variant="outline" href="{{ url_for('debtor_card_page', debtor_id=internal_card.id) }}">Карточка должника</a>
-      {% if kad_blank_token and not internal_assignment and not review_editable %}
+      {% elif internal_card and kad_blank_token and not internal_assignment and not review_editable %}
       <form method="post" action="{{ url_for('link_assignment_to_debtor', task_id=task.id, debtor_id=internal_card.id) }}"{% if person_chrome_autostart %} data-after-preview{% endif %}>
         <input type="hidden" name="employee" value="{{ user.id }}">
         <input type="hidden" name="kad_blank_token" value="{{ kad_blank_token }}">
@@ -593,12 +599,12 @@
   <h2 id="review-fields-heading">Не удалось распознать документ</h2>
   {{ failure_panel }}
   {% else %}
-  <h2 id="review-fields-heading">{{ 'Данные должника' if task.scenario in ('person_card', 'entity_review') else 'Распознанные поля' }}</h2>
+  <h2 id="review-fields-heading">{{ 'Данные при сверке' if source_only else 'Данные должника' if task.scenario in ('person_card', 'entity_review') else 'Распознанные поля' }}</h2>
   {% set uncertain_role = preparation_reason in ("debtor_role_uncertain", "field_role_uncertain") %}
-  {% if uncertain_role or (review_editable and kad_check and kad_check.check_owner) %}
+  {% if review_editable and (uncertain_role or (kad_check and kad_check.check_owner)) %}
   <p class="kad-review-tips" role="status">Проверьте, что реквизиты относятся к должнику.</p>
   {% endif %}
-  {% if appointment_source_available|default(false) and not internal_assignment and not previous_kad_assignment and not related_kad_task %}
+  {% if not reviewed_card and appointment_source_available|default(false) and not internal_assignment and not previous_kad_assignment and not related_kad_task %}
   <p><a href="{{ url_for('new_assignment_page').include_query_params(task_id=task.id) }}">Выбрать проверенную карточку для назначения</a></p>
   {% endif %}
   {% if hearing_before_act|default(false) %}
@@ -746,7 +752,7 @@
     {% set review_action = (url_for('approve_internal_debtor_card', task_id=task.id) if debtor_review else url_for('task_approve', task_id=task.id)).include_query_params(**review_query) %}
     {% set advance_action = review_action.include_query_params(return_to='next') if pipeline else review_action %}
     {% set local_action = advance_action if pipeline else review_action.include_query_params(return_to='queue' if kad_source and not from_registry else 'card') %}
-    {% set can_prepare_assignment = debtor_review and not matching_debtor and not previous_kad_assignment and not related_kad_task and (not internal_assignment or (internal_assignment.values|default({})).get('_kad_prepared')) %}
+    {% set can_prepare_assignment = debtor_review and not matching_debtor and not previous_kad_assignment and not related_kad_task and (not internal_assignment or staged_assignment) %}
     {% set act_evidence = (internal_assignment.values|default({})).get('_appointment_source_values') if internal_assignment else appointment_source_available|default(false) %}
     {% set assignment_needs_act_check = can_prepare_assignment and kad_source and not act_evidence %}
     {% macro confirm_review(variant) -%}

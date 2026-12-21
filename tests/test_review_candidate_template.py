@@ -258,6 +258,32 @@ class ReviewCandidateTemplateTests(unittest.TestCase):
             self.assertNotIn('под снимками', html)
             self.assertNotIn('name="save_address_only"', html)
 
+    def test_reviewed_source_links_to_the_current_card_without_repeating_approval(self):
+        context = dict(
+            task=SimpleNamespace(id=16, status=TaskStatus.approved, scenario="person_card", document=None,
+                                 approved_by_id=1, browser_decision="", preview_mode="live_session", recognized={},
+                                 screenshots=[], preview_destination={}),
+            request=SimpleNamespace(query_params={}, url=URL("/tasks/16?intake=5")),
+            url_for=lambda name, **kw: URL("/" + name), user=SimpleNamespace(id=1), review_intake_query="5",
+            ocr_retry_context=SimpleNamespace(incoming_run=None, outgoing_run=None), TaskStatus=TaskStatus,
+            fields=[dict(attr="last_name", value="Макетов", title="Фамилия", warning="")], approval_current=True,
+            internal_card=SimpleNamespace(id=3, preparation_state="reviewed"),
+            internal_assignment=SimpleNamespace(id=2, values={}),
+        )
+        template = templates.env.get_template("review.html")
+        page = template.render(**context)
+        self.assertIn("К заданиям загрузки", page)
+        self.assertNotIn("status=needs_review", page)
+        self.assertIn("Карточка должника", page)
+        self.assertIn("Открыть назначение", page)
+        self.assertIn("Данные при сверке", page)
+        self.assertNotIn("Подтвердить только карточку", page)
+        self.assertRegex(page, r'id="last_name"[^>]+disabled')
+        self.assertIn('name="save_to_sro"', template.render(**context, direct_save_available=True))
+        self.assertIn('name="prepare_assignment"', template.render(
+            **{**context, "internal_assignment": SimpleNamespace(id=2, values={"_kad_prepared": True})}))
+        self.assertIn("Подтвердить только карточку", template.render(**context, review_conflict_dirty=True))
+
     def test_missing_inn_leaves_draft_and_local_save_available_without_masking_source_warning(self):
         root = Path(__file__).parents[1] / "app/web/static"
         task = SimpleNamespace(

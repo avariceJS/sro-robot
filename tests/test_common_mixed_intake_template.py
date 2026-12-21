@@ -97,6 +97,72 @@ class CommonMixedIntakeTemplateTests(TestCase):
         self.assertIn("Все документы", filtered)
         self.assertNotIn("sample.pdf", filtered)
 
+    def test_batch_uses_initial_state_and_keeps_a_focused_row_when_another_document_finishes(self):
+        import json
+        from pathlib import Path
+        from urllib.parse import urlsplit
+
+        from playwright.sync_api import expect, sync_playwright
+
+        static = Path(__file__).parents[1] / "app/web/static"
+        batch_id = "a" * 32
+        work = f"/upload-batches/{batch_id}/work"
+        api = f"/upload-batches/{batch_id}/mixed"
+        rows = [dict(filename=f"synthetic-{i}.pdf", file_index=i, task_id=i + 1,
+                     task_url=f"/tasks/{i + 1}", status="needs_review") for i in range(8)]
+        rows[0]["filename"] = 'Пример "<b>документ</b>".pdf'
+        rows[1]["status"] = "rejected"
+        state = dict(batch_id=batch_id, registry="persons", recognition_only=True, total=8,
+                     groups={"persons": rows}, counts={"persons": 8},
+                     all_counts={"persons": 8, "assignments": 1, "organizations": 0, "pending": 1})
+        html = templates.env.get_template("upload_batch_work.html").render(
+            **_staff(work, b"registry=persons"), batch=SimpleNamespace(id=batch_id, chunk_count=1),
+            operations=[], missing_chunks=[], mixed=state, initial_state=json.dumps(state, ensure_ascii=False),
+            mixed_all_counts=state["all_counts"], recognition_only=True, selected_registry="persons",
+            mixed_api_url=api + "?registry=persons",
+        )
+        polls = []
+
+        def respond(route):
+            loc = urlsplit(route.request.url)
+            if loc.path == work:
+                route.fulfill(content_type="text/html; charset=utf-8", body=html)
+            elif loc.path == api:
+                polls.append(loc.query)
+                route.fulfill(json=state)
+            elif loc.path.startswith("/static/") and (static / loc.path[8:]).is_file():
+                route.fulfill(path=static / loc.path[8:])
+            else:
+                route.abort()
+
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch()
+            page = browser.new_page(offline=True, service_workers="block")
+            page.clock.install()
+            page.route("**/*", respond)
+            page.goto("http://testserver" + work + "?registry=persons")
+            first = page.locator('[data-file-index="0"]')
+            expect(first.locator("strong")).to_have_text(rows[0]["filename"])
+            self.assertEqual(polls, [])
+            rejected = page.locator('[data-file-index="1"]')
+            expect(rejected).to_contain_text("Отклонено")
+            expect(rejected).not_to_contain_text("Сверить")
+            expect(page.locator("[data-folder=organizations]")).to_be_hidden()
+            first.locator("a").focus()
+            page.evaluate("window.firstRow = document.querySelector('[data-file-index]')")
+            rows[2]["status"] = "approved"
+            state["all_counts"].update(organizations=1, pending=0)
+            page.clock.fast_forward(3100)
+            expect(page.locator("[data-folder=organizations]")).to_be_visible()
+            expect(page.locator('[data-file-index="2"]')).to_contain_text("Данные проверены")
+            self.assertTrue(first.evaluate("node => node === window.firstRow"))
+            expect(first.locator("a")).to_be_focused()
+            page.locator("[data-batch-filter]").select_option("rejected")
+            expect(page.locator(".mixed-batch-row:visible")).to_have_count(1)
+            page.clock.fast_forward(12000)
+            self.assertEqual(polls, ["registry=persons"])
+            browser.close()
+
     def test_common_upload_sidebar_is_active_on_batch_work_page(self):
         template = templates.env.get_template("base.html")
         rendered = template.render(**_staff("/upload-batches/" + "a" * 32 + "/work"))

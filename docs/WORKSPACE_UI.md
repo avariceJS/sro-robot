@@ -157,14 +157,17 @@ registry to sort the visible page. Select it again to reverse the order and
 a third time to restore the server order. Search and state filters apply to
 the registry. Pagination continues to use the original server cursor.
 
-In recognition-only batch results, filename and state filters stay active
-during refresh. Group totals describe the full batch. The match count shows
-the filtered subset. The separate external-action workflow keeps selections
-visible. Each flagged document retains a role check beside the filename.
+In recognition-only batch results, filename and state filters appear at
+eight files. A refresh preserves the filter and unchanged file rows.
+Folder counts reflect the entire batch, even when viewing a single folder.
+Only documents requiring an employee decision show a role check. The
+separate external-action workflow keeps selections visible and rebuilds
+controls from current eligibility. A rejection stays visible in the history.
 
 Both debtor registries accept pasted images, dropped files and a file picker
 directly above the list. Each selection starts recognition immediately.
-The status row links directly to the document for review. Pasting into search
+Up to three outstanding files link directly to the documents for review.
+Larger sets show one summary linking to the batch. Pasting into search
 keeps normal editing behavior. The assignment debtor picker and manual entry
 form do not listen for files. The [upload guide](BULK_PROCESSING.md) covers
 interrupted selections and recovery.
@@ -211,6 +214,9 @@ Employees correct the fields and explicitly confirm or cancel. Confirmation
 may create or update an internal reviewed card under the
 normal duplicate and concurrency checks. OCR suggestions do not establish the
 debtor identity, authorize external actions, or replace review of the source.
+After a local review, the original task shows the values at approval.
+Edit current values in **Карточка должника**. A pending assignment, an
+available SRO action or a recovered edit can still require the review form.
 For a file import, open **История загрузок** and **Открыть задания**.
 Use **Отклонить…** on the row and confirm to return to the same list.
 For KAD, first open a pending personal act. **Отклонить…** opens a separate

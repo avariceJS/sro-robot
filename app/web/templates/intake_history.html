@@ -36,19 +36,27 @@
       <td role="cell">{{ received_time(operation.created_at) }}</td>
       <td role="cell">{{ operation.operator }}</td>
       <td role="cell">
-        <span class="mobile-label" aria-hidden="true">Файлы</span>{{ operation.item_count }}
-        {% if filename_query %}
+        <span class="mobile-label" aria-hidden="true">Файлы</span>
+        {% if operation.item_count == 1 and operation.filenames %}
+          {{ operation.filenames[0] }}
+        {% elif filename_query %}
+          {{ operation.item_count }}
           <span class="muted">совпавших файлов: {{ operation.matching_filename_count }}</span>
           {% if operation.matching_filenames %}<ul>{% for filename in operation.matching_filenames %}<li>{{ filename }}</li>{% endfor %}</ul>{% endif %}
           {% if operation.omitted_matching_filename_count %}<span class="muted">и ещё {{ operation.omitted_matching_filename_count }}</span>{% endif %}
         {% else %}
+          {{ operation.item_count }}
           {% if operation.filenames %}<ul>{% for filename in operation.filenames %}<li>{{ filename }}</li>{% endfor %}</ul>{% endif %}
           {% if operation.omitted_filename_count %}<span class="muted">и ещё {{ operation.omitted_filename_count }}</span>{% endif %}
         {% endif %}
       </td>
       <td role="cell">
-        <span class="mobile-label" aria-hidden="true">Задания</span>{{ operation.task_count }}
-        {% if operation.status_counts %}<ul>{% for status in operation.status_counts %}<li>{{ status.label }}: {{ status.count }}</li>{% endfor %}</ul>{% endif %}
+        <span class="mobile-label" aria-hidden="true">Задания</span>
+        {% if operation.task_count == 1 and operation.status_counts %}
+          {% set label = operation.status_counts[0].label %}{{ label[0]|upper }}{{ label[1:] }}
+        {% elif operation.status_counts %}
+          <ul>{% for status in operation.status_counts %}<li>{{ status.label[0]|upper }}{{ status.label[1:] }} · {{ status.count }}</li>{% endfor %}</ul>
+        {% else %}Нет заданий{% endif %}
       </td>
       <td role="cell">
         <a class="btn" data-variant="primary" href="{{ url_for('tasks_page').include_query_params(intake=operation.operation_id) }}">Открыть задания</a>

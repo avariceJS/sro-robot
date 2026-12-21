@@ -5,7 +5,7 @@
     persons: "Физические лица",
     organizations: "Юридические лица и ИП",
     assignments: "Назначения этой партии",
-    review: "Нужна проверка",
+    review: "Без категории",
     pending: "Загрузка и очередь распознавания",
   };
   const STATUS_LABELS = {
@@ -13,12 +13,14 @@
     recognizing: "Распознаётся",
     needs_review: "Нужна проверка данных",
     approved: "Данные проверены",
+    done: "Обработка завершена",
+    duplicate: "Найден дубль",
+    rejected: "Отклонено",
     writing: "Создаётся техническая карточка СРО и заполняется фотографиями",
     awaiting_preview: "Фотографии заполнены; карточка готова к проверке",
     add_started: "Попытка создания технической карточки началась; результат ещё не установлен",
     add_bound: "Техническая карточка создана; фотографии ожидают проверки",
     add_unknown: "Результат создания карточки неизвестен; повтор заблокирован до сверки",
-    technical_card_pending: "Ожидает OCR и подготовки карточки",
     technical_card_preparing: "Подготовка технической карточки выполняется",
     technical_card_preview_ready: "Фотографии заполнены; карточка готова к проверке",
     technical_card_add_unknown: "Результат создания карточки неизвестен; нужна сверка в СРО перед повтором",
@@ -92,7 +94,11 @@
     }));
   }
 
-  function text(node, value) { node.textContent = value == null ? "" : String(value); return node; }
+  function text(node, value) {
+    const label = value == null ? "" : String(value);
+    if (node.textContent !== label) node.textContent = label;
+    return node;
+  }
 
   function link(documentApi, href, label) {
     if (!href) return null;
@@ -115,14 +121,12 @@
     if (!row || row.task_id === null || !row.status) return "Файл ещё не загружен";
     const labels = {
       new: "Ожидает распознавания",
-      recognizing: "Распознаётся",
-      needs_review: "Распознано; поля требуют проверки",
-      approved: "Данные проверены",
-      writing: "Распознано; поля требуют проверки",
-      awaiting_preview: "Распознано; поля требуют проверки",
+      needs_review: "К сверке",
+      writing: "К сверке",
+      awaiting_preview: "К сверке",
       failed: "Ошибка распознавания",
     };
-    return row && labels[row.status] || "Состояние распознавания уточняется";
+    return labels[row.status] || statusText(row);
   }
 
   function shouldShowPrepare(row) {
@@ -147,42 +151,58 @@
     return STATUS_LABELS[`assignment_status_${row.assignment_status}`] || "Черновик назначения создан";
   }
 
+  const rowVersions = new WeakMap();
+  function updateChildren(parent, next) {
+    const keep = new Set(next);
+    for (const child of [...parent.children]) if (!keep.has(child)) child.remove();
+    next.forEach((child, index) => {
+      const current = parent.children[index];
+      if (child !== current) parent.insertBefore(child, current || null);
+    });
+  }
+
   function render(rootNode, state, handlers) {
     const documentApi = rootNode.ownerDocument;
     const content = rootNode.querySelector("[data-mixed-content]");
     const progress = rootNode.querySelector("[data-mixed-progress]");
     if (!content || !state || !state.groups) return;
     const selected = handlers.selected;
-    const expanded = new Set([...content.querySelectorAll(".mixed-batch-row")]
-      .filter((row) => row.querySelector("details")?.open)
-      .map((row) => Number(row.dataset.fileIndex)));
-    content.replaceChildren();
-
     const total = Number.isSafeInteger(state.total) ? state.total : 0;
-    let processed = 0;
-    let withPreview = 0;
-    let failed = 0;
-    let uploaded = 0;
-    for (const rows of Object.values(state.groups)) {
-      for (const row of rows || []) {
-        if (row.task_id != null) uploaded += 1;
-        if (["awaiting_preview"].includes(row.status)) withPreview += 1;
-        else if (row.status === "failed") failed += 1;
-        else if (row.task_id != null && row.status && !["new", "recognizing"].includes(row.status)) processed += 1;
-      }
-    }
     const recognitionOnly = state.recognition_only === true || rootNode.dataset.recognitionOnly === "true";
-    text(progress, recognitionOnly
-      ? `Загружено: ${uploaded} из ${total} · распознано: ${processed + withPreview} · ожидают загрузки: ${total - uploaded} · ошибки OCR: ${failed}`
-      : `Файлов: ${total} · обработаны OCR: ${processed} · фотографии готовы к проверке: ${withPreview} · ошибки OCR: ${failed}`);
-
-    if (uploaded < total) {
-      const notice = documentApi.createElement("p");
-      notice.className = "field-warning";
-      notice.append(documentApi.createTextNode("Не все файлы приняты сервером. Если отправка прервалась, "));
-      notice.append(link(documentApi, `/debtors/intake?registry=mixed&resume_batch=${rootNode.dataset.batchId}#document-upload`, "продолжите загрузку этой партии"));
-      content.append(notice);
+    // Keep focus and text selections on unaffected files. Always rebuild
+    // external-action controls from their fresh eligibility and tokens.
+    const expanded = new Set([...content.querySelectorAll(".mixed-batch-row details[open]")]
+      .map((node) => Number(node.closest(".mixed-batch-row").dataset.fileIndex)));
+    const groups = recognitionOnly && content.querySelector(".mixed-batch-groups") || documentApi.createElement("div");
+    if (!groups.parentElement) content.replaceChildren();
+    const folders = documentApi.querySelector(".mixed-batch-folders");
+    if (folders) {
+      const counts = state.all_counts || state.counts;
+      let useful = Boolean(state.registry);
+      for (const item of folders.querySelectorAll("[data-folder]")) {
+        const count = counts[item.dataset.folder] || 0;
+        item.hidden = !count && !item.hasAttribute("aria-current");
+        text(item, `${item.dataset.title} · ${count}`);
+        if (count && count < total) useful = true;
+      }
+      folders.hidden = !useful;
     }
+    const statuses = {};
+    for (const row of Object.values(state.groups).flat()) {
+      const key = row.status || "pending";
+      statuses[key] = (statuses[key] || 0) + 1;
+    }
+    const summary = [`Файлов: ${total}`];
+    for (const [label, count] of [
+      ["Ожидают загрузки", statuses.pending],
+      ["В обработке", (statuses.new || 0) + (statuses.recognizing || 0) + (recognitionOnly ? 0 : statuses.writing || 0)],
+      ["К сверке", (statuses.needs_review || 0) + (recognitionOnly ? (statuses.writing || 0) + (statuses.awaiting_preview || 0) : 0)],
+      ["Форма подготовлена", !recognitionOnly && statuses.awaiting_preview],
+      ["Проверены", statuses.approved],
+      ["Отклонены", statuses.rejected],
+      ["Ошибки", statuses.failed],
+    ]) if (count) summary.push(`${label}: ${count}`);
+    text(progress, total > 1 ? summary.join(" · ") : "");
     if (!recognitionOnly) {
       const toolbar = documentApi.createElement("div");
       toolbar.className = "mixed-batch-toolbar";
@@ -197,38 +217,43 @@
       content.append(toolbar);
     }
 
-    const groups = documentApi.createElement("div");
     groups.className = "mixed-batch-groups";
+    const sections = [];
+    const previous = new Map([...groups.children].map(section => [section.dataset.registry, section]));
     for (const [groupName, rows] of Object.entries(state.groups)) {
       if (!rows.length) continue;
-      const section = documentApi.createElement("section");
-      section.className = "mixed-batch-group";
-      const heading = documentApi.createElement("h3");
-      text(heading, `${GROUP_LABELS[groupName] || groupName} (${(rows || []).length})`);
-      section.append(heading);
-      if (rows.some(row => row.role_review_required)) {
-        const note = documentApi.createElement("p");
-        note.className = "role-guidance";
-        note.setAttribute("role", "note");
-        text(note, "Сверьте отмеченные роли по оригиналу. Автоматическое распределение не заменяет проверку сотрудника.");
-        section.append(note);
+      const section = previous.get(groupName) || documentApi.createElement("section");
+      if (!section.children.length) {
+        section.className = "mixed-batch-group";
+        section.dataset.registry = groupName;
+        const list = documentApi.createElement("div");
+        list.className = "mixed-batch-rows";
+        section.append(documentApi.createElement("h3"), list);
       }
-      const list = documentApi.createElement("div");
-      list.className = "mixed-batch-rows";
-      for (const row of rows || []) {
+      const [heading, list] = section.children;
+      const title = groupName === "review" && rows.every(row => row.status === "failed")
+        ? "Ошибки" : GROUP_LABELS[groupName] || groupName;
+      text(heading, `${title} (${rows.length})`);
+      const existing = new Map([...list.children].map(node => [Number(node.dataset.fileIndex), node]));
+      updateChildren(list, rows.map(row => {
+        const current = existing.get(row.file_index);
+        const version = recognitionOnly && JSON.stringify(row);
+        if (version && current && rowVersions.get(current) === version) return current;
         const article = renderRow(documentApi, row, selected, { ...handlers, recognitionOnly });
         const details = article.querySelector("details");
         if (details && expanded.has(row.file_index)) details.open = true;
-        list.append(article);
-      }
-      section.append(list);
-      groups.append(section);
+        if (version) rowVersions.set(article, version);
+        return article;
+      }));
+      sections.push(section);
     }
-    if (groups.childNodes.length) content.append(groups);
-    else {
+    updateChildren(groups, sections);
+    if (sections.length) {
+      if (!groups.parentElement) content.append(groups);
+    } else {
       const empty = documentApi.createElement("p");
       text(empty, "В этом разделе пока нет документов.");
-      content.append(empty);
+      content.replaceChildren(empty);
     }
     if (!recognitionOnly) updateSelection(rootNode, selected);
     if (handlers.results) {
@@ -271,7 +296,7 @@
     state.className = "mixed-batch-state";
     const isApplicant = row.reason === "explicit_applicant";
     const recognitionOnly = handlers.recognitionOnly;
-    const technicalState = !recognitionOnly && !isApplicant && row.technical_card_state
+    const technicalState = !recognitionOnly && !isApplicant && row.technical_card_state && row.technical_card_state !== "pending"
       ? STATUS_LABELS[`technical_card_${row.technical_card_state}`] || "Состояние технической карточки требует проверки"
       : !recognitionOnly && !isApplicant && row.owned_add_state && row.owned_add_state !== "not_started"
         ? STATUS_LABELS[`add_${row.owned_add_state}`] || "Состояние технической карточки требует проверки" : "";
@@ -295,12 +320,13 @@
 
     const actions = documentApi.createElement("div");
     actions.className = "mixed-batch-actions";
-    const reviewLink = link(documentApi, row.preview_url || row.task_url,
-      ["new", "recognizing", "failed"].includes(row.status) ? "Открыть задание" : "Сверить поля");
+    const reviewLink = link(documentApi, row.task_url,
+      ["needs_review", "awaiting_preview"].includes(row.status) ? "Сверить поля"
+        : row.status === "failed" ? "Разобрать ошибку" : "Открыть");
     if (reviewLink) reviewLink.className = "review-link";
     appendAction(actions, reviewLink);
-    appendAction(actions, link(documentApi, row.source_url, "Исходный файл"));
-    appendAction(actions, link(documentApi, row.assignment_url, "Открыть черновик назначения"));
+    appendAction(actions, link(documentApi, row.source_url, "Оригинал"));
+    appendAction(actions, link(documentApi, row.assignment_url, "Назначение"));
     if (!recognitionOnly && shouldShowPrepare(row)) {
       const prepare = documentApi.createElement("button");
       prepare.type = "button";
@@ -341,7 +367,7 @@
     }
     article.append(actions);
 
-    if (!recognitionOnly && row.reason && !(isApplicant && row.assignment_url) && !row.role_review_required) {
+    if (!recognitionOnly && row.status === "needs_review" && row.reason && !(isApplicant && row.assignment_url) && !row.role_review_required) {
       const reason = documentApi.createElement("p");
       reason.className = "muted";
       text(reason, REASON_LABELS[row.reason] || "Требуется проверить документ и предложенные данные.");
@@ -350,10 +376,10 @@
     if (row.role_review_required) {
       const roleWarning = documentApi.createElement("span");
       roleWarning.className = "role-check";
-      text(roleWarning, "Сверить роль");
+      text(roleWarning, "Сверьте роль");
       title.append(roleWarning);
     }
-    if (!recognitionOnly && !isApplicant && row.prepare_block_reason && !row.can_prepare && row.status !== "awaiting_preview") {
+    if (!recognitionOnly && !isApplicant && row.prepare_block_reason && !row.can_prepare && row.status === "needs_review") {
       const blocked = documentApi.createElement("p");
       blocked.className = "muted";
       text(blocked, row.prepare_block_reason);
@@ -544,6 +570,7 @@
       if (!tools) return;
       const query = tools.querySelector("[data-batch-query]").value.trim().toLowerCase();
       const filter = tools.querySelector("[data-batch-filter]").value;
+      tools.hidden = !filter && !query && latestState.total < 8;
       let visible = 0;
       for (const group of rootNode.querySelectorAll(".mixed-batch-group")) {
         let matches = 0;
@@ -551,7 +578,8 @@
           const name = row.querySelector("strong").textContent.toLowerCase();
           const state = row.dataset.state;
           const accepted = !filter || (filter === "pending"
-            ? ["new", "recognizing", "pending"].includes(state) : state === filter);
+            ? ["new", "recognizing", "pending"].includes(state)
+            : filter === "needs_review" ? ["needs_review", "writing", "awaiting_preview"].includes(state) : state === filter);
           row.hidden = !accepted || !name.includes(query);
           if (!row.hidden) matches++;
         }
@@ -560,12 +588,14 @@
       }
       text(tools.querySelector("[data-batch-found]"), query || filter ? `Найдено: ${visible}` : "");
     }
-    if (tools) {
-      tools.hidden = false;
-      tools.addEventListener("input", filterRows);
-    }
+    if (tools) tools.addEventListener("input", filterRows);
     const refresh = createListRefresher(
-      () => getState(rootNode.dataset.apiUrl, fetchImpl),
+      () => {
+        const initial = rootNode.dataset.initialState;
+        if (!initial) return getState(rootNode.dataset.apiUrl, fetchImpl);
+        delete rootNode.dataset.initialState;
+        return JSON.parse(initial);
+      },
       (state) => {
         latestState = state;
         for (const index of [...selected]) {
@@ -582,8 +612,21 @@
       () => !busy,
     );
     rootNode.refreshMixedBatch = refresh;
-    refresh();
-    root.setInterval(() => { if (!documentApi.hidden) refresh(); }, 3000);
+    // Settled batches may still change when colleagues review a document.
+    let timer;
+    async function poll() {
+      root.clearTimeout(timer);
+      if (documentApi.hidden && !rootNode.dataset.initialState) return;
+      await refresh();
+      if (documentApi.hidden) return;
+      const counts = latestState?.all_counts || latestState?.counts;
+      const idle = rootNode.dataset.recognitionOnly === "true" && counts?.pending === 0;
+      root.clearTimeout(timer);
+      timer = root.setTimeout(poll, idle ? 30000 : 3000);
+    }
+    documentApi.addEventListener("visibilitychange", poll);
+    root.addEventListener("pageshow", event => { if (event.persisted) poll(); });
+    poll();
   }
 
   async function runAction(rootNode, action, payload, fetchImpl) {

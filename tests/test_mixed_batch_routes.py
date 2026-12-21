@@ -142,8 +142,7 @@ class MixedBatchRouteTests(unittest.TestCase):
               patch.object(routes_mixed_batches, "_batch_snapshot", return_value="f" * 64),
               patch.object(routes_mixed_batches.tasks, "_owned_binding_matches", return_value=True),
               patch.object(routes_mixed_batches.tasks, "_owned_principal_matches", return_value=True),
-              patch.object(routes_mixed_batches.tasks, "_save_readiness_errors", return_value=[]),
-              patch.object(routes_mixed_batches.fields, "review_fields", return_value=[])):
+              patch.object(routes_mixed_batches.tasks, "_save_readiness_errors", return_value=[])):
             state = routes_mixed_batches.mixed_batch_state(self.db, BATCH_ID, 7)
         row = state["groups"]["persons"][0]
         self.assertFalse(row["can_save"])
@@ -156,8 +155,7 @@ class MixedBatchRouteTests(unittest.TestCase):
               patch.object(routes_mixed_batches, "_batch_snapshot", return_value="f" * 64),
               patch.object(routes_mixed_batches.tasks, "_owned_binding_matches", return_value=True),
               patch.object(routes_mixed_batches.tasks, "_owned_principal_matches", return_value=False),
-              patch.object(routes_mixed_batches.tasks, "_save_readiness_errors", return_value=[]),
-              patch.object(routes_mixed_batches.fields, "review_fields", return_value=[])):
+              patch.object(routes_mixed_batches.tasks, "_save_readiness_errors", return_value=[])):
             other_principal = routes_mixed_batches.mixed_batch_state(self.db, BATCH_ID, 8)
         self.assertFalse(other_principal["groups"]["persons"][0]["can_save"])
         task.preview_refresh_state = "requested"
@@ -166,8 +164,7 @@ class MixedBatchRouteTests(unittest.TestCase):
               patch.object(routes_mixed_batches, "_batch_snapshot", return_value="f" * 64),
               patch.object(routes_mixed_batches.tasks, "_owned_binding_matches", return_value=True),
               patch.object(routes_mixed_batches.tasks, "_owned_principal_matches", return_value=True),
-              patch.object(routes_mixed_batches.tasks, "_save_readiness_errors", return_value=[]),
-              patch.object(routes_mixed_batches.fields, "review_fields", return_value=[])):
+              patch.object(routes_mixed_batches.tasks, "_save_readiness_errors", return_value=[])):
             refreshing = routes_mixed_batches.mixed_batch_state(self.db, BATCH_ID, 7)
         self.assertFalse(refreshing["groups"]["persons"][0]["can_save"])
         self.assertEqual(refreshing["groups"]["persons"][0]["technical_card_state"], "preparing")
@@ -192,8 +189,7 @@ class MixedBatchRouteTests(unittest.TestCase):
               patch.object(routes_mixed_batches.mixed_intake, "load_batch_registry", return_value=(grouped, {100: task})),
               patch.object(routes_mixed_batches, "_batch_snapshot", return_value="f" * 64),
               patch.object(routes_mixed_batches.tasks, "_owned_binding_matches", return_value=True),
-              patch.object(routes_mixed_batches.tasks, "_owned_principal_matches", return_value=True),
-              patch.object(routes_mixed_batches.fields, "review_fields", return_value=[])):
+              patch.object(routes_mixed_batches.tasks, "_owned_principal_matches", return_value=True)):
             row = routes_mixed_batches.mixed_batch_state(self.db, BATCH_ID, 7)["groups"]["persons"][0]
         self.assertEqual(row["technical_card_state"], "preview_ready")
         self.assertFalse(row["can_save"])
@@ -270,8 +266,7 @@ class MixedBatchRouteTests(unittest.TestCase):
               patch.object(routes_mixed_batches.mixed_intake, "load_batch_registry", return_value=(grouped, {100: task})),
               patch.object(routes_mixed_batches, "_batch_snapshot", return_value="f" * 64),
               patch.object(routes_mixed_batches.tasks, "mixed_preview_eligibility",
-                           return_value={"eligible": True, "reason": "review_person_candidate"}),
-              patch.object(routes_mixed_batches.fields, "review_fields", return_value=[])):
+                           return_value={"eligible": True, "reason": "review_person_candidate"})):
             state = routes_mixed_batches.mixed_batch_state(self.db, BATCH_ID, 7)
         row = state["groups"]["persons"][0]
         self.assertTrue(row["can_prepare"])
@@ -300,8 +295,7 @@ class MixedBatchRouteTests(unittest.TestCase):
         }]}, "total": 1, "counts": {"assignments": 1}}
         with (patch.object(routes_mixed_batches, "_require_batch", return_value=SimpleNamespace(id=BATCH_ID)),
               patch.object(routes_mixed_batches.mixed_intake, "load_batch_registry", return_value=(grouped, {100: task})),
-              patch.object(routes_mixed_batches, "_batch_snapshot", return_value="f" * 64),
-              patch.object(routes_mixed_batches.fields, "review_fields", return_value=[])):
+              patch.object(routes_mixed_batches, "_batch_snapshot", return_value="f" * 64)):
             row = routes_mixed_batches.mixed_batch_state(self.db, BATCH_ID, 7)["groups"]["assignments"][0]
         self.assertEqual(row["assignment_url"], "/assignments/19")
         self.assertEqual(row["assignment_status"], "awaiting_information")
@@ -341,7 +335,6 @@ class MixedBatchRouteTests(unittest.TestCase):
         with (patch.object(routes_mixed_batches, "_require_batch", return_value=SimpleNamespace(id=BATCH_ID)),
               patch.object(routes_mixed_batches.mixed_intake, "load_batch_registry", return_value=(grouped, {100: task})),
               patch.object(routes_mixed_batches, "_batch_snapshot", return_value="f" * 64),
-              patch.object(routes_mixed_batches.fields, "review_fields", return_value=[]),
               patch.object(routes_mixed_batches.tasks, "mixed_preview_eligibility") as eligibility):
             row = routes_mixed_batches.mixed_batch_state(self.db, BATCH_ID, 7)["groups"]["persons"][0]
         self.assertEqual(row["technical_card_state"], "add_unknown")
@@ -537,6 +530,8 @@ class MixedBatchRouteTests(unittest.TestCase):
             self.assertEqual(response.status_code, 200, response.text)
             body = response.json()
             self.assertEqual(set(body["groups"]), {"assignments"})
+            self.assertEqual(body["counts"], {"assignments": 1})
+            self.assertEqual(body["all_counts"], {"persons": 3, "assignments": 1})
             self.assertEqual(body["groups"]["assignments"][0]["file_index"], 9)
             self.assertEqual(body["total"], 1)
             self.assertEqual(body["snapshot_token"], "f" * 64)
@@ -589,16 +584,14 @@ class MixedBatchRouteTests(unittest.TestCase):
         with (patch.object(routes_mixed_batches, "_require_batch", return_value=SimpleNamespace(id=BATCH_ID)),
               patch.object(routes_mixed_batches.mixed_intake, "load_batch_registry", return_value=(grouped, {100: original, 200: child})),
               patch.object(routes_mixed_batches, "_batch_snapshot", return_value="f" * 64),
-              patch.object(routes_mixed_batches, "_row_snapshot", return_value="r" * 64) as row_snapshot,
-              patch.object(routes_mixed_batches.fields, "review_fields",
-                           side_effect=lambda task: [SimpleNamespace(title="Состояние", value="Дочерний OCR")]
-                           if task.id == 200 else [])):
+              patch.object(routes_mixed_batches, "_row_snapshot", return_value="r" * 64) as row_snapshot):
             row = routes_mixed_batches.mixed_batch_state(self.db, BATCH_ID, 7)["groups"]["persons"][0]
         self.assertEqual(row["task_id"], 100)
         self.assertEqual(row["display_task_id"], 200)
         self.assertEqual(row["task_url"], "/tasks/200?registry=persons")
-        self.assertEqual(row["source_preview_url"], "/tasks/200/document/preview")
-        self.assertEqual(row["data_summary"], "Состояние: Дочерний OCR")
+        self.assertEqual(row["source_url"], "/tasks/200/document")
+        self.assertNotIn("data_summary", row)
+        self.assertTrue(row["role_review_required"])
         self.assertEqual(row["status"], "needs_review")
         self.assertIs(row_snapshot.call_args.args[2], original)
         self.assertEqual(row_snapshot.call_args.args[1]["status"], "failed")

@@ -9,13 +9,14 @@ list, paste an image outside a text field (Ctrl+V or Command+V), or use
 **Выбрать файлы**. Each file is a separate document. A selection starts
 local OCR immediately using the shared upload receipts. Opening a registry
 does not determine the debtor type. The original and extracted data are
-available through **Проверить данные**.
+available through **Проверить данные**. Above three outstanding files, use
+**Открыть результаты** on the batch summary to review individual documents.
 
 The browser profile retains pending batch IDs per employee and registry.
 Opening the same registry in another tab resumes the list. An old tab
 imports its previous session IDs into shared storage the next time it
-loads the registry. A file leaves the list when its exact task has a
-reviewed internal card, even while an external preview is pending. Other
+loads the registry. A file leaves the list after explicit rejection or
+when its exact task has a reviewed internal card, even while an external preview is pending. Other
 files in that batch stay visible. Open **История загрузок** from **Сверка**
 or **Общая загрузка** to find every accepted file.
 
@@ -35,6 +36,12 @@ the order in the browser and are excluded from the upload. Reselecting the
 unchanged folder can resume the same batch. **Открыть результаты** opens
 the accepted batch. Use **Сверить поля** to compare recognized values and
 their source marks in the document review.
+
+The authenticated results page includes the first list in its private,
+non-cacheable response. Keep field text inside the document review.
+Visible recognition lists poll every three seconds while uploads or OCR
+are pending and every thirty seconds for subsequent staff decisions.
+Returning to a hidden tab refreshes it. Folder counts cover the full batch.
 
 ## General upload and resume
 
@@ -165,7 +172,9 @@ Open a task and compare its extracted fields with the source document using **Do
 
 Use **Confirm** after checking the task fields. It saves the corrections, records the staff approval, and prepares an internal card as one operation. A stale page is rejected; reload and review the current values before retrying. If a duplicate conflict is reported, the submitted corrections and approval are retained on the task for follow-up, while no second card is created.
 
-**Cancel** returns to the home worklist without submitting the review form. The standalone Save and approval-only buttons are no longer shown. Confirm saves corrections, records approval and opens the internal card; external form preparation is a separate action in that card’s SROArbitr section. Screenshot Save/Close decisions retain their existing workflow.
+Use the return link above the document to leave review. A locally confirmed
+task links to the current card for edits. An active assignment or SRO action
+can require a separate check. Screenshot decisions keep their own workflow.
 
 When a task rooted in an upload/batch receipt has an initial confirmed OCR
 failure, staff can select **Повторить локальный OCR с исходного документа** on
