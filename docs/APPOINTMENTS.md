@@ -540,8 +540,12 @@ result keeps the original claim. Do not reset receipts to retry.
 Remote read-only checks covered the empty search, court, debtor, manager,
 outgoing field mapping and registration dialog. Add, selection postbacks
 and Save have synthetic coverage only. A live numbered request returned an
-export redirect. The client rejected the download URL and the claim remains
-held. Do not infer success or permission to replay from a prefilled number.
+export redirect but failed URL validation. The original claims remain held.
+After read-only reconciliation, an explicitly authorized server-side reprint
+with its own durable claims returned a DOCX. The stored original matched the
+response byte for byte and the PDF preview opened in Office. This did not
+exercise the deployed HTTP print route end to end. A prefilled number can
+remain unchanged after delivery. It is not proof of issuance or availability.
 Wait for the delayed guarded postback and accept browser encoding of the
 same export URL only. See
 `tests/test_assignment_binding.py`, `sro_robot/platform/assignment_binding.py`
