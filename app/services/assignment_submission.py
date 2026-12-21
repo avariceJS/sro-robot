@@ -54,14 +54,14 @@ def digest(*parts):
     return sha256(json.dumps(parts, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
 
-def choice_token(scope, user_id, session_id, bindings, annotation, token=""):
+def choice_token(scope, user_id, session_id, bindings, annotation, token="", *, addresses=()):
     """Short-lived proof of the same role-specific IDs. Never accept browser-supplied IDs."""
     expiry = int(time.time()) + 600
     if token:
         if not re.fullmatch("[0-9]{10}\\.[a-f0-9]{64}", token) or int(token[:10]) <= time.time():
             raise DocumentError("Срок проверки истёк. Повторите выбор.")
         expiry = int(token[:10])
-    identity = digest("assignment choices", scope, user_id, session_id, expiry, annotation,
+    identity = digest("assignment choices", scope, user_id, session_id, expiry, annotation, addresses,
                       [astuple(b) for b in bindings])
     signature = hmac.new(settings.secret_key.encode(), identity.encode(), sha256).hexdigest()
     result = f"{expiry}.{signature}"

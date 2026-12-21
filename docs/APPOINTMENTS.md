@@ -526,7 +526,8 @@ docket can share one line. Conflicting evidence stops the operation.
 Incoming documents still require positive ownership evidence.
 
 An exact court label can identify multiple distinct records. Before Add,
-show the corresponding native cards together with any request to confirm
+show links to the native cards. For two or three options, include the
+first available contact address in the signed choice. Also ask to confirm
 an incomplete outgoing annotation. The employee must select a court when
 ambiguous and explicitly confirm an incomplete outgoing document. The
 ten-minute proof binds the staff member, session, draft, ordered choices,

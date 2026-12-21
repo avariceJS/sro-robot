@@ -532,7 +532,8 @@
           radio.name = "assignment-court-choice";
           radio.value = String(index);
           const label = document.createElement("label");
-          label.append(radio, " Запись " + (index + 1));
+          const address = payload.addresses[index];
+          label.append(radio, " Запись " + (index + 1) + (address ? " · " + address : ""));
           const link = document.createElement("a");
           link.href = url;
           link.target = "_blank";

@@ -298,13 +298,15 @@ def assignment_bindings(
                 return None
             if len(courts) == 1 and incomplete is None and not selection.token:
                 return courts[0]
+            addresses = client.court_addresses(courts)
             token = submission.choice_token(selection.scope, actor, session, courts + linked, incomplete,
-                                            selection.token)
+                                            selection.token, addresses=addresses)
             if not selection.token:
                 outgoing = next(b for b in linked if b.control == "ctrl_selector2")
                 review = {
                     "result": "choose", "token": token,
                     "courts": [b.review_url for b in courts] if len(courts) > 1 else [],
+                    "addresses": addresses,
                     "outgoing": outgoing.review_url if incomplete is not None else None,
                 }
                 return None

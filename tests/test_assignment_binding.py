@@ -225,6 +225,45 @@ class BindingTests(unittest.TestCase):
                 client.save_prepared(lambda step: True)
             browser.close()
 
+    def test_only_related_reads_skip_subresources_and_reset_after_navigation_error(self):
+        client = native.AssignmentBindingClient(b"{}")
+        client.page = Mock()
+        route = Mock()
+        route.request.frame = client.page.main_frame
+        route.request.is_navigation_request.return_value = False
+
+        def open_page(url, **options):
+            self.assertEqual(client._reading_related, url == PERSON)
+            if url == PERSON:
+                client._guard_prepare_only_request(route)
+                route.abort.assert_called_once_with("blockedbyclient")
+            raise OSError("offline")
+
+        client.page.goto.side_effect = open_page
+        for address in (PERSON, URL):
+            with self.assertRaises(OSError):
+                client._open(address)
+            self.assertFalse(client._reading_related)
+
+    def test_only_read_address_cells_from_native_court_contacts(self):
+        client = native.AssignmentBindingClient(b"{}")
+        courts = [self.bindings[0], replace(self.bindings[0], guid=GUID)]
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch()
+            client.page = browser.new_page(offline=True)
+            panel = "ctl00_pContent_TabContainer1_TabPanel6"
+
+            def open_card(url):
+                text = "Почтовый адрес" if url == courts[0].review_url else "Телефон"
+                client.page.set_content(f"""<div id="{panel}"><table><tr><td>{text}</td><td>Тестовая</td>
+                  <td><a id="{panel}_ctrl_contact1_r1_ctl01_BtnEditAddr">Изменить</a></td></tr></table></div>""")
+
+            client._open = Mock(side_effect=open_card)
+            self.assertEqual(client.court_addresses(courts[:1]), ())
+            self.assertEqual(client.court_addresses(courts), ("Тестовая", ""))
+            self.assertEqual(client._open.call_count, 2)
+            browser.close()
+
     def test_registration_number_must_be_in_the_reviewed_column(self):
         with sync_playwright() as pw:
             browser = pw.chromium.launch()
@@ -484,6 +523,8 @@ class SubmissionTests(unittest.TestCase):
     def test_two_courts_and_missing_outgoing_evidence_are_resolved_together_before_add(self):
         client = native.AssignmentBindingClient(b"{}")
         self.browser.return_value.__enter__.return_value = client
+        client.page = Mock()
+        client.court_addresses = Mock(return_value=("Тестовая улица", ""))
         client.inspect_docket = Mock(return_value="not_found")
         client._check_add_link = Mock()
         court = ("Суд", "2" + GUID[1:])
@@ -504,6 +545,10 @@ class SubmissionTests(unittest.TestCase):
         for options in (dict(court=1), dict(confirm_outgoing=True), dict(court=2, confirm_outgoing=True)):
             with self.assertRaises(self.routes.HTTPException):
                 self.submit("submit", token, **options)
+        client.court_addresses.return_value = ("Другой адрес", "")
+        with self.assertRaises(self.routes.HTTPException):
+            self.submit("submit", token, court=1, confirm_outgoing=True)
+        client.court_addresses.return_value = ("Тестовая улица", "")
         client._lookup.return_value = [court]
         with self.assertRaises(self.routes.HTTPException):
             self.submit("submit", token, court=1, confirm_outgoing=True)

@@ -111,6 +111,8 @@ def _selected(fields, expected):
 class AssignmentBindingClient(AssignmentRegistryClient):
     """A read-only lookup until the single Add transition on a clean registry result."""
 
+    _read_timeout_ms = 20_000
+    _reading_related = False
     _add_pending = False
     _prepared_existing = False
     _get = _lookup_body = _action = _owned = _result = _resolved = _prepared = None
@@ -119,7 +121,9 @@ class AssignmentBindingClient(AssignmentRegistryClient):
 
     def _guard_prepare_only_request(self, route):
         req = route.request
-        if req.frame != self.page.main_frame:
+        # Related card evidence is server-rendered. Avoid loading the entire
+        # WebForms bundle for each read. Keep native assignment forms intact.
+        if req.frame != self.page.main_frame or (self._reading_related and not req.is_navigation_request()):
             route.abort("blockedbyclient")
             return
         if req.method == "POST" and req.url == _LOOKUP and self._lookup_body:
@@ -153,7 +157,7 @@ class AssignmentBindingClient(AssignmentRegistryClient):
 
     def _deliver(self, route, *, add=False, save=False):
         try:
-            response = route.fetch(max_redirects=0, max_retries=0, timeout=15_000)
+            response = route.fetch(max_redirects=0, max_retries=0, timeout=self._read_timeout_ms)
         except BrowserError:
             route.abort("blockedbyclient")
             return
@@ -182,6 +186,7 @@ class AssignmentBindingClient(AssignmentRegistryClient):
         if not any(_card_url(url, path) for path in _CARD_PATHS):
             raise SroError("Нет адреса сохранённой карточки.")
         self._get = url
+        self._reading_related = not _card_url(url)
         try:
             response = self.page.goto(url, wait_until="domcontentloaded")
             if (not response or response.status != 200 or self._get or self.page.url != url
@@ -189,6 +194,7 @@ class AssignmentBindingClient(AssignmentRegistryClient):
                 raise SroError("Не удалось проверить связанную карточку.")
         finally:
             self._get = None
+            self._reading_related = False
 
     def _lookup(self, control, query):
         body = {"prefixText": query, "count": 20, "contextKey": _CONTEXTS[control]}
@@ -246,8 +252,31 @@ class AssignmentBindingClient(AssignmentRegistryClient):
             raise SroError("Во входящем документе не подтверждены должник и ИНН или дело.")
         return binding, annotation if evidence == "incomplete" else None
 
+    def court_addresses(self, courts):
+        """Show distinguishing contact rows for a small set of exact matches."""
+        if not 2 <= len(courts) <= 3:
+            return ()
+        addresses = []
+        for court in courts:
+            self._open(court.review_url)
+            rows = self.page.locator("#ctl00_pContent_TabContainer1_TabPanel6 tr").filter(
+                has=self.page.locator('[id^="ctl00_pContent_TabContainer1_TabPanel6_ctrl_contact1_r1_"][id$="_BtnEditAddr"]')
+            )
+            addresses.append(rows.evaluate_all("""rows => {
+                for (const row of rows) {
+                    if (row.querySelector("tr") || !/адрес/i.test(row.cells[0]?.textContent)) continue;
+                    const address = row.cells[1]?.textContent.trim();
+                    if (address) return address.slice(0, 250);
+                }
+                return "";
+            }"""))
+        return tuple(addresses)
+
     def resolve(self, *, docket, debtor, inn, registration, values, choose=None):
         self._resolved = None
+        # Loading the WebForms scripts can exceed the old 12s page deadline.
+        # Wait for the guarded response and rendering without replaying a POST.
+        self.page.set_default_navigation_timeout(self._read_timeout_ms + 10_000)
         court = values["arbitration_court"]
         manager = values.get("practitioner")
         outgoing, incoming = values["outgoing_number"], values.get("incoming_number")

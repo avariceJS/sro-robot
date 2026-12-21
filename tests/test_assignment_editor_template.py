@@ -121,7 +121,8 @@ class AssignmentEditorTemplateTests(unittest.TestCase):
                     route.fulfill(json={"result": "existing"})
                 elif len(calls) == 3:
                     route.fulfill(json={"result": "choose", "token": "test-proof",
-                                        "courts": ["/court1", "/court2"], "outgoing": "/document"})
+                                        "courts": ["/court1", "/court2"], "addresses": ["Тестовая улица", ""],
+                                        "outgoing": "/document"})
                 else:
                     route.fulfill(json={"result": "saved"})
             else:
@@ -144,7 +145,7 @@ class AssignmentEditorTemplateTests(unittest.TestCase):
             page.add_script_tag(path=script)
             save = page.get_by_role("button", name="Сохранить назначение в СРО", exact=True)
             save.click()
-            expect(page.locator("#assignment-choices")).to_be_visible()
+            expect(page.locator("#assignment-choices")).to_contain_text("Тестовая улица")
             save.click()
             expect(feedback).to_contain_text("Выберите запись суда")
             page.get_by_label("Запись 2").check()
