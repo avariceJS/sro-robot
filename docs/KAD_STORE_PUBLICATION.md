@@ -3,24 +3,22 @@
 ## State
 
 Production links to the unlisted [Chrome Web Store listing](https://chromewebstore.google.com/detail/gidpbdligakmphhjmnkndmhnemlppdhg),
-with version `0.3.12` observed in the test Chrome profile on 2026-12-21. The URL is configured in the web-only systemd
+with version `0.3.12` observed in the store and test Chrome profile on
+2026-12-21. The URL is configured in the web-only systemd
 drop-in `sro-robot-web.service.d/90-kad-helper-store.conf`. Carry that setting to
 replacement hosts and verify **Установить помощник КАД** on the authenticated
 KAD search page after activation. Store publication, production configuration and a Windows
 pilot are separate outcomes.
 
-Chrome 0.3.12 from `8e0f1960` was submitted to the same unlisted item on
-2026-12-17 with automatic publication on approval. The dashboard showed
-**Ожидает рассмотрения**. Verify approval and the installed version separately.
-The uploaded ZIP SHA-256 is
-`f151435b52734b147bb287219a4f2f9a40fef9ca5971296e2ce88054794cf85d`.
-The listing text was unchanged. The new read-only `webRequest` justification
-was saved. The updated Office disclosure is in source pending an Office release.
+The verified Chrome 0.3.14 package from Office tag `sro-v1.8.10` has SHA-256
+`dfb5804bbbebd29ef9d132978a9c63451a09c986cd534539f1e0c1a50e3a8134`.
+The manifest differs from 0.3.12 only in version. The current submission
+scope is the package alone. Preserve the listing and store declarations.
+Verify submission, approval and the installed version separately.
 
 The 0.3.14 source includes 0.3.13 direct card navigation, employee-scoped
 Office PDF reuse, selective chronology expansion and shared PDF pacing.
-No new host permission is required. Update the store description
-and webRequest disclosure before submission. The filters cover the owned
+No new host permission is required. The filters cover the owned
 top-level card request by number and the earlier SearchInstances request.
 The worker matches the top frame, tab, URL and request before admitting
 recovery. It uses response status and Retry-After, without reading search
