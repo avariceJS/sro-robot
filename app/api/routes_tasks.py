@@ -1151,15 +1151,14 @@ def task_page(
     db: Session = Depends(get_session),
 ):
     task = _require_task(db, task_id)
-    return render_task_page(request, task, user, db)
-
-
-def render_task_page(request, task, user, db, *, submission_error="", submitted=None):
-    task_id = task.id
     if task.scenario not in SCENARIOS:
         return templates.TemplateResponse(request, "error.html", {
             "user": user, "status": 409, "unsupported_task_id": task_id,
         }, status_code=409)
+    return render_task_page(request, task, user, db)
+
+
+def render_task_page(request, task, user, db, *, submission_error="", submitted=None):
     review_operation_ids = _review_operation_scope(
         db, task, request.query_params.get("intake")
     )
