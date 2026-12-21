@@ -517,27 +517,31 @@ the practitioner number from the matching catalogue reference. Refusals omit
 practitioner and hearing information. Unsaved edits hide the prepared controls.
 ### Binding and submitting an assignment
 
-**Заполнить в СРОАрбитре** on a saved, completed assignment resolves the
-native selector IDs. A label alone is insufficient. Verify the
-debtor against the card name and INN, the court against the unique firm
-lookup and the manager against their person card and registry number.
-Check the document direction and number in the linked document card.
-The outgoing document must already exist. **№ исходящий** is distinct from
-the registration number. Require the exact debtor on a **Должник:** line in
-the annotation plus a matching INN or docket. Reject conflicting INNs and dockets. An optional incoming
-document requires the corresponding check. Partial lists, ambiguous matches
-and unsupported additional fields need manual processing.
+**Сохранить назначение в СРО** resolves the native selector IDs on a
+completed, saved assignment. Verify the debtor against the card name and
+INN and the manager against their person card and registry number.
+Check each registered document's number and direction. **№ исходящий**
+is distinct from the registration number. A matching debtor and INN or
+docket can share one line. Conflicting evidence stops the operation.
+Incoming documents still require positive ownership evidence.
 
-Office opens one technical blank, fills the native controls and displays a
-cropped screenshot of the filled SROArbitr form. Open the image to review it
-at full size. The endpoint rejects older automatic requests. Preparing it may allocate a
-blank. **Сохранить назначение в СРОАрбитре** is available after the screenshot
-loads. The ten-minute confirmation binds the employee, session, saved scope,
-resolved choices, exact blank and screenshot. On Save, Office reopens that
-blank, rechecks and fills it if still empty, then sends one Save. A second
-browser context verifies the saved URL, fields and identities. Refreshing a
-screenshot reuses the same blank when the case and document bindings still
-match. Edited Office data requires a new screenshot before Save.
+An exact court label can identify multiple distinct records. Before Add,
+show the corresponding native cards together with any request to confirm
+an incomplete outgoing annotation. The employee must select a court when
+ambiguous and explicitly confirm an incomplete outgoing document. The
+ten-minute proof binds the staff member, session, draft, ordered choices,
+other selector identities and incomplete annotation. Recheck the live
+options on submission. Match identical labels against the fresh autocomplete
+response and check the actual hidden ID before releasing each postback.
+
+For a new assignment, allocate one technical blank, record its URL, fill
+and verify all native fields, then issue one guarded Save in the same
+request. The Office form is the review surface. No screenshot is needed.
+A pre-Save retry can reuse a known blank only after revalidation. A fresh
+browser verifies the registry result, card URL, fields and chosen identities.
+The saved court ID resolves duplicate labels on readback. The confirmation
+scope binds all submitted selector IDs. Queue document collection only
+after successful verification. Numbered printing requires a confirmed Save.
 A matching existing assignment is reported separately and never edited.
 SROArbitr may leave a blank record even if Save failed. A committed
 `assignment_sro_effect` claim prevents repeating Add by assignment, docket

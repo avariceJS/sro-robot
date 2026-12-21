@@ -117,8 +117,13 @@ class AssignmentEditorTemplateTests(unittest.TestCase):
                 calls.append(route.request.post_data_json)
                 if len(calls) == 1:
                     route.fulfill(status=409, json={"detail": "Результат не подтверждён."})
-                else:
+                elif len(calls) == 2:
                     route.fulfill(json={"result": "existing"})
+                elif len(calls) == 3:
+                    route.fulfill(json={"result": "choose", "token": "test-proof",
+                                        "courts": ["/court1", "/court2"], "outgoing": "/document"})
+                else:
+                    route.fulfill(json={"result": "saved"})
             else:
                 route.abort()
 
@@ -134,7 +139,23 @@ class AssignmentEditorTemplateTests(unittest.TestCase):
                 page.add_script_tag(path=script)
                 verify.click()
                 expect(feedback).to_contain_text(expected)
-                expect(page.locator("#assignment-confirm")).to_be_hidden()
+                expect(page.locator("#assignment-confirm, #assignment-sro-shot")).to_have_count(0)
+            page.reload()
+            page.add_script_tag(path=script)
+            save = page.get_by_role("button", name="Сохранить назначение в СРО", exact=True)
+            save.click()
+            expect(page.locator("#assignment-choices")).to_be_visible()
+            save.click()
+            expect(feedback).to_contain_text("Выберите запись суда")
+            page.get_by_label("Запись 2").check()
+            save.click()
+            expect(feedback).to_contain_text("Подтвердите исходящий документ")
+            page.get_by_label("Подтверждаю, что документ").check()
+            save.click()
+            expect(feedback).to_contain_text("Назначение сохранено и проверено")
+            expect(save).to_be_hidden()
             browser.close()
 
-        self.assertEqual(calls, [{"action": "check", "scope": scope, "token": "", "employee": 7}] * 2)
+        check = {"action": "check", "scope": scope, "token": "", "employee": 7}
+        direct = dict(check, action="submit")
+        self.assertEqual(calls, [check, check, direct, dict(direct, token="test-proof", court=1, confirm_outgoing=True)])

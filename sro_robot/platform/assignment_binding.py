@@ -64,16 +64,36 @@ class Binding:
     def hidden(self):
         return _PANEL + self.control + "$h_in_doc"
 
+    @property
+    def review_url(self):
+        path = _FIRM if self.control == "ctrl_select_court" else _DOC
+        return _ORIGIN + path + "?id=" + self.guid
 
-def _document_debtor(annotation, debtor, inn, docket):
-    matches = re.findall(r"(?im)^[ \t]*должник[ \t]*:[ \t]*([^\r\n]*)", annotation)
+
+def _document_evidence(annotation, debtor, inn, docket):
+    """Distinguish a missing annotation from contradictory ownership evidence."""
     cases = {normalize_case_number(m[0]) for m in _DOCKET.finditer(annotation)}
-    identifiers = re.findall(r"(?i)\bинн\b(?:\s+должника)?[\s:№—–-]*([0-9][0-9\xa0 \t-]*)", annotation)
-    if len(identifiers) != len(re.findall(r"(?i)\bинн\b", annotation)):
-        return False
+    inn_pattern = r"(?i)\bинн\b(?:\s+должника)?[\s:№—–-]*([0-9][0-9\xa0 \t-]*)"
+    identifiers = re.findall(inn_pattern, annotation)
     numbers = {re.sub(r"\D", "", number) for number in identifiers}
-    return (len(matches) == 1 and _key(matches[0]) == _key(debtor) and bool(cases or numbers)
-            and cases <= {docket} and numbers <= {inn})
+    if (len(identifiers) != len(re.findall(r"(?i)\bинн\b", annotation))
+            or cases - {docket} or numbers - {inn}):
+        return "conflict"
+    # Accept a name and identifiers on the same line, in either order.
+    remaining = re.sub(inn_pattern, "", _DOCKET.sub("", annotation))
+    remaining = re.sub(r"(?i)\b(?:номер\s+)?дел[ао]\b[ \t:№-]*(?=[,;\r\n]|$)", "", remaining)
+    label = r"(?i)\bдолжник[ \t]*[:—–-]"
+    names = re.findall(label + r"[ \t]*([^\r\n]*)", remaining)
+    if len(re.findall(label, remaining)) > 1:
+        return "conflict"
+    if names and not names[0].strip() and re.sub(label, "", remaining).strip(" \t\r\n,;№"):
+        return "conflict"
+    name = _key((names[0] if names else remaining).strip(" \t\r\n,;№"))
+    if name and name != _key(debtor):
+        return "conflict"
+    if name and (cases or numbers):
+        return "verified"
+    return "incomplete"
 
 
 def _selected(fields, expected):
@@ -95,6 +115,7 @@ class AssignmentBindingClient(AssignmentRegistryClient):
     _prepared_existing = False
     _get = _lookup_body = _action = _owned = _result = _resolved = _prepared = None
     _prepared_bindings = ()
+    _suggestions = ()
 
     def _guard_prepare_only_request(self, route):
         req = route.request
@@ -149,6 +170,12 @@ class AssignmentBindingClient(AssignmentRegistryClient):
         elif add or response.status != 200:
             route.abort("blockedbyclient")
             return
+        if self._owned and route.request.url == _LOOKUP:
+            try:
+                self._suggestions = _rows(response.json()["d"])
+            except (BrowserError, SroError, ValueError, KeyError, TypeError):
+                route.abort("blockedbyclient")
+                return
         route.fulfill(response=response)
 
     def _open(self, url):
@@ -212,11 +239,15 @@ class AssignmentBindingClient(AssignmentRegistryClient):
                 or _number(self.page.locator("#" + _PREFIX + field).input_value()) != number):
             raise SroError(f"{role} документ. Не совпали направление или номер.")
         annotation = self.page.locator("#" + _PREFIX + "txt_doc_comment").input_value()
-        if not _document_debtor(annotation, debtor, inn, docket):
-            raise SroError("В аннотации документа проверьте строку «Должник» и укажите отдельной строкой ИНН или дело.")
-        return binding
+        evidence = _document_evidence(annotation, debtor, inn, docket)
+        if evidence == "conflict":
+            raise SroError(f"{role} документ. Сверьте должника, ИНН и номер дела в аннотации.")
+        if not outgoing and evidence != "verified":
+            raise SroError("Во входящем документе не подтверждены должник и ИНН или дело.")
+        return binding, annotation if evidence == "incomplete" else None
 
-    def resolve(self, *, docket, debtor, inn, registration, values):
+    def resolve(self, *, docket, debtor, inn, registration, values, choose=None):
+        self._resolved = None
         court = values["arbitration_court"]
         manager = values.get("practitioner")
         outgoing, incoming = values["outgoing_number"], values.get("incoming_number")
@@ -239,16 +270,41 @@ class AssignmentBindingClient(AssignmentRegistryClient):
                 raise SroError("СРОАрбитр не подтвердил адрес назначения.")
         if self._result == "not_found":
             self._check_add_link()
-        bindings = [self._match("ctrl_select_court", court, lambda t: _key(t) == _key(court), "Суд"),
-                    self._participant(debtor, inn)]
+        matches = {guid.lower(): Binding("ctrl_select_court", court, label, guid)
+                   for label, guid in self._lookup("ctrl_select_court", court) if _key(label) == _key(court)}
+        if not matches:
+            raise SroError("Суд не найден в справочнике СРОАрбитра. Проверьте название.")
+        courts = tuple(matches[key] for key in sorted(matches))
+        bindings = [self._participant(debtor, inn)]
         if manager:
             au = self._match("ctrl_as_owner", manager.split()[0], lambda t: _key(t) == _key(manager), "Управляющий")
             self._open(_ORIGIN + _PERSON_CARD + "?id=" + au.guid)
             check_practitioner(self.page, manager, registration)
             bindings.append(au)
         if incoming:
-            bindings.append(self._document(incoming, debtor, inn, docket, outgoing=False))
-        bindings.append(self._document(outgoing, debtor, inn, docket, outgoing=True))
+            document, _ = self._document(incoming, debtor, inn, docket, outgoing=False)
+            bindings.append(document)
+        document, incomplete = self._document(outgoing, debtor, inn, docket, outgoing=True)
+        bindings.append(document)
+        if self.candidate:
+            # The saved assignment itself identifies its court and outgoing
+            # document. verify_saved still checks every field and hidden ID.
+            self._open(self.candidate)
+            registered = self._form_values().get(courts[0].hidden, [])
+            if len(registered) != 1 or registered[0].lower() not in matches:
+                raise SroError("У найденного назначения другой суд. Сверьте его в реестре.")
+            selected = matches[registered[0].lower()]
+        elif choose:
+            selected = choose(courts, tuple(bindings), incomplete)
+            if selected is None:
+                return None
+        elif len(courts) == 1 and incomplete is None:
+            selected = courts[0]
+        else:
+            raise SroError("Уточните реквизиты назначения.")
+        if selected not in courts:
+            raise SroError("Проверьте выбранный суд.")
+        bindings.insert(0, selected)
         if len({b.guid.lower() for b in bindings}) != len(bindings):
             raise SroError("Проверьте роли участников и документов.")
         self._resolved = tuple(bindings), fields
@@ -277,14 +333,19 @@ class AssignmentBindingClient(AssignmentRegistryClient):
         field = self.page.locator("#" + base + "_txt_in_doc")
         if field.input_value().strip():
             raise SroError("Поле участника уже заполнено.")
+        self._suggestions = ()
         self._lookup_body = dict(prefixText=binding.query, count=20, contextKey=_CONTEXTS[binding.control])
         try:
             field.fill(binding.query)
             field.press("End")
             option = self.page.locator("#" + base + "_xDiv").get_by_text(binding.label.strip(), exact=True)
-            option.wait_for(state="visible")
-            if self._lookup_body:
-                raise SroError("СРОАрбитр не подтвердил новый запрос подсказки.")
+            option.first.wait_for(state="visible")
+            # Resolve identical labels against this fresh autocomplete response.
+            # The transport also checks the actual posted GUID before delivery.
+            ids = [guid for label, guid in self._suggestions if " ".join(label.split()) == " ".join(binding.label.split())]
+            if self._lookup_body or ids.count(binding.guid) != 1 or option.count() != len(ids):
+                raise SroError("Список подсказок изменился. Сверьте выбранную запись.")
+            option = option.nth(ids.index(binding.guid))
             selected[binding.hidden] = binding.guid
             self._post_once(base + "_h_in_doc", option, selected.copy())
             self._verify_fields(selected)
@@ -303,7 +364,7 @@ class AssignmentBindingClient(AssignmentRegistryClient):
             raise SroError("СРОАрбитр не подтвердил все поля и связи назначения.")
 
     def prepare_new(self, authorize, on_owned=None):
-        """Open and fill the one allocated blank before the separate Save decision."""
+        """Open and fill the one allocated blank for the current submission."""
         if not self._resolved or self._result != "not_found" or self._owned or self.candidate or self._get:
             raise SroError("Нельзя повторно создать назначение.")
         bindings, fields = self._resolved
@@ -366,13 +427,8 @@ class AssignmentBindingClient(AssignmentRegistryClient):
 
     def _verify_prepared(self):
         if not self._prepared or self.page.url != self._owned or not self.is_logged_in():
-            raise SroError("Бланк назначения изменился. Подготовьте снимок заново.")
+            raise SroError("Бланк назначения изменился. Сверьте данные в СРОАрбитре.")
         self._verify_fields(self._prepared)
-
-    def preview_screenshot(self) -> bytes:
-        """Capture the smallest native panel that contains all visible reviewed fields."""
-        self._verify_prepared()
-        anchors = []
         for binding in self._prepared_bindings:
             control = _PREFIX + binding.control + "_txt_in_doc"
             display = self.page.locator("#" + control)
@@ -386,32 +442,13 @@ class AssignmentBindingClient(AssignmentRegistryClient):
                 displayed = " ".join(re.findall(r"\w+", _key(actual)))
                 if f" {name} " not in f" {displayed} ":
                     raise SroError("В форме СРОАрбитра показаны другие суд или управляющий.")
-            anchors.append(f".//*[@id='{control}']")
         hidden = {_PANEL + control + "$h_in_doc" for control in _CONTEXTS}
         for key, value in self._prepared.items():
             if key in hidden:
                 continue
             field = self.page.locator(f'[name="{key}"]')
-            if field.is_visible():
-                anchors.append(f".//*[@name='{key}']")
-            elif value:
+            if value and not field.is_visible():
                 raise SroError("СРОАрбитр скрывает заполненное поле назначения.")
-        case = self.page.locator(f'[name="{_PANEL}txt_as_file_num"]')
-        contains_fields = " and ".join(anchors)
-        crop = case.locator(
-            "xpath=ancestor::*[(self::div or self::section or self::table)"
-            f" and {contains_fields}"
-            " and not(.//nav or .//header)][1]"
-        )
-        crop.wait_for(state="visible")
-        # The native action bar sits inside the panel containing the dates.
-        # Keep its inactive Save/Delete links out of the Office photo.
-        screenshot = crop.screenshot(animations="disabled", style=(
-            "div:has(> #ctl00_pContent_BtnItemAssignmentOk):has(> #ctl00_pContent_BtnItemAssignmentCancel)"
-            ":not(:has(input, textarea, select)) { display: none !important; }"
-        ))
-        self._verify_prepared()
-        return screenshot
 
     def save_prepared(self, authorize):
         """Send the one Save after the caller validates the explicit decision."""
@@ -430,7 +467,8 @@ class AssignmentBindingClient(AssignmentRegistryClient):
     def verify_saved(self, *, owned):
         if not self._resolved or self._result != "candidate" or not owned or self.candidate != owned:
             raise SroError("Не подтверждено единственное сохранённое назначение.")
-        self._open(self.candidate)
+        if self.page.url != self.candidate:
+            self._open(self.candidate)
         self._verify_fields(_expected(*self._resolved))
 
 

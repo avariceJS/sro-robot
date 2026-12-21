@@ -442,12 +442,12 @@
     const check = document.getElementById("assignment-registry-check");
     const result = document.getElementById("assignment-registry-result");
     const controls = document.getElementById("assignment-sro-bindings");
-    const confirmSave = document.getElementById("assignment-confirm");
+    const save = document.getElementById("assignment-bind");
+    const verify = document.getElementById("assignment-verify-save");
     const feedback = document.getElementById("assignment-bind-status");
-    const preview = document.getElementById("assignment-sro-preview");
-    const shot = document.getElementById("assignment-sro-shot");
-    const original = document.getElementById("assignment-sro-original");
-    let shotUrl = "";
+    const choices = document.getElementById("assignment-choices");
+    const courts = document.getElementById("assignment-courts");
+    const outgoing = document.getElementById("assignment-outgoing");
     let proof = "";
     let revision = 0;
     let stale = false;
@@ -455,12 +455,12 @@
       revision++;
       if (result) result.textContent = "";
       proof = "";
-      if (confirmSave) confirmSave.hidden = true;
-      if (preview) preview.hidden = true;
-      if (shot) shot.removeAttribute("src");
-      original?.removeAttribute("href");
-      if (shotUrl) URL.revokeObjectURL(shotUrl);
-      shotUrl = "";
+      if (choices) {
+        choices.hidden = courts.hidden = outgoing.hidden = true;
+        courts.querySelector("[data-court-options]").replaceChildren();
+        outgoing.querySelector("input").checked = false;
+        outgoing.querySelector("a").removeAttribute("href");
+      }
       if (feedback) feedback.textContent = "";
     };
     const refresh = () => {
@@ -520,73 +520,87 @@
         }
       });
     }
-    if (controls && confirmSave && feedback && preview && shot) {
-      const prepare = document.getElementById("assignment-bind");
-      const verifySave = document.getElementById("assignment-verify-save");
+    if (controls && save && verify && choices && feedback && check) {
       controls.hidden = false;
+      const showChoices = payload => {
+        proof = payload.token;
+        const options = courts.querySelector("[data-court-options]");
+        payload.courts.forEach((url, index) => {
+          const row = document.createElement("p");
+          const radio = document.createElement("input");
+          radio.type = "radio";
+          radio.name = "assignment-court-choice";
+          radio.value = String(index);
+          const label = document.createElement("label");
+          label.append(radio, " Запись " + (index + 1));
+          const link = document.createElement("a");
+          link.href = url;
+          link.target = "_blank";
+          link.rel = "noopener noreferrer";
+          link.textContent = "Открыть карточку суда ↗";
+          row.append(label, " · ", link);
+          options.append(row);
+        });
+        courts.hidden = !payload.courts.length;
+        outgoing.hidden = !payload.outgoing;
+        if (payload.outgoing) outgoing.querySelector("a").href = payload.outgoing;
+        choices.hidden = false;
+        feedback.textContent = "Уточните реквизиты выше и нажмите «Сохранить назначение в СРО».";
+        choices.querySelector("input:not([type=hidden])")?.focus();
+      };
       const submit = async (event, action) => {
-        if (event.defaultPrevented || prepare.disabled || check.disabled || !refresh()) return;
-        if (action === "save" && !proof) return;
-        const token = action === "save" ? proof : "";
+        if (event.defaultPrevented || save.disabled || check.disabled || !refresh()) return;
+        const request = {scope: check.dataset.scope, action, token: "", employee: Number(save.dataset.employee)};
+        if (action === "submit" && proof) {
+          const court = courts.querySelector("input:checked");
+          if (!courts.hidden && !court) {
+            feedback.textContent = "Выберите запись суда.";
+            return;
+          }
+          if (!outgoing.hidden && !outgoing.querySelector("input").checked) {
+            feedback.textContent = "Подтвердите исходящий документ.";
+            return;
+          }
+          request.token = proof;
+          if (court) request.court = Number(court.value);
+          request.confirm_outgoing = !outgoing.hidden;
+        }
         clearCheck();
         const current = revision;
-        prepare.disabled = check.disabled = true;
-        if (verifySave) verifySave.disabled = true;
-        feedback.textContent = {
-          prepare: "Заполняем форму в СРОАрбитре и готовим снимок…",
-          save: "Сохраняем назначение в СРОАрбитре и проверяем результат…",
-          check: "Сверяем сохранённое назначение с реестром СРОАрбитра…",
-        }[action];
+        save.disabled = verify.disabled = check.disabled = true;
+        feedback.textContent = action === "submit"
+          ? "Проверяем реквизиты и сохраняем назначение в СРОАрбитре…"
+          : "Сверяем сохранённое назначение с реестром СРОАрбитра…";
         try {
-          const response = await fetch(prepare.dataset.url, {
+          const response = await fetch(save.dataset.url, {
             method: "POST", credentials: "same-origin", redirect: "error",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ scope: check.dataset.scope, action, token, employee: Number(prepare.dataset.employee) }),
+            body: JSON.stringify(request),
             signal: AbortSignal.timeout(300000),
           });
           const payload = await response.json();
           if (current !== revision || !refresh()) return;
           if (!response.ok) {
             feedback.textContent = typeof payload.detail === "string" ? payload.detail : "Проверьте результат в реестре.";
-          } else if (action === "prepare" && payload.result === "preview") {
-            try {
-              if (typeof payload.token !== "string" || !payload.token ||
-                  typeof payload.screenshot !== "string" || !payload.screenshot.startsWith("iVBORw0KGgo")) {
-                throw new Error("Missing assignment preview");
-              }
-              const png = Uint8Array.from(atob(payload.screenshot), byte => byte.charCodeAt(0));
-              shotUrl = URL.createObjectURL(new Blob([png], { type: "image/png" }));
-              shot.src = shotUrl;
-              await shot.decode();
-              if (current !== revision || !refresh()) return;
-              if (original) original.href = shotUrl;
-              proof = payload.token;
-              preview.hidden = false;
-              confirmSave.hidden = false;
-              feedback.textContent = "Проверьте форму. Нажмите на снимок, чтобы увеличить его. Подтвердите сохранение в течение 10 минут.";
-            } catch {
-              if (current !== revision) return;
-              clearCheck();
-              feedback.textContent = "Не удалось показать снимок. Заполните форму в СРОАрбитре ещё раз из Office.";
-            }
-          } else if (payload.result === "existing" || (action === "save" && payload.result === "saved")) {
+          } else if (action === "submit" && payload.result === "choose") {
+            showChoices(payload);
+          } else if (payload.result === "existing" || (action === "submit" && payload.result === "saved")) {
+            save.hidden = true;
             feedback.textContent = payload.result === "saved" ? "Назначение сохранено и проверено в СРОАрбитре." : "Назначение уже есть в СРОАрбитре. Реквизиты и связи совпадают.";
-            feedback.textContent += " Запрашиваем недостающие формы. Через несколько минут откройте комплект и проверьте файлы.";
+            feedback.textContent += " Запрашиваем недостающие формы. Проверьте файлы в комплекте.";
           } else if (action === "check" && payload.result === "ready") {
             feedback.textContent = "Соответствующее назначение в СРОАрбитре не найдено.";
           } else {
-            feedback.textContent = "Результат не подтверждён. Сверьте дело в реестре.";
+            feedback.textContent = "Результат не подтверждён. Нажмите «Сверить сохранение».";
           }
         } catch {
-          if (current === revision) feedback.textContent = "Не удалось получить ответ. Сверьте реестр перед дальнейшими действиями.";
+          if (current === revision) feedback.textContent = "Ответ не получен. Нажмите «Сверить сохранение».";
         } finally {
-          prepare.disabled = check.disabled = false;
-          if (verifySave) verifySave.disabled = false;
+          save.disabled = verify.disabled = check.disabled = false;
         }
       };
-      prepare.addEventListener("click", event => submit(event, "prepare"));
-      confirmSave.addEventListener("click", event => submit(event, "save"));
-      verifySave?.addEventListener("click", event => submit(event, "check"));
+      save.addEventListener("click", event => submit(event, "submit"));
+      verify.addEventListener("click", event => submit(event, "check"));
     }
     if (navigator.clipboard?.writeText) {
       for (const button of transfer.querySelectorAll("[data-transfer-copy]")) {

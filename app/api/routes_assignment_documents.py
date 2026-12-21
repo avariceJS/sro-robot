@@ -1,7 +1,6 @@
 """Authenticated court document preparation for one internal assignment."""
 
 from contextlib import contextmanager
-from base64 import b64encode
 from typing import Annotated, Literal
 from datetime import datetime, timezone
 from io import BytesIO
@@ -214,9 +213,11 @@ def check_assignment_registry(
 
 
 class BindingRequest(RegistryCheck):
-    action: Literal["check", "prepare", "save"]
-    token: str = Field(default="", max_length=140)
-    employee: int | None = Field(default=None, strict=True, ge=1)
+    action: Literal["check", "submit"]
+    token: str = Field(default="", max_length=75)
+    court: int | None = Field(default=None, strict=True, ge=0, lt=19)
+    confirm_outgoing: bool = Field(default=False, strict=True)
+    employee: int = Field(strict=True, ge=1)
 
 
 class NumberedRequest(RegistryCheck):
@@ -265,11 +266,10 @@ def assignment_bindings(
     db: Session = Depends(get_session),
 ):
     require_form_employee(selection.employee, user.id)
-    if selection.action == "save" and not selection.token:
-        raise HTTPException(409, "Сначала заполните назначение в СРОАрбитре и проверьте снимок.")
     with _exclusive_sro(db, user) as (actor, session, state, current):
-        started = False
+        added = saving = False
         prepared_url = None
+        review = None
 
         def verified(result, address, *, confirmed_save=False):
             # Run after closing the binding browser and releasing its account lease.
@@ -285,109 +285,113 @@ def assignment_bindings(
                 raise documents.DocumentError("Данные назначения изменились. Обновите страницу.")
             return submission.snapshot(draft, prepared.docket)
 
+        def check_snapshot():
+            if snapshot() != data:
+                raise documents.DocumentError("Изменились реквизиты назначения. Обновите страницу.")
+
+        def choose(courts, linked, incomplete):
+            nonlocal review
+            if selection.action == "check":
+                check_snapshot()
+                submission.check_available(db, submission.create_keys(assignment_id, data, linked))
+                review = {"result": "ready"}
+                return None
+            if len(courts) == 1 and incomplete is None and not selection.token:
+                return courts[0]
+            token = submission.choice_token(selection.scope, actor, session, courts + linked, incomplete,
+                                            selection.token)
+            if not selection.token:
+                outgoing = next(b for b in linked if b.control == "ctrl_selector2")
+                review = {
+                    "result": "choose", "token": token,
+                    "courts": [b.review_url for b in courts] if len(courts) > 1 else [],
+                    "outgoing": outgoing.review_url if incomplete is not None else None,
+                }
+                return None
+            index = selection.court if len(courts) > 1 else 0
+            if index is None or index >= len(courts):
+                raise documents.DocumentError("Выберите запись суда.")
+            if incomplete is not None and not selection.confirm_outgoing:
+                raise documents.DocumentError("Подтвердите исходящий документ.")
+            return courts[index]
+
         try:
             data = snapshot()
             db.rollback()
             with AssignmentBindingClient(state) as client:
-                bindings = client.resolve(**data)
+                bindings = client.resolve(**data, choose=choose)
+                if bindings is None:
+                    if review is None:
+                        raise documents.DocumentError("Не удалось проверить связи назначения.")
+                    return JSONResponse(review, headers={"Cache-Control": "no-store"})
                 keys = submission.create_keys(assignment_id, data, bindings)
-                if selection.action in {"prepare", "save"}:
-                    if snapshot() != data:
-                        raise documents.DocumentError("Изменились реквизиты назначения.")
-                    prepared_url = submission.prepared_effect(db, keys, assignment_id, actor, selection.scope,
-                                                              refresh=selection.action == "prepare")
-                    db.rollback()
-                if client.candidate and not prepared_url:
+                effect_scope = submission.effect_scope(selection.scope, bindings)
+                if client.candidate:
                     client.verify_saved(owned=client.candidate)
-                    if snapshot() != data:
-                        raise documents.DocumentError("Изменились реквизиты назначения.")
-                    if selection.action == "check" and submission.confirm_readback(
-                            db, keys, assignment_id, actor, selection.scope, client.candidate):
+                    check_snapshot()
+                    confirmed = submission.confirm_readback(db, keys, assignment_id, actor, effect_scope,
+                                                            client.candidate)
+                    if confirmed:
                         db.commit()
-                        return verified("existing", client.candidate, confirmed_save=True)
-                    return verified("existing", client.candidate)
+                    return verified("existing", client.candidate, confirmed_save=confirmed)
                 if selection.action == "check":
-                    if snapshot() != data:
-                        raise documents.DocumentError("Изменились реквизиты назначения.")
+                    check_snapshot()
                     submission.check_available(db, keys)
-                    token = submission.preview(selection.scope, actor, session, bindings, selection.token)
-                    return {"result": "ready", "token": token}
+                    return {"result": "ready"}
 
-                def check_snapshot():
-                    if snapshot() != data:
-                        raise documents.DocumentError("Изменились реквизиты назначения.")
+                check_snapshot()
+                prepared_url = submission.prepared_effect(db, keys, assignment_id, actor, effect_scope,
+                                                          refresh=True)
+                db.rollback()
 
                 def authorize(step):
-                    nonlocal started
-                    check_snapshot()
-                    if step == "add" and not started and selection.action == "prepare":
-                        submission.claim(db, keys, "assignment", assignment_id, actor, selection.scope)
-                        started = True
+                    nonlocal added, saving
+                    if step == "add" and not added and not prepared_url and not saving:
+                        check_snapshot()
+                        submission.claim(db, keys, "assignment", assignment_id, actor, effect_scope)
+                        added = True
                         return True
-                    if step == "save" and selection.action == "save" and not started and prepared_url:
-                        submission.photo_token(selection.scope, actor, session, bindings, prepared_url,
-                                               token=selection.token)
-                        submission.start_prepared_save(db, keys, assignment_id, actor, selection.scope, prepared_url)
-                        started = True
+                    if step == "save" and prepared_url and not saving:
+                        check_snapshot()
+                        submission.start_prepared_save(db, keys, assignment_id, actor, effect_scope, prepared_url)
+                        saving = True
                         return True
                     return False
 
-                if selection.action == "prepare":
-                    reopening = bool(prepared_url)
-
-                    def record_owned(url):
-                        nonlocal prepared_url
-                        # The Add already happened. Record its identity against
-                        # the committed claim before revalidating the live draft.
-                        submission.record_prepared(db, keys[0], assignment_id, actor, selection.scope, url)
-                        prepared_url = url
-                        check_snapshot()
-                        db.rollback()
-
-                    if prepared_url:
-                        client.prepare_owned(prepared_url)
-                        if client.candidate == prepared_url:
-                            check_snapshot()
-                            return verified("existing", client.candidate)
-                    else:
-                        client.prepare_new(authorize, on_owned=record_owned)
-                    screenshot = client.preview_screenshot()
+                def record_owned(url):
+                    nonlocal prepared_url
+                    # Keep the allocated ID even if the draft changed during Add.
+                    submission.record_prepared(db, keys[0], assignment_id, actor, effect_scope, url)
+                    prepared_url = url
                     check_snapshot()
-                    token = submission.photo_token(selection.scope, actor, session, bindings, prepared_url,
-                                                   screenshot=screenshot)
-                    if reopening:
-                        submission.refresh_prepared_scope(db, keys, assignment_id, actor, selection.scope,
-                                                          prepared_url)
-                    return JSONResponse({"result": "preview", "token": token,
-                                         "screenshot": b64encode(screenshot).decode("ascii")},
-                                        headers={"Cache-Control": "no-store"})
+                    db.rollback()
 
-                if selection.action != "save" or not prepared_url:
-                    raise documents.DocumentError("Сначала заполните назначение в СРОАрбитре и проверьте снимок.")
-                submission.photo_token(selection.scope, actor, session, bindings, prepared_url,
-                                       token=selection.token)
-                client.prepare_owned(prepared_url)
-                if client.candidate == prepared_url:
+                if prepared_url:
+                    client.prepare_owned(prepared_url)
                     check_snapshot()
-                    return verified("existing", client.candidate)
+                    submission.refresh_prepared_scope(db, keys, assignment_id, actor, effect_scope, prepared_url)
+                else:
+                    client.prepare_new(authorize, on_owned=record_owned)
                 owned = client.save_prepared(authorize)
+                if not saving or owned != prepared_url:
+                    raise SroError("Не подтверждён адрес назначения.")
                 db.rollback()
             with AssignmentBindingClient(state) as reader:
                 if bindings != reader.resolve(**data):
                     raise SroError("Изменились связи назначения.")
                 reader.verify_saved(owned=owned)
-            if snapshot() != data:
-                raise documents.DocumentError("Изменились реквизиты назначения.")
-            submission.confirm(db, keys, "assignment", assignment_id, actor, selection.scope)
+            check_snapshot()
+            submission.confirm(db, keys, "assignment", assignment_id, actor, effect_scope)
             db.commit()
             return verified("saved", owned, confirmed_save=True)
         except (SroError, BrowserError, OSError, documents.DocumentError, SQLAlchemyError, HTTPException) as exc:
             db.rollback()
-            if selection.action == "prepare" and prepared_url:
-                raise HTTPException(409, "Снимок не получен. Повторите заполнение того же бланка.") from None
-            if started:
-                raise HTTPException(409, "Результат не подтверждён. Не создавайте назначение повторно. "
-                                    "Сверьте реестр и проверьте связи ещё раз.") from None
+            if saving or (added and not prepared_url):
+                raise HTTPException(409, "Результат не подтверждён. Нажмите «Сверить сохранение». "
+                                    "Не создавайте назначение повторно.") from None
+            if prepared_url and not isinstance(exc, (HTTPException, documents.DocumentError)):
+                reason = str(exc) if isinstance(exc, SroError) else "Не удалось заполнить бланк."
+                raise HTTPException(409, f"{reason} Сохранение не отправлено. Office сохранил ссылку на бланк.") from None
             if isinstance(exc, HTTPException):
                 raise
             if isinstance(exc, (SroError, documents.DocumentError)):

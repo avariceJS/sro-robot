@@ -54,48 +54,31 @@ def digest(*parts):
     return sha256(json.dumps(parts, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
 
-def preview(scope, user_id, session_id, bindings, token=""):
+def choice_token(scope, user_id, session_id, bindings, annotation, token=""):
     """Short-lived proof of the same role-specific IDs. Never accept browser-supplied IDs."""
     expiry = int(time.time()) + 600
     if token:
         if not re.fullmatch("[0-9]{10}\\.[a-f0-9]{64}", token) or int(token[:10]) <= time.time():
-            raise DocumentError("Срок проверки истёк. Проверьте связи заново.")
+            raise DocumentError("Срок проверки истёк. Повторите выбор.")
         expiry = int(token[:10])
-    identity = digest(scope, user_id, session_id, expiry, [astuple(b) for b in bindings])
+    identity = digest("assignment choices", scope, user_id, session_id, expiry, annotation,
+                      [astuple(b) for b in bindings])
     signature = hmac.new(settings.secret_key.encode(), identity.encode(), sha256).hexdigest()
     result = f"{expiry}.{signature}"
     if token and not hmac.compare_digest(token, result):
-        raise DocumentError("Связанные записи изменились. Проверьте их заново.")
+        raise DocumentError("Связанные записи изменились. Повторите выбор.")
     return result
+
+
+def effect_scope(scope, bindings):
+    """Tie an uncertain Save to the staff-selected identities on later readback."""
+    return digest(scope, [(b.control, b.guid.lower()) for b in bindings])
 
 
 def create_keys(assignment_id, data, bindings):
     outgoing = next(b.guid for b in bindings if b.control == "ctrl_selector2")
     return [digest("assignment", assignment_id), digest("docket", data["docket"]),
             digest("outgoing", outgoing.lower())]
-
-
-def photo_token(scope, user_id, session_id, bindings, owned, *, screenshot=None, token=""):
-    """Authorize only the exact assignment shown in the operator's native photo."""
-    if token:
-        if not re.fullmatch(r"[0-9]{10}\.[a-f0-9]{64}\.[a-f0-9]{64}", token):
-            raise DocumentError("Сначала заполните назначение в СРОАрбитре и проверьте снимок.")
-        expires, photo_digest, _ = token.split(".")
-        if int(expires) <= time.time():
-            raise DocumentError("Срок снимка истёк. Обновите снимок назначения.")
-    else:
-        if (not isinstance(screenshot, bytes) or not screenshot.startswith(b"\x89PNG\r\n\x1a\n")
-                or len(screenshot) > 4 * 1024 * 1024):
-            raise DocumentError("Не удалось получить снимок формы назначения.")
-        expires = str(int(time.time()) + 600)
-        photo_digest = sha256(screenshot).hexdigest()
-    identity = digest("assignment photo", scope, user_id, session_id, owned, expires, photo_digest,
-                      [astuple(binding) for binding in bindings])
-    signature = hmac.new(settings.secret_key.encode(), identity.encode(), sha256).hexdigest()
-    result = f"{expires}.{photo_digest}.{signature}"
-    if token and not hmac.compare_digest(token, result):
-        raise DocumentError("Назначение или связанные записи изменились. Обновите снимок.")
-    return result
 
 
 def prepared_effect(db, keys, assignment_id, user_id, scope, *, refresh=False):
@@ -115,7 +98,7 @@ def prepared_effect(db, keys, assignment_id, user_id, scope, *, refresh=False):
 
 def refresh_prepared_scope(db, keys, assignment_id, user_id, scope, owned):
     if prepared_effect(db, keys, assignment_id, user_id, scope, refresh=True) != owned:
-        raise DocumentError("Бланк назначения изменился. Обновите снимок.")
+        raise DocumentError("Бланк назначения изменился. Сверьте назначение в СРОАрбитре.")
     effect = db.get(AssignmentSroEffect, keys[0])
     if effect.scope != scope:
         db.execute(update(AssignmentSroEffect).where(AssignmentSroEffect.key.in_(keys)).values(scope=scope))
@@ -134,7 +117,7 @@ def record_prepared(db, key, assignment_id, user_id, scope, owned):
 
 def start_prepared_save(db, keys, assignment_id, user_id, scope, owned):
     if prepared_effect(db, keys, assignment_id, user_id, scope) != owned:
-        raise DocumentError("Бланк назначения изменился. Обновите снимок.")
+        raise DocumentError("Бланк назначения изменился. Сверьте назначение в СРОАрбитре.")
     effect = db.get(AssignmentSroEffect, keys[0])
     effect.save_started_at = datetime.now(timezone.utc)
     db.commit()

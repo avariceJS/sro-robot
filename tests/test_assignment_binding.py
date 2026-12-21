@@ -1,7 +1,6 @@
 """Offline WebForms transport. No credentials, real records or network access."""
 
 from dataclasses import replace
-from base64 import b64decode
 from html import escape
 import json
 from types import SimpleNamespace
@@ -45,26 +44,32 @@ class BindingTests(unittest.TestCase):
             with self.assertRaises(SroError):
                 native._rows(rows)
         valid = "Должник: Тестов Иван\r\nДело " + DOCKET
-        self.assertTrue(native._document_debtor(valid, "Тестов Иван", "0", DOCKET))
-        self.assertTrue(native._document_debtor("Должник: Тестов Иван\nИНН: 111 111 111 111",
-                                                "Тестов Иван", "111111111111", DOCKET))
+        for text in (valid, "Тестов Иван, дело № " + DOCKET, "Должник — Тестов Иван; " + DOCKET):
+            self.assertEqual(native._document_evidence(text, "Тестов Иван", "0", DOCKET), "verified")
+        self.assertEqual(native._document_evidence("Должник: Тестов Иван\nИНН: 111 111 111 111",
+                                                   "Тестов Иван", "111111111111", DOCKET), "verified")
+        for missing in ("", "Должник:", "Должник: Тестов Иван", DOCKET):
+            self.assertEqual(native._document_evidence(missing, "Тестов Иван", "0", DOCKET), "incomplete")
         for bad in (valid + "\nИНН:\u00a0111111111111", valid + "\nИНН — 111111111111",
-                    valid + "\nИНН:\n111111111111", "Должник: Тестов Иван", valid + "\nИНН: 111 111 111 111", valid + "\nИНН: 111111111111", valid + "\nА99-999/2099", valid + "\nДолжник: Другой",
-                    "Должник:", "Должник: Тестов Иван Иванович"):
-            self.assertFalse(native._document_debtor(bad, "Тестов Иван", "0", DOCKET))
+                    valid + "\nИНН:\n111111111111", "Должник:\nДругой", valid + "\nИНН: 111 111 111 111", valid + "\nИНН: 111111111111", valid + "\nА99-999/2099", valid + "\nДолжник: Другой",
+                    "Должник: Другой", "Должник: Тестов Иван Иванович"):
+            self.assertEqual(native._document_evidence(bad, "Тестов Иван", "0", DOCKET), "conflict", bad)
         self.assertEqual(native._number("№ 0012"), "0012")
         self.assertNotEqual(native._number("№ 0012"), "12")
 
-    def test_claim_and_preview_are_not_replayable_for_changed_bindings_or_staff(self):
+    def test_claim_and_choice_are_not_replayable_for_changed_bindings_or_staff(self):
         scope = "a" * 64
-        token = submission.preview(scope, 1, 2, self.bindings)
+        token = submission.choice_token(scope, 1, 2, self.bindings, "")
         with patch("app.services.assignment_submission.time.time", return_value=9999999999):
             with self.assertRaises(DocumentError):
-                submission.preview(scope, 1, 2, self.bindings, token)
+                submission.choice_token(scope, 1, 2, self.bindings, "", token)
         changed = (replace(self.bindings[0], guid=GUID), *self.bindings[1:])
+        self.assertNotEqual(submission.effect_scope(scope, self.bindings), submission.effect_scope(scope, changed))
         for user, session, bindings in [(2, 2, self.bindings), (1, 3, self.bindings), (1, 2, changed)]:
             with self.assertRaises(DocumentError):
-                submission.preview(scope, user, session, bindings, token)
+                submission.choice_token(scope, user, session, bindings, "", token)
+        with self.assertRaises(DocumentError):
+            submission.choice_token(scope, 1, 2, self.bindings, "Должник:", token)
         first = submission.print_keys(1, 41, 3)
         self.assertTrue(set(first) & set(submission.print_keys(2, 43, 2)))
         self.assertFalse(set(first) & set(submission.print_keys(2, 44, 2)))
@@ -146,16 +151,16 @@ class BindingTests(unittest.TestCase):
           const res=await fetch('/register/webservice.asmx/GetCompletionList',{
             method:'POST',headers:{'Content-Type':'application/json'},
             body:JSON.stringify({prefixText,count:20,contextKey})});
-          const row=(await res.json()).d[0];
+          for (const row of (await res.json()).d) {
           const item=document.createElement('li');
           item.textContent=row.First;
           item.onclick=()=>{document.getElementById(base+'_h_in_doc').value=row.Second;
                             __doPostBack(base+'_h_in_doc')};
-          document.getElementById(base+'_xDiv').append(item)
+          document.getElementById(base+'_xDiv').append(item); }
         }</script>""")
         return "".join(html)
 
-    def test_offline_browser_previews_new_form_then_saves_the_same_owned_id_once(self):
+    def test_offline_browser_selects_second_identical_court_and_saves_owned_id_once(self):
         with sync_playwright() as pw:
             browser = pw.chromium.launch()
             page = browser.new_page(offline=True, service_workers="block")
@@ -176,13 +181,16 @@ class BindingTests(unittest.TestCase):
                         status, headers = 302, {"location": URL}
                     elif req.url == native._LOOKUP:
                         row = next(b for b in self.bindings if b.query == req.post_data_json["prefixText"])
-                        body = json.dumps(dict(d=[dict(First=row.label, Second=row.guid)]))
+                        rows = [dict(First=row.label, Second=row.guid)]
+                        if row.control == "ctrl_select_court":
+                            rows.insert(0, dict(First=row.label, Second=GUID))
+                        body = json.dumps(dict(d=rows))
                     elif req.url == URL:
                         fields = _form_fields(req.headers.get("content-type", ""), req.post_data_buffer)
                         if fields:
                             events.append(fields["__EVENTTARGET"][0])
                         body = self._html(fields)
-                    return SimpleNamespace(status=status, headers=headers, body=body)
+                    return SimpleNamespace(status=status, headers=headers, body=body, json=lambda: json.loads(body))
 
                 def deliver(response=None, **kwargs):
                     if response:
@@ -200,25 +208,19 @@ class BindingTests(unittest.TestCase):
             display = page.locator("#" + native._PREFIX + self.bindings[0].control + "_txt_in_doc")
             display.evaluate("(el) => { el.value = ''; }")
             with self.assertRaisesRegex(SroError, "не показывает выбранную запись"):
-                client.preview_screenshot()
+                client.save_prepared(lambda step: self.fail("Unexpected save"))
             display.evaluate("(el) => { el.value = 'Другой суд'; }")
             with self.assertRaisesRegex(SroError, "другие суд или управляющий"):
-                client.preview_screenshot()
+                client.save_prepared(lambda step: self.fail("Unexpected save"))
             display.evaluate("(el, label) => { el.value = label; }", self.bindings[0].label)
-            self.assertTrue(client.preview_screenshot().startswith(b"\x89PNG\r\n\x1a\n"))
             self.assertEqual(events, ["add", "GET Add", ("owned", URL), *selector_posts])
             with self.assertRaises(SroError):
                 client.prepare_new(lambda step: True)
-            client = native.AssignmentBindingClient(b"{}")
-            client.page = page
-            client._result, client.candidate = "not_found", None
-            client._resolved = self.bindings, self.fields
             with self.assertRaises(SroError):
                 client.prepare_owned(PERSON)
-            self.assertEqual(client.prepare_owned(URL), URL)
             self.assertEqual(client.save_prepared(lambda step: events.append(step) is None), URL)
             self.assertEqual(events, ["add", "GET Add", ("owned", URL), *selector_posts,
-                                      *selector_posts, "save", native._SAVE])
+                                      "save", native._SAVE])
             with self.assertRaises(SroError):
                 client.save_prepared(lambda step: True)
             browser.close()
@@ -406,7 +408,7 @@ class SubmissionTests(unittest.TestCase):
         self.background = routes.BackgroundTasks()
         self.db = Mock()
         self.user = SimpleNamespace(id=1, sro_login="synthetic", is_active=True)
-        self.db.get.return_value = self.user
+        self.db.get.side_effect = lambda model, *args, **kwargs: self.user if model == routes.User else None
         self.db.scalar.return_value = None
         self.db.execute.return_value.rowcount = 3
         self.scope = "a" * 64
@@ -437,58 +439,130 @@ class SubmissionTests(unittest.TestCase):
         self.addCleanup(helper.stop)
         return helper.start()
 
-    def submit(self, action, token=""):
-        request = self.routes.BindingRequest(scope=self.scope, action=action, token=token)
+    def submit(self, action, token="", **options):
+        request = self.routes.BindingRequest(scope=self.scope, action=action, token=token, employee=self.user.id, **options)
         return self.routes.assignment_bindings(1, request, self.background, self.user, self.db)
 
-    def test_manual_requires_preview_then_fresh_readback_before_success(self):
+    def test_direct_submission_requires_one_add_save_and_fresh_readback(self):
         prepared = self.patch(submission, "prepared_effect")
         record = self.patch(submission, "record_prepared")
         save_claim = self.patch(submission, "start_prepared_save")
         prepared.return_value = None
-        check = self.submit("check")
-        self.assertEqual(check["result"], "ready")
+        self.assertEqual(self.submit("check")["result"], "ready")
         self.writer.prepare_new.assert_not_called()
-        with self.assertRaises(self.routes.HTTPException):
-            self.submit("save")
-        self.writer.preview_screenshot.return_value = b"\x89PNG\r\n\x1a\nsynthetic"
+        for obsolete in ("save", "prepare", "auto"):
+            with self.assertRaises(ValueError):
+                self.submit(obsolete)
 
         def prepare(authorize, on_owned):
             self.assertTrue(authorize("add"))
+            self.assertFalse(authorize("add"))
             self.assertFalse(authorize("save"))
             on_owned(URL)
-            prepared.return_value = URL
             return URL
-
-        self.writer.prepare_new.side_effect = prepare
-        preview = json.loads(self.submit("prepare").body)
-        self.assertEqual(preview["result"], "preview")
-        self.assertEqual(b64decode(preview["screenshot"]), self.writer.preview_screenshot.return_value)
-        record.assert_called_once()
-        self.writer.save_prepared.assert_not_called()
-        save_claim.assert_not_called()
-        with self.assertRaises(self.routes.HTTPException):
-            self.submit("save", check["token"])
 
         def save(authorize):
             self.assertFalse(authorize("add"))
             self.assertTrue(authorize("save"))
+            self.assertFalse(authorize("save"))
             return URL
 
+        self.writer.prepare_new.side_effect = prepare
         self.browser.return_value.__enter__.side_effect = [self.writer, self.reader]
         self.writer.save_prepared.side_effect = save
-        self.assertEqual(self.submit("save", preview["token"]), {"result": "saved"})
+        self.assertEqual(self.submit("submit"), {"result": "saved"})
         self.assertEqual(len(self.background.tasks), 1)
         self.assertEqual(self.background.tasks[0].args, (1, 1, 1, self.scope, URL))
         self.assertTrue(self.background.tasks[0].kwargs["confirmed_save"])
-        self.writer.prepare_owned.assert_called_once_with(URL)
+        self.writer.prepare_owned.assert_not_called()
         self.writer.prepare_new.assert_called_once()
+        record.assert_called_once()
         save_claim.assert_called_once()
         self.reader.verify_saved.assert_called_once_with(owned=URL)
         self.assertEqual(self.db.commit.call_count, 2)
 
+    def test_two_courts_and_missing_outgoing_evidence_are_resolved_together_before_add(self):
+        client = native.AssignmentBindingClient(b"{}")
+        self.browser.return_value.__enter__.return_value = client
+        client.inspect_docket = Mock(return_value="not_found")
+        client._check_add_link = Mock()
+        court = ("Суд", "2" + GUID[1:])
+        other = ("Суд", "3" + GUID[1:])
+        client._lookup = Mock(return_value=[other, court, court])
+        client._participant = Mock(return_value=native.Binding("ctrl_select_debtor", "0", "Должник", GUID))
+        client._document = Mock(return_value=(native.Binding("ctrl_selector2", "15", "15", "4"+GUID[1:]), "Должник:"))
+        self.draft.values.update(workflow_mode="refusal", practitioner="", practitioner_reference="")
+        client.prepare_new = Mock(side_effect=SroError("stop"))
+        self.patch(submission, "prepared_effect").return_value = None
+        self.assertEqual(json.loads(self.submit("check").body)["result"], "ready")
+        result = json.loads(self.submit("submit").body)
+        self.assertEqual(result["result"], "choose")
+        self.assertEqual(len(result["courts"]), 2)
+        self.assertTrue(result["courts"][1].endswith(other[1]))
+        self.assertTrue(result["outgoing"].endswith("4"+GUID[1:]))
+        token = result["token"]
+        for options in (dict(court=1), dict(confirm_outgoing=True), dict(court=2, confirm_outgoing=True)):
+            with self.assertRaises(self.routes.HTTPException):
+                self.submit("submit", token, **options)
+        client._lookup.return_value = [court]
+        with self.assertRaises(self.routes.HTTPException):
+            self.submit("submit", token, court=1, confirm_outgoing=True)
+        client.prepare_new.assert_not_called()
+        self.assertIsNone(client._resolved)
+        self.db.commit.assert_not_called()
+        client._lookup.return_value = [court, other]
+        with self.assertRaisesRegex(self.routes.HTTPException, "stop"):
+            self.submit("submit", token, court=1, confirm_outgoing=True)
+        self.assertEqual(client._resolved[0][0].guid, other[1])
+        client.prepare_new.assert_called_once()
+
+    def test_readback_uses_saved_court_and_checks_the_same_outgoing_identity(self):
+        client = native.AssignmentBindingClient(b"{}")
+        client.page = Mock(url=URL)
+        client.page.locator.return_value.first.evaluate.return_value = URL
+        client.inspect_docket = Mock(return_value="candidate")
+        client._open = Mock()
+        court = native.Binding("ctrl_select_court", "Суд", "Суд", "2" + GUID[1:])
+        client._lookup = Mock(return_value=[("Суд", GUID), ("Суд", court.guid)])
+        participant = native.Binding("ctrl_select_debtor", "0", "Должник", "3" + GUID[1:])
+        document = native.Binding("ctrl_selector2", "15", "15", "4" + GUID[1:])
+        client._participant = Mock(return_value=participant)
+        client._document = Mock(return_value=(document, "Должник:"))
+        self.draft.values.update(workflow_mode="refusal", practitioner="", practitioner_reference="")
+        data = submission.snapshot(self.draft, DOCKET)
+        bindings = (court, participant, document)
+        expected = native._expected(bindings, native.assignment_fields(DOCKET, data["values"]))
+        posted = {k: [value] for k, value in expected.items() if value is not None}
+        client._form_values = Mock(return_value=posted)
+        self.assertEqual(client.resolve(**data), bindings)
+        client.verify_saved(owned=URL)
+        posted[document.hidden] = [GUID]
+        with self.assertRaises(SroError):
+            client.verify_saved(owned=URL)
+        posted[court.hidden] = [native._EMPTY]
+        with self.assertRaises(SroError):
+            client.resolve(**data)
+
+    def test_lost_save_does_not_repeat_add_or_trigger_numbered_print(self):
+        self.patch(submission, "prepared_effect").return_value = URL
+        self.patch(submission, "refresh_prepared_scope")
+        save_claim = self.patch(submission, "start_prepared_save")
+
+        def lost(authorize):
+            self.assertTrue(authorize("save"))
+            raise SroError("private")
+
+        self.writer.save_prepared.side_effect = lost
+        with self.assertRaisesRegex(self.routes.HTTPException, "Сверить сохранение"):
+            self.submit("submit")
+        self.writer.prepare_new.assert_not_called()
+        self.writer.prepare_owned.assert_called_once_with(URL)
+        save_claim.assert_called_once()
+        self.assertFalse(self.background.tasks)
+        self.db.execute.assert_not_called()
+
     def test_assignment_binding_rejects_a_tab_from_another_employee(self):
-        request = self.routes.BindingRequest(scope=self.scope, action="prepare", employee=self.user.id + 1)
+        request = self.routes.BindingRequest(scope=self.scope, action="submit", employee=self.user.id + 1)
         with self.assertRaises(self.routes.HTTPException) as stopped:
             self.routes.assignment_bindings(1, request, self.background, self.user, self.db)
         self.assertEqual(stopped.exception.status_code, 409)
@@ -505,7 +579,7 @@ class SubmissionTests(unittest.TestCase):
         self.writer.resolve.side_effect = [SroError(error), (corrected_binding,)]
 
         with self.assertRaises(self.routes.HTTPException) as stopped:
-            self.submit("prepare")
+            self.submit("submit")
         self.assertEqual(stopped.exception.detail, error)
         claim.assert_not_called()
         self.writer.prepare_new.assert_not_called()
@@ -517,12 +591,14 @@ class SubmissionTests(unittest.TestCase):
 
         self.draft.values["outgoing_number"] = "16"
         self.writer.prepare_new.side_effect = prepare
-        self.writer.preview_screenshot.return_value = b"\x89PNG\r\n\x1a\nsynthetic"
-        response = self.submit("prepare")
-        self.assertEqual(json.loads(response.body)["result"], "preview")
+        self.patch(submission, "start_prepared_save")
+        self.writer.save_prepared.side_effect = lambda authorize: URL if authorize("save") else None
+        self.reader.resolve.return_value = (corrected_binding,)
+        self.browser.return_value.__enter__.side_effect = [self.writer, self.reader]
+        self.assertEqual(self.submit("submit")["result"], "saved")
         self.assertEqual(self.writer.resolve.call_args.kwargs["values"]["outgoing_number"], "16")
         claim.assert_called_once()
-        self.writer.save_prepared.assert_not_called()
+        self.writer.save_prepared.assert_called_once()
 
     def test_existing_or_inactive_never_adds_and_lost_save_does_not_confirm(self):
         with self.assertRaises(ValueError):
@@ -530,11 +606,11 @@ class SubmissionTests(unittest.TestCase):
         self.patch(submission, "prepared_effect").return_value = None
         self.user.is_active = False
         with self.assertRaises(self.routes.HTTPException):
-            self.submit("prepare")
+            self.submit("submit")
         self.browser.assert_not_called()
         self.user.is_active = True
         self.writer.candidate = URL
-        self.assertEqual(self.submit("prepare"), {"result": "existing"})
+        self.assertEqual(self.submit("submit"), {"result": "existing"})
         self.writer.prepare_new.assert_not_called()
         self.writer.save_prepared.assert_not_called()
         self.assertEqual(len(self.background.tasks), 1)
@@ -548,7 +624,7 @@ class SubmissionTests(unittest.TestCase):
 
         self.writer.prepare_new.side_effect = lost
         with self.assertRaises(self.routes.HTTPException) as stopped:
-            self.submit("prepare")
+            self.submit("submit")
         self.assertNotIn("sensitive", stopped.exception.detail)
         self.assertFalse(self.background.tasks)
         self.db.commit.assert_called_once()
@@ -569,11 +645,10 @@ class SubmissionTests(unittest.TestCase):
 
         self.writer.prepare_new.side_effect = prepare
         with self.assertRaises(self.routes.HTTPException):
-            self.submit("prepare")
+            self.submit("submit")
 
         record.assert_called_once()
         self.assertEqual(record.call_args.args[-1], URL)
-        self.writer.preview_screenshot.assert_not_called()
         self.writer.save_prepared.assert_not_called()
 
     def test_check_after_save_lost_reply_confirms_only_a_verified_registry_match(self):
@@ -583,7 +658,8 @@ class SubmissionTests(unittest.TestCase):
             self.user,
             self.user,
             SimpleNamespace(operation="assignment", assignment_id=1, user_id=self.user.id,
-                            scope=self.scope, prepared_url=URL, save_started_at=True, confirmed_at=None),
+                            scope=submission.effect_scope(self.scope, self.writer.resolve.return_value),
+                            prepared_url=URL, save_started_at=True, confirmed_at=None),
         ]
         self.assertEqual(self.submit("check"), {"result": "existing"})
         self.assertTrue(self.background.tasks[0].kwargs["confirmed_save"])

@@ -1919,7 +1919,7 @@ def _render_assignment_page(
             "appointment_source_values": source_values,
             "appointment_source_pages": source_pages,
             "completion_fields": completion_fields,
-            "assignment_preview_enabled": not (settings.sro_recognition_only or settings.sro_existing_card_test_mode
+            "assignment_submission_enabled": not (settings.sro_recognition_only or settings.sro_existing_card_test_mode
                                                or settings.sro_local_person_window),
             "missing_completion_fields": missing_completion_fields,
             "registry": registry,

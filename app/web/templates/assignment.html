@@ -53,7 +53,7 @@
   {% elif registry %}
   <section id="assignment-transfer" aria-label="Перенос назначения в СРОАрбитр">
     <div class="record-links">
-      <button type="button" class="btn" data-variant="primary" id="assignment-registry-check"
+      <button type="button" class="btn" data-variant="outline" id="assignment-registry-check"
               data-url="{{ url_for('check_assignment_registry', assignment_id=draft.id) }}"
               data-scope="{{ registry.scope }}" hidden>Проверить дело в СРОАрбитре</button>
       <a href="{{ sro_assignment_list_url }}" target="_blank" rel="noopener noreferrer">Открыть реестр назначений ↗</a>
@@ -62,22 +62,27 @@
     {% if not local_person_window %}
     <div id="assignment-sro-bindings" hidden>
       <h2>Назначение в СРОАрбитре</h2>
-      <p>Office проверит данные, откроет бланк в СРОАрбитре и покажет снимок. Исходящий документ должен быть зарегистрирован в СРОАрбитре. Назначение сохраняется только после подтверждения.</p>
-      <p>Должник: {{ draft.debtor_card.display_name }}<br>Дело {{ registry.docket }}</p>
+      <p>{{ registry.docket }} · {{ draft.values.get('arbitration_court') }}</p>
+      {% if draft.values.get('workflow_mode') == 'normal' %}
+      <p>После сохранения Office запросит выписку, письмо и один номерной экземпляр сведений о соответствии.</p>
+      {% else %}
+      <p>После сохранения отказа Office запросит выписку и письмо.</p>
+      {% endif %}
+      <div id="assignment-choices" class="notice info" hidden>
+        <fieldset id="assignment-courts" hidden>
+          <legend>В СРОАрбитре несколько записей этого суда. Сверьте карточки и выберите нужную.</legend>
+          <div data-court-options></div>
+        </fieldset>
+        <p id="assignment-outgoing" hidden>
+          <a target="_blank" rel="noopener noreferrer">Открыть исходящий № {{ draft.values.get('outgoing_number') }} ↗</a><br>
+          <label><input type="checkbox"> Подтверждаю, что документ относится к делу {{ registry.docket }} ({{ draft.debtor_card.display_name }}). В аннотации недостаточно данных для сверки.</label>
+        </p>
+      </div>
       <button class="btn" data-variant="primary" type="button" id="assignment-bind"
               data-employee="{{ user.id }}"
-              data-url="{{ url_for('assignment_bindings', assignment_id=draft.id) }}">Заполнить в СРОАрбитре</button>
+              data-url="{{ url_for('assignment_bindings', assignment_id=draft.id) }}">Сохранить назначение в СРО</button>
       <button class="btn" data-variant="outline" type="button" id="assignment-verify-save">Сверить сохранение</button>
       <p role="status" id="assignment-bind-status"></p>
-      <div id="assignment-sro-preview" class="shots" hidden>
-        <a id="assignment-sro-original" target="_blank" rel="noopener noreferrer" aria-label="Открыть снимок назначения в полном размере">
-          <img id="assignment-sro-shot" alt="Заполненная форма назначения в СРОАрбитре">
-        </a>
-        {% if draft.values.get('workflow_mode') == 'normal' %}
-        <p>После сохранения Office запросит выписку, письмо и один экземпляр сведений о соответствии с номером, предложенным СРОАрбитром.</p>
-        {% endif %}
-        <button type="button" class="btn" data-variant="primary" id="assignment-confirm" hidden>Сохранить назначение в СРОАрбитре</button>
-      </div>
     </div>
     {% endif %}
     <details class="office-disclosure">
@@ -97,8 +102,8 @@
   {% endif %}
   {% if completion_fields %}
   {% if test_mode and can_finish %}<p class="muted">Завершите назначение, чтобы сохранить его в тестовом СРОАрбитре.</p>
-  {% elif can_finish and assignment_preview_enabled %}
-  <p class="muted">После «Завершить назначение» нажмите «Заполнить в СРОАрбитре», чтобы проверить снимок перед сохранением.</p>
+  {% elif can_finish and assignment_submission_enabled %}
+  <p class="muted">После «Завершить назначение» нажмите «Сохранить назначение в СРО».</p>
   {% endif %}
   {% set required_controls = {'case_number': 'assignment-case-number', 'case_date': 'assignment-case-date', 'arbitration_court': 'assignment-court', 'outgoing_number': 'assignment-outgoing-number', 'protocol_number': 'assignment-protocol-number', 'protocol_item_number': 'assignment-protocol-item', 'protocol_date': 'assignment-protocol-date', 'practitioner_reference': 'assignment-practitioner-query'} %}
   <div id="assignment-missing-notice" class="notice info" aria-labelledby="assignment-missing-heading"{% if not missing_completion_fields %} hidden{% endif %}>
