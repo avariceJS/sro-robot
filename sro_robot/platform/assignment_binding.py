@@ -272,7 +272,7 @@ class AssignmentBindingClient(AssignmentRegistryClient):
             }"""))
         return tuple(addresses)
 
-    def resolve(self, *, docket, debtor, inn, registration, values, choose=None):
+    def resolve(self, *, docket, debtor, inn, registration, values, choose=None, recheck_choice=False):
         self._resolved = None
         # Loading the WebForms scripts can exceed the old 12s page deadline.
         # Wait for the guarded response and rendering without replaying a POST.
@@ -315,9 +315,9 @@ class AssignmentBindingClient(AssignmentRegistryClient):
             bindings.append(document)
         document, incomplete = self._document(outgoing, debtor, inn, docket, outgoing=True)
         bindings.append(document)
-        if self.candidate:
-            # The saved assignment itself identifies its court and outgoing
-            # document. verify_saved still checks every field and hidden ID.
+        if self.candidate and not recheck_choice:
+            # Only an unprompted read can derive the court from the registry.
+            # A pending staff choice must instead match in verify_saved.
             self._open(self.candidate)
             registered = self._form_values().get(courts[0].hidden, [])
             if len(registered) != 1 or registered[0].lower() not in matches:

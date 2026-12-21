@@ -321,7 +321,7 @@ def assignment_bindings(
             data = snapshot()
             db.rollback()
             with AssignmentBindingClient(state) as client:
-                bindings = client.resolve(**data, choose=choose)
+                bindings = client.resolve(**data, choose=choose, recheck_choice=bool(selection.token))
                 if bindings is None:
                     if review is None:
                         raise documents.DocumentError("Не удалось проверить связи назначения.")

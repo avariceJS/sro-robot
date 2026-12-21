@@ -429,8 +429,9 @@ class AssignmentEffectTests(unittest.TestCase):
                 with self.assertRaises(DocumentError):
                     submission.prepared_effect(db, keys, 1, 2, changed, refresh=True)
                 self.assertFalse(submission.confirm_readback(db, keys, 1, 3, changed, URL))
-                self.assertFalse(submission.confirm_readback(db, keys, 1, 2, original, URL))
-                self.assertFalse(submission.confirm_readback(db, keys, 1, 2, changed, PERSON))
+                for scope, address in ((original, URL), (changed, PERSON)):
+                    with self.assertRaises(DocumentError):
+                        submission.confirm_readback(db, keys, 1, 2, scope, address)
                 self.assertTrue(submission.confirm_readback(db, keys, 1, 2, changed, URL))
                 self.assertTrue(all(db.get(AssignmentSroEffect, key).confirmed_at for key in keys))
                 self.assertFalse(submission.confirm_readback(db, keys, 1, 2, changed, URL))
@@ -560,6 +561,30 @@ class SubmissionTests(unittest.TestCase):
             self.submit("submit", token, court=1, confirm_outgoing=True)
         self.assertEqual(client._resolved[0][0].guid, other[1])
         client.prepare_new.assert_called_once()
+
+        # Another employee registers the other court while our prompt is open.
+        client.prepare_new.reset_mock()
+        client.inspect_docket.return_value = "candidate"
+        client.page.locator.return_value.first.evaluate.return_value = URL
+        client._open = Mock()
+        registered = (replace(client._resolved[0][0], guid=court[1]), *client._resolved[0][1:])
+        fields = native._expected(registered, client._resolved[1])
+        client._form_values = Mock(return_value={k: [v] for k, v in fields.items() if v is not None})
+        with self.assertRaisesRegex(self.routes.HTTPException, "поля и связи"):
+            self.submit("submit", token, court=1, confirm_outgoing=True)
+        client.prepare_new.assert_not_called()
+        self.assertFalse(self.background.tasks)
+
+    def test_different_prior_save_identity_blocks_existing_result_and_all_prints(self):
+        self.writer.candidate = URL
+        effect = SimpleNamespace(operation="assignment", assignment_id=1, user_id=1, scope="b" * 64,
+                                 prepared_url=URL, save_started_at=True, confirmed_at=None)
+        self.db.get.side_effect = lambda model, *args, **kwargs: self.user if model == self.routes.User else effect
+        with self.assertRaisesRegex(self.routes.HTTPException, "отличается от отправленного"):
+            self.submit("check")
+        self.assertFalse(self.background.tasks)
+        self.writer.prepare_new.assert_not_called()
+        self.db.commit.assert_not_called()
 
     def test_readback_uses_saved_court_and_checks_the_same_outgoing_identity(self):
         client = native.AssignmentBindingClient(b"{}")
