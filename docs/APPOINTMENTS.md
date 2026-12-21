@@ -542,6 +542,10 @@ A matching existing assignment is reported separately and never edited.
 SROArbitr may leave a blank record even if Save failed. A committed
 `assignment_sro_effect` claim prevents repeating Add by assignment, docket
 or outgoing record. The same table reserves overlapping print numbers.
+When replacing the Office database, retain old global eligibility number
+key digests in the web service's space-separated `SRO_ARCHIVED_PRINT_KEYS`
+setting. Include unresolved numbers. Never import the old assignment
+records into a clean office or reuse their sequence positions.
 Use **Сверить сохранение** after an uncertain assignment Save. A registry
 match closes the original claim only if the saved scope, staff member,
 allocated GUID and verified fields and bindings match. An unconfirmed

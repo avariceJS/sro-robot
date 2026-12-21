@@ -74,6 +74,17 @@ class BindingTests(unittest.TestCase):
             submission.claim(db, first, "eligibility", 1, 2, scope)
         db.rollback.assert_called_once()
 
+    def test_clean_database_respects_print_numbers_from_the_previous_office(self):
+        db = Mock()
+        archived = submission.print_keys(1, 42, 1)[1]
+        for unavailable in (archived, "malformed"):
+            with patch.dict("os.environ", SRO_ARCHIVED_PRINT_KEYS=unavailable), self.assertRaises(DocumentError):
+                submission.claim(db, submission.print_keys(2, 41, 2), "eligibility", 2, 1, "b" * 64)
+        db.add.assert_not_called()
+        with patch.dict("os.environ", SRO_ARCHIVED_PRINT_KEYS=archived):
+            submission.claim(db, submission.print_keys(2, 43, 1), "eligibility", 2, 1, "b" * 64)
+        db.commit.assert_called_once()
+
     def test_incomplete_or_denied_resolution_never_opens_add(self):
         client = native.AssignmentBindingClient(b"{}")
         client.page = Mock()

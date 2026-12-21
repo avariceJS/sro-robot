@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 from hashlib import sha256
 import hmac
 import json
+import os
 import re
 import time
 
@@ -152,6 +153,14 @@ def print_keys(assignment_id, first, copies):
 
 
 def claim(db, keys, operation, assignment_id, user_id, scope):
+    # A clean Office database cannot carry the old assignment foreign keys.
+    # Preserve the global number reservations without importing any case data.
+    if operation == "eligibility":
+        archived = os.environ.get("SRO_ARCHIVED_PRINT_KEYS", "").split()
+        if any(not re.fullmatch(r"[a-f0-9]{64}", key) for key in archived):
+            raise DocumentError("Не удалось проверить ранее занятые номера печати.")
+        if set(archived).intersection(keys):
+            raise DocumentError("Номер экземпляра уже использован. Сверьте результат в СРОАрбитре.")
     # Unique keys serialize different employees and overlapping number ranges.
     try:
         for key in sorted(keys):
