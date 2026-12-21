@@ -135,7 +135,8 @@ These controls do not resolve uncertain SRO writes.
 
 **История загрузок** is the shared file history reached from **Сверка** or
 **Общая загрузка**. It lists manual receipts for all employees. **Открыть
-задания** selects that operation. **Вся партия** opens its exact parent batch
+документ** opens one verified file directly with a link back to history.
+**Открыть задания** selects the operation for several files. **Вся партия** opens its exact parent batch
 when available. Only a selected intake loads the task dashboard. Search never
 loads an office-wide review table.
 
@@ -379,4 +380,7 @@ such an upload later can change its original period's report.
 
 No OCR values or case identifiers are returned by the report. Coverage is in
 `tests/test_kad_metrics.py` and the disposable PostgreSQL test
-`test_metrics_use_first_act_receipt_and_distinct_review_deltas`.
+`test_metrics_use_first_act_receipt_and_distinct_review_deltas`. Keep the first
+test receipt inside the seven-day window and outside the last 24 hours so
+clock adjustments cannot move it across the upper bound. A rerun today must
+not move that act into the 24-hour report.

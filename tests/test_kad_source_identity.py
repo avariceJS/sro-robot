@@ -6,6 +6,7 @@ import threading
 import unittest
 import uuid
 from concurrent.futures import ThreadPoolExecutor
+from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -591,18 +592,21 @@ class KadSourceIdentityPostgreSQLTests(unittest.TestCase):
         from app.services import fields, kad_metrics
         from sro_robot.core.models import DebtorCard, Field, card_to_fields
 
-        def counts():
+        def counts(days):
             with SessionLocal() as db:
-                return kad_metrics.office_metrics(db, 7)["counts"]
+                return kad_metrics.office_metrics(db, days)["counts"]
 
         owner, other = self.users
-        initial = counts()
+        initial, last_day = counts(7), counts(1)
         one = self.create_run(owner, "1" * 48, self.source())
         self.assertEqual(one, self.create_run(other, "2" * 48, self.source(request_id=str(uuid.uuid4()))))
         second = self.create_run(other, "3" * 48, self.source(str(uuid.uuid4())))
         with session_scope() as db:
+            # Keep first receipts inside the week but outside the last 24 hours, even if the VM clock steps.
+            received_at = db.scalar(select(func.now())) - timedelta(days=2)
             for task_id in (one, second):
                 task = db.get(Task, task_id)
+                task.created_at = received_at
                 self.assertTrue(tasks.claim_unleased_task(db, task))
                 card = DebtorCard()
                 card.last_name = Field("СинтетическийДолжник")
@@ -634,6 +638,7 @@ class KadSourceIdentityPostgreSQLTests(unittest.TestCase):
             draft.version += 1
             draft.status = "awaiting_information"
         self.create_run(other, "4" * 48, self.source(), reprocess=True)
+        self.assertEqual(counts(1), last_day, "A new run must not move the first receipt into the last 24 hours")
         # The restore drill later exercises a downgrade that refuses applicant rows.
         with SessionLocal() as db:
             db.add(AssignmentDraft(source_role="applicant", source_task_id=second, status="ready_for_review",

@@ -185,6 +185,7 @@ class BulkProcessingPostgresTests(unittest.TestCase):
             )
             newest = first["operations"][0]
             self.assertEqual(newest["item_count"], 2)
+            self.assertIsNone(newest["single_task_id"])
             self.assertEqual(newest["task_count"], 2)
             self.assertEqual(newest["recoverable_count"], 0)
             self.assertEqual(newest["filenames"], ["current-upload-0.pdf", "current-upload-1.pdf"])
@@ -252,6 +253,7 @@ class BulkProcessingPostgresTests(unittest.TestCase):
         self.assertEqual(result_by_id[operations[0]]["matching_filename_count"], 1)
         self.assertEqual(result_by_id[operations[0]]["matching_filenames"], [receipt_a])
         self.assertEqual(result_by_id[operations[1]]["item_count"], 1)
+        self.assertIsNone(result_by_id[operations[1]]["single_task_id"])
         self.assertEqual(result_by_id[operations[1]]["matching_filename_count"], 1)
         self.assertEqual(result_by_id[operations[1]]["matching_filenames"], [receipt_a])
 
@@ -484,6 +486,7 @@ class BulkProcessingPostgresTests(unittest.TestCase):
             )
             self.assertEqual(row["recoverable_count"], 1)
             self.assertEqual(row["recovery_withheld_count"], 0)
+            self.assertEqual(row["single_task_id"], task_id)
             intent_ids = bulk.prepare_intake_recovery(
                 db,
                 operation_id=operation_id,
@@ -562,6 +565,7 @@ class BulkProcessingPostgresTests(unittest.TestCase):
             self.assertEqual(row["operation_id"], operation_id)
             self.assertEqual(row["recoverable_count"], 0)
             self.assertEqual(row["recovery_withheld_count"], 1)
+            self.assertIsNone(row["single_task_id"])
             with self.assertRaises(LookupError):
                 bulk.prepare_intake_recovery(
                     db,

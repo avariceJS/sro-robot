@@ -2373,35 +2373,28 @@ def main() -> int:
             latest_operation_id, latest_task_id = recovery_operations[-1]
             latest_filename = f"synthetic-recovery-{len(recovery_operations) - 1:02d}.pdf"
             latest_row = recovery_page.locator("tbody tr").filter(has_text=latest_filename)
-            latest_link = latest_row.get_by_role("link", name="Открыть задания")
-            if latest_link.count() != 1:
-                raise AssertionError("Intake history omitted the latest synthetic accepted operation")
-            if latest_row.get_by_role(
-                "button", name="Восстановить доставку OCR (1)"
-            ).count() != 1:
-                raise AssertionError(
-                    "An exact batch receipt could not recover its shared KAD-origin document"
-                )
+            latest_link = latest_row.get_by_role("link", name="Открыть документ", exact=True)
+            expect(latest_link).to_have_count(1)
+            expect(latest_row.get_by_role("link", name="Открыть задания")).to_have_count(0)
+            expect(latest_row.get_by_text("Если обработка не началась")).to_be_visible()
+            expect(latest_row.locator("form button")).to_be_hidden()
             if recovery_page.locator(
                 "tbody tr", has_text="synthetic-recovery-00.pdf"
             ).count() != 0:
                 raise AssertionError("A KAD-only occurrence appeared in upload history")
             latest_link.click()
-            recovery_page.wait_for_url("**/debtors/intake?intake=*")
-            if parse_qs(urlsplit(recovery_page.url).query).get("intake") != [str(latest_operation_id)]:
-                raise AssertionError("Intake history opened a different operation than the selected row")
-            if recovery_page.locator(
-                f'a[href$="/tasks/{latest_task_id}?intake={latest_operation_id}"]'
-            ).count() != 1:
-                raise AssertionError("Recovered operation dashboard did not show its original task")
+            recovery_page.wait_for_url(f"**/tasks/{latest_task_id}?intake={latest_operation_id}&from_history=1")
+            expect(recovery_page.get_by_role("link", name="← История загрузок")).to_be_visible()
+            recovery_page.get_by_role("link", name="← История загрузок").click()
+            recovery_page.wait_for_url(base + "/intake-history")
 
             # Recover the selected queued task after the Redis job was removed;
             # this must reuse the existing task and must not repeat the upload.
-            recovery_page.goto(base + "/intake-history", wait_until="networkidle")
             recovery_row = recovery_page.locator("tbody tr").filter(has_text=latest_filename)
-            recovery_row.get_by_role("button", name="Восстановить доставку OCR (1)").click()
+            recovery_row.get_by_text("Если обработка не началась").click()
+            recovery_row.get_by_role("button", name="Вернуть в очередь (1)").click()
             recovery_page.wait_for_url("**recovery=queued&queued=1&pending=0&started=0")
-            if "подтверждена для 1 заданий" not in recovery_page.locator('[role="status"]').inner_text():
+            if "Возвращено в очередь · 1" not in recovery_page.locator('[role="status"]').inner_text():
                 raise AssertionError("Recovery UI did not distinguish a confirmed queue delivery")
             with SessionLocal() as db:
                 self_recovered_task = db.get(Task, latest_recovery_task_id)
@@ -2431,8 +2424,11 @@ def main() -> int:
             owner_page = owner_context.new_page()
             owner_page.goto(base + "/intake-history", wait_until="networkidle")
             owner_row = owner_page.locator("tbody tr").filter(has_text=latest_filename)
-            owner_row.get_by_role("button", name="Восстановить доставку OCR (1)").click()
+            owner_row.get_by_text("Если обработка не началась").click()
+            owner_row.get_by_role("button", name="Вернуть в очередь (1)").click()
             owner_page.wait_for_url("**recovery=pending&queued=0&pending=1&started=0")
+            expect(owner_page.get_by_role("status")).to_contain_text("Ждут подтверждения · 1")
+            expect(owner_page.get_by_role("status")).not_to_contain_text("Возвращено в очередь")
             with SessionLocal() as db:
                 queued_recovery_intents = db.query(JobOutbox).filter(
                     JobOutbox.task_id == latest_recovery_task_id,
@@ -2476,6 +2472,7 @@ def main() -> int:
             if searched_row.count() != 1:
                 raise AssertionError("Filename search omitted the matching accepted receipt")
             original_row = recovery_page.locator("tbody tr").filter(has_text=source_filename)
+            expect(original_row.get_by_role("link", name="Открыть документ")).to_have_count(0)
             original_link = original_row.get_by_role("link", name="Открыть задания")
             if original_link.count() != 1:
                 raise AssertionError("Second history page omitted the original accepted upload occurrence")

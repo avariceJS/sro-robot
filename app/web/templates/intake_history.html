@@ -7,51 +7,51 @@
   <div class="actions"><a href="{{ url_for('intake_history_page').include_query_params(source='kad') }}">← Сверка КАД</a>
     <a class="btn" data-variant="primary" href="/debtors/intake?registry=mixed#document-upload">{{ icon('mixed') }}Загрузить документы</a></div>
 </header>
-<form method="post" action="{{ url_for('intake_history_page') }}" class="panel filters app-filters search-only">
-  <label for="intake-filename-search">Найти загрузку по имени файла
-    <input id="intake-filename-search" name="filename" type="search" maxlength="255"
-      value="{{ filename_query }}" autocomplete="off" placeholder="Часть исходного имени">
-  </label>
-  <input type="hidden" name="page" value="1">
-  <button type="submit" class="btn" data-variant="primary">Найти</button>
+<form method="post" role="search" action="{{ url_for('intake_history_page') }}" class="history-search">
+  <input class="input" name="filename" type="search" maxlength="255" value="{{ filename_query }}"
+         autocomplete="off" placeholder="Имя файла или его часть" aria-label="Найти загрузку по имени файла">
+  <button class="btn" type="submit" data-variant="outline">Найти</button>
   {% if filename_query %}<a href="{{ url_for('intake_history_page') }}">Сбросить</a>{% endif %}
 </form>
-{% if recovery_state == "queued" %}
-<div class="panel" role="status">Повторная доставка подтверждена для {{ recovery_queued }} заданий. Проверьте их текущие состояния ниже.</div>
-{% elif recovery_state == "pending" %}
-<div class="panel" role="status">Запрос сохранён для {{ recovery_pending }} заданий, но новая постановка в очередь пока не подтверждена. Система повторно проверит очередь; если задание уже началось, повторная доставка не понадобится.</div>
-{% elif recovery_state == "started" %}
-<div class="panel" role="status">{{ recovery_started }} заданий уже начали обработку или перешли в следующее состояние. Повторная доставка не создавалась.</div>
-{% elif recovery_state == "mixed" %}
-<div class="panel" role="status">Доставка подтверждена для {{ recovery_queued }} заданий; обработка уже началась для {{ recovery_started }}; ожидание очереди сохранено для {{ recovery_pending }}.</div>
-{% elif recovery_state == "none" %}
-<div class="panel" role="status">В этой загрузке нет заданий, которые сейчас можно безопасно вернуть в очередь. Текущие задания не изменены.</div>
+{% if recovery_state %}
+<p class="notice info" role="status">
+  {% if recovery_state == "none" %}В этой загрузке нет заданий, которые можно вернуть в очередь.
+  {% else %}
+    {% if recovery_queued %}Возвращено в очередь · {{ recovery_queued }}.{% endif %}
+    {% if recovery_started %}Обработка уже началась · {{ recovery_started }}.{% endif %}
+    {% if recovery_pending %}Ждут подтверждения · {{ recovery_pending }}. Система проверит очередь автоматически.{% endif %}
+  {% endif %}
+</p>
 {% endif %}
 {% if operations %}
 <div class="table-container history-list"><table class="table" role="table">
-  <thead role="rowgroup"><tr role="row"><th role="columnheader">Принята</th><th role="columnheader">Сотрудник</th><th role="columnheader">Файлы</th><th role="columnheader">Задания и состояние</th><th role="columnheader"></th></tr></thead>
+  <thead role="rowgroup"><tr role="row">
+    {% for title in ('Файлы','Сотрудник','Загружено','Статус','Действия') %}
+    <th scope="col" role="columnheader">{{ title }}</th>
+    {% endfor %}
+  </tr></thead>
   <tbody role="rowgroup">
     {% for operation in operations %}
     <tr role="row">
-      <td role="cell">{{ received_time(operation.created_at) }}</td>
-      <td role="cell">{{ operation.operator }}</td>
       <td role="cell">
-        <span class="mobile-label" aria-hidden="true">Файлы</span>
-        {% if operation.item_count == 1 and operation.filenames %}
-          {{ operation.filenames[0] }}
-        {% elif filename_query %}
-          {{ operation.item_count }}
-          <span class="muted">совпавших файлов: {{ operation.matching_filename_count }}</span>
+        {% set first_file = operation.filenames[0] %}
+        {% if filename_query and operation.item_count > 1 %}
+          Найдено {{ operation.matching_filename_count }} из {{ operation.item_count }}
           {% if operation.matching_filenames %}<ul>{% for filename in operation.matching_filenames %}<li>{{ filename }}</li>{% endfor %}</ul>{% endif %}
           {% if operation.omitted_matching_filename_count %}<span class="muted">и ещё {{ operation.omitted_matching_filename_count }}</span>{% endif %}
+        {% elif not filename_query and (operation.item_count > 1 or first_file|length > 56) %}
+          <details>
+            <summary>{{ first_file[:23] ~ '…' ~ first_file[-16:] if first_file|length > 56 else first_file }}{% if operation.item_count > 1 %} и ещё {{ operation.item_count - 1 }}{% endif %}</summary>
+            <ul>{% for filename in operation.filenames %}<li>{{ filename }}</li>{% endfor %}</ul>
+            {% if operation.omitted_filename_count %}<span class="muted">и ещё {{ operation.omitted_filename_count }}</span>{% endif %}
+          </details>
         {% else %}
-          {{ operation.item_count }}
-          {% if operation.filenames %}<ul>{% for filename in operation.filenames %}<li>{{ filename }}</li>{% endfor %}</ul>{% endif %}
-          {% if operation.omitted_filename_count %}<span class="muted">и ещё {{ operation.omitted_filename_count }}</span>{% endif %}
+          {{ first_file }}
         {% endif %}
       </td>
+      <td role="cell">{{ operation.operator }}</td>
+      <td role="cell">{{ received_time(operation.created_at) }}</td>
       <td role="cell">
-        <span class="mobile-label" aria-hidden="true">Задания</span>
         {% if operation.task_count == 1 and operation.status_counts %}
           {% set label = operation.status_counts[0].label %}{{ label[0]|upper }}{{ label[1:] }}
         {% elif operation.status_counts %}
@@ -59,21 +59,30 @@
         {% else %}Нет заданий{% endif %}
       </td>
       <td role="cell">
-        <a class="btn" data-variant="primary" href="{{ url_for('tasks_page').include_query_params(intake=operation.operation_id) }}">Открыть задания</a>
-        {% if operation.batch_id %}
-        <a class="quiet-link" href="{{ url_for('upload_batch_work_page', batch_id=operation.batch_id) }}">Вся партия</a>
-        {% endif %}
-        {% if operation.failed_count %}
-        <a class="btn" data-variant="outline" href="{{ url_for('intake_ocr_attempts_page', operation_id=operation.operation_id) }}">Ошибки и попытки OCR ({{ operation.failed_count }})</a>
-        {% endif %}
+        <div class="history-actions">
+          {% if operation.single_task_id %}
+          <a href="{{ url_for('task_page', task_id=operation.single_task_id).include_query_params(intake=operation.operation_id, from_history=1) }}">Открыть документ</a>
+          {% elif operation.task_count %}
+          <a href="{{ url_for('tasks_page').include_query_params(intake=operation.operation_id) }}">Открыть задания</a>
+          {% endif %}
+          {% if operation.batch_id %}
+          <a class="quiet-link" href="{{ url_for('upload_batch_work_page', batch_id=operation.batch_id) }}">Вся партия</a>
+          {% endif %}
+          {% if operation.failed_count %}
+          <a href="{{ url_for('intake_ocr_attempts_page', operation_id=operation.operation_id) }}">Ошибки распознавания · {{ operation.failed_count }}</a>
+          {% endif %}
+        </div>
         {% if operation.recoverable_count %}
-        <form method="post" action="{{ url_for('recover_intake_operation', operation_id=operation.operation_id) }}">
-          <button class="btn" data-variant="outline" type="submit">Восстановить доставку OCR ({{ operation.recoverable_count }})</button>
-        </form>
-        <small class="muted">Только задания со статусом «принят». Файлы и задания не создаются повторно.</small>
+        <details>
+          <summary>Если обработка не началась</summary>
+          <form method="post" action="{{ url_for('recover_intake_operation', operation_id=operation.operation_id) }}">
+            <small>Система проверит очередь и вернёт пропущенные задания. Загружать файлы заново не нужно.</small>
+            <button class="btn" data-variant="outline" type="submit">Вернуть в очередь ({{ operation.recoverable_count }})</button>
+          </form>
+        </details>
         {% endif %}
         {% if operation.recovery_withheld_count %}
-        <small class="muted">Не предлагается восстановить {{ operation.recovery_withheld_count }} заданий: точное поступление не подтверждает допустимую локальную обработку или содержит противоречивые метаданные. Нужна ручная сверка происхождения.</small>
+        <small>Проверьте источник файлов. Нельзя вернуть в очередь · {{ operation.recovery_withheld_count }}.</small>
         {% endif %}
       </td>
     </tr>

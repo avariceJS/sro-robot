@@ -22,6 +22,9 @@
 {% if ocr_review_operation_id %}
 {% set review_back_url = url_for('intake_ocr_attempts_page', operation_id=ocr_review_operation_id) %}
 {% set review_back_label = "К истории попыток OCR этой загрузки" %}
+{% elif review_intake_query and request.query_params.get('from_history') == '1' %}
+{% set review_back_url = url_for('intake_history_page') %}
+{% set review_back_label = 'История загрузок' %}
 {% elif review_intake_query %}
 {% set review_back_url = registry_tasks_url.include_query_params(intake=review_intake_query) %}
 {% if task.status == TaskStatus.needs_review %}{% set review_back_url = review_back_url.include_query_params(status='needs_review') %}{% endif %}

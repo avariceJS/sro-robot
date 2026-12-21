@@ -60,8 +60,10 @@ entry while retaining access to all accepted work through history.
 **История загрузок** opens the shared history of manually uploaded files.
 Each manual upload row identifies one exact accepted
 upload operation, its submitting employee, receipt time, source filenames, and
-current task states. **Открыть задания** opens that operation without
-submitting files or starting OCR. Both
+current task states. **Открыть документ** goes directly to the task for a
+single verified upload receipt. **Открыть задания** opens the selected
+operation for multiple files or ambiguous provenance. Opening either link
+does not submit files or start OCR. Both
 histories display receipt times in the employee's device time zone and retain
 the original time and offset. A history row represents one accepted request
 and may cover only part of the original file selection. Separate operations
@@ -88,7 +90,8 @@ response return the same child; different explicit choices create separate
 children. Incomplete batches use their existing resume flow before reprocessing.
 
 When an accepted upload operation still has tasks in the **принят** state, an
-employee can request **Восстановить доставку OCR** from that exact history row.
+employee can expand **Если обработка не началась** and choose **Вернуть в
+очередь** on that exact history row.
 The service serializes requests for the operation, records the requesting
 employee, and restores or reuses the durable OCR outbox intent for existing
 queued task IDs. It sends no file bytes and creates no task or document. It
@@ -108,7 +111,7 @@ a worker that already entered `recognizing`.
 
 Transport retries for an identical request reuse its intake identity. Changing file contents or ordering creates a different request identity. After selecting files, use **Параметры загрузки** to request a new processing run. That choice resets when the server identifies the plan. **Повторить обработку** on a completed batch is a separate linked run. The upload control requires any previous matching upload to have a confirmed operation ID; an unknown previous response must be reconciled in the task list first. Reprocessing creates new tasks and does not clear debtor-card duplicate checks. Content-level document reuse does not mean semantic deduplication: separately uploaded copies, renamed documents, or documents describing the same debtor may create separate tasks. The system flags some matching debtor identifiers for review, but staff must check those cases.
 
-For operations with failed tasks, **Ошибки и попытки OCR** opens a receipt-scoped history. It follows each exact intake item through its original task and linked retry children, showing task states and who requested each retry. The chain opens in pages of at most 20 attempts with an explicit continuation link, so older attempts remain reachable without loading an unbounded history in one request. A retry is offered only for a task with the exact confirmed OCR-failure witness and a verified original artifact; the existing retry endpoint rechecks both before creating a child. An existing child remains visible and prevents a duplicate retry from its parent. The history is read-only until an employee explicitly requests one retry. It does not merge attempts by filename, shared document hash, or case number, and child tasks remain outside the original operation's review counters.
+For operations with failed tasks, **Ошибки распознавания** opens a receipt-scoped history. It follows each exact intake item through its original task and linked retry children, showing task states and who requested each retry. The chain opens in pages of at most 20 attempts with an explicit continuation link, so older attempts remain reachable without loading an unbounded history in one request. A retry is offered only for a task with the exact confirmed OCR-failure witness and a verified original artifact; the existing retry endpoint rechecks both before creating a child. An existing child remains visible and prevents a duplicate retry from its parent. The history is read-only until an employee explicitly requests one retry. It does not merge attempts by filename, shared document hash, or case number, and child tasks remain outside the original operation's review counters.
 
 When a retry finishes in `needs_review`, the operation history also offers a separate **Проверить результаты повторов** queue. It lists only exact retry children in that state, paginates them, and opens the regular review form with an explicit OCR-operation navigation scope. Save/approve and next-result actions validate that scope again against the child, source operation, receipt and document. A stale-edit recovery keeps the same scope. When no eligible retry result remains, the reviewer returns to the receipt attempt history; parent failures and unrelated upload tasks are unchanged.
 

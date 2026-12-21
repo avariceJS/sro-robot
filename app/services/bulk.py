@@ -241,6 +241,7 @@ def intake_history_page(db: Session, page: int = 1, filename_query: str = "") ->
             "operator": row.full_name.strip() or row.login,
             "item_count": 0,
             "task_count": 0,
+            "single_task_id": None,
             "failed_count": 0,
             "recoverable_count": 0,
             "recovery_withheld_count": 0,
@@ -261,8 +262,9 @@ def intake_history_page(db: Session, page: int = 1, filename_query: str = "") ->
                     if filename_pattern is not None
                     else literal(False)
                 ).label("filename_matches"),
+                Task.id,
                 Task.status,
-                local_ocr_task_eligibility().label("can_recover"),
+                local_ocr_task_eligibility().label("verified_upload"),
             )
             .outerjoin(
                 Task,
@@ -278,9 +280,10 @@ def intake_history_page(db: Session, page: int = 1, filename_query: str = "") ->
             )
             .order_by(IntakeItem.operation_id, IntakeItem.item_index)
         ).all()
-        for operation_id, filename, filename_matches, status, can_recover in item_rows:
+        for operation_id, filename, filename_matches, task_id, status, verified_upload in item_rows:
             row = rows_by_operation[operation_id]
             row["item_count"] += 1
+            row["single_task_id"] = task_id if row["item_count"] == 1 and verified_upload else None
             if filename_matches:
                 row["matching_filename_count"] += 1
             if filename_matches and len(row["matching_filenames"]) < 3:
@@ -291,7 +294,7 @@ def intake_history_page(db: Session, page: int = 1, filename_query: str = "") ->
                 row["task_count"] += 1
                 if status == TaskStatus.failed:
                     row["failed_count"] += 1
-                if status == TaskStatus.new and can_recover:
+                if status == TaskStatus.new and verified_upload:
                     row["recoverable_count"] += 1
                 elif status == TaskStatus.new:
                     row["recovery_withheld_count"] += 1

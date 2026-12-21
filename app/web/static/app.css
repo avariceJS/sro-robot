@@ -11099,11 +11099,6 @@ button.mode-switch {
 .table tbody tr:focus-within {
   background: var(--muted);
 }
-@media (min-width: 861px) {
-  .history-list .table {
-    min-width: 42rem;
-  }
-}
 table:not(.table) {
   border-collapse: separate;
   border-spacing: 0;
@@ -11595,14 +11590,41 @@ th[aria-sort] button,th[data-sort] button:hover {
 .history-list th {
   border-top: 0;
 }
-.history-list td:first-child,.card-picker td:nth-child(2) {
-  white-space: nowrap;
+.history-search,.history-actions {
+  display: flex;
+  gap: 6px 12px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.history-search {
+  margin-bottom: 16px;
+}
+.history-search .input {
+  min-width: 0;
+  flex: 1 1 175px;
+  max-width: 360px;
+}
+.history-list td:first-child {
+  width: 27%;
 }
 .history-list td:last-child {
-  width: 34%;
+  width: 28%;
 }
-.history-list .btn {
-  margin: 4px;
+.history-list td:last-child details {
+  font-size: 13px;
+  margin-top: 5px;
+}
+.history-list td:last-child summary {
+  color: var(--office-muted);
+}
+.history-list form {
+  display: grid;
+  gap: 6px;
+  justify-items: start;
+  padding-top: 6px;
+}
+.card-picker td:nth-child(2) {
+  white-space: nowrap;
 }
 .card-picker td:first-child {
   width: 28%;
@@ -11741,11 +11763,11 @@ ol.panel > li {
   }
 }
 @media (max-width: 860px) {
-  :is(.history-list,.card-picker) :is(table,tbody) {
+  .card-picker :is(table,tbody) {
     display: block;
     min-width: 0;
   }
-  :is(.history-list,.card-picker) thead {
+  .card-picker thead {
     position: absolute;
     width: 1px;
     height: 1px;
@@ -11756,37 +11778,27 @@ ol.panel > li {
     white-space: nowrap;
     border-width: 0;
   }
-  :is(.history-list,.card-picker) tbody tr {
+  .card-picker tbody tr {
     display: grid;
     grid-template-columns: repeat(2,minmax(0,1fr));
     gap: 12px;
     padding: 16px;
     border-top: 1px solid var(--border);
   }
-  :is(.history-list,.card-picker) tbody td {
+  .card-picker tbody td {
     border: 0;
     padding: 0;
     width: auto;
     white-space: normal;
   }
-  :is(.history-list,.card-picker) .mobile-label {
+  .card-picker .mobile-label {
     display: block;
     color: var(--office-muted);
     font-size: 13px;
   }
-  :is(.history-list,.card-picker) tbody td:last-child,.card-picker td:nth-child(-n+2) {
+  .card-picker td:is(:last-child,:nth-child(-n+2)) {
     grid-column: 1/-1;
     width: auto;
-  }
-  .history-list td:last-child {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 8px 14px;
-  }
-  .history-list .btn {
-    width: fit-content;
-    margin: 0;
   }
 }
 #upload-batch-recovery p:not(.muted) {
@@ -11979,19 +11991,22 @@ ol.panel > li {
   flex-wrap: wrap;
   gap: 4px 12px;
 }
-.kad-receipts .table :is(th,td) {
+:is(.kad-receipts,.history-list) .table :is(th,td) {
   padding: 10px 12px;
   vertical-align: middle;
   font-size: 14px;
 }
-.kad-receipts td {
+.kad-receipts td,.history-list td:nth-child(-n+2) {
   overflow-wrap: anywhere;
+}
+.history-list td:nth-child(n+3) {
+  overflow-wrap: normal;
 }
 .kad-receipts td:nth-child(2) {
   width: 28%;
 }
 @media (min-width: 1024px) {
-  .kad-receipts td:first-child,.kad-receipts time {
+  .kad-receipts td:first-child,:is(.kad-receipts,.history-list) time {
     white-space: nowrap;
   }
   .kad-receipts td:first-child > a {
@@ -12010,7 +12025,7 @@ ol.panel > li {
     white-space: nowrap;
   }
 }
-.kad-receipts time {
+:is(.kad-receipts,.history-list) time {
   color: var(--office-muted);
 }
 .kad-receipts [data-group] {
@@ -12109,11 +12124,11 @@ ol.panel > li {
   #kad-search-form button {
     flex-shrink: 0;
   }
-  .kad-receipts table,.kad-receipts tbody {
+  :is(.kad-receipts,.history-list) :is(table,tbody) {
     display: block;
     min-width: 0;
   }
-  .kad-receipts thead {
+  :is(.kad-receipts,.history-list) thead {
     position: absolute;
     width: 1px;
     height: 1px;
@@ -12124,30 +12139,33 @@ ol.panel > li {
     white-space: nowrap;
     border-width: 0;
   }
-  .kad-receipts tr {
+  :is(.kad-receipts,.history-list) tr {
     display: grid;
     grid-template-columns: minmax(0,1fr) auto;
     gap: 5px 10px;
     padding: 12px 14px;
     border-top: 1px solid var(--border);
   }
-  .kad-receipts tr td:nth-child(n) {
+  :is(.kad-receipts,.history-list) tr td:nth-child(n) {
     display: block;
     width: auto;
     padding: 0;
     border: 0;
     white-space: normal;
   }
-  .kad-receipts tr td:nth-child(2) {
+  :is(.kad-receipts,.history-list) tr td:nth-child(2) {
     grid-column: 1/-1;
   }
-  .kad-receipts tr td:nth-child(3) {
+  :is(.kad-receipts,.history-list) tr td:nth-child(3) {
     grid-row: 1;
     grid-column: 2;
     font-size: 12px;
   }
-  .kad-receipts tr td:nth-child(4) {
+  :is(.kad-receipts,.history-list) tr td:nth-child(4) {
     font-size: 13px;
+  }
+  .history-list tr td:last-child {
+    grid-column: 1/-1;
   }
   .kad-receipts tr td:last-child {
     justify-self: end;
