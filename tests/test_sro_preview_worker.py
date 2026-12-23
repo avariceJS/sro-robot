@@ -435,7 +435,9 @@ class SroPreviewWorkerTests(unittest.TestCase):
             w.scenario.run.side_effect = None
             w.claim.side_effect = claim
             w.matches, w.firm_gate = matches, gate_factory
-            yield w
+            debtor = SimpleNamespace(inn="1000000002", ogrn="", display_name="Synthetic", values={})
+            with patch.object(jobs.assignments, "firm_submission_card", return_value=debtor):
+                yield w
 
     def test_direct_firm_uses_one_claimed_add_and_passes_the_live_gate_without_photos(self):
         with self.firm_submission() as w:
@@ -492,8 +494,10 @@ class SroPreviewWorkerTests(unittest.TestCase):
     def test_firm_existing_requires_unique_confirmed_identity_and_trusted_guid(self):
         path = "firm_card.aspx?id=01234567-89ab-cdef-0123-456789012345"
         hit = SearchHit("Synthetic", path)
+        identity = dict(url="https://sroarbitr.sro-service.ru/register/" + path, inn="1000000002",
+                        ogrn="", full_name="Synthetic", short_name="")
         with self.firm_submission() as w:
-            w.scenario.preflight.return_value = Preflight(duplicates=[hit], duplicate_identity_confirmed=True)
+            w.scenario.preflight.return_value = Preflight(duplicates=[hit], duplicate_identity_confirmed=True, firm_identity=identity)
             w.task.error = "СРОАрбитр занят."
             jobs.submit_person(304, 17, "nonce")
             self.assertEqual(w.task.status, TaskStatus.awaiting_preview)
@@ -505,7 +509,7 @@ class SroPreviewWorkerTests(unittest.TestCase):
             w.scenario.run.assert_not_called()
             w.complete.assert_not_called()
         with self.firm_submission() as w:
-            w.scenario.preflight.return_value = Preflight(duplicates=[hit], duplicate_identity_confirmed=True)
+            w.scenario.preflight.return_value = Preflight(duplicates=[hit], duplicate_identity_confirmed=True, firm_identity=identity)
             w.matches.side_effect = [True, False]
             with self.assertLogs(jobs.logger, level="ERROR"), self.assertRaises(jobs.SroJobExecutionError):
                 jobs.submit_person(304, 17, "nonce")

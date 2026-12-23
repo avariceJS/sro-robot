@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from urllib.parse import urljoin, urlsplit
 
 from ..core.entity_extract import EntityDebtorCard
+from ..core.firm_identity import LEGAL_FORMS, company_name, compare_firm
 from ..core.validators import digits, is_digit_presentation, valid_inn, valid_ogrn, valid_ogrnip
 from ..platform import SearchHit, SroError
 from ..platform import client as client_module
@@ -22,25 +23,7 @@ from .base import Preflight, ReviewGate, ScenarioResult
 from .entity_review import EntityReviewScenario
 
 
-_LEGAL_FORMS = {
-    "общество с ограниченной ответственностью": "ООО",
-    "акционерное общество": "АО",
-    "публичное акционерное общество": "ПАО",
-    "закрытое акционерное общество": "ЗАО",
-    "открытое акционерное общество": "ОАО",
-    "муниципальное унитарное предприятие": "МУП",
-    "федеральное государственное унитарное предприятие": "ФГУП",
-}
 _KNOWN_OPF = {"ООО", "АО", "ПАО", "ЗАО", "ОАО", "МУП", "ФГУП", "АНО", "НП", "ИП"}
-
-
-def _company_name(name: str) -> str:
-    """Compare the same registered name with its full or abbreviated legal form."""
-    normalized = " ".join(re.sub(r'[«»„“”"]', " ", name.casefold().replace("ё", "е")).split())
-    for long, short in _LEGAL_FORMS.items():
-        if normalized.startswith(long + " "):
-            return short.casefold() + normalized[len(long):]
-    return normalized
 
 
 @dataclass
@@ -68,8 +51,8 @@ class FirmCardScenario(EntityReviewScenario):
             return "ИП"
         value = (card.legal_form.value or "").strip()
         if not value:
-            value = _company_name(card.legal_name.value or "").partition(" ")[0]
-        label = _LEGAL_FORMS.get(value.casefold(), value.upper())
+            value = company_name(card.legal_name.value or "").partition(" ")[0]
+        label = LEGAL_FORMS.get(value.casefold(), value.upper())
         return label if label in _KNOWN_OPF and label != "ИП" else ""
 
     @classmethod
@@ -167,14 +150,22 @@ class FirmCardScenario(EntityReviewScenario):
         client.goto(url)
         if client.page.url != url or not client.is_logged_in():
             raise SroError("Unexpected company card", code="firm_lookup_invalid")
-        names = {_company_name(client.el(k).input_value()) for k in ("firm_short_name", "firm_full_name")}
-        expected = {_company_name(values[k]) for k in ("firm_short_name", "firm_full_name")}
-        if client.el("firm_inn").input_value().strip() != values["firm_inn"]:
+        identity = {key: client.el("firm_" + key).input_value().strip()
+                    for key in ("inn", "ogrn", "short_name", "full_name")}
+        identity["url"] = url
+        if identity["inn"] != values["firm_inn"]:
             raise SroError("Company tax identifier does not agree", code="firm_card_possible_duplicate")
-        ogrn = client.el("firm_ogrn").input_value().strip()
-        if names.isdisjoint(expected - {""}) or (ogrn and values["firm_ogrn"] and ogrn != values["firm_ogrn"]):
-            raise SroError("Company name or OGRN conflicts with the registered INN", code="firm_inn_conflict")
-        return Preflight(duplicates=[SearchHit(values["firm_full_name"], url)], duplicate_identity_confirmed=True)
+        decision = compare_firm(identity, inn=values["firm_inn"], ogrn=values["firm_ogrn"],
+                                short_name=values["firm_short_name"], full_name=values["firm_full_name"])
+        if decision == "conflict":
+            if not (company_name(identity["full_name"]) or company_name(identity["short_name"])):
+                raise SroError("Missing registered company name", code="firm_lookup_invalid")
+            raise SroError("Company registration number conflicts with the registered INN", code="firm_ogrn_conflict")
+        return Preflight(
+            duplicates=[SearchHit(identity["full_name"] or identity["short_name"], url)],
+            duplicate_identity_confirmed=decision == "match",
+            firm_identity=identity,
+        )
 
     def preflight(self, client, card: EntityDebtorCard, *,
                   allow_partial: bool = False,

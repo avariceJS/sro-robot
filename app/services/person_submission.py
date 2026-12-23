@@ -385,7 +385,8 @@ def admit(db, task, user, mode: str, review_token: str, *, prepare_address: bool
     return _issue(db, task, user, mode, debtor, external[0], prepare_address)
 
 
-def _issue(db, task, user, mode, debtor, session_id, prepare_address=False):
+def _issue(db, task, user, mode, debtor, session_id, prepare_address=False, *,
+           lookup_only=False, confirm_digest=""):
     if task.scenario == "person_card":
         # Different SRO logins can both see an empty registry before either Save.
         # Serialize admission by name and check committed, unresolved submissions.
@@ -409,6 +410,8 @@ def _issue(db, task, user, mode, debtor, session_id, prepare_address=False):
         "debtor_card_id": debtor.id, "version": debtor.version,
         "submission": nonce, "mode": mode, "session_id": session_id,
         **({"guarded_add": True} if mode == "direct" else {}),
+        **({"lookup_only": True} if lookup_only else {}),
+        **({"confirm_digest": confirm_digest} if confirm_digest else {}),
         "expires": int(time.time()) + 600, "principal": tasks._sro_principal_digest(user.sro_login),
         **({"prepare_address": True} if prepare_address else {}),
     }
@@ -421,11 +424,15 @@ def _issue(db, task, user, mode, debtor, session_id, prepare_address=False):
 
 
 def _direct_token(task) -> str:
-    # The worker appends its durable Add claim and the resulting GUID.
+    # The decision covers the action and accepted identity digest.
+    # Only the worker appends the lookup result or Add receipt.
+    receipt = {"form", "add_started"}
+    if task.scenario == "entity_review":
+        receipt.update(("pending_firm", "existing", "firm_identity", "firm_confirmed"))
     return tasks.values_digest({
         "task": task.id, "actor": task.approved_by_id,
         "recognized": task.recognized or {}, "values": task.values or {},
-        "destination": {k: v for k, v in task.preview_destination.items() if k not in ("form", "add_started")},
+        "destination": {k: v for k, v in task.preview_destination.items() if k not in receipt},
     })
 
 
@@ -434,10 +441,14 @@ def _direct_approved(db, task, actor) -> bool:
     if (task.status != TaskStatus.writing or not task.dry_run or task.screenshots or task.record_url
             or dest.get("resume") or dest.get("prepare_address")):
         return False
+    return decision_matches(db, task, actor.id)
+
+
+def decision_matches(db, task, actor_id) -> bool:
     decision = db.scalar(select(Event).where(
         Event.task_id == task.id, Event.kind == "decision_save",
     ).order_by(Event.created_at.desc(), Event.id.desc()).limit(1))
-    return bool(decision and decision.user_id == actor.id
+    return bool(decision and decision.user_id == actor_id
                 and (decision.payload or {}).get("preview_token") == _direct_token(task))
 
 
@@ -478,6 +489,14 @@ def direct_retry(db, task, user, *, lock=False):
     dest = getattr(task, "preview_destination", None) or {}
     fields = {"debtor_card_id", "version", "submission", "mode", "session_id", "expires", "principal"}
     expired = delivery_expired(task)
+    firm = task.scenario == "entity_review"
+    if firm:
+        if dest.get("lookup_only") is True:
+            fields.add("lookup_only")
+            if "confirm_digest" in dest:
+                fields.add("confirm_digest")
+        if "pending_firm" in dest:
+            fields.add("pending_firm")
     if (dest.get("mode") != "direct" or not (expired or (task.browser_decision == "preview_failed" and task.error))
             or training.active() or not enabled()
             or not supports_direct(task) or task.preview_mode != "live_session"
@@ -494,13 +513,34 @@ def direct_retry(db, task, user, *, lock=False):
     debtor = _bound_card(db, task, lock=lock)
     if not debtor or debtor.source_task_id != task.id or debtor.version != dest["version"]:
         return None
+    if tasks.needs_firm_lookup(task):
+        return "lookup"
     # Older workers could open a blank without persisting the GUID on timeout.
     if expired:
         return "expired"
     return "retry" if dest.get("guarded_add") else "reconcile"
 
 
-def retry_direct(db, task, user, nonce, review_token, reconciled):
+def firm_choice(db, task, user):
+    """Expose only a current server-observed name disagreement to its reviewer."""
+    dest = task.preview_destination or {}
+    identity = dest.get("pending_firm")
+    if (not identity or task.browser_decision != "preview_failed" or task.approved_by_id != user.id
+            or task.error != tasks.SRO_PREVIEW_FAILURE_MESSAGES["firm_name_choice"]
+            or not tasks.approval_matches(db, task)):
+        return None
+    session = auth.active_external_state(db, user.id, settings.secret_key)
+    if not session or session[0] != dest["session_id"]:
+        return None
+    debtor = assignments.firm_submission_card(db, task)
+    if not debtor or assignments.firm_comparison(debtor, identity) != "confirm":
+        return None
+    token = tasks.values_digest({"task": task.id, "nonce": dest["submission"], "identity": identity,
+                                 "review": tasks.review_token(task), "version": debtor.version})
+    return dict(identity, local_name=debtor.display_name, local_ogrn=debtor.ogrn or "", token=token)
+
+
+def retry_direct(db, task, user, nonce, review_token, reconciled, *, firm_token=""):
     tasks.assert_review_token(db, task, review_token)
     path = direct_retry(db, task, user, lock=True)
     if not path or task.preview_destination["submission"] != nonce:
@@ -516,9 +556,18 @@ def retry_direct(db, task, user, nonce, review_token, reconciled):
                 else not _allowed_address(task, card) or scenario.submission_blockers(card))
     if scenario.validate(card) or blockers:
         raise ValueError("Проверьте поля для СРОАрбитра.")
+    confirm_digest = ""
+    if firm_token:
+        choice = firm_choice(db, task, user) if path == "lookup" else None
+        if (not choice or not re.fullmatch("[a-f0-9]{64}", firm_token)
+                or not secrets.compare_digest(choice["token"], firm_token)
+                or task.preview_destination["session_id"] != external[0]):
+            raise ValueError("Данные или сеанс изменились. Сверьте организацию по ИНН ещё раз.")
+        confirm_digest = tasks.values_digest(task.preview_destination["pending_firm"])
     debtor = _bound_card(db, task)
     task.error = ""
-    return _issue(db, task, user, "direct", debtor, external[0])
+    return _issue(db, task, user, "direct", debtor, external[0],
+                  lookup_only=path == "lookup", confirm_digest=confirm_digest)
 
 
 class _SubmissionGate(DbReviewGate):
@@ -540,6 +589,7 @@ class FirmSubmissionGate(_SubmissionGate):
             task = db.get(Task, self.task_id, with_for_update=True)
             dest = task.preview_destination or {}
             if (task.browser_decision != "preparing" or task.scenario != "entity_review"
+                    or "lookup_only" in dest or "confirm_digest" in dest or "pending_firm" in dest
                     or "add_started" in dest or "form" in dest or not self._current(db, task)):
                 raise tasks.InvalidTaskTransition("Direct organization Add was not authorized")
             self._principal = db.get(User, self.user_id).sro_login

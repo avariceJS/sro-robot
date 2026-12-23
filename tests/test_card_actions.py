@@ -6,7 +6,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 from fastapi import FastAPI
-from fastapi.responses import RedirectResponse
+from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.testclient import TestClient
 from starlette.datastructures import URL
@@ -191,13 +191,46 @@ class PersonCardActionRouteTests(unittest.TestCase):
             task.status, task.browser_decision = TaskStatus.writing, "preview_failed"
             task.error = routes_tasks.tasks.SRO_PREVIEW_FAILURE_MESSAGES["firm_inn_conflict"]
             task.preview_destination = {"mode": "direct", "submission": "nonce", "debtor_card_id": 5, "version": 3}
-            with patch.object(routes_tasks.person_submission, "direct_retry", return_value="retry"):
+            with (patch.object(routes_tasks.person_submission, "direct_retry", return_value="lookup"),
+                  patch.object(routes_tasks.person_submission, "firm_choice", return_value=None)):
                 conflict = render()
             self.assertIn(task.error, conflict)
             self.assertIn('href="https://sroarbitr.sro-service.ru/register/firm_list.aspx"', conflict)
-            self.assertIn("Проверить и сохранить в СРО", conflict)
+            self.assertIn("Сверить по ИНН", conflict)
+            self.assertNotIn('name="firm_token"', conflict)
+            self.assertNotIn("сохранит карточку", conflict)
             self.assertNotIn("Создать назначение в Office", conflict)
             self.assertNotIn("Попробовать снова", conflict)
+
+    def test_firm_lookup_and_confirmation_stay_on_the_same_review(self):
+        self.app.include_router(routes_tasks.router)
+        task = SimpleNamespace(id=55, scenario="entity_review")
+        data = {"employee": "7", "nonce": "nonce", "review_token": "review"}
+        endpoint = "/tasks/55/submit-person/retry"
+        with (patch.object(routes_tasks, "_require_task", return_value=task),
+              patch.object(routes_tasks.person_submission, "retry_direct", return_value="fresh") as retry,
+              patch.object(routes_tasks.bulk, "personal_kad_stage", return_value="review") as stage,
+              patch.object(routes_tasks, "enqueue_person_submission") as enqueue):
+            for choice in ({}, {"firm_token": "proof"}):
+                retry.reset_mock()
+                enqueue.reset_mock()
+                response = self.client.post(endpoint, data={**data, **choice, "url": "https://invalid.test",
+                                                             "inn": "untrusted"}, follow_redirects=False)
+                self.assertEqual(response.status_code, 303)
+                self.assertEqual(response.headers["location"], "/tasks/55#sro-preview")
+                self.assertEqual(retry.call_args.kwargs, choice)
+                enqueue.assert_called_once_with(55, 7, "fresh")
+            stage.assert_not_called()
+            retry.side_effect = ValueError("Устаревший выбор")
+            enqueue.reset_mock()
+            with patch.object(routes_tasks, "render_task_page", return_value=HTMLResponse("Сверка")) as render:
+                response = self.client.post(endpoint, data={**data, "firm_token": "stale"},
+                                            headers={"Accept": "text/html"})
+            self.assertEqual(response.status_code, 409)
+            self.assertEqual(response.text, "Сверка")
+            self.assertEqual(render.call_args.kwargs["submission_error"], "Устаревший выбор")
+            self.db.rollback.assert_called_once()
+            enqueue.assert_not_called()
 
     def test_company_handoff_requires_success_and_uses_bound_debtor(self):
         task = _person_task()

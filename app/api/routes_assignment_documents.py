@@ -283,7 +283,7 @@ def assignment_bindings(
             prepared = documents.registry_preparation(db, draft)
             if prepared.scope != selection.scope:
                 raise documents.DocumentError("Данные назначения изменились. Обновите страницу.")
-            return submission.snapshot(draft, prepared.docket)
+            return submission.snapshot(draft, prepared.docket, db=db)
 
         def check_snapshot():
             if snapshot() != data:

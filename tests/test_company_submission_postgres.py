@@ -47,7 +47,7 @@ class CompanySubmissionPostgreSQLTests(unittest.TestCase):
             patch.object(FirmCardScenario, "run") as run,
             TestClient(app, headers={"Origin": "http://testserver"}, follow_redirects=False) as http,
         ):
-            for outcome in ("local", "new", "existing", "lost", "changed"):
+            for outcome in ("local", "new", "existing", "lost", "changed", "abbreviation", "legacy", "drift", "absent"):
                 prefix = f"{int.from_bytes(os.urandom(4), 'big') % 900000000 + 100000000}"
                 inn = prefix + str(sum(int(d) * w for d, w in zip(prefix, (2,4,10,3,5,9,4,6,8))) % 11 % 10)
                 reg = "100" + prefix
@@ -103,8 +103,66 @@ class CompanySubmissionPostgreSQLTests(unittest.TestCase):
                 client.cfg.base_url = "https://sroarbitr.sro-service.ru/default.aspx"
                 client.owned_firm_add_observed.return_value = True
                 client.page.url = client._new_firm_form_url = url
-                lookup.return_value = (Preflight(duplicates=[SearchHit("Тест", url)], duplicate_identity_confirmed=True)
-                                       if outcome == "existing" else Preflight())
+                identity = dict(url=url, inn=inn, ogrn=values["ogrn"] if outcome == "existing" else "",
+                                full_name="ООО Расширенное наименование", short_name="ООО РН")
+                lookup.return_value = (Preflight(duplicates=[SearchHit("Тест", url)], firm_identity=identity,
+                                                 duplicate_identity_confirmed=outcome == "existing")
+                                       if outcome in ("existing", "abbreviation", "legacy", "drift", "absent")
+                                       else Preflight())
+
+                if outcome in ("abbreviation", "legacy", "drift", "absent"):
+                    retry = target + "/submit-person/retry"
+
+                    def retry_data():
+                        with session_scope() as db:
+                            t = db.get(Task, task_id)
+                            self.assertEqual(person_submission.direct_retry(db, t, actor), "lookup")
+                            return dict(nonce=t.preview_destination["submission"], review_token=tasks.review_token(t),
+                                        employee=actor.id)
+
+                    if outcome == "legacy":
+                        from sro_robot.platform.errors import SroError
+                        lookup.side_effect = SroError("legacy", code="firm_inn_conflict")
+                        with self.assertRaises(jobs.SroJobExecutionError):
+                            jobs._prepare_sro_form_locked(task_id, actor.id, submission=nonce)
+                        lookup.side_effect = None
+                        external.return_value = (19, b"new-login")
+                        self.assertIn("Сверить по ИНН", http.get(target).text)
+                        self.assertEqual(http.post(retry, data=retry_data()).status_code, 303)
+                        nonce = enqueue.call_args.args[2]
+                    jobs._prepare_sro_form_locked(task_id, actor.id, submission=nonce)
+                    run.assert_not_called()
+                    self.assertIn("Это та же организация", http.get(target).text)
+                    self.assertEqual(http.post(target + "/saved-person-assignment",
+                                               data={"employee": actor.id}).status_code, 409)
+                    data = retry_data()
+                    with session_scope() as db:
+                        t = db.get(Task, task_id)
+                        choice = person_submission.firm_choice(db, t, actor)
+                        self.assertEqual(choice["full_name"], identity["full_name"])
+                        self.assertEqual(choice["local_name"], values["legal_name"])
+                        with self.assertRaises(assignments.DraftNotReady):
+                            assignments.firm_registry_binding(db, assignments.firm_submission_card(db, t))
+                    self.assertEqual(http.post(retry, data=dict(data, firm_token="0"*64)).status_code, 409)
+                    data["firm_token"] = choice["token"]
+                    session = external.return_value
+                    external.return_value = (99, b"changed")
+                    self.assertNotIn("Это та же организация", http.get(target).text)
+                    self.assertEqual(http.post(retry, data=data).status_code, 409)
+                    external.return_value = session
+                    self.assertEqual(http.post(retry, data=data).status_code, 303)
+                    self.assertEqual(http.post(retry, data=data).status_code, 409)
+                    nonce = enqueue.call_args.args[2]
+                    if outcome in ("drift", "absent"):
+                        lookup.return_value = (Preflight() if outcome == "absent" else
+                            Preflight(duplicates=[SearchHit("Тест", url)], firm_identity=dict(identity, short_name="Новое")))
+                        with self.assertRaises(jobs.SroJobExecutionError):
+                            jobs._prepare_sro_form_locked(task_id, actor.id, submission=nonce)
+                        run.assert_not_called()
+                        self.assertIn("Сверить по ИНН", http.get(target).text)
+                        self.assertNotIn("Это та же организация", http.get(target).text)
+                        continue
+
 
                 def save(client, card, *, gate, before_add, on_add, direct):
                     self.assertTrue(direct)
@@ -133,10 +191,12 @@ class CompanySubmissionPostgreSQLTests(unittest.TestCase):
                 else:
                     jobs._prepare_sro_form_locked(task_id, actor.id, submission=nonce)
                 jobs._prepare_sro_form_locked(task_id, actor.id, submission=nonce)
-                self.assertEqual(run.call_count, int(outcome != "existing"))
+                linked = outcome in ("existing", "abbreviation", "legacy")
+                self.assertEqual(run.call_count, int(not linked))
+                external.return_value = (17, b"synthetic")
                 with session_scope() as db:
                     task = db.get(Task, task_id)
-                    expected = {"existing": "existing_found", "lost": "save_unknown",
+                    expected = "existing_found" if linked else {"lost": "save_unknown",
                                 "changed": "preview_failed"}.get(outcome, "saved")
                     self.assertEqual(task.browser_decision, expected)
                     self.assertEqual(task.screenshots, [])
@@ -145,6 +205,10 @@ class CompanySubmissionPostgreSQLTests(unittest.TestCase):
                     if outcome not in ("lost", "changed"):
                         self.assertEqual(assignments.debtor_card_progress(debtor, task)["record_url"], url)
                         assignments.check_assignment_debtor(db, task, debtor, False)
+                        if linked:
+                            self.assertEqual(assignments.firm_registry_binding(db, debtor), identity)
+                            self.assertEqual(task.preview_destination["firm_confirmed"], outcome != "existing")
+                            self.assertEqual(task.owned_add_state, "not_started")
                     else:
                         with self.assertRaises(assignments.DraftNotReady):
                             assignments.check_assignment_debtor(db, task, debtor, False)

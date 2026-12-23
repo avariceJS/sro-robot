@@ -10,6 +10,7 @@ from unittest.mock import patch
 from playwright.sync_api import sync_playwright
 
 from sro_robot.core.entity_extract import EntityDebtorCard
+from sro_robot.core.firm_identity import compare_firm
 from sro_robot.core.models import Field
 from sro_robot.platform.client import FIRM_SAVE_TARGET, SroClient
 from sro_robot.platform.errors import SroError
@@ -320,7 +321,9 @@ class FirmAdapterTests(unittest.TestCase):
             with self.assertRaisesRegex(SroError, "Unconfirmed empty"):
                 scenario.preflight(client, card, direct=True)
             count = "Нет записей"
-            self.assertFalse(scenario.preflight(client, card, direct=True).duplicates)
+            empty = scenario.preflight(client, card, direct=True)
+            self.assertFalse(empty.duplicates)
+            self.assertIsNone(empty.firm_identity)
             result = scenario.run(client, card, gate=SimpleNamespace(claim_direct_save=claim),
                                   before_add=client.arm_owned_firm_add, on_add=record, direct=True)
             self.assertEqual(events, [search] * 4 + [add, "owned", "claim", FIRM_SAVE_TARGET])
@@ -331,19 +334,62 @@ class FirmAdapterTests(unittest.TestCase):
             report = scenario.preflight(client, card, direct=True)
             self.assertTrue(report.duplicate_identity_confirmed)
             self.assertEqual([hit.card_url for hit in report.duplicates], [url])
+            self.assertEqual(report.firm_identity, dict(
+                url=url, inn=card.inn.value, ogrn=card.ogrn.value,
+                full_name=card.legal_name.value, short_name=card.short_name.value,
+            ))
             count = "Найдено 1 записей"
             saved["firm_short_name"] = ""
             saved["firm_full_name"] = 'Общество с ограниченной ответственностью "Пример"'
             saved["firm_ogrn"] = ""
             self.assertTrue(scenario.preflight(client, card, direct=True).duplicate_identity_confirmed)
-            for name, ogrn in (("ООО Другая компания", ""), ("ООО Пример", "0000000000000")):
-                saved.update(firm_full_name=name, firm_ogrn=ogrn)
+            card.legal_name = Field("ООО «ПТК»", 1, "synthetic")
+            card.short_name = Field()
+            expanded = "ООО Производственная тестовая компания"
+            saved.update(firm_full_name="  " + expanded + " ")
+            report = scenario.preflight(client, card, direct=True)
+            self.assertFalse(report.duplicate_identity_confirmed)
+            self.assertEqual(report.duplicates, [SearchHit(expanded, url)])
+            self.assertEqual(report.firm_identity, dict(
+                url=url, inn=card.inn.value, ogrn="", short_name="", full_name=expanded,
+            ))
+            saved.update(firm_ogrn=card.ogrn.value)
+            self.assertTrue(scenario.preflight(client, card, direct=True).duplicate_identity_confirmed)
+            count = "Найдено 2 записей"
+            with self.assertRaises(SroError) as ambiguous:
+                scenario.preflight(client, card, direct=True)
+            self.assertEqual(ambiguous.exception.code, "firm_card_possible_duplicate")
+            count = "Найдено 1 записей"
+            for ogrn in (_ogrn("500000000001"), "0000000000000", "A" + card.ogrn.value):
+                saved.update(firm_full_name=card.legal_name.value, firm_ogrn=ogrn)
                 with self.assertRaises(SroError) as conflict:
                     scenario.preflight(client, card, direct=True)
-                self.assertEqual(conflict.exception.code, "firm_inn_conflict")
+                self.assertEqual(conflict.exception.code, "firm_ogrn_conflict")
+            saved.update(firm_full_name="", firm_ogrn=card.ogrn.value)
+            with self.assertRaises(SroError) as blank:
+                scenario.preflight(client, card, direct=True)
+            self.assertEqual(blank.exception.code, "firm_lookup_invalid")
+            saved.update(firm_full_name=expanded, firm_inn=_inn10("100000001"))
+            with self.assertRaises(SroError) as mismatch:
+                scenario.preflight(client, card, direct=True)
+            self.assertEqual(mismatch.exception.code, "firm_card_possible_duplicate")
             self.assertEqual(events.count(add), 1)
             self.assertEqual(events.count(FIRM_SAVE_TARGET), 1)
             browser.close()
+
+    def test_confirmation_is_limited_to_a_name_difference_at_a_verified_inn(self):
+        identity = dict(url="https://synthetic.invalid", inn=_inn10("100000000"),
+                        ogrn=_ogrn("100000000000"), full_name="ООО Тестовое предприятие", short_name="")
+        local = dict(inn=identity["inn"], ogrn="", full_name="ООО ТП")
+        self.assertEqual(compare_firm(identity, **local), "confirm")
+        self.assertEqual(compare_firm(dict(identity, ogrn=""), **local), "confirm")
+        self.assertEqual(compare_firm(dict(identity, short_name="ООО «ТП»"), **local), "match")
+        for bad in (dict(inn="0000000000"), dict(ogrn="нет"), dict(ogrn=None),
+                    dict(full_name=""), dict(url=""), dict(extra="unknown")):
+            with self.subTest(bad=bad):
+                self.assertEqual(compare_firm(dict(identity, **bad), **local), "conflict")
+        self.assertEqual(compare_firm(dict(identity, inn="0000000000"),
+                                      **dict(local, inn="0000000000")), "conflict")
 
     def test_registration_form_can_be_read_from_the_reviewed_name(self):
         card = self.card()

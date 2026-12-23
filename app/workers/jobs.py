@@ -328,12 +328,12 @@ def preparation_error_text(exc: Exception) -> str:
     return text
 
 
-def _existing_submission_target(client, scenario, card, *, firm: bool, direct: bool) -> str | None:
+def _existing_submission_target(client, scenario, card, *, firm: bool, direct: bool) -> tuple[str | None, dict | None]:
     """Resolve duplicates while Add is disarmed. Only search may be repeated."""
     for attempt in range(2):
         try:
             if not firm:
-                return sro_person_preview.existing_target(client, card, before_add=True)
+                return sro_person_preview.existing_target(client, card, before_add=True), None
             report = scenario.preflight(client, card, direct=True)
             break
         except BrowserTimeout as timeout:
@@ -344,15 +344,15 @@ def _existing_submission_target(client, scenario, card, *, firm: bool, direct: b
                 raise SroError("Registry lookup timed out", code=code) from timeout
     if not report.ok:
         raise SroError("Firm search was incomplete", code="firm_lookup_invalid")
-    if not report.duplicates and not report.duplicate_identity_confirmed:
-        return None
-    if len(report.duplicates) != 1 or not report.duplicate_identity_confirmed:
+    if not report.duplicates and not report.duplicate_identity_confirmed and report.firm_identity is None:
+        return None, None
+    if len(report.duplicates) != 1 or not isinstance(report.firm_identity, dict):
         raise SroError("Ambiguous firm identity", code="firm_card_possible_duplicate")
     registry = urljoin(client.cfg.base_url, scenario.list_path)
     target = urljoin(registry, report.duplicates[0].card_url)
-    if not task_service._verified_direct_firm_url(target):
+    if not task_service._verified_direct_firm_url(target) or report.firm_identity.get("url") != target:
         raise SroError("Invalid firm registry target", code="firm_lookup_invalid")
-    return target
+    return target, report.firm_identity
 
 
 def _prepare_sro_form_locked(task_id: int, user_id: int, *, open_sro_form: bool = False,
@@ -520,9 +520,11 @@ def _prepare_sro_form_locked(task_id: int, user_id: int, *, open_sro_form: bool 
                         )
                     return
                 if submission:
-                    existing = _existing_submission_target(
+                    existing, identity = _existing_submission_target(
                         client, scenario, card, firm=direct_firm, direct=destination.get("mode") == "direct",
                     )
+                    if direct_firm and not existing and destination.get("lookup_only"):
+                        raise SroError("No company to link", code="firm_lookup_changed")
                     if existing:
                         with session_scope() as db:
                             current = db.get(Task, task_id, with_for_update=True)
@@ -531,7 +533,22 @@ def _prepare_sro_form_locked(task_id: int, user_id: int, *, open_sro_form: bool 
                                     or current.browser_decision != "preparing" or not person_submission.matches(
                                     db, current, db.get(User, user_id), submission, external_session_id)):
                                 raise RuntimeError("Debtor identity changed during lookup")
-                            current.preview_destination = {**current.preview_destination, "existing": existing}
+                            dest = current.preview_destination
+                            if direct_firm:
+                                debtor = assignments.firm_submission_card(db, current)
+                                result = assignments.firm_comparison(debtor, identity) if debtor else "conflict"
+                                if result == "conflict":
+                                    raise SroError("Invalid company evidence", code="firm_lookup_invalid")
+                                accepted = dest.get("confirm_digest")
+                                if accepted and (not dest.get("lookup_only")
+                                                 or accepted != task_service.values_digest(identity)):
+                                    raise SroError("Changed company evidence", code="firm_lookup_changed")
+                                if result == "confirm" and not accepted:
+                                    task_service.fail_sro_preview(db, current, user_id, failure_code="firm_name_choice")
+                                    current.preview_destination = {**dest, "pending_firm": identity}
+                                    return
+                                dest = {**dest, "firm_identity": identity, "firm_confirmed": bool(accepted)}
+                            current.preview_destination = {**dest, "existing": existing}
                             current.browser_decision = "existing_found"
                             current.error = ""
                             if not resuming:

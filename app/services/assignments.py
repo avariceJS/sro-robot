@@ -17,6 +17,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
 from sro_robot.core.appointment_extract import APPOINTMENT_EVIDENCE_KEY, APPOINTMENT_SELF_FILING_SOURCES, same_appointment_name
+from sro_robot.core.firm_identity import compare_firm
 from sro_robot.core.models import card_to_fields, confidence_at_least
 from sro_robot.core.validators import (
     digits,
@@ -976,6 +977,46 @@ def firm_submission_card(db: Session, task: Task, *, lock: bool = False) -> Debt
     debtor = db.get(DebtorCardDraft, task.preview_destination["debtor_card_id"],
                     with_for_update=lock, populate_existing=True)
     return debtor if debtor and _firm_matches_source(task, debtor) else None
+
+
+def firm_comparison(debtor: DebtorCardDraft, identity: dict) -> str:
+    if not isinstance(identity, dict) or not task_service._verified_direct_firm_url(identity.get("url")):
+        return "conflict"
+    return compare_firm(identity, inn=debtor.inn or "", ogrn=debtor.ogrn or "",
+                        full_name=debtor.display_name,
+                        short_name=((debtor.values or {}).get("short_name") or {}).get("value") or "")
+
+
+def firm_registry_binding(db: Session, debtor: DebtorCardDraft) -> dict | None:
+    """Resolve aliases from this exact debtor's verified lookup, never from posted fields."""
+    if debtor.entity_kind != "legal_entity" or not debtor.source_task_id:
+        return None
+    source = db.get(Task, debtor.source_task_id, populate_existing=True)
+    if not submitted_firm_source(source):
+        if not source or any(k in (source.preview_destination or {}) for k in (
+                "firm_identity", "firm_confirmed", "confirm_digest", "pending_firm", "lookup_only")):
+            raise DraftNotReady("Повторите сверку реквизитов организации.")
+        return None
+    if (not verified_firm_submission(source) or not _firm_matches_source(source, debtor)
+            or not task_service.approval_matches(db, source)):
+        raise DraftNotReady("Завершите сверку организации по ИНН в исходной карточке.")
+    dest = source.preview_destination
+    if "firm_identity" not in dest:
+        # Earlier receipts and new Saves carry no employee-approved alias.
+        if any(k in dest for k in ("firm_confirmed", "confirm_digest", "lookup_only")):
+            raise DraftNotReady("Повторите сверку реквизитов организации.")
+        return None
+    from .person_submission import decision_matches
+    identity = dest["firm_identity"]
+    result = firm_comparison(debtor, identity)
+    manual = dest.get("firm_confirmed") is True
+    if (result == "conflict" or not task_service.verified_existing_url(source, identity["url"])
+            or not decision_matches(db, source, source.approved_by_id)
+            or (result == "confirm") != manual
+            or (manual and (dest.get("lookup_only") is not True
+                            or dest.get("confirm_digest") != task_service.values_digest(identity)))):
+        raise DraftNotReady("Привязка организации изменилась. Сверьте её с реестром СРОАрбитра.")
+    return dict(identity)
 
 
 def _kad_person_preview(task: Task | None) -> bool:

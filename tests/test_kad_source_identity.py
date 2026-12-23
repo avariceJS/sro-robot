@@ -467,6 +467,28 @@ class KadSourceIdentityPostgreSQLTests(unittest.TestCase):
             self.assertEqual(db.get(Task, task_id).document_id, self.document_id)
             self.assertEqual(db.scalar(select(func.count()).where(Event.task_id == task_id, Event.kind == "rejected")), 1)
 
+    def test_organization_name_choice_is_visible_in_personal_history(self):
+        owner = self.users[0]
+        task_id = self.create_run(owner, "1" * 48, self.source(str(uuid.uuid4())))
+        with session_scope() as db:
+            task = db.get(Task, task_id)
+            self.assertTrue(tasks.claim_unleased_task(db, task))
+            for status in (TaskStatus.needs_review, TaskStatus.approved, TaskStatus.writing):
+                if status == TaskStatus.approved:
+                    task.approved_by_id = owner
+                tasks.transition_task_status(task, status)
+                db.flush()
+            task.scenario, task.dry_run, task.browser_decision = "entity_review", True, "preview_failed"
+            for code in ("firm_inn_conflict", "firm_name_choice"):
+                task.error = tasks.SRO_PREVIEW_FAILURE_MESSAGES[code]
+                if code == "firm_name_choice":
+                    task.preview_destination = {"pending_firm": {"full_name": "ООО Тест"}}
+                db.flush()
+                act, = bulk.personal_kad_history_page(db, owner, 1, view="problem")["acts"]
+                self.assertTrue(act["firm_lookup"])
+                self.assertEqual(act["status"], "Сверьте организацию")
+                self.assertFalse(act["existing_url"] or act["saved_url"])
+
     def test_sro_filter_uses_verified_receipts_before_pagination(self):
         owner, other = self.users
         base = "https://synthetic.invalid/register/"

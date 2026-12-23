@@ -325,6 +325,53 @@ class ReviewCandidateTemplateTests(unittest.TestCase):
         self.assertIn("Новая карточка организации", reviewed)
         self.assertNotIn("Новая карточка физлица", reviewed)
 
+    def test_firm_choice_shows_both_names_and_posts_only_the_selected_action(self):
+        task = SimpleNamespace(
+            id=16, status=TaskStatus.writing, scenario="entity_review", document=None,
+            approved_by_id=1, browser_decision="preview_failed", preview_mode="live_session", recognized={},
+            screenshots=[], dry_run=True, error="Проверьте организацию",
+            preview_destination={"submission": "nonce", "mode": "direct"},
+        )
+        context = dict(
+            task=task, TaskStatus=TaskStatus, user=SimpleNamespace(id=1), fields=[], review_token="review",
+            request=SimpleNamespace(query_params={}, url=URL("/tasks/16")),
+            url_for=lambda name, **kwargs: URL("/" + name),
+            ocr_retry_context=SimpleNamespace(incoming_run=None, outgoing_run=None),
+        )
+        choice = dict(local_name="ООО ТПО", local_ogrn="1000000000001", inn="9900000000", ogrn="",
+                      full_name="Тестовое предприятие <Образец>", short_name="ООО Тест",
+                      token="proof", url="https://synthetic.invalid/firm")
+        template = templates.env.get_template("review.html")
+        markup = template.render(**context, direct_retry="lookup", firm_choice=choice)
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch()
+            page = browser.new_page(offline=True)
+            page.set_content(markup)
+            panel = page.locator("#sro-preview")
+            text = panel.inner_text()
+            for item in (choice["local_name"], choice["inn"], choice["local_ogrn"], choice["full_name"],
+                         choice["short_name"], "ОГРН не указан"):
+                self.assertIn(item, text)
+            self.assertEqual(panel.locator("a").get_attribute("href"), choice["url"])
+            self.assertNotIn(task.error, text)
+            self.assertNotIn("Сохранить", text)
+            for label, token in (("Это та же организация", {"firm_token": "proof"}), ("Сверить по ИНН ещё раз", {})):
+                button = panel.get_by_role("button", name=label)
+                self.assertTrue(button.is_visible())
+                self.assertEqual(button.evaluate("b => Object.fromEntries(new FormData(b.form, b))"),
+                                 {"nonce": "nonce", "review_token": "review", "employee": "1", **token})
+            browser.close()
+        task.error = "ОГРН организаций различаются"
+        conflict = template.render(**context, direct_retry="lookup")
+        self.assertIn(task.error, conflict)
+        self.assertNotIn("Это та же организация", conflict)
+        self.assertNotIn("сохранит карточку", conflict)
+        task.error = task.browser_decision = ""
+        task.preview_destination["lookup_only"] = True
+        pending = template.render(**context)
+        self.assertIn("Сверяем организацию по ИНН", pending)
+        self.assertNotIn("сохраняем карточку", pending)
+
     def test_missing_inn_allows_name_search_without_masking_source_warning(self):
         root = Path(__file__).parents[1] / "app/web/static"
         task = SimpleNamespace(

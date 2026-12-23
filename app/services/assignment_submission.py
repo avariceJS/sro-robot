@@ -15,9 +15,9 @@ from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sro_robot.core.validators import valid_inn
 from ..db.models import AssignmentSroEffect
 from ..settings import settings
+from . import assignments
 from .assignment_catalog import canonical_act_date, resolve_practitioner
 from .assignment_documents import DocumentError
-from .assignments import ASSIGNMENT_FIELDS
 
 
 _SUPPORTED = {
@@ -29,13 +29,13 @@ _SUPPORTED = {
 }
 
 
-def snapshot(draft, docket):
+def snapshot(draft, docket, *, db):
     values = dict(draft.values)
     card = draft.debtor_card
     inn = card.inn or ""
     if not valid_inn(inn) or not re.fullmatch("[0-9]{12}" if card.entity_kind == "person" else "[0-9]{10}", inn):
         raise DocumentError("Для точной привязки нужен проверенный ИНН должника.")
-    unsupported = [label for key, label in ASSIGNMENT_FIELDS if key not in _SUPPORTED and values.get(key)]
+    unsupported = [label for key, label in assignments.ASSIGNMENT_FIELDS if key not in _SUPPORTED and values.get(key)]
     if unsupported:
         raise DocumentError("Эти поля требуют ручного переноса в СРОАрбитр. " + ", ".join(unsupported))
     for key in ("case_date", "protocol_date", "practitioner_appointment_date", "next_hearing"):
@@ -47,7 +47,13 @@ def snapshot(draft, docket):
     registration = (manager or {}).get("registry_number")
     if values["workflow_mode"] == "normal" and (not registration or manager["name"] != values.get("practitioner")):
         raise DocumentError("Уточните номер управляющего в реестре.")
-    return dict(docket=docket, debtor=card.display_name, inn=inn, registration=registration, values=values)
+    data = dict(docket=docket, debtor=card.display_name, inn=inn, registration=registration, values=values)
+    if card.entity_kind == "legal_entity":
+        try:
+            data.update(ogrn=card.ogrn or "", firm_binding=assignments.firm_registry_binding(db, card))
+        except (assignments.DraftNotReady, assignments.DraftConflict) as exc:
+            raise DocumentError(str(exc)) from exc
+    return data
 
 
 def digest(*parts):

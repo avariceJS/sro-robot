@@ -28,6 +28,11 @@ GUID = "11111111-2222-3333-4444-555555555555"
 ADD = native._ORIGIN + native._CARD
 URL = ADD + "?id=" + GUID
 PERSON = URL.replace("assignment_card", "person_card")
+FIRM = dict(url=URL.replace("assignment_card", "firm_card"), inn="1000000002", ogrn="",
+            short_name="ООО Северный Тестовый Завод",
+            full_name="Общество с ограниченной ответственностью «Северный Тестовый Завод»")
+COMPANY = "ООО «СТЗ»"
+OGRN = "1000000000000"
 
 
 class BindingTests(unittest.TestCase):
@@ -56,6 +61,76 @@ class BindingTests(unittest.TestCase):
             self.assertEqual(native._document_evidence(bad, "Тестов Иван", "0", DOCKET), "conflict", bad)
         self.assertEqual(native._number("№ 0012"), "0012")
         self.assertNotEqual(native._number("№ 0012"), "12")
+
+    def test_firm_confirmation_is_specific_to_the_exact_registry_card_and_identifiers(self):
+        client = native.AssignmentBindingClient(b"{}")
+        client.page = Mock()
+        client._lookup = Mock(return_value=[(FIRM["inn"], GUID)])
+        client._open = Mock()
+        live = dict(FIRM)
+        controls = {native.FIRM_SELECTORS["firm_" + k]: k for k in ("inn", "ogrn", "short_name", "full_name")}
+        client.page.locator.side_effect = lambda key: SimpleNamespace(input_value=lambda: live[controls[key]])
+
+        def identify(binding):
+            return client._participant(COMPANY, FIRM["inn"], ogrn=OGRN, firm_binding=binding)
+
+        with self.assertRaisesRegex(SroError, "подтвердите"):
+            identify(None)
+        participant, aliases = identify(FIRM)
+        self.assertEqual(participant.guid, GUID)
+        self.assertEqual(aliases, (FIRM["short_name"], FIRM["full_name"]))
+        for url in (PERSON, FIRM["url"].replace(GUID, "2" + GUID[1:])):
+            with self.assertRaises(SroError):
+                identify(dict(FIRM, url=url))
+        for change in (dict(inn="2000000004"), dict(ogrn="5000000000017"),
+                       dict(short_name=COMPANY), dict(full_name="Другая организация")):
+            with self.subTest(change=change), self.assertRaises(SroError):
+                live.update(FIRM, **change)
+                identify(FIRM)
+        live.update(FIRM, ogrn="5000000000017")
+        with self.assertRaises(SroError):
+            identify(dict(live))
+        live.update(FIRM, ogrn=OGRN)
+        self.assertEqual(identify(None)[0].guid, GUID)
+        self.assertEqual(identify(FIRM)[0].guid, GUID)
+        with self.assertRaises(SroError):
+            identify(dict(FIRM, full_name="Другая организация"))
+        client._lookup.return_value = [(FIRM["inn"], GUID), (FIRM["inn"], "2" + GUID[1:])]
+        with self.assertRaises(SroError):
+            identify(dict(live))
+
+    def test_firm_registry_aliases_apply_to_both_documents_without_weakening_ownership(self):
+        client = native.AssignmentBindingClient(b"{}")
+        client.page = Mock()
+        client.inspect_docket = Mock(return_value="not_found")
+        client._check_add_link = Mock()
+        client._open = Mock()
+        records = {"ctrl_select_court": ("Суд", "2" + GUID[1:]), "ctrl_select_debtor": (FIRM["inn"], GUID),
+                   "ctrl_selector1": ("13", "3" + GUID[1:]), "ctrl_selector2": ("14", "4" + GUID[1:])}
+        client._lookup = lambda control, query: [records[control]]
+        fields = {native.FIRM_SELECTORS["firm_" + k]: FIRM[k] for k in ("inn", "ogrn", "short_name", "full_name")}
+        annotation = "Должник: " + FIRM["full_name"] + ", ИНН " + FIRM["inn"]
+
+        def locate(selector):
+            if selector in fields:
+                return SimpleNamespace(input_value=lambda: fields[selector])
+            incoming = client._open.call_args.args[0].endswith(records["ctrl_selector1"][1])
+            if selector.endswith("dd_doc_direct option:checked"):
+                return SimpleNamespace(text_content=lambda: "Входящий" if incoming else "Исходящий")
+            if selector.endswith("txt_doc_comment"):
+                return SimpleNamespace(input_value=lambda: annotation if incoming else COMPANY + ", " + DOCKET)
+            return SimpleNamespace(input_value=lambda: "13" if incoming else "14")
+
+        client.page.locator.side_effect = locate
+        data = dict(docket=DOCKET, debtor=COMPANY, inn=FIRM["inn"], ogrn=OGRN, registration=None, firm_binding=FIRM,
+                    values=dict(VALUES, workflow_mode="refusal", arbitration_court="Суд",
+                                incoming_number="13", outgoing_number="14"))
+        self.assertEqual(len(client.resolve(**data)), 4)
+        for annotation in (COMPANY, "Другая организация, " + DOCKET, COMPANY + ", А99-999/2099",
+                           FIRM["short_name"] + ", ИНН 2000000004"):
+            with self.subTest(annotation=annotation), self.assertRaises(SroError):
+                client.resolve(**data)
+            self.assertIsNone(client._resolved)
 
     def test_claim_and_choice_are_not_replayable_for_changed_bindings_or_staff(self):
         scope = "a" * 64
@@ -483,6 +558,28 @@ class SubmissionTests(unittest.TestCase):
         request = self.routes.BindingRequest(scope=self.scope, action=action, token=token, employee=self.user.id, **options)
         return self.routes.assignment_bindings(1, request, self.background, self.user, self.db)
 
+    def test_company_binding_is_read_from_the_locked_card_and_rechecked_before_add(self):
+        self.draft.debtor_card = SimpleNamespace(entity_kind="legal_entity", inn=FIRM["inn"],
+                                                 ogrn=OGRN, display_name=COMPANY)
+        binding = self.patch(submission.assignments, "firm_registry_binding")
+        binding.return_value = FIRM
+        self.assertEqual(self.submit("check")["result"], "ready")
+        binding.assert_called_with(self.db, self.draft.debtor_card)
+        self.assertEqual(self.writer.resolve.call_args.kwargs["firm_binding"], FIRM)
+        self.assertEqual(self.writer.resolve.call_args.kwargs["ogrn"], OGRN)
+
+        self.patch(submission, "prepared_effect").return_value = None
+        claim = self.patch(submission, "claim")
+        self.writer.prepare_new.side_effect = lambda authorize, on_owned: authorize("add")
+        binding.side_effect = [FIRM, dict(FIRM, short_name="Другая организация")]
+        with self.assertRaisesRegex(self.routes.HTTPException, "Изменились реквизиты"):
+            self.submit("submit")
+        binding.side_effect = submission.assignments.DraftNotReady("Сверьте организацию")
+        with self.assertRaisesRegex(self.routes.HTTPException, "Сверьте организацию"):
+            self.submit("submit")
+        claim.assert_not_called()
+        self.writer.save_prepared.assert_not_called()
+
     def test_direct_submission_requires_one_add_save_and_fresh_readback(self):
         prepared = self.patch(submission, "prepared_effect")
         record = self.patch(submission, "record_prepared")
@@ -531,7 +628,7 @@ class SubmissionTests(unittest.TestCase):
         court = ("Суд", "2" + GUID[1:])
         other = ("Суд", "3" + GUID[1:])
         client._lookup = Mock(return_value=[other, court, court])
-        client._participant = Mock(return_value=native.Binding("ctrl_select_debtor", "0", "Должник", GUID))
+        client._participant = Mock(return_value=(native.Binding("ctrl_select_debtor", "0", "Должник", GUID), ()))
         client._document = Mock(return_value=(native.Binding("ctrl_selector2", "15", "15", "4"+GUID[1:]), "Должник:"))
         self.draft.values.update(workflow_mode="refusal", practitioner="", practitioner_reference="")
         client.prepare_new = Mock(side_effect=SroError("stop"))
@@ -596,10 +693,10 @@ class SubmissionTests(unittest.TestCase):
         client._lookup = Mock(return_value=[("Суд", GUID), ("Суд", court.guid)])
         participant = native.Binding("ctrl_select_debtor", "0", "Должник", "3" + GUID[1:])
         document = native.Binding("ctrl_selector2", "15", "15", "4" + GUID[1:])
-        client._participant = Mock(return_value=participant)
+        client._participant = Mock(return_value=(participant, ()))
         client._document = Mock(return_value=(document, "Должник:"))
         self.draft.values.update(workflow_mode="refusal", practitioner="", practitioner_reference="")
-        data = submission.snapshot(self.draft, DOCKET)
+        data = submission.snapshot(self.draft, DOCKET, db=self.db)
         bindings = (court, participant, document)
         expected = native._expected(bindings, native.assignment_fields(DOCKET, data["values"]))
         posted = {k: [value] for k, value in expected.items() if value is not None}

@@ -162,6 +162,8 @@ def describe(task, hint, deferred, *, local=False):
     url = tasks.verified_existing_url(task, existing)
     if task.status in (TaskStatus.new, TaskStatus.recognizing):
         group = "pending"
+    elif decision == "preview_failed" and tasks.needs_firm_lookup(task):
+        group = "attention"
     elif task.status in (TaskStatus.failed, TaskStatus.rejected) or decision in ("preview_failed", "save_unknown"):
         group = "failed"
     elif task.status == TaskStatus.needs_review and deferred:

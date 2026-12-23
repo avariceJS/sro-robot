@@ -1206,6 +1206,7 @@ def render_task_page(request, task, user, db, *, submission_error="", submitted=
     submission_card = fields.card_of(task) if (
         not matching_debtor and person_submission.available(task, user)
     ) else None
+    direct_retry = person_submission.direct_retry(db, task, user)
     if submitted is not None:
         for field in review_fields:
             if field.attr in submitted and (not field.choices or not submitted[field.attr]
@@ -1249,9 +1250,8 @@ def render_task_page(request, task, user, db, *, submission_error="", submitted=
             "kad_blank_token": (assignments.kad_blank_assignment_token(task, internal_card)
                                 if autostart or getattr(task, "browser_decision", "") == "chrome_ready" else ""),
             "submission_retry": person_submission.can_redeliver(task, user.id),
-            "direct_retry": person_submission.direct_retry(db, task, user),
-            "firm_inn_conflict": (task.scenario == "entity_review" and task.browser_decision == "preview_failed"
-                                  and task.error == tasks.SRO_PREVIEW_FAILURE_MESSAGES["firm_inn_conflict"]),
+            "direct_retry": direct_retry,
+            "firm_choice": person_submission.firm_choice(db, task, user) if direct_retry == "lookup" else None,
             "submission_resume": person_submission.can_resume(task, user),
             "registration_correction": (
                 fields.card_of(task).address.value if person_submission.can_correct_registration(task, user) else None
@@ -1791,6 +1791,7 @@ def retry_direct_person(
     review_token: str = Form(),
     employee: int = Form(),
     reconciled: Annotated[bool, Form()] = False,
+    firm_token: Annotated[str, Form()] = "",
     user: User = Depends(current_user),
     db: Session = Depends(get_session),
 ):
@@ -1798,10 +1799,17 @@ def retry_direct_person(
         raise HTTPException(409, "Сотрудник изменился. Откройте карточку заново.")
     task = _require_task(db, task_id)
     try:
-        fresh = person_submission.retry_direct(db, task, user, nonce, review_token, reconciled)
+        fresh = person_submission.retry_direct(
+            db, task, user, nonce, review_token, reconciled, **({"firm_token": firm_token} if firm_token else {}),
+        )
     except ValueError as exc:
+        if task.scenario == "entity_review" and "text/html" in request.headers.get("accept", ""):
+            db.rollback()
+            page = render_task_page(request, _require_task(db, task_id), user, db, submission_error=str(exc))
+            page.status_code = 409
+            return page
         raise HTTPException(409, str(exc)) from None
-    advance = bulk.personal_kad_stage(db, user.id, task_id) is not None
+    advance = task.scenario != "entity_review" and bulk.personal_kad_stage(db, user.id, task_id) is not None
     db.commit()
     return _deliver_submission(task_id, user.id, fresh, advance=request if advance else None)
 
@@ -1843,6 +1851,7 @@ def redeliver_person_card(
         raise HTTPException(409, "Команда уже принята или устарела. Обновите страницу.")
     task.error = ""
     advance = (task.preview_destination.get("mode") == "direct"
+               and not task.preview_destination.get("lookup_only")
                and bulk.personal_kad_stage(db, user.id, task_id) is not None)
     db.commit()
     return _deliver_submission(task_id, user.id, nonce, advance=request if advance else None)

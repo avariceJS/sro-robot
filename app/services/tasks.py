@@ -2480,6 +2480,9 @@ SRO_PREVIEW_FAILURE_MESSAGES = {
     "firm_card_possible_duplicate": "В СРОАрбитре найдены возможные совпадения организации. Проверьте их перед созданием новой карточки.",
     "firm_add_unqualified": "Открытие нового бланка организации в СРО не подтверждено. Подготовка остановлена до сверки реестра.",
     "firm_preview_drift": "Реквизиты или форма организации изменились. Сверьте карточку в СРОАрбитре.",
+    "firm_name_choice": "Сравните названия организации с одним ИНН.",
+    "firm_ogrn_conflict": "У организации с этим ИНН ОГРН отличается или указан неверно. Проверьте реквизиты в реестре.",
+    "firm_lookup_changed": "Запись в СРОАрбитре изменилась или не найдена. Сверьте организацию по ИНН ещё раз.",
     "firm_inn_conflict": "В СРОАрбитре у организации с этим ИНН другое название или ОГРН. Сверьте карточку с судебным актом. Новая запись не создавалась.",
     "firm_lookup_invalid": "Не удалось проверить организацию в реестре СРОАрбитра. Создание не начиналось.",
     "new_firm_identity_unbound": "Не удалось подтвердить номер нового бланка организации. Сверьте реестр.",
@@ -2500,6 +2503,15 @@ SRO_PREVIEW_FAILURE_MESSAGES = {
     "person_owned_drift": "Техническая карточка СРО изменилась после подготовки. Сохранение заблокировано до сверки точного GUID и полей.",
     "external_session_expired": "СРОАрбитр завершил сессию. Войдите в приложение снова, чтобы подключить СРО.",
 }
+
+
+def needs_firm_lookup(task: Task) -> bool:
+    if getattr(task, "scenario", None) != "entity_review":
+        return False
+    dest = task.preview_destination or {}
+    return bool(dest.get("lookup_only") or dest.get("pending_firm") or task.error in (
+        SRO_PREVIEW_FAILURE_MESSAGES["firm_inn_conflict"], SRO_PREVIEW_FAILURE_MESSAGES["firm_ogrn_conflict"],
+    ))
 
 
 def fail_sro_preview(db: Session, task: Task, user_id: int, *, failure_code: str | None = None) -> bool:
@@ -2548,6 +2560,10 @@ def status_labels(db: Session, task_rows: list[Task]) -> dict[int, str]:
     labels: dict[int, str] = {}
     for task in task_rows:
         if (task.status == TaskStatus.writing or person_window_in_progress(task)) and task.dry_run:
+            if needs_firm_lookup(task):
+                labels[task.id] = ("сверьте организацию по ИНН" if task.browser_decision == "preview_failed"
+                                   else "сверка организации по ИНН")
+                continue
             labels[task.id] = (
                 "ошибка формы СРО; требуется проверка"
                 if getattr(task, "browser_decision", "") == "preview_failed"

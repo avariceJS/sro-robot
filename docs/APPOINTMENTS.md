@@ -520,6 +520,11 @@ practitioner and hearing information. Unsaved edits hide the prepared controls.
 **Сохранить назначение в СРО** resolves the native selector IDs on a
 completed, saved assignment. Verify the debtor against the card name and
 INN and the manager against their person card and registry number.
+For a linked company, verify its saved registry GUID, INN, names and OGRN
+against the live card. A missing registry OGRN may be supplied later if it
+matches the reviewed one. Accept the reviewed name and validated full and
+short registry names for both document annotations. Never infer an acronym
+from initials or ignore a conflicting INN or docket.
 Check each registered document's number and direction. **№ исходящий**
 is distinct from the registration number. A matching debtor and INN or
 docket can share one line. Conflicting evidence stops the operation.

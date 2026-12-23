@@ -272,7 +272,13 @@
 {% endif %}
 {% if (not recognition_only or manual_sro_preview_enabled|default(false)) and task.status == TaskStatus.writing and task.dry_run and not task.error and not direct_retry %}
 <div class="panel panel-preview"{% if submission %} id="sro-preview"{% endif %}>
-  {% if submission %}<p>{% if request.query_params.get('sro_delivery') == 'unknown' %}Получение команды не подтверждено. Проверьте состояние задания перед повтором.{% elif direct_save %}Проверяем дубли и сохраняем карточку в СРОАрбитре. Здесь появится ссылка на результат.{% else %}Готовим форму СРОАрбитра для вашей проверки.{% endif %}</p>
+  {% if submission %}
+  <p>
+    {% if request.query_params.get('sro_delivery') == 'unknown' %}Получение команды не подтверждено. Проверьте состояние задания перед повтором.
+    {% elif task.preview_destination.get('lookup_only') %}Сверяем организацию по ИНН в СРОАрбитре. Записи в реестре не изменятся.
+    {% elif direct_save %}Проверяем дубли и сохраняем карточку в СРОАрбитре. Здесь появится ссылка на результат.
+    {% else %}Готовим форму СРОАрбитра для вашей проверки.{% endif %}
+  </p>
   {% elif recognition_only and manual_sro_preview_enabled %}<p>Выполняется ручная подготовка формы СРО и снимков. Сохранение в СРО отключено; после обработки проверьте фотографии формы.</p>
   {% elif task.browser_decision in ('open_sro_form', 'opening_sro_form') %}<p>{% if request.query_params.get('sro_delivery') == 'unknown' %}Внутренняя карточка сохранена. Доставка запроса в СРОАрбитр пока не подтверждена.{% else %}Карточка сохранена у нас. Готовим форму для вкладки Chrome.{% endif %}</p>
   {% else %}<p>Робот использует вашу сессию СРО и готовит снимки заполненной формы. Если сессия истекла, войдите в приложение снова. По снимкам можно проверить заполнение формы.</p>{% endif %}
@@ -281,15 +287,41 @@
 
 {% if (not recognition_only or manual_sro_preview_enabled|default(false)) and task.status == TaskStatus.writing and (task.error or direct_retry) and not task.screenshots %}
 <div class="panel panel-preview"{% if submission %} id="sro-preview"{% endif %}>
-  {% if firm_failure %}{{ firm_alert() }}{% endif %}
+  {% if firm_failure and not firm_choice %}{{ firm_alert() }}{% endif %}
   {% if direct_retry %}
   <form method="post" action="{{ url_for('retry_direct_person', task_id=task.id) }}">
     <input type="hidden" name="nonce" value="{{ submission }}">
     <input type="hidden" name="employee" value="{{ user.id }}">
     <input type="hidden" name="review_token" value="{{ review_token }}">
-    {% if firm_inn_conflict %}
-    <p>После исправления расхождения в реестре повторите проверку по ИНН.</p>
-    <button type="submit" class="btn" data-variant="primary">Проверить и сохранить в СРО</button>
+    {% if direct_retry == 'lookup' and firm_choice %}
+    <div class="section-heading">
+      <h2>ИНН совпадает, названия различаются</h2>
+      <span>ИНН {{ firm_choice.inn }}</span>
+    </div>
+    <dl class="form-grid">
+      <div>
+        <dt>В документе</dt>
+        <dd><strong>{{ firm_choice.local_name }}</strong><br>ОГРН {{ firm_choice.local_ogrn or 'не указан' }}</dd>
+      </div>
+      <div>
+        <dt><a href="{{ firm_choice.url }}" target="_blank" rel="noopener noreferrer">В СРОАрбитре</a></dt>
+        <dd><strong>{{ firm_choice.full_name or firm_choice.short_name }}</strong>
+          {% if firm_choice.short_name and firm_choice.full_name and firm_choice.short_name != firm_choice.full_name %}
+          <br>{{ firm_choice.short_name }}
+          {% endif %}
+          <br>ОГРН {{ firm_choice.ogrn or 'не указан' }}
+        </dd>
+      </div>
+    </dl>
+    <p>После подтверждения используем найденную карточку без изменений. Новую карточку в СРОАрбитре не создадим.</p>
+    <div class="actions">
+      <button type="submit" class="btn" data-variant="primary" name="firm_token" value="{{ firm_choice.token }}">Это та же организация</button>
+      <button type="submit" class="btn" data-variant="outline">Сверить по ИНН ещё раз</button>
+    </div>
+    {% elif direct_retry == 'lookup' %}
+    <div class="actions">
+      <button type="submit" class="btn" data-variant="primary">Сверить по ИНН</button>
+    </div>
     {% else %}
     {% if direct_retry == 'reconcile' %}
     <p>Сохранение не начиналось. Не удалось установить, открывался ли пустой бланк. Проверьте реестр СРОАрбитра перед повтором.</p>
@@ -476,7 +508,7 @@
     <h2>{% if existing_sro_url %}Карточка уже есть в СРОАрбитре{% elif direct_save %}Карточка в СРОАрбитре{% elif resuming_submission or submission_resume %}Продолжение работы с бланком СРОАрбитра{% elif task.preview_mode == 'durable_closed' and task.owned_add_state == 'bound' %}Техническая карточка СРО с фотографиями{% else %}Заполненная форма СРОАрбитра{% endif %}</h2>
     {% if firm_failure %}{{ firm_alert() }}{% else %}
     <p role="status">
-      {% if existing_sro_url %}{{ 'Реквизиты организации' if task.scenario == 'entity_review' else 'ФИО и ИНН' }} совпали. Новая запись не создавалась, найденная карточка не менялась.
+      {% if existing_sro_url %}{% if task.scenario == 'entity_review' %}Организация найдена по ИНН.{% else %}ФИО и ИНН совпали.{% endif %} Новая запись не создавалась, найденная карточка не менялась.
       {% elif task.browser_decision == 'existing_found' %}Новая запись не создавалась. Проверьте найденную запись в СРОАрбитре.
       {% elif resuming_submission %}{% if task.error %}{{ task.error }}{% elif request.query_params.get('sro_delivery') == 'unknown' %}Получение команды не подтверждено.{% elif address_write in ('requested', 'started') and not address_review_only %}Сохраняем адрес в СРОАрбитре и проверяем запись.{% else %}Проверяем бланк и готовим новые снимки.{% endif %}
       {% elif address_review_only and task.preview_destination.get('empty_address_review') == task.preview_destination.get('submission') %}В разделе «Контакты» нет адреса. Сохранение карточки приостановлено.

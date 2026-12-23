@@ -7,6 +7,7 @@ from urllib.parse import urljoin
 
 from playwright.sync_api import Error as BrowserError
 
+from ..core.firm_identity import company_name, compare_firm
 from ..core.validators import normalize_case_number
 from .assignment_print import (
     AssignmentRegistryClient, _DOCKET, _BUTTON, _CARD, _LIST, _ORIGIN, _PERSON_CARD, _PREFIX,
@@ -70,7 +71,7 @@ class Binding:
         return _ORIGIN + path + "?id=" + self.guid
 
 
-def _document_evidence(annotation, debtor, inn, docket):
+def _document_evidence(annotation, debtor, inn, docket, *, firm_names=()):
     """Distinguish a missing annotation from contradictory ownership evidence."""
     cases = {normalize_case_number(m[0]) for m in _DOCKET.finditer(annotation)}
     inn_pattern = r"(?i)\bинн\b(?:\s+должника)?[\s:№—–-]*([0-9][0-9\xa0 \t-]*)"
@@ -90,7 +91,9 @@ def _document_evidence(annotation, debtor, inn, docket):
         return "conflict"
     name = _key((names[0] if names else remaining).strip(" \t\r\n,;№"))
     if name and name != _key(debtor):
-        return "conflict"
+        # Aliases come exclusively from the company card checked in this run.
+        if not firm_names or company_name(name) not in {company_name(n) for n in (debtor, *firm_names)} - {""}:
+            return "conflict"
     if name and (cases or numbers):
         return "verified"
     return "incomplete"
@@ -216,22 +219,36 @@ class AssignmentBindingClient(AssignmentRegistryClient):
             raise SroError(f"{role}. В справочнике СРОАрбитра нет единственного точного совпадения.")
         return options[0]
 
-    def _participant(self, name, inn):
+    def _participant(self, name, inn, *, ogrn="", firm_binding=None):
         binding = self._match("ctrl_select_debtor", inn, lambda t: inn in t, "Должник")
         person = len(inn) == 12
-        self._open(_ORIGIN + (_PERSON_CARD if person else _FIRM) + "?id=" + binding.guid)
+        url = _ORIGIN + (_PERSON_CARD if person else _FIRM) + "?id=" + binding.guid
+        if firm_binding is not None and (person or url.lower() != firm_binding["url"].lower()):
+            raise SroError("Для этого ИНН выбрана другая карточка. Сверьте организацию в СРОАрбитре.")
+        self._open(url)
         if person:
-            actual = [" ".join(self.page.locator(PERSON_SELECTORS[k]).input_value().strip()
-                               for k in ("last_name", "first_name", "middle_name"))]
-        else:
-            actual = [self.page.locator(FIRM_SELECTORS[k]).input_value()
-                      for k in ("firm_short_name", "firm_full_name")]
-        if (_key(name) not in {_key(label) for label in actual}
-                or self.page.locator(PERSON_SELECTORS["inn"] if person else FIRM_SELECTORS["firm_inn"]).input_value().strip() != inn):
-            raise SroError("Не совпали имя или ИНН должника в СРОАрбитре.")
-        return binding
+            actual = " ".join(self.page.locator(PERSON_SELECTORS[k]).input_value().strip()
+                              for k in ("last_name", "first_name", "middle_name"))
+            if (_key(name) != _key(actual)
+                    or self.page.locator(PERSON_SELECTORS["inn"]).input_value().strip() != inn):
+                raise SroError("Не совпали имя или ИНН должника в СРОАрбитре.")
+            return binding, ()
 
-    def _document(self, number, debtor, inn, docket, *, outgoing):
+        live = {k: self.page.locator(FIRM_SELECTORS["firm_" + k]).input_value().strip()
+                for k in ("inn", "ogrn", "short_name", "full_name")}
+        match = compare_firm({"url": url, **live}, inn=inn, ogrn=ogrn, full_name=name)
+        if match == "conflict":
+            raise SroError("Сверьте ИНН и ОГРН организации с карточкой в СРОАрбитре.")
+        if firm_binding is not None:
+            # The registry may later fill its missing OGRN from the act.
+            supplied = not firm_binding["ogrn"] and ogrn and live["ogrn"] == ogrn
+            if any(firm_binding[k] != value for k, value in live.items() if k != "ogrn" or not supplied):
+                raise SroError("Карточка организации в СРОАрбитре изменилась. Сверьте её повторно.")
+        elif match != "match":
+            raise SroError("Сначала подтвердите совпадение организации в сверке карточки должника.")
+        return binding, (live["short_name"], live["full_name"])
+
+    def _document(self, number, debtor, inn, docket, *, outgoing, firm_names=()):
         role = "Исходящий" if outgoing else "Входящий"
         control = "ctrl_selector2" if outgoing else "ctrl_selector1"
         number = _number(number)
@@ -245,7 +262,7 @@ class AssignmentBindingClient(AssignmentRegistryClient):
                 or _number(self.page.locator("#" + _PREFIX + field).input_value()) != number):
             raise SroError(f"{role} документ. Не совпали направление или номер.")
         annotation = self.page.locator("#" + _PREFIX + "txt_doc_comment").input_value()
-        evidence = _document_evidence(annotation, debtor, inn, docket)
+        evidence = _document_evidence(annotation, debtor, inn, docket, firm_names=firm_names)
         if evidence == "conflict":
             raise SroError(f"{role} документ. Сверьте должника, ИНН и номер дела в аннотации.")
         if not outgoing and evidence != "verified":
@@ -272,7 +289,8 @@ class AssignmentBindingClient(AssignmentRegistryClient):
             }"""))
         return tuple(addresses)
 
-    def resolve(self, *, docket, debtor, inn, registration, values, choose=None, recheck_choice=False):
+    def resolve(self, *, docket, debtor, inn, registration, values, choose=None, recheck_choice=False,
+                ogrn="", firm_binding=None):
         self._resolved = None
         # Loading the WebForms scripts can exceed the old 12s page deadline.
         # Wait for the guarded response and rendering without replaying a POST.
@@ -304,16 +322,17 @@ class AssignmentBindingClient(AssignmentRegistryClient):
         if not matches:
             raise SroError("Суд не найден в справочнике СРОАрбитра. Проверьте название.")
         courts = tuple(matches[key] for key in sorted(matches))
-        bindings = [self._participant(debtor, inn)]
+        participant, firm_names = self._participant(debtor, inn, ogrn=ogrn, firm_binding=firm_binding)
+        bindings = [participant]
         if manager:
             au = self._match("ctrl_as_owner", manager.split()[0], lambda t: _key(t) == _key(manager), "Управляющий")
             self._open(_ORIGIN + _PERSON_CARD + "?id=" + au.guid)
             check_practitioner(self.page, manager, registration)
             bindings.append(au)
         if incoming:
-            document, _ = self._document(incoming, debtor, inn, docket, outgoing=False)
+            document, _ = self._document(incoming, debtor, inn, docket, outgoing=False, firm_names=firm_names)
             bindings.append(document)
-        document, incomplete = self._document(outgoing, debtor, inn, docket, outgoing=True)
+        document, incomplete = self._document(outgoing, debtor, inn, docket, outgoing=True, firm_names=firm_names)
         bindings.append(document)
         if self.candidate and not recheck_choice:
             # Only an unprompted read can derive the court from the registry.

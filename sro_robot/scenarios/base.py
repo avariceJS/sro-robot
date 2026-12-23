@@ -45,6 +45,7 @@ class Preflight:
     missing: list[str] = field(default_factory=list)
     duplicates: list[SearchHit] = field(default_factory=list)
     duplicate_identity_confirmed: bool = False
+    firm_identity: dict[str, str] | None = field(default=None, repr=False)
 
     @property
     def ok(self) -> bool:

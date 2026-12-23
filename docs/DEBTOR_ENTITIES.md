@@ -73,9 +73,18 @@ Employees can explicitly submit a reviewed legal entity from the source review
 or its approved internal card in live mode. Sole proprietors stay on their
 separate path. Require a reviewed name, legal form and valid company INN.
 Check OGRN when supplied. The registry must confirm completed searches before
-Add. A unique matching INN and normalized name with no conflicting OGRN opens
-the existing record without editing it. Different names or conflicting OGRNs
-require reconciliation. Recheck the registry before any new attempt.
+Add. A unique registry card with the same INN and matching valid OGRN
+is an existing match even when the document uses an abbreviation.
+If either OGRN is absent, require a matching normalized full or short name
+or explicit employee confirmation of both displayed identities. A conflicting
+or invalid OGRN, ambiguous result or INN mismatch cannot be overridden.
+
+Prior name conflicts support a read-only lookup from the original task.
+A confirmation binds the employee, session, debtor revision and exact registry
+identity to one decision. The worker re-reads the same GUID and fields before
+linking. Neither lookup nor confirmation can create or edit an external record.
+The task retains both names for assignments using the same internal card.
+See `tests.test_company_submission_postgres` and `tests.test_assignment_binding`.
 
 Bind the employee, active session, approval and debtor revision before Add,
 then bind the returned blank GUID and baseline before filling. Save once and

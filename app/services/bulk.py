@@ -397,7 +397,7 @@ def _personal_kad_scope(user_id: int):
 KAD_STAGES = {
     "review": "К сверке", "local": "Сохранено у нас", "saved": "Сохранено в СРО",
     "existing": "Найдено в СРО", "held": "Отложены", "processing": "В работе",
-    "problem": "Ошибки", "closed": "Закрыты", "other": "Прочие",
+    "problem": "Требуют внимания", "closed": "Закрыты", "other": "Прочие",
 }
 
 
@@ -551,12 +551,14 @@ def personal_kad_history_page(db: Session, user_id: int, page: int, *, ready: bo
         existing = (task.preview_destination or {}).get("existing") if stage == "existing" else None
         if stage == "saved" and not (saved_url or test_record):
             stage = "problem"
+        firm_lookup = stage == "problem" and tasks.needs_firm_lookup(task)
         status = {
             "review": "К сверке", "held": "Отложено", "local": "Сохранено у нас",
             "saved": "Сохранено в СРО · TEST" if test_record else "Сохранено в СРО",
             "existing": "Найдено в СРО", "previous": "Предыдущая версия",
             "closed": "Отклонено" if task.status == TaskStatus.rejected else "Закрыто сотрудником",
-            "problem": ("Проверить запись в СРО" if task.browser_decision in ("saved", "save_unknown")
+            "problem": ("Сверьте организацию" if firm_lookup
+                        else "Проверить запись в СРО" if task.browser_decision in ("saved", "save_unknown")
                         else "Ошибка формы СРО" if task.browser_decision else "Ошибка распознавания"),
         }.get(stage, labels[task.id])
         details = kad_review.describe(task, hints.get(task.id), stage == "held", local=task.id in cards) if export else {}
@@ -572,6 +574,7 @@ def personal_kad_history_page(db: Session, user_id: int, page: int, *, ready: bo
             "status": status,
             "participant": fields.summary(task) if task.status not in (TaskStatus.new, TaskStatus.recognizing) else "",
             "stage": stage,
+            "firm_lookup": firm_lookup,
             "card_id": cards.get(task.id),
             "test_record": test_record,
             "existing_url": tasks.verified_existing_url(task, existing),
