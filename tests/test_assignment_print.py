@@ -212,7 +212,11 @@ class AssignmentPrintBoundaryTests(unittest.TestCase):
             clock.monotonic.return_value = 100
             route.request.resource_type, route.request.url = "script", _ORIGIN + "/app.js"
             client._fetch_get(route)
-            route.fetch.assert_called_once_with(max_redirects=0, max_retries=0, timeout=30_000)
+            route.fetch.assert_called_once_with(max_redirects=0, max_retries=0, timeout=60_000)
+            route.fetch.reset_mock()
+            clock.monotonic.return_value = 145
+            client._fetch_get(route)
+            route.fetch.assert_called_once_with(max_redirects=0, max_retries=0, timeout=45_000)
             route.fetch.reset_mock()
             clock.monotonic.return_value = 186
             route.request.resource_type, route.request.url = "stylesheet", _ORIGIN + "/app.css"
@@ -242,7 +246,7 @@ class AssignmentPrintBoundaryTests(unittest.TestCase):
         def exercise(docket):
             client._guard_prepare_only_request(route)
             client._guard_prepare_only_request(route)
-            route.fetch.assert_called_once_with(max_redirects=0, max_retries=0, timeout=30_000)
+            route.fetch.assert_called_once_with(max_redirects=0, max_retries=0, timeout=60_000)
             self.assertEqual(route.fulfill.call_count, 2)
             request.url = url + "2"
             client._guard_prepare_only_request(route)

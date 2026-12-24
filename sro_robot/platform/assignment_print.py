@@ -365,7 +365,8 @@ class AssignmentRegistryClient(AssignmentPrintClient):
         # The WebForms search stays hidden if its scripts time out. Allow
         # slower assets only inside the existing paired search deadline.
         if self._registry_deadline is not None:
-            response = route.fetch(max_redirects=0, max_retries=0, timeout=self._registry_timeout(30_000))
+            response = route.fetch(max_redirects=0, max_retries=0,
+                                   timeout=self._registry_timeout(self._registry_fetch_ms))
         else:
             response = super()._fetch_get(route)
         headers = response.headers
