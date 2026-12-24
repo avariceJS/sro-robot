@@ -3,17 +3,21 @@ name: dependency-audit
 on:
   push:
     paths:
+      - "requirements-bootstrap.txt"
       - "requirements.txt"
       - "requirements-test.txt"
       - "requirements-audit.txt"
       - "scripts/dev/audit_python_dependencies.py"
+      - "scripts/ops/pillow_backport.py"
       - ".github/workflows/dependency-audit.yml"
   pull_request:
     paths:
+      - "requirements-bootstrap.txt"
       - "requirements.txt"
       - "requirements-test.txt"
       - "requirements-audit.txt"
       - "scripts/dev/audit_python_dependencies.py"
+      - "scripts/ops/pillow_backport.py"
       - ".github/workflows/dependency-audit.yml"
   schedule:
     - cron: "17 6 * * 1"

@@ -40,6 +40,7 @@ jobs:
           .venv/bin/python -m pip install --require-hashes -r requirements-bootstrap.txt
           .venv/bin/python -m pip install --require-hashes -r requirements.txt
           .venv/bin/python -m pip install --require-hashes -r requirements-test.txt
+          .venv/bin/python -I scripts/ops/pillow_backport.py install
 
       - name: Install verification system tools
         run: |
@@ -54,7 +55,7 @@ jobs:
       - name: Audit installed Python environment
         run: |
           .venv/bin/python -m pip install --require-hashes -r requirements-audit.txt
-          .venv/bin/python -m pip_audit --local --vulnerability-service pypi
+          .venv/bin/python scripts/dev/audit_python_dependencies.py installed
 
       - name: Run local verification suite
         timeout-minutes: 20

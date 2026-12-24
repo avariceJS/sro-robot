@@ -16,6 +16,23 @@ Private archive refs are recovery history, not shared branches; never push them.
 
 ## Verification and promotion
 
+Pillow 13.0.0 requires the [upstream ImageMath correction](https://github.com/python-pillow/Pillow/commit/f1d7ae17507a9131ee5f7599dd045a6ef4d40e08).
+After the hash-locked install, use the venv's Python with
+`-I scripts/ops/pillow_backport.py install`. Provide a C compiler and
+matching Python development headers. An optional `PILLOW_SDIST` points to
+the original PyPI source archive. Its SHA-256 is always checked.
+Provisioning rebuilds the single extension and checks it byte for byte.
+Activation checks the installed digest and both operations as the service
+account before maintenance.
+
+Run `python scripts/dev/audit_python_dependencies.py` to recreate the
+audited environment. The strict PyPI scanner still reports CVE-2026-137940
+for the unmodified version metadata. The release check accepts that one
+finding only with a verified rebuild and regression checks in the scanned
+interpreter. Missing inventory, another finding or an available fix blocks
+release. Once patched wheels ship, update the locks and remove the temporary
+backport and its specific audit handling together.
+
 For focused behavior changes run relevant product checks, syntax and diff checks.
 For schema, queues, persistence, concurrency, roles, dependencies, recovery,
 provisioning or cross-cutting changes run `scripts/dev/verify.sh` and the exact-tree

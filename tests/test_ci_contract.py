@@ -2,12 +2,16 @@ from __future__ import annotations
 
 from pathlib import Path
 import re
+import subprocess
+import sys
 import unittest
+from unittest.mock import patch
 
 import yaml
 
 
 WORKFLOW_PATH = Path(__file__).resolve().parents[1] / ".github" / "workflows" / "verify.yml"
+DEPLOY_WORKFLOW_PATH = WORKFLOW_PATH.with_name("deploy-production.yml")
 DEPENDENCY_AUDIT_WORKFLOW_PATH = (
     Path(__file__).resolve().parents[1] / ".github" / "workflows" / "dependency-audit.yml"
 )
@@ -42,23 +46,53 @@ class ContinuousIntegrationContractTests(unittest.TestCase):
 
         setup_python = next(step for step in job["steps"] if step.get("uses", "").startswith("actions/setup-python@"))
         self.assertEqual(setup_python["with"]["python-version"], "3.13")
-        install_step = next(step for step in job["steps"] if step.get("name") == "Install hash-locked dependencies")
-        self.assertLess(
-            install_step["run"].index("-r requirements-bootstrap.txt"),
-            install_step["run"].index("-r requirements.txt"),
-        )
-        self.assertIn("pip install --require-hashes -r requirements.txt", install_step["run"])
-        self.assertIn("pip install --require-hashes -r requirements-test.txt", install_step["run"])
-        audit_step = next(step for step in job["steps"] if step.get("name") == "Audit installed Python environment")
-        self.assertIn("pip install --require-hashes -r requirements-audit.txt", audit_step["run"])
-        self.assertIn("python -m pip_audit --local --vulnerability-service pypi", audit_step["run"])
         verify_step = next(step for step in job["steps"] if step.get("name") == "Run local verification suite")
         self.assertEqual(int(verify_step["timeout-minutes"]), 20)
-        self.assertLess(
-            job["steps"].index(audit_step),
-            job["steps"].index(verify_step),
-        )
         self.assertEqual(verify_step["run"], "scripts/dev/verify.sh")
+
+    def test_verify_and_deploy_audit_the_patched_environment_before_verification(self) -> None:
+        production = yaml.load(DEPLOY_WORKFLOW_PATH.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+        for job, install_name in (
+            (self.workflow["jobs"]["verify"], "Install hash-locked dependencies"),
+            (production["jobs"]["deploy"], "Install pinned verification dependencies"),
+        ):
+            with self.subTest(install=install_name):
+                steps = job["steps"]
+                install = next(step for step in steps if step.get("name") == install_name)
+                audit = next(step for step in steps if step.get("name") == "Audit installed Python environment")
+                verify = next(step for step in steps if step.get("run") == "scripts/dev/verify.sh")
+                self.assertLess(steps.index(install), steps.index(audit))
+                self.assertLess(steps.index(audit), steps.index(verify))
+                for step in (install, audit, verify):
+                    self.assertNotIn("if", step)
+                    self.assertEqual(step.get("continue-on-error", "false"), "false")
+                self.assertEqual(install["run"].splitlines(), [
+                    "python -m venv .venv",
+                    ".venv/bin/python -m pip install --require-hashes -r requirements-bootstrap.txt",
+                    ".venv/bin/python -m pip install --require-hashes -r requirements.txt",
+                    ".venv/bin/python -m pip install --require-hashes -r requirements-test.txt",
+                    ".venv/bin/python -I scripts/ops/pillow_backport.py install",
+                ])
+                self.assertEqual(audit["run"].splitlines(), [
+                    ".venv/bin/python -m pip install --require-hashes -r requirements-audit.txt",
+                    ".venv/bin/python scripts/dev/audit_python_dependencies.py installed",
+                ])
+
+    def test_installed_audit_requires_strict_pypi_scan_and_fails_on_scanner_error(self) -> None:
+        from scripts.dev import audit_python_dependencies as audit
+
+        # Even a complete, clean report must not mask a failed scanner process.
+        report = '{"dependencies":[{"name":"synthetic","version":"1","vulns":[]}],"fixes":[]}'
+        with (
+            patch.object(audit, "run", return_value=subprocess.CompletedProcess([], 2, report, "")) as run,
+            patch.object(audit, "installed_packages", return_value={"synthetic": "1"}),
+            patch("builtins.print"),
+        ):
+            self.assertNotEqual(audit.main(["installed"]), 0)
+        run.assert_called_once_with([
+            sys.executable, "-m", "pip_audit", "--local", "--vulnerability-service", "pypi",
+            "--strict", "--format", "json",
+        ])
 
     def test_every_exact_dependency_pin_has_release_hashes(self) -> None:
         repo_root = Path(__file__).resolve().parents[1]
@@ -122,10 +156,12 @@ class ContinuousIntegrationContractTests(unittest.TestCase):
             [{"cron": "17 6 * * 1"}],
         )
         watched_paths = {
+            "requirements-bootstrap.txt",
             "requirements.txt",
             "requirements-test.txt",
             "requirements-audit.txt",
             "scripts/dev/audit_python_dependencies.py",
+            "scripts/ops/pillow_backport.py",
             ".github/workflows/dependency-audit.yml",
         }
         for event in ("push", "pull_request"):

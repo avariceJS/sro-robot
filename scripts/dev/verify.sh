@@ -13,6 +13,7 @@ if [[ ! -x "$python_bin" ]]; then
   exit 2
 fi
 
+"$python_bin" -I scripts/ops/pillow_backport.py verify
 APP_DEBUG=1 \
 APP_SECRET_KEY='synthetic-verification-session-key-0000000000000000' \
 DATABASE_URL='postgresql+psycopg://synthetic:synthetic@127.0.0.1:1/sro' \

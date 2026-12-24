@@ -1,124 +1,133 @@
 #!/usr/bin/env python3
-"""Run the pinned Python dependency audit in an isolated, hash-locked venv."""
+"""Audit every installed dependency and require proof for the Pillow backport."""
 
 from __future__ import annotations
 
 import hashlib
+from importlib import metadata
 import json
+import os
 from pathlib import Path
-import shutil
 import subprocess
 import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
-AUDITOR_REQUIREMENTS = ROOT / "requirements-audit.txt"
-REQUIREMENT_LOCKS = (ROOT / "requirements.txt", ROOT / "requirements-test.txt")
-SCRATCH_PREFIX = "sro-pip-audit-"
+BACKPORT = ROOT / "scripts/ops/pillow_backport.py"
+LOCKS = tuple(ROOT / f"requirements{suffix}.txt" for suffix in ("-bootstrap", "", "-test", "-audit"))
+CVE = "CVE-2026-137940"
+ADVISORY = "GHSA-rr9w-vmjp-9cg9"
 
 
-def digest(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
+def run(argv: list[str]) -> subprocess.CompletedProcess[str]:
+    env = {key: value for key, value in os.environ.items()
+           if not key.startswith(("PIP_AUDIT_", "PIPAPI_", "PYTHONPATH", "PYTHONHOME"))}
+    return subprocess.run(argv, cwd=ROOT, env=env, capture_output=True, text=True, timeout=900)
 
 
-def run(argv: list[str], *, timeout: int = 900) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        argv,
-        cwd=ROOT,
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=timeout,
-    )
+def installed_packages() -> dict[str, str]:
+    # Only the installed audit environment needs packaging.
+    from packaging.utils import canonicalize_name
+
+    installed = {}
+    for dist in metadata.distributions():
+        name = canonicalize_name(dist.name, validate=True)
+        if name in installed or not dist.version:
+            raise ValueError("ambiguous distribution")
+        installed[name] = dist.version
+    # Check every pin even if a later install replaced an earlier requirement.
+    for path in LOCKS:
+        for line in path.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if not line or line.startswith(("#", "--hash=")):
+                continue
+            name, version = line.split()[0].split("==")
+            if installed.get(canonicalize_name(name, validate=True)) != version:
+                raise ValueError("missing or changed dependency pin")
+    return installed
 
 
-def main() -> int:
-    scratch = Path(tempfile.mkdtemp(prefix=SCRATCH_PREFIX))
-    preserve_scratch = False
+def unique_keys(pairs: list[tuple[str, object]]) -> dict:
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError("duplicate audit key")
+    return result
+
+
+def audit_installed() -> int:
+    scan = run([sys.executable, "-m", "pip_audit", "--local", "--vulnerability-service",
+                "pypi", "--strict", "--format", "json"])
+    print(f"pip-audit (strict, PyPI) exit={scan.returncode}", file=sys.stderr)
+    report = json.loads(scan.stdout, object_pairs_hook=unique_keys)
+    if (set(report) != {"dependencies", "fixes"} or report["fixes"] != []
+            or not isinstance(report["dependencies"], list) or not report["dependencies"]):
+        raise ValueError("invalid scanner report")
+    observed = {}
+    findings = []
+    for dep in report["dependencies"]:
+        if set(dep) != {"name", "version", "vulns"} or not isinstance(dep["vulns"], list):
+            raise ValueError("skipped or malformed dependency")
+        name = dep["name"]
+        if name in observed:
+            raise ValueError("duplicate dependency")
+        observed[name] = dep["version"]
+        findings.extend((name, finding) for finding in dep["vulns"])
+
+    # Keep all raw findings visible, including the one requiring a separate proof.
+    print(json.dumps(report, ensure_ascii=True), flush=True)
+    if scan.returncode != int(bool(findings)) or observed != installed_packages():
+        raise ValueError("scanner exit status or coverage mismatch")
+    if findings:
+        name, finding = findings[0]
+        if (len(findings) != 1 or name != "pillow" or observed[name] != "13.0.0"
+                or set(finding) != {"id", "aliases", "fix_versions", "description"}
+                or finding["id"] != CVE or finding["aliases"] != [ADVISORY]
+                or finding["fix_versions"] != [] or not isinstance(finding["description"], str)):
+            print("Unremediated advisory or upstream fix available.", file=sys.stderr)
+            return 1
+    if observed.get("pillow") == "13.0.0":
+        if run([sys.executable, "-I", str(BACKPORT), "verify"]).returncode:
+            print("Pillow backport verification failed.", file=sys.stderr)
+            return 1
+        print(f"{CVE} Pillow 13.0.0 backport verified in the audited environment.")
+    print(f"Audited {len(observed)} distributions. Raw findings={len(findings)}, unremediated=0.")
+    return 0
+
+
+def audit_locks() -> int:
+    with tempfile.TemporaryDirectory(prefix="sro-pip-audit-") as scratch:
+        python = str(Path(scratch) / "venv/bin/python")
+        if run([sys.executable, "-m", "venv", str(Path(scratch) / "venv")]).returncode:
+            raise RuntimeError("venv creation failed")
+        for path in LOCKS:
+            print(f"{path.name} sha256={hashlib.sha256(path.read_bytes()).hexdigest()}", flush=True)
+            if run([python, "-m", "pip", "install", "--require-hashes", "-r", str(path)]).returncode:
+                print(f"Hash-locked installation failed for {path.name}.", file=sys.stderr)
+                return 2
+        if run([python, "-I", str(BACKPORT), "install"]).returncode:
+            print("Pillow backport installation failed.", file=sys.stderr)
+            return 2
+        if run([python, "-m", "pip", "check"]).returncode:
+            print("Installed dependency check failed.", file=sys.stderr)
+            return 2
+        audit = run([python, "-I", str(Path(__file__).resolve()), "installed"])
+        print(audit.stdout, end="")
+        if audit.returncode:
+            print("Installed dependency audit failed.", file=sys.stderr)
+        return audit.returncode
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = sys.argv[1:] if argv is None else argv
     try:
-        venv = scratch / "venv"
-        created = run([sys.executable, "-m", "venv", str(venv)], timeout=120)
-        if created.returncode:
-            preserve_scratch = True
-            print(created.stderr, file=sys.stderr, end="")
-            print(f"Dependency audit setup failed; scratch retained at {scratch}", file=sys.stderr)
-            return created.returncode
-
-        python = venv / "bin" / "python"
-        install = run(
-            [
-                str(python),
-                "-m",
-                "pip",
-                "install",
-                "--require-hashes",
-                "-r",
-                str(AUDITOR_REQUIREMENTS),
-            ]
-        )
-        (scratch / "install.stdout").write_text(install.stdout, encoding="utf-8")
-        (scratch / "install.stderr").write_text(install.stderr, encoding="utf-8")
-        if install.returncode:
-            preserve_scratch = True
-            print(install.stderr[-4000:], file=sys.stderr, end="")
-            print(f"Hash-locked auditor installation failed; scratch retained at {scratch}", file=sys.stderr)
-            return install.returncode
-
-        tool = venv / "bin" / "pip-audit"
-        version = run([str(tool), "--version"], timeout=30)
-        audits: list[dict[str, object]] = []
-        dependency_count = 0
-        vulnerability_count = 0
-        audit_return_code = 0
-        audit_stderr: list[str] = []
-        for manifest in REQUIREMENT_LOCKS:
-            audit = run([str(tool), "-r", str(manifest), "--format", "json"])
-            (scratch / f"{manifest.stem}.stdout").write_text(audit.stdout, encoding="utf-8")
-            (scratch / f"{manifest.stem}.stderr").write_text(audit.stderr, encoding="utf-8")
-            audit_stderr.append(audit.stderr)
-            audit_return_code = audit_return_code or audit.returncode
-            try:
-                report = json.loads(audit.stdout)
-            except json.JSONDecodeError:
-                preserve_scratch = True
-                print(audit.stderr[-4000:], file=sys.stderr, end="")
-                print(
-                    f"Dependency audit output for {manifest.name} was invalid; scratch retained at {scratch}",
-                    file=sys.stderr,
-                )
-                return audit.returncode or 1
-
-            dependencies = report.get("dependencies", [])
-            dependency_count += len(dependencies)
-            vulnerability_count += sum(
-                len(dependency.get("vulns", [])) for dependency in dependencies
-            )
-            audits.append({"requirements": manifest.name, **report})
-
-        print(json.dumps({"audits": audits}, indent=2, sort_keys=True))
-        print(
-            f"{version.stdout.strip()} lock_entries={dependency_count} "
-            f"vulnerabilities={vulnerability_count} "
-            f"requirements_sha256={digest(REQUIREMENT_LOCKS[0])} "
-            f"test_requirements_sha256={digest(REQUIREMENT_LOCKS[1])} "
-            f"auditor_lock_sha256={digest(AUDITOR_REQUIREMENTS)}",
-            file=sys.stderr,
-        )
-        for output in audit_stderr:
-            if output:
-                print(output, file=sys.stderr, end="")
-        if audit_return_code or vulnerability_count:
-            preserve_scratch = True
-            print(f"Findings or incomplete audit; raw output retained at {scratch}", file=sys.stderr)
-            return audit_return_code or 1
-        return 0
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        preserve_scratch = True
-        print(f"Dependency audit failed: {type(exc).__name__}; raw output retained at {scratch}", file=sys.stderr)
-        return 2
-    finally:
-        if not preserve_scratch:
-            shutil.rmtree(scratch)
+        if not args:
+            return audit_locks()
+        if args == ["installed"]:
+            return audit_installed()
+        print("Usage: audit_python_dependencies.py [installed]", file=sys.stderr)
+    except (OSError, subprocess.TimeoutExpired, RuntimeError, TypeError, ValueError, KeyError) as exc:
+        print(f"Dependency audit incomplete ({type(exc).__name__}).", file=sys.stderr)
+    return 2
 
 
 if __name__ == "__main__":

@@ -34,6 +34,7 @@ if [[ "$(readlink -f "$release/.venv")" != "$base/venvs/$commit" || ! -x "$relea
 fi
 [[ "$(sha256sum "$release/requirements.txt" | cut -d ' ' -f 1)" == "$(cat "$release/.venv/.requirements-sha256")" ]]
 "$release/.venv/bin/python" -m pip check >/dev/null
+runuser -u srorobot -- "$release/.venv/bin/python" -I "$release/scripts/ops/pillow_backport.py" check
 status_file="$(mktemp /run/sro-robot-release-status.XXXXXX)"
 chmod 0600 "$status_file"
 cleanup() { rm -f "$status_file" "$temporary_link"; }

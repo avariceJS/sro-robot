@@ -35,6 +35,8 @@ fi
 "$base/.venv/bin/python" -m venv "$venv"
 "$venv/bin/python" -m pip install --require-hashes -r "$release/requirements-bootstrap.txt"
 "$venv/bin/python" -m pip install --require-hashes -r "$release/requirements.txt"
+"$venv/bin/python" -I "$release/scripts/ops/pillow_backport.py" install
+"$venv/bin/python" -I "$release/scripts/ops/pillow_backport.py" verify
 "$venv/bin/python" -m pip check
 PLAYWRIGHT_BROWSERS_PATH="$base/browsers" "$venv/bin/python" -m playwright install --with-deps chromium
 sha256sum "$release/requirements.txt" | cut -d ' ' -f 1 > "$venv/.requirements-sha256"

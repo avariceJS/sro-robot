@@ -75,6 +75,9 @@ class ReleaseActivationRuntimeTests(unittest.TestCase):
             set -eu
             printf 'runuser %s\\n' "$*" >> "$EVENT_LOG"
             case " $* " in
+              *"pillow_backport.py check "*)
+                if [ "${SRO_BAD_PILLOW:-0}" = 1 ]; then exit 60; fi
+                ;;
               *" ops-status "*)
                 if [ "${SRO_FAIL_OPS_STATUS:-0}" = 1 ]; then exit 52; fi
                 cat <<'STATUS'
@@ -248,6 +251,14 @@ class ReleaseActivationRuntimeTests(unittest.TestCase):
         self.assertIn("release_database snapshot maintenance=yes", events)
         self.assertNotIn("release_database restore", events)
         self.assertIn(f"Deployed and ready: {COMMIT}", result.stdout)
+
+    def test_unverified_imagemath_fails_before_maintenance(self) -> None:
+        result = self._run_activation(SRO_BAD_PILLOW="1")
+        self.assertEqual(result.returncode, 60)
+        self.assertEqual(self._current_release(), OLD_COMMIT)
+        self.assertFalse(self.maintenance.exists())
+        self.assertNotIn("systemctl stop", self._event_text())
+        self.assertNotIn("release_database snapshot", self._event_text())
 
     def test_ops_status_failure_refuses_before_maintenance(self) -> None:
         result = self._run_activation(SRO_FAIL_OPS_STATUS="1")
