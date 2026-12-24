@@ -24,7 +24,7 @@ from unittest.mock import ANY, patch
 
 from app.db.base import SessionLocal, engine, session_scope
 from app.db.models import AssignmentCreateRequest, AssignmentDraft, AssignmentDraftRevision, DebtorCardDraft, DebtorCardDraftRevision, Document, Event, IntakeItem, IntakeOperation, IntakeSource, JobOutbox, Task, TaskStatus, User
-from app.services import assignments, bulk, fields, kad_import, leases, tasks
+from app.services import assignment_submission, assignments, bulk, fields, kad_import, leases, tasks
 from app.api.deps import current_user
 from app.api import routes_assignments
 from app.db.base import get_session
@@ -2494,12 +2494,16 @@ class BulkProcessingPostgresTests(unittest.TestCase):
             self.assertNotIn(newer_id, collected)
 
             assignment_selects = []
-            def count_assignment_selects(_conn, _cursor, statement, _parameters, _context, _executemany):
+            receipt_lookups = []
+            def count_assignment_selects(_conn, _cursor, statement, parameters, _context, _executemany):
                 if (
                     statement.lstrip().upper().startswith("SELECT")
                     and "set_config" not in statement.lower()
                 ):
-                    assignment_selects.append(statement)
+                    if "FROM assignment_sro_effect" in statement:
+                        receipt_lookups.append(list(parameters.values()))
+                    else:
+                        assignment_selects.append(statement)
             event.listen(engine, "before_cursor_execute", count_assignment_selects)
             start = time.perf_counter()
             try:
@@ -2518,6 +2522,13 @@ class BulkProcessingPostgresTests(unittest.TestCase):
                 r'href="http://testserver/assignments/(\d+)"', assignment_page.text,
             )))
             self.assertEqual(len(assignment_collected), 50)
+            # Even a draft can have a previous Save claim. Load only the displayed
+            # rows' primary keys in a single lookup, independently of the two list queries.
+            self.assertEqual(len(receipt_lookups), 1)
+            self.assertCountEqual(
+                receipt_lookups[0],
+                [assignment_submission.digest("assignment", row_id) for row_id in assignment_collected],
+            )
             start = time.perf_counter()
             next_link = re.search(r'rel="next" href="([^"]+)"', assignment_page.text)
             page_url = unescape(next_link.group(1)) if next_link else ""
@@ -2599,7 +2610,8 @@ class BulkProcessingPostgresTests(unittest.TestCase):
             f"baseline_import_choice_http_ms={old_choice_http_ms:.2f} "
             f"baseline_assignments_page_selects={len(baseline_assignment_selects)} "
             f"first_assignments_page_ms={assignment_first_page_ms:.2f} "
-            f"first_assignments_page_selects={len(assignment_selects)} "
+            f"first_assignments_page_selects={len(assignment_selects) + len(receipt_lookups)} "
+            f"first_assignments_receipt_selects={len(receipt_lookups)} "
             f"full_assignments_sweep_ms={assignment_full_sweep_ms:.2f} "
             f"first_import_choice_page_ms={choice_first_page_ms:.2f} "
             f"full_import_choice_sweep_ms={choice_full_sweep_ms:.2f} "

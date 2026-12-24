@@ -510,13 +510,18 @@ rechecks the source, debtor, outgoing-number binding and practitioner choice,
 and compares the saved revision before and after the lookup. The check needs
 complete office fields, independently of any later official document uploads.
 
-The client permits a single full list search postback with the observed
-number filter. It checks the replaced controls, count and case evidence.
+The client checks active and archived assignments separately. The same
+number can return zero in one list and one match in the other. Use all years,
+months, procedures and available types. Permit one number search postback per
+list. Verify the submitted filters, replaced controls, count and case evidence.
+Retain the verified card URL from the matching list. Require both lists to
+prove absence and stop on multiple matches across or within lists.
 A candidate needs comparison of the debtor and act. Multiple results require
 manual review. An empty response, redirect, partial update, changed filter
-or inconsistent count cannot establish absence. A zero result is specific
-to that list search and grants no creation authority. Offline Chromium covers
-these boundaries in `tests/test_assignment_print.py`. The empty search response has also been checked in a staff session.
+or inconsistent count cannot establish absence. A lookup grants no creation
+authority. Offline Chromium covers these boundaries in `tests/test_assignment_print.py`.
+Native filter behaviour was observed in Chrome. Automated dual searches still
+require live qualification.
 
 **Открыть реестр назначений** opens the list for manual verification, including
 legacy ready entries whose saved bindings cannot support the automatic check.

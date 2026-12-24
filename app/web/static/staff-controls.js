@@ -515,7 +515,7 @@
             method: "POST", credentials: "same-origin", redirect: "error",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ scope: check.dataset.scope }),
-            signal: AbortSignal.timeout(65000),
+            signal: AbortSignal.timeout(105000),
           });
           if (response.status === 409 || response.status === 403) {
             stale = true;

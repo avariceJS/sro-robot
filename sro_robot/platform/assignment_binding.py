@@ -160,7 +160,6 @@ def _selected(fields, expected):
 class AssignmentBindingClient(AssignmentRegistryClient):
     """A read-only lookup until the single Add transition on a clean registry result."""
 
-    _read_timeout_ms = 20_000
     _reading_related = False
     _add_pending = False
     _prepared_existing = False
@@ -396,9 +395,6 @@ class AssignmentBindingClient(AssignmentRegistryClient):
     def resolve(self, *, docket, debtor, inn, registration, values, choose=None, recheck_choice=False,
                 ogrn="", firm_binding=None, sole_proprietor=False, person_url=""):
         self._resolved = None
-        # Loading the WebForms scripts can exceed the old 12s page deadline.
-        # Wait for the guarded response and rendering without replaying a POST.
-        self.page.set_default_navigation_timeout(self._read_timeout_ms + 10_000)
         court = values["arbitration_court"]
         manager = values.get("practitioner")
         outgoing, incoming = values["outgoing_number"], values.get("incoming_number")
@@ -416,7 +412,7 @@ class AssignmentBindingClient(AssignmentRegistryClient):
             raise SroError("В реестре несколько назначений. Проверьте дело вручную.")
         self.candidate = None
         if self._result == "candidate":
-            self.candidate = self.page.locator('a[href*="assignment_card.aspx?" i]').first.evaluate("a=>a.href")
+            self.candidate = self._candidate_url
             if not _card_url(self.candidate):
                 raise SroError("СРОАрбитр не подтвердил адрес назначения.")
         if self._result == "not_found":

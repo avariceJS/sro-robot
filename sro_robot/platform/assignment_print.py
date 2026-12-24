@@ -8,7 +8,7 @@ from urllib.parse import parse_qs, quote, urljoin, urlsplit
 from playwright.sync_api import Error as BrowserError
 
 from ..config import Config
-from ..core.extract import CASE_NUMBER_TOKEN
+from ..core.extract import CASE_NUMBER_TOKEN, document_dockets
 from ..core.validators import normalize_case_number
 from .client import SroClient
 from .errors import SroError
@@ -174,7 +174,8 @@ class AssignmentPrintClient(SroClient):
                     route.fulfill(status=409, content_type="text/html", body="<html></html>")
                     return
                 try:
-                    response = route.fetch(max_redirects=0, max_retries=0, timeout=30_000 if printing else 12_000)
+                    response = route.fetch(max_redirects=0, max_retries=0,
+                                           timeout=30_000 if printing else self._read_timeout_ms)
                 except BrowserError:
                     route.abort("blockedbyclient")
                     return
@@ -276,11 +277,14 @@ class AssignmentPrintClient(SroClient):
 
 
 class AssignmentRegistryClient(AssignmentPrintClient):
-    """One explicit docket search. No card, print, export or redirect."""
+    """One docket across both archive states. No card, print, export or redirect."""
 
     _reject_redirects = True
+    _read_timeout_ms = 20_000
     _opened = False
     _kind = None
+    _filters = None
+    _candidate_url = None
 
     def _guard_prepare_only_request(self, route) -> None:
         request = route.request
@@ -293,7 +297,8 @@ class AssignmentRegistryClient(AssignmentPrintClient):
             if (request.method == "POST" and self._post and self._kind is not None
                     and self._post[:3] == (url, _SEARCH_TARGET, _SEARCH_NAME)):
                 fields = _form_fields(request.headers.get("content-type", ""), request.post_data_buffer)
-                if fields.get(_KIND_NAME) == [self._kind]:
+                if (fields.get(_KIND_NAME) == [self._kind] and self._filters
+                        and all(fields.get(key) == [value] for key, value in self._filters.items())):
                     return super()._guard_prepare_only_request(route)
         if request.method == "GET" and not request.is_navigation_request():
             path = urlsplit(request.url).path.lower()
@@ -301,17 +306,59 @@ class AssignmentRegistryClient(AssignmentPrintClient):
                 return super()._guard_prepare_only_request(route)
         route.abort("blockedbyclient")
 
+    def _list_filters(self, archive, *, prepare=False):
+        # Use the list's own option values. Submit them together with BtnSearch
+        # rather than allowing any dropdown-specific WebForms postback.
+        filters = self.page.locator("select").evaluate_all("""(nodes, [archive, prepare]) => {
+            const wanted = ["Все годы", "Все месяцы", "Все процедуры", archive];
+            const result = {};
+            for (const field of nodes) {
+                if (!field.name.startsWith("ctl00$pContent$TabContainer1$TabPanel1$") ||
+                    field.name.endsWith("$ctrl_search_type$dd_type")) continue;
+                const options = Array.from(field.options);
+                if (!options.length) continue;
+                const matches = options.filter(o => wanted.includes(o.text.trim()) || o.text.trim() === "Все типы");
+                if (matches.length !== 1 || field.multiple || field.disabled || field.name in result) return null;
+                const choice = matches[0];
+                if (choice.disabled || options.filter(o => o.value === choice.value).length !== 1) return null;
+                const label = choice.text.trim();
+                if (label === archive && !["Архивные", "Не архивные"].every(
+                    text => options.some(o => o.text.trim() === text))) return null;
+                if (prepare) field.value = choice.value;
+                if (field.selectedIndex !== choice.index) return null;
+                result[field.name] = choice.value;
+                if (label !== "Все типы") wanted.splice(wanted.indexOf(label), 1);
+            }
+            return wanted.length ? null : result;
+        }""", [archive, prepare])
+        if not filters:
+            raise SroError("Проверьте период, тип, процедуру и архив в реестре назначений.")
+        return filters
+
     def inspect_docket(self, docket: str) -> str:
         if self._opened or not _DOCKET.fullmatch(docket) or normalize_case_number(docket) != docket:
             raise SroError("Проверьте номер дела и начните проверку заново.")
+        self.page.set_default_navigation_timeout(self._read_timeout_ms + 10_000)
         self._open_search(docket)
         kind = "#" + _SEARCH + "dd_type"
         self._kind = self.page.locator(kind).input_value()
+        for archive in ("Не архивные", "Архивные"):
+            result, address = self._search_list(docket, kind, archive)
+            if result == "multiple" or (address and self._candidate_url):
+                self._candidate_url = None
+                return "multiple"
+            if address:
+                self._candidate_url = address
+        return "candidate" if self._candidate_url else "not_found"
+
+    def _search_list(self, docket, kind, archive):
+        self._filters = self._list_filters(archive, prepare=True)
         # A partial response cannot establish that the visible results were replaced.
         self._post = (_ORIGIN + _LIST, _SEARCH_TARGET, _SEARCH_NAME, docket)
         try:
             with self.page.expect_navigation(wait_until="domcontentloaded") as navigation:
-                self.page.locator(f'a[href="javascript:__doPostBack(\'{_SEARCH_TARGET}\',\'\')"]').click()
+                self.page.locator(f'a[href="javascript:__doPostBack(\'{_SEARCH_TARGET}\',\'\')"]').click(
+                    timeout=self._read_timeout_ms + 10_000)
             response = navigation.value
         finally:
             self._post = None
@@ -320,21 +367,24 @@ class AssignmentRegistryClient(AssignmentPrintClient):
                 or self.page.url != _ORIGIN + _LIST or not self.is_logged_in()
                 or self.page.locator(kind).input_value() != self._kind
                 or self.page.locator(kind + " option:checked").inner_text().strip() != "№"
-                or self.page.locator("#" + _SEARCH_FIELD).input_value() != docket):
+                or self.page.locator("#" + _SEARCH_FIELD).input_value() != docket
+                or self._list_filters(archive) != self._filters):
             raise SroError("СРОАрбитр не подтвердил поиск по этому номеру дела.")
         text = self.page.locator("body").inner_text()
         totals = re.findall(r"(?m)^\s*Найдено записей:[ \t\xa0]*([0-9]{1,8})\s*$", text)
         links = self.page.locator('a[href*="assignment_card.aspx?" i]').evaluate_all(
             "(links) => links.map(link => [link.href, link.closest('tr')?.innerText || ''])"
         )
-        if totals == ["0"] and not links and not _DOCKET.search(text):
-            return "not_found"
+        if totals == ["0"] and not links:
+            cases, _, unresolved = document_dockets(text)
+            if not cases and not unresolved and not _DOCKET.search(text):
+                return "not_found", None
         if len(totals) == 1 and int(totals[0]) > 1:
-            return "multiple"
+            return "multiple", None
         if (totals == ["1"] and len({url for url, _ in links}) == 1
                 and len(_matching_cards(links, docket)) == 1
                 and {normalize_case_number(m[0]) for _, row in links for m in _DOCKET.finditer(row)} == {docket}):
-            return "candidate"
+            return "candidate", links[0][0]
         raise SroError("Невозможно однозначно сверить результаты поиска в реестре.")
 
 

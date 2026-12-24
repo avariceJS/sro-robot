@@ -172,19 +172,29 @@ class AssignmentPrintBoundaryTests(unittest.TestCase):
         for forbidden in (url, url + "?cmd=add", _CARD_URL, _CARD_URL.split("?")[0], _ORIGIN + _EXPORT_PATH):
             self.request(forbidden).abort.assert_called_once()
         self.client._kind = "case"
+        self.client._filters = {"archive": "0"}
         self.client._post = (url, _SEARCH_TARGET, _SEARCH_FIELD, _CASE)
-        fields = {"__EVENTTARGET": _SEARCH_TARGET, _SEARCH_FIELD: _CASE, _KIND_NAME: "case"}
-        for other in ({"__EVENTTARGET": _PRINT_TARGET}, {_KIND_NAME: ["case", "other"]},
+        fields = {"__EVENTTARGET": _SEARCH_TARGET, _SEARCH_FIELD: _CASE, _KIND_NAME: "case", "archive": "0"}
+        for other in ({"archive": "1"}, {"__EVENTTARGET": _PRINT_TARGET}, {_KIND_NAME: ["case", "other"]},
                       {_SEARCH_FIELD: "other"}, {"ctl00$BtnAdd": "1"}):
             self.request(url, "POST", {**fields, **other}).abort.assert_called_once()
         self.request(url, "POST", fields, status=302, location=_LIST).abort.assert_called_once()
         self.request(url, "POST", fields).abort.assert_called_once()
 
     def test_offline_webforms_rechecks_the_replaced_search_and_avoids_false_negatives(self):
-        def form(value, total, row=""):
+        def form(value, total, row="", *, archived=False, initial=False):
+            prefix = "ctl00$pContent$TabContainer1$TabPanel1$"
+            archive = "selected" if archived else ""
+            current = "selected" if initial else ""
             return f"""<!doctype html><meta charset="utf-8">Вы вошли как Тест
                 <form method="post"><input type="hidden" name="__EVENTTARGET">
                 <select id="{_KIND_NAME.replace('$', '_')}" name="{_KIND_NAME}"><option value="case">№</option></select>
+                <select name="{prefix}year"><option value="0">Все годы</option><option {current}>2099</option></select>
+                <select name="{prefix}month"><option value="0">Все месяцы</option><option {current}>Май</option></select>
+                <select name="{prefix}type"><option value="">Все типы</option></select>
+                <select name="{prefix}proc"><option value="0">Все процедуры</option></select>
+                <select name="{prefix}archive" onchange="__doPostBack('forbidden')">
+                    <option value="0">Не архивные</option><option value="1" {archive}>Архивные</option></select>
                 <input id="{_SEARCH_FIELD.replace('$', '_')}" name="{_SEARCH_FIELD}" value="{value}">
                 <a href="javascript:__doPostBack('{_SEARCH_TARGET}','')">Поиск</a></form>
                 <script>function __doPostBack(target) {{
@@ -194,11 +204,21 @@ class AssignmentPrintBoundaryTests(unittest.TestCase):
         row = f'<table><tr><td><a href="{_CARD_URL}">{_CASE}</a></td></tr></table>'
         with sync_playwright() as pw:
             browser = pw.chromium.launch()
-            for after, expected in (
-                (form(_CASE, 0), "not_found"), (form(_CASE, 1, row), "candidate"),
-                (form(_CASE, 2, row), "multiple"), (form("", 0), None),
-                (form(_CASE, 0, row), None), (form(_CASE, 1, row.replace(_CASE, "А40-33/2099")), None),
-                (form(_CASE, "?"), None), (form(_CASE, 0).replace(">№<", ">ФИО<"), None),
+            empty = form(_CASE, 0)
+            archived_empty = form(_CASE, 0, archived=True)
+            active = form(_CASE, 1, row)
+            archived = form(_CASE, 1, row, archived=True)
+            hidden_type = empty.replace('<select name="ctl00$pContent$TabContainer1$TabPanel1$type">',
+                                        '<select hidden name="ctl00$pContent$TabContainer1$TabPanel1$type">'
+                                        '<option selected value="1">Кандидатура</option>')
+            for after, second, expected in (
+                (hidden_type, None, None), (form(_CASE, 0, "А40-1789/99"), None, None),
+                (empty, archived_empty, "not_found"), (active, archived_empty, "candidate"),
+                (empty, archived, "candidate"), (active, archived, "multiple"),
+                (empty, empty, None), (empty, form(_CASE, 0, archived=True, initial=True), None),
+                (form(_CASE, 2, row), None, "multiple"), (form("", 0), None, None),
+                (form(_CASE, 0, row), None, None), (form(_CASE, 1, row.replace(_CASE, "А40-33/2099")), None, None),
+                (form(_CASE, "?"), None, None), (empty.replace(">№<", ">ФИО<"), None, None),
             ):
                 with self.subTest(expected=expected):
                     page = browser.new_page(offline=True, service_workers="block")
@@ -209,7 +229,7 @@ class AssignmentPrintBoundaryTests(unittest.TestCase):
 
                     def respond(route):
                         requests.append((route.request.method, route.request.url))
-                        body = after if route.request.method == "POST" else form("", 9)
+                        body = [form("", 9, initial=True), after, second][len(requests) - 1]
                         # Exercise the guard with a local transport that cannot issue a request.
                         client._guard_prepare_only_request(SimpleNamespace(
                             request=route.request, abort=route.abort,
@@ -221,10 +241,13 @@ class AssignmentPrintBoundaryTests(unittest.TestCase):
                     with patch.object(client, "settle"):
                         if expected:
                             self.assertEqual(client.inspect_docket(_CASE), expected)
+                            if expected == "candidate":
+                                self.assertEqual(client._candidate_url, _CARD_URL)
                         else:
                             with self.assertRaises(SroError):
                                 client.inspect_docket(_CASE)
-                    self.assertEqual(requests, [(method, _ORIGIN + _LIST) for method in ("GET", "POST")])
+                    methods = ["GET", "POST"] + (["POST"] if second else [])
+                    self.assertEqual(requests, [(method, _ORIGIN + _LIST) for method in methods])
                     page.close()
             browser.close()
 

@@ -1650,18 +1650,26 @@ class WorkflowConcurrencyPostgreSQLTests(unittest.TestCase):
             intent_id = outbox.create_intake_intent(
                 db, task_id=self.task_id, operation_id=7009, job_kind="ocr"
             )
+            # Exercise queue inspection on a due intent even if the VM clock
+            # steps back between the insert and the dispatch transaction.
+            intent = db.get(JobOutbox, intent_id)
+            self.assertEqual(intent.available_at, intent.created_at)
+            intent.available_at = func.clock_timestamp() - text("interval '1 minute'")
 
         with patch.object(
             outbox, "active_ocr_task_ids", side_effect=QueueUnavailable("ConnectionError")
-        ), patch.object(outbox, "_enqueue") as enqueue:
+        ) as inspect_queue, patch.object(outbox, "_enqueue") as enqueue:
             with SessionLocal() as db, self.assertRaises(QueueUnavailable):
                 outbox.dispatch_intent(db, intent_id)
+        inspect_queue.assert_called_once_with({self.task_id})
         enqueue.assert_not_called()
         with session_scope() as db:
             intent = db.get(JobOutbox, intent_id)
             self.assertIsNotNone(intent)
+            self.assertEqual(intent.attempts, 1)
             self.assertEqual(intent.last_error_type, "ConnectionError")
             self.assertIsNone(intent.lease_token)
+            self.assertIsNone(intent.lease_until)
 
     def test_shared_upload_batch_recovers_lost_ack_across_staff_without_rebinding_receipt(self) -> None:
         with session_scope() as db:

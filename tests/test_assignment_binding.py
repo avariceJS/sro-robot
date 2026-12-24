@@ -887,7 +887,7 @@ class SubmissionTests(unittest.TestCase):
         # Another employee registers the other court while our prompt is open.
         client.prepare_new.reset_mock()
         client.inspect_docket.return_value = "candidate"
-        client.page.locator.return_value.first.evaluate.return_value = URL
+        client._candidate_url = URL
         client._open = Mock()
         registered = (replace(client._resolved[0][0], guid=court[1]), *client._resolved[0][1:])
         fields = native._expected(registered, client._resolved[1])
@@ -912,7 +912,7 @@ class SubmissionTests(unittest.TestCase):
         client = native.AssignmentBindingClient(b"{}")
         self.browser.return_value.__enter__.return_value = client
         client.page = Mock(url=URL)
-        client.page.locator.return_value.first.evaluate.return_value = URL
+        client._candidate_url = URL
         client.inspect_docket = Mock(return_value="not_found")
         client._check_add_link = Mock()
         client._lookup = Mock(return_value=[("Суд", "2" + GUID[1:])])
@@ -974,7 +974,7 @@ class SubmissionTests(unittest.TestCase):
     def test_readback_uses_saved_court_and_checks_the_same_outgoing_identity(self):
         client = native.AssignmentBindingClient(b"{}")
         client.page = Mock(url=URL)
-        client.page.locator.return_value.first.evaluate.return_value = URL
+        client._candidate_url = URL
         client.inspect_docket = Mock(return_value="candidate")
         client._open = Mock()
         court = native.Binding("ctrl_select_court", "Суд", "Суд", "2" + GUID[1:])
