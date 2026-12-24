@@ -281,7 +281,9 @@ class AssignmentPrintClient(SroClient):
         if (not _DOCKET.fullmatch(docket) or "-" not in docket or not all(values.get(key) for key in (
                 "case_date", "protocol_number", "protocol_item_number", "protocol_date", "workflow_mode"))):
             raise SroError("Сверьте дело, дату акта и реквизиты протокола в назначении.")
-        self.page.goto(address, wait_until="domcontentloaded")
+        # The full saved WebForms card loads before every unnumbered form.
+        # Give just this GET its own budget. Never retry the print postback.
+        self.page.goto(address, wait_until="domcontentloaded", timeout=45_000)
         if self.page.url != address or not self.is_logged_in():
             raise SroError("СРОАрбитр не открыл сохранённое назначение.")
         prefix = self.page.locator("#" + _PREFIX + "txt_as_file_num_px").input_value().strip()

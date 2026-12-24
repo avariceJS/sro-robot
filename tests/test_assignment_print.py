@@ -105,6 +105,22 @@ class AssignmentPrintBoundaryTests(unittest.TestCase):
         self.assertEqual(self.client._receive(response, _CARD_URL, 100, title="Письмо"), ("Письмо.pdf", b"%PDF-test"))
         get.assert_called_once()
 
+    def test_slow_verified_card_get_has_its_own_budget_before_any_print_post(self):
+        page = self.client.page = Mock(url=_CARD_URL)
+        def slow_get(url, *, wait_until, timeout=12_000):
+            if timeout < 28_000:
+                raise BrowserTimeout("delayed card")
+        page.goto.side_effect = slow_get
+        values = dict(case_date="01.01.2099", workflow_mode="refusal", protocol_date="03.01.2099",
+                      protocol_number="1", protocol_item_number="7")
+        with patch.object(self.client, "is_logged_in", return_value=False), self.assertRaisesRegex(
+                SroError, "не открыл сохранённое назначение"):
+            self.client.download(_CARD_URL, _CASE, PRINT_FORMS["refusal_extract"], byte_limit=1024,
+                                 values=values, selectors={})
+        page.goto.assert_called_once_with(_CARD_URL, wait_until="domcontentloaded", timeout=45_000)
+        page.locator.assert_not_called()
+        self.assertIsNone(self.client._post)
+
     def test_offline_print_rechecks_the_actual_post_including_bound_ids_and_act(self):
         panel = _PRINT_FIELD.removesuffix("dd_print_form")
         debtor = panel + "ctrl_select_debtor$h_in_doc"
