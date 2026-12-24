@@ -674,13 +674,19 @@ class AssignmentBindingClient(AssignmentRegistryClient):
         return self._prepare(bindings, fields, allow_filled=True)
 
     def _prepare(self, bindings, fields, *, allow_filled=False):
-        self._open(self._owned)
-        expected = _expected(bindings, fields)
-        if self.candidate == self._owned:
-            self._verify_fields(expected)
-            self._prepared_existing = True
-        elif not (allow_filled and _selected(self._form_values(), expected)):
-            self._fill_blank(bindings, fields)
+        # Each selector reloads this same form. Reuse only fresh public JS/CSS
+        # from its initial load through selection, never across Save or resume.
+        self._registry_assets = {}
+        try:
+            self._open(self._owned)
+            expected = _expected(bindings, fields)
+            if self.candidate == self._owned:
+                self._verify_fields(expected)
+                self._prepared_existing = True
+            elif not (allow_filled and _selected(self._form_values(), expected)):
+                self._fill_blank(bindings, fields)
+        finally:
+            self._registry_assets = None
         self._verify_fields(expected)
         self._prepared = expected
         self._prepared_bindings = bindings

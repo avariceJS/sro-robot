@@ -1,5 +1,6 @@
 """Offline WebForms transport. No credentials, real records or network access."""
 
+from collections import Counter
 from dataclasses import replace
 from datetime import timedelta
 from html import escape
@@ -510,7 +511,9 @@ class BindingTests(unittest.TestCase):
             self.assertEqual(route.fetch.call_count, int(not changes and bool(pending)))
 
     def _html(self, posted):
-        html = ['<meta charset="utf-8">Вы вошли как Тест<form method="post" enctype="multipart/form-data"><div>',
+        html = ['<meta charset="utf-8"><link rel="stylesheet" href="/form.css">',
+                '<script src="/form.js"></script><script src="/private.js"></script>',
+                'Вы вошли как Тест<form method="post" enctype="multipart/form-data"><div>',
                 '<input type="hidden" name="__EVENTTARGET">']
         for k, value in self.fields.items():
             if isinstance(value, bool):
@@ -527,10 +530,7 @@ class BindingTests(unittest.TestCase):
             <div id="{base}_xDiv"></div>''')
         html.append(f"""<a id="ctl00_pContent_BtnItemAssignmentOk"
           href="javascript:__doPostBack('{native._SAVE}','')">Сохранить</a></div></form>""")
-        html.append("""<script>function __doPostBack(target){
-          document.forms[0].elements.__EVENTTARGET.value=target;document.forms[0].submit()
-        }
-        async function lookup(base,contextKey,prefixText){
+        html.append("""<script>async function lookup(base,contextKey,prefixText){
           const res=await fetch('/register/webservice.asmx/GetCompletionList',{
             method:'POST',headers:{'Content-Type':'application/json'},
             body:JSON.stringify({prefixText,count:20,contextKey})});
@@ -553,6 +553,7 @@ class BindingTests(unittest.TestCase):
             client._result, client.candidate = "not_found", None
             client._resolved = self.bindings, self.fields
             events = []
+            assets = Counter()
 
             def handle(route):
                 req = route.request
@@ -573,11 +574,22 @@ class BindingTests(unittest.TestCase):
                         if fields:
                             events.append(fields["__EVENTTARGET"][0])
                         body = self._html(fields)
-                    return SimpleNamespace(status=status, headers=headers, body=body, json=lambda: json.loads(body))
+                    elif req.resource_type in ("script", "stylesheet"):
+                        name = req.url.rsplit("/", 1)[-1]
+                        assets[name] += 1
+                        headers = {"cache-control": "private" if name == "private.js" else "public",
+                                   "expires": "Thu, 01 Jan 2099 00:00:00 GMT",
+                                   "content-type": "text/css" if name == "form.css" else "text/javascript"}
+                        if name == "form.js":
+                            body = """function __doPostBack(target){
+                              document.forms[0].elements.__EVENTTARGET.value=target;document.forms[0].submit()
+                            }"""
+                    return SimpleNamespace(url=req.url, status=status, headers=headers, body=body,
+                                           json=lambda: json.loads(body))
 
                 def deliver(response=None, **kwargs):
                     if response:
-                        route.fulfill(content_type="text/html", body=response.body)
+                        route.fulfill(content_type=response.headers.get("content-type", "text/html"), body=response.body)
                     else:
                         route.fulfill(**kwargs)
                 client._guard_prepare_only_request(SimpleNamespace(
@@ -588,6 +600,7 @@ class BindingTests(unittest.TestCase):
             self.assertEqual(client.prepare_new(lambda step: events.append(step) is None,
                                                 lambda owned: events.append(("owned", owned))), URL)
             selector_posts = [native._PREFIX + b.control + "_h_in_doc" for b in self.bindings]
+            self.assertEqual(assets, {"form.js": 1, "form.css": 1, "private.js": 1 + len(selector_posts)})
             display = page.locator("#" + native._PREFIX + self.bindings[0].control + "_txt_in_doc")
             display.evaluate("(el) => { el.value = ''; }")
             with self.assertRaisesRegex(SroError, "не показывает выбранную запись"):
@@ -602,11 +615,21 @@ class BindingTests(unittest.TestCase):
             with self.assertRaises(SroError):
                 client.prepare_owned(PERSON)
             self.assertEqual(client.save_prepared(lambda step: events.append(step) is None), URL)
+            self.assertEqual(assets, {"form.js": 2, "form.css": 2, "private.js": 2 + len(selector_posts)})
             self.assertEqual(events, ["add", "GET Add", ("owned", URL), *selector_posts,
                                       "save", native._SAVE])
             with self.assertRaises(SroError):
                 client.save_prepared(lambda step: True)
             browser.close()
+
+    def test_failed_preparation_discards_assets(self):
+        client = native.AssignmentBindingClient(b"{}")
+        client._owned, client.candidate = URL, None
+        client._open = Mock()
+        client._fill_blank = Mock(side_effect=SroError("offline"))
+        with self.assertRaisesRegex(SroError, "offline"):
+            client._prepare(self.bindings, self.fields)
+        self.assertIsNone(client._registry_assets)
 
     def test_only_related_reads_skip_subresources_and_reset_after_navigation_error(self):
         client = native.AssignmentBindingClient(b"{}")

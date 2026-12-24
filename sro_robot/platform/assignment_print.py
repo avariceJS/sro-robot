@@ -336,7 +336,7 @@ class AssignmentRegistryClient(AssignmentPrintClient):
 
     def _fetch_get(self, route):
         # Playwright routing disables Chromium's cache. Reuse only explicitly
-        # public, fresh assets during this one paired search in the same context.
+        # public, fresh assets during a paired search or one form preparation.
         request = route.request
         assets = self._registry_assets
         if (assets is None or request.is_navigation_request()

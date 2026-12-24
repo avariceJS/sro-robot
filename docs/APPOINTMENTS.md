@@ -548,7 +548,9 @@ Paired searches in a separate read-only process reproduced both an existing
 case and an empty result on the live registry. The initial list can exceed
 12 seconds. Wait for the controls after each full navigation. Reuse only
 fresh, explicitly public scripts and styles within the same paired search.
-Never cache list pages, card responses or exports. A timeout means the
+The assignment form uses a separate cache with those same restrictions
+for selector postbacks, discarded on failure or before Save. Never cache
+list pages, card responses, autocomplete results or exports. A timeout means the
 search is inconclusive. No postback may be replayed automatically.
 
 **Сверить сохранение** can offer the court and document choices before
@@ -648,7 +650,11 @@ search verified the allocated assignment, fields and selector IDs. Office
 received the extract and cover, rendered both PDFs and returned the reviewed
 pair in a ZIP. After deleting the assignment first and then its document,
 both archive filters and the original document lookup returned no matches.
-The pilot used a temporary 60 s read timeout. It did not qualify the
+The pilot used a temporary 60 s read timeout. Subsequent isolated trials
+used the bounded search below, two distinct individuals, multiple courts
+and paired incoming and outgoing test documents. Both selected IDs were
+verified after Save and their original searches returned no results after
+dependent-first cleanup. These trials did not qualify the
 deployed UI, automated delivery, hearing reminders or number allocation.
 Never infer that numbered forms, publication or manager notifications are
 reversible from this refusal.
