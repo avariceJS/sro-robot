@@ -674,8 +674,9 @@ Never infer that numbered forms, publication or manager notifications are
 reversible from this refusal.
 
 An all-period registry read shares 90 s across the initial GET and both
-archive searches. Allow up to 60 s per navigation and reject late results
-before Add. A timeout never retries a POST. Both manual file retrieval
+archive searches. Allow up to 60 s per navigation and 30 s per ordinary
+script or stylesheet within that budget. Reject late results before Add.
+A timeout never retries a POST. Both manual file retrieval
 clients allow 300 s for search, verification, download and conversion.
 See `tests.test_assignment_print`. A live numbered request returned an
 export redirect but failed URL validation. The original claims remain held.

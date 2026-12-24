@@ -362,7 +362,12 @@ class AssignmentRegistryClient(AssignmentPrintClient):
         key = request.resource_type, request.url
         if key in assets and time.time() < assets[key][0]:
             return assets[key][1]
-        response = super()._fetch_get(route)
+        # The WebForms search stays hidden if its scripts time out. Allow
+        # slower assets only inside the existing paired search deadline.
+        if self._registry_deadline is not None:
+            response = route.fetch(max_redirects=0, max_retries=0, timeout=self._registry_timeout(30_000))
+        else:
+            response = super()._fetch_get(route)
         headers = response.headers
         if (response.status == 200 and response.url == request.url and len(assets) < 48
                 and headers.get("cache-control", "").lower().strip() == "public"

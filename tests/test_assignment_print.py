@@ -199,6 +199,34 @@ class AssignmentPrintBoundaryTests(unittest.TestCase):
         self.request(url, "POST", fields, status=302, location=_LIST).abort.assert_called_once()
         self.request(url, "POST", fields).abort.assert_called_once()
 
+    def test_slow_registry_scripts_and_styles_share_the_search_deadline(self):
+        client = AssignmentRegistryClient(b"{}")
+        client._registry_assets = {}
+        route = Mock()
+        route.request.method = "GET"
+        route.request.headers = {}
+        route.request.is_navigation_request.return_value = False
+        route.fetch.return_value = SimpleNamespace(status=200, headers={}, url=_ORIGIN + "/app.js")
+        with patch("sro_robot.platform.assignment_print.time") as clock:
+            client._registry_deadline = 190
+            clock.monotonic.return_value = 100
+            route.request.resource_type, route.request.url = "script", _ORIGIN + "/app.js"
+            client._fetch_get(route)
+            route.fetch.assert_called_once_with(max_redirects=0, max_retries=0, timeout=30_000)
+            route.fetch.reset_mock()
+            clock.monotonic.return_value = 186
+            route.request.resource_type, route.request.url = "stylesheet", _ORIGIN + "/app.css"
+            client._fetch_get(route)
+            route.fetch.assert_called_once_with(max_redirects=0, max_retries=0, timeout=4_000)
+            clock.monotonic.return_value = 190
+            with self.assertRaises(BrowserTimeout):
+                client._fetch_get(route)
+            route.fetch.assert_called_once()
+            route.fetch.reset_mock()
+            client._registry_deadline = None
+            client._fetch_get(route)
+            route.fetch.assert_called_once_with(max_redirects=0, timeout=20_000)
+
     def test_only_fresh_public_assets_are_reused_within_one_registry_lookup(self):
         client = AssignmentRegistryClient(b"{}")
         client.page = Mock()
@@ -214,7 +242,7 @@ class AssignmentPrintBoundaryTests(unittest.TestCase):
         def exercise(docket):
             client._guard_prepare_only_request(route)
             client._guard_prepare_only_request(route)
-            route.fetch.assert_called_once_with(max_redirects=0, timeout=20_000)
+            route.fetch.assert_called_once_with(max_redirects=0, max_retries=0, timeout=30_000)
             self.assertEqual(route.fulfill.call_count, 2)
             request.url = url + "2"
             client._guard_prepare_only_request(route)
