@@ -857,7 +857,13 @@ class SubmissionTests(unittest.TestCase):
         self.draft.values.update(workflow_mode="refusal", practitioner="", practitioner_reference="")
         client.prepare_new = Mock(side_effect=SroError("stop"))
         self.patch(submission, "prepared_effect").return_value = None
-        self.assertEqual(json.loads(self.submit("check").body)["result"], "ready")
+        preview = json.loads(self.submit("check").body)
+        self.assertEqual(preview["result"], "choose")
+        self.assertEqual(len(preview["courts"]), 2)
+        self.assertTrue(preview["outgoing"][0]["incomplete"])
+        client.prepare_new.assert_not_called()
+        with self.assertRaisesRegex(self.routes.HTTPException, "заново"):
+            self.submit("check", preview["token"])
         result = json.loads(self.submit("submit").body)
         self.assertEqual(result["result"], "choose")
         self.assertEqual(len(result["courts"]), 2)
@@ -906,6 +912,51 @@ class SubmissionTests(unittest.TestCase):
             self.submit("check")
         self.assertFalse(self.background.tasks)
         self.writer.prepare_new.assert_not_called()
+        self.db.commit.assert_not_called()
+
+    def test_existing_document_conflict_only_links_the_same_debtor_court_case_and_act(self):
+        client = native.AssignmentBindingClient(b"{}")
+        self.browser.return_value.__enter__.return_value = client
+        client.page = Mock(url=URL)
+        client.inspect_docket = Mock(return_value="candidate")
+        client._candidate_url = URL
+        client._open = Mock()
+        court = native.Binding("ctrl_select_court", "Суд", "Суд", "2" + GUID[1:])
+        participant = native.Binding("ctrl_select_debtor", "0", "Должник", "3" + GUID[1:])
+        client._lookup = Mock(return_value=[("Суд", court.guid)])
+        client._participant = Mock(return_value=(participant, ()))
+        client._practitioner = Mock()
+        client._documents = Mock(side_effect=SroError("private", code="document_missing"))
+        client.prepare_new = Mock()
+        client.save_prepared = Mock()
+        data = submission.snapshot(self.draft, DOCKET, db=self.db)
+        expected = native._expected((court, participant), native.assignment_fields(DOCKET, data["values"]))
+        posted = {k: [value] for k, value in expected.items() if value is not None}
+        for field in ("txt_as_protocol_num_1", "txt_as_protocol_pt_1", "dt_as_protocol_date_1"):
+            posted[native._PANEL + field] = ["other"]
+        client._form_values = Mock(return_value=posted)
+        for action in ("check", "submit"):
+            result = self.submit(action)
+            self.assertEqual(result.status_code, 409)
+            self.assertEqual(result.headers["X-Assignment-Outcome"], "conflict")
+            self.assertEqual(result.headers["Cache-Control"], "no-store")
+            body = json.loads(result.body)
+            self.assertEqual(body["url"], URL)
+            for label in ("исходящий документ", "номер протокола", "пункт протокола", "дату протокола"):
+                self.assertIn(label, body["detail"])
+            self.assertNotIn("private", body["detail"])
+        # A fresh candidate could belong to the other court while a staff choice is pending.
+        with self.assertRaises(self.routes.HTTPException):
+            self.submit("submit", "previous-choice", court=1)
+        for key in (court.hidden, participant.hidden, native._PANEL + "dt_as_file_date",
+                    native._PANEL + "txt_as_file_num_px", native._PANEL + "txt_as_file_num"):
+            client._form_values.return_value = {**posted, key: ["different"]}
+            with self.assertRaisesRegex(self.routes.HTTPException, "Сверьте должника") as failed:
+                self.submit("check")
+            self.assertNotIn(URL, str(failed.exception))
+        client.prepare_new.assert_not_called()
+        client.save_prepared.assert_not_called()
+        self.assertFalse(self.background.tasks)
         self.db.commit.assert_not_called()
 
     def test_each_selected_document_is_signed_and_bound_through_registry_readback(self):

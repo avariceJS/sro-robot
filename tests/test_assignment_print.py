@@ -3,7 +3,7 @@ import unittest
 from unittest.mock import Mock, patch
 from urllib.parse import urlencode
 
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import Error as BrowserError, TimeoutError as BrowserTimeout, sync_playwright
 
 from sro_robot.platform.assignment_print import (
     AssignmentPrintClient,
@@ -180,6 +180,86 @@ class AssignmentPrintBoundaryTests(unittest.TestCase):
             self.request(url, "POST", {**fields, **other}).abort.assert_called_once()
         self.request(url, "POST", fields, status=302, location=_LIST).abort.assert_called_once()
         self.request(url, "POST", fields).abort.assert_called_once()
+
+    def test_only_fresh_public_assets_are_reused_within_one_registry_lookup(self):
+        client = AssignmentRegistryClient(b"{}")
+        client.page = Mock()
+        route = Mock()
+        url = _ORIGIN + "/ScriptResource.axd?d=one"
+        headers = {"cache-control": "public", "expires": "Thu, 01 Jan 2099 00:00:00 GMT",
+                   "content-type": "application/javascript; charset=utf-8"}
+        request = route.request
+        request.method, request.url, request.resource_type = "GET", url, "script"
+        request.is_navigation_request.return_value = False
+        request.headers = {}
+        route.fetch.return_value = SimpleNamespace(status=200, headers=headers, url=url)
+        def exercise(docket):
+            client._guard_prepare_only_request(route)
+            client._guard_prepare_only_request(route)
+            route.fetch.assert_called_once()
+            self.assertEqual(route.fulfill.call_count, 2)
+            request.url = url + "2"
+            client._guard_prepare_only_request(route)
+            self.assertEqual(route.fetch.call_count, 2)
+            request.url = url
+            raise BrowserTimeout("private")
+
+        with patch.object(client, "_inspect_lists", side_effect=exercise), self.assertRaises(SroError) as timeout:
+            client.inspect_docket(_CASE)
+        self.assertEqual(timeout.exception.code, "registry_timeout")
+        self.assertIsNone(client._registry_assets)
+        client._guard_prepare_only_request(route)
+        self.assertEqual(route.fetch.call_count, 3)
+        for change in ({"cache-control": "private"}, {"set-cookie": "synthetic"}, {"vary": "Cookie"},
+                       {"expires": "invalid"}, {"expires": "Fri, 01 Jan 1999 00:00:00 GMT"},
+                       {"content-type": "text/html"}, {"cache-control": "public, no-store"}):
+            client._registry_assets = {}
+            route.fetch.reset_mock()
+            route.fetch.return_value = SimpleNamespace(status=200, headers={**headers, **change}, url=url)
+            client._guard_prepare_only_request(route)
+            client._guard_prepare_only_request(route)
+            self.assertEqual(route.fetch.call_count, 2, change)
+            self.assertFalse(client._registry_assets)
+
+    def test_registry_rejects_failed_initial_response_even_with_a_search_form(self):
+        client = AssignmentRegistryClient(b"{}")
+        client.page = Mock()
+        client.page.goto.return_value.status = 503
+        with self.assertRaisesRegex(SroError, "не открыл"):
+            client.inspect_docket(_CASE)
+        client.page.locator.assert_not_called()
+        client.page.expect_navigation.assert_not_called()
+
+    def test_registry_transport_timeout_survives_abort_only_for_the_main_navigation(self):
+        for method, navigation in (("GET", True), ("POST", True), ("GET", False)):
+            client = AssignmentRegistryClient(b"{}")
+            client.page = Mock()
+            route = Mock()
+            route.request.url = _ORIGIN + (_LIST if navigation else "/assets/help.js")
+            route.request.frame = client.page.main_frame
+            route.request.is_navigation_request.return_value = navigation
+            route.request.resource_type = "document" if navigation else "script"
+            route.request.method = method
+            route.request.headers = {"content-type": "application/x-www-form-urlencoded"}
+            route.fetch.side_effect = BrowserTimeout("private")
+
+            def attempt(docket):
+                if method == "POST":
+                    client._kind, client._filters = "case", {"archive": "0"}
+                    client._post = (_ORIGIN + _LIST, _SEARCH_TARGET, _SEARCH_FIELD, docket)
+                    route.request.post_data_buffer = urlencode({
+                        "__EVENTTARGET": _SEARCH_TARGET, _SEARCH_FIELD: docket, _KIND_NAME: "case", "archive": "0",
+                    }).encode()
+                client._guard_prepare_only_request(route)
+                raise BrowserError("net::ERR_BLOCKED_BY_CLIENT")
+
+            with patch.object(client, "_inspect_lists", side_effect=attempt):
+                with self.assertRaises(SroError if navigation else BrowserError) as failure:
+                    client.inspect_docket(_CASE)
+                if navigation:
+                    self.assertEqual(failure.exception.code, "registry_timeout")
+                route.fetch.assert_called_once()
+                route.abort.assert_called_once()
 
     def test_offline_webforms_rechecks_the_replaced_search_and_avoids_false_negatives(self):
         def form(value, total, row="", *, archived=False, initial=False):

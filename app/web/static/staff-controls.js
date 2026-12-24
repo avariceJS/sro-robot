@@ -460,6 +460,7 @@
     };
     const progress = document.getElementById("assignment-progress");
     const record = document.getElementById("assignment-sro-record");
+    const conflict = document.getElementById("assignment-sro-conflict");
     const packageLink = document.getElementById("assignment-package");
     let proof = "";
     let revision = 0;
@@ -467,6 +468,11 @@
     const clearCheck = () => {
       revision++;
       if (result) result.textContent = "";
+      if (conflict && !conflict.hidden) {
+        conflict.hidden = true;
+        conflict.removeAttribute("href");
+        feedback.textContent = "";
+      }
       proof = "";
       if (choices) {
         if (!choices.hidden) feedback.textContent = "";
@@ -653,7 +659,15 @@
           }
           if (!response.ok) {
             const detail = typeof payload.detail === "string" ? payload.detail : "Проверьте результат в реестре.";
-            if (response.headers.get("X-Assignment-Outcome") === "uncertain" || save.hidden) {
+            const outcome = response.headers.get("X-Assignment-Outcome");
+            if (response.status === 409 && outcome === "conflict") {
+              reconcile(detail);
+              if (typeof payload.url === "string" &&
+                  /^https:\/\/sroarbitr\.sro-service\.ru\/register\/assignment_card\.aspx\?id=[a-f0-9-]{36}$/i.test(payload.url)) {
+                conflict.href = payload.url;
+                conflict.hidden = false;
+              }
+            } else if (outcome === "uncertain" || save.hidden) {
               reconcile(detail);
             } else if (response.status >= 500 && action === "submit") {
               reconcile(detail + " Нажмите «Сверить сохранение».");
@@ -661,7 +675,8 @@
               setProgress("Ошибка", "failed");
               feedback.textContent = detail;
             }
-          } else if (action === "submit" && payload.result === "choose") {
+          } else if (payload.result === "choose" && !verified) {
+            save.hidden = false;
             showChoices(payload);
           } else if ((payload.result === "existing" || payload.result === "saved") && payload.url) {
             verified = save.hidden = true;

@@ -157,6 +157,17 @@ def _selected(fields, expected):
     return True
 
 
+class ExistingAssignmentConflict(SroError):
+    """A verified identity with differences, never a receipt or permission to write."""
+
+    def __init__(self, address, differences):
+        if not _card_url(address) or address.endswith(_EMPTY):
+            raise SroError("Не подтверждён адрес назначения.")
+        self.address = address
+        super().__init__("Назначение уже есть в СРОАрбитре. Сверьте " + ", ".join(differences)
+                         + " с карточкой и исправьте черновик. Повторно создавать назначение не нужно.")
+
+
 class AssignmentBindingClient(AssignmentRegistryClient):
     """A read-only lookup until the single Add transition on a clean registry result."""
 
@@ -367,10 +378,30 @@ class AssignmentBindingClient(AssignmentRegistryClient):
                                             registration_only=not actual, document_date=document_date))
         if not matches:
             raise SroError(f"{role} документ не найден для этого назначения. "
-                           "Сверьте номер документа, должника, ИНН и дело в СРОАрбитре.")
+                           "Сверьте номер документа, должника, ИНН и дело в СРОАрбитре.", code="document_missing")
         if len({b.guid.lower() for b in matches}) != len(matches):
             raise SroError(f"{role} документ. Проверьте повторяющиеся записи в СРОАрбитре.")
         return tuple(sorted(matches, key=lambda b: b.guid.lower()))
+
+    def _existing_fields(self, courts, participant, fields, *, missing=""):
+        self._open(self.candidate)
+        registered = self._form_values()
+        identity = {_PANEL + key: fields[_PANEL + key] for key in (
+            "txt_as_file_num_px", "txt_as_file_num", "dt_as_file_date",
+        )}
+        identity[participant.hidden] = participant.guid
+        if (not _selected(registered, identity)
+                or not any(_selected(registered, {court.hidden: court.guid}) for court in courts)):
+            raise SroError("В реестре есть назначение по этому делу. Сверьте должника, суд и дату акта.")
+        differences = [missing] if missing else []
+        for name, label in (("txt_as_protocol_num_1", "номер протокола"),
+                            ("txt_as_protocol_pt_1", "пункт протокола"),
+                            ("dt_as_protocol_date_1", "дату протокола")):
+            if not _selected(registered, {_PANEL + name: fields[_PANEL + name]}):
+                differences.append(label)
+        if differences:
+            raise ExistingAssignmentConflict(self.candidate, differences)
+        return registered
 
     def court_addresses(self, courts):
         """Show distinguishing contact rows for a small set of exact matches."""
@@ -429,13 +460,22 @@ class AssignmentBindingClient(AssignmentRegistryClient):
             bindings.append(self._practitioner(manager, registration))
         ownership = dict(debtor=debtor, inn=inn, docket=docket, firm_names=firm_names,
                          sole_proprietor=sole_proprietor, act_date=values["case_date"])
-        incoming_options = self._documents(incoming, outgoing=False, **ownership) if incoming else ()
-        outgoing_options = self._documents(outgoing, outgoing=True, **ownership)
+
+        def find_document(number, outgoing):
+            try:
+                return self._documents(number, outgoing=outgoing, **ownership)
+            except SroError as exc:
+                if self.candidate and not recheck_choice and exc.code == "document_missing":
+                    self._existing_fields(courts, participant, fields,
+                                          missing="исходящий документ" if outgoing else "входящий документ")
+                raise
+
+        incoming_options = find_document(incoming, False) if incoming else ()
+        outgoing_options = find_document(outgoing, True)
         if self.candidate and not recheck_choice:
             # A pending staff selection must match in verify_saved. Only a fresh
             # read can disambiguate court and document rows using their saved IDs.
-            self._open(self.candidate)
-            registered = self._form_values()
+            registered = self._existing_fields(courts, participant, fields)
 
             def saved(options):
                 if not options:
@@ -443,7 +483,8 @@ class AssignmentBindingClient(AssignmentRegistryClient):
                 ids = registered.get(options[0].hidden, [])
                 selected = [b for b in options if len(ids) == 1 and b.guid.lower() == ids[0].lower()]
                 if len(selected) != 1:
-                    raise SroError("У найденного назначения другой суд или документ. Сверьте его в реестре.")
+                    label = "входящий документ" if options[0].control == "ctrl_selector1" else "исходящий документ"
+                    raise ExistingAssignmentConflict(self.candidate, [label])
                 return selected[0]
 
             selected = saved(courts), saved(incoming_options), saved(outgoing_options)

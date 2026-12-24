@@ -520,8 +520,19 @@ A candidate needs comparison of the debtor and act. Multiple results require
 manual review. An empty response, redirect, partial update, changed filter
 or inconsistent count cannot establish absence. A lookup grants no creation
 authority. Offline Chromium covers these boundaries in `tests/test_assignment_print.py`.
-Native filter behaviour was observed in Chrome. Automated dual searches still
-require live qualification.
+Paired searches in a separate read-only process reproduced both an existing
+case and an empty result on the live registry. The initial list can exceed
+12 seconds. Wait for the controls after each full navigation. Reuse only
+fresh, explicitly public scripts and styles within the same paired search.
+Never cache list pages, card responses or exports. A timeout means the
+search is inconclusive. No postback may be replayed automatically.
+
+**Сверить сохранение** can offer the court and document choices before
+submission. Only a subsequent explicit Save may use the signed choice.
+When a document or protocol differs, **Сверить карточку в СРО** links to
+the existing appointment only after matching the saved court and debtor
+IDs, docket and act date. This temporary link grants no receipt, automatic
+collection or write. A pending selection requires a fresh comparison.
 
 **Открыть реестр назначений** opens the list for manual verification, including
 legacy ready entries whose saved bindings cannot support the automatic check.

@@ -27,7 +27,9 @@ from sro_robot.core.validators import normalize_case_number
 from sro_robot.platform.assignment_print import (
     PRINT_FORMS, AssignmentPrintClient, AssignmentRegistryClient, PractitionerCardClient,
 )
-from sro_robot.platform.assignment_binding import AssignmentBindingClient, assignment_selector_fields
+from sro_robot.platform.assignment_binding import (
+    AssignmentBindingClient, ExistingAssignmentConflict, assignment_selector_fields,
+)
 from sro_robot.platform.eligibility_print import EligibilityPrintClient
 from sro_robot.platform.errors import SroError
 
@@ -228,7 +230,9 @@ def check_assignment_registry(
         try:
             with AssignmentRegistryClient(external[1]) as client:
                 result = client.inspect_docket(docket)
-        except (SroError, BrowserError, OSError):
+        except (SroError, BrowserError, OSError) as exc:
+            if isinstance(exc, SroError) and exc.code == "registry_timeout":
+                raise HTTPException(504, "Реестр СРОАрбитра долго не отвечает. Повторите сверку позже.") from None
             raise HTTPException(502, "Не удалось проверить дело. Сверьте номер в реестре СРОАрбитра.") from None
         checked_docket()
         return JSONResponse({"result": result}, headers={"Cache-Control": "no-store"})
@@ -322,21 +326,22 @@ def assignment_bindings(
 
         def choose(courts, linked, incoming, outgoing):
             nonlocal review
+            if not selection.token and any(value is not None for value in (
+                    selection.court, selection.incoming, selection.outgoing)):
+                raise documents.DocumentError("Повторите выбор записей в СРОАрбитре.")
+            clear = (len(courts) == 1 and len(incoming) <= 1 and len(outgoing) == 1
+                     and not (incoming and incoming[0].registration_only) and not outgoing[0].incomplete)
+            addresses = () if clear else client.court_addresses(courts)
             if selection.action == "check":
                 check_snapshot()
                 keys = submission.create_keys(assignment_id, data, outgoing)
                 # A reserved alternative cannot rule out a different document.
                 submission.check_available(db, keys if len(outgoing) == 1 else keys[:2])
-                review = {"result": "ready"}
-                return None
-            if not selection.token and any(value is not None for value in (
-                    selection.court, selection.incoming, selection.outgoing)):
-                raise documents.DocumentError("Повторите выбор записей в СРОАрбитре.")
-            if (not selection.token and len(courts) == 1 and len(incoming) <= 1 and len(outgoing) == 1
-                    and not (incoming and incoming[0].registration_only)
-                    and not outgoing[0].incomplete):
+                if clear:
+                    review = {"result": "ready"}
+                    return None
+            if not selection.token and clear:
                 return courts[0], incoming[0] if incoming else None, outgoing[0]
-            addresses = client.court_addresses(courts)
             token = submission.choice_token(selection.scope, actor, session, courts + linked + incoming + outgoing, None,
                                             selection.token, addresses=addresses)
             if not selection.token:
@@ -371,10 +376,18 @@ def assignment_bindings(
         try:
             data = snapshot()
             if selection.action == "check":
+                if selection.token:
+                    raise documents.DocumentError("Начните сверку заново без предыдущего выбора.")
                 submission.begin_recheck(db, draft)
             db.rollback()
             with AssignmentBindingClient(state) as client:
-                bindings = client.resolve(**data, choose=choose, recheck_choice=bool(selection.token))
+                try:
+                    bindings = client.resolve(**data, choose=choose, recheck_choice=bool(selection.token))
+                except ExistingAssignmentConflict as exc:
+                    check_snapshot()
+                    submission.begin_recheck(db, draft)
+                    return JSONResponse({"detail": str(exc), "url": exc.address}, status_code=409,
+                                        headers={"X-Assignment-Outcome": "conflict", "Cache-Control": "no-store"})
                 if bindings is None:
                     if review is None:
                         raise documents.DocumentError("Не удалось проверить связи назначения.")

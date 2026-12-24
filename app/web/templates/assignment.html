@@ -83,6 +83,7 @@
               data-url="{{ url_for('assignment_bindings', assignment_id=draft.id) }}">Сохранить назначение в СРО</button>
       <button class="btn" data-variant="outline" type="button" id="assignment-verify-save">Сверить сохранение</button>
       <p role="status" id="assignment-bind-status">{% if state == 'reconcile' %}Сверьте сохранение в СРО перед продолжением.{% elif state == 'prepared' %}Бланк создан. Сохранение не отправлено. Проверьте данные и продолжите с тем же бланком.{% elif not verified %}После сохранения Office запросит выписку и письмо{% if draft.values.get('workflow_mode') == 'normal' %}, а также один номерной экземпляр сведений о соответствии{% endif %}.{% endif %}</p>
+      <a id="assignment-sro-conflict" target="_blank" rel="noopener noreferrer" hidden>Сверить карточку в СРО ↗</a>
     </div>
     {% endif %}
     <details class="office-disclosure">

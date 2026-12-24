@@ -426,6 +426,13 @@ class AssignmentDocumentTests(unittest.TestCase):
                 perform()
             self.assertEqual(unknown.exception.status_code, 502)
             self.assertNotIn("sensitive", unknown.exception.detail)
+            client.inspect_docket.side_effect = routes.SroError("sensitive source", code="registry_timeout")
+            with self.assertRaises(routes.HTTPException) as timeout:
+                perform()
+            self.assertEqual(timeout.exception.status_code, 504)
+            self.assertIn("Повторите сверку", timeout.exception.detail)
+            self.assertNotIn("sensitive", timeout.exception.detail)
+
             def changed(docket):
                 draft.debtor_card.version += 1
                 return "not_found"

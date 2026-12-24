@@ -98,7 +98,7 @@ class AssignmentEditorTemplateTests(unittest.TestCase):
         self.assertIn('role="combobox"', rendered)
         self.assertNotIn("Связанная карточка управляющего", rendered)
 
-    def test_staff_can_repeat_a_read_only_save_check_after_reopening(self):
+    def ready_editor(self):
         scope = "a" * 64
         draft = SimpleNamespace(
             id=91, status="ready_for_review", version=2, source_role="debtor", source_task_id=None,
@@ -111,6 +111,80 @@ class AssignmentEditorTemplateTests(unittest.TestCase):
             draft=draft, statuses={"ready_for_review": "Готово"},
             registry=SimpleNamespace(scope=scope, docket=draft.case_number, groups={}),
         )
+        return draft, scope, rendered
+
+    def test_docket_conflict_is_a_temporary_review_link_and_check_choices_need_a_click(self):
+        draft, scope, rendered = self.ready_editor()
+        url = "https://sroarbitr.sro-service.ru/register/assignment_card.aspx?id=11111111-1111-1111-1111-111111111111"
+        detail = "Назначение уже есть в СРОАрбитре. Сверьте номер протокола."
+        calls = []
+
+        def respond(route):
+            if route.request.url.endswith("/assignment"):
+                route.fulfill(content_type="text/html; charset=utf-8", body=rendered)
+            elif route.request.url.endswith("/assignment_bindings"):
+                calls.append(route.request.post_data_json)
+                if len(calls) == 3:
+                    route.fulfill(status=409, json={"detail": "Проверьте номер дела.", "url": url})
+                elif len(calls) == 4:
+                    route.fulfill(json={"result": "choose", "token": "proof", "courts": ["/court1", "/court2"],
+                                        "addresses": ["", ""], "incoming": [], "outgoing": []})
+                elif len(calls) == 6:
+                    route.fulfill(json={"result": "existing", "url": url})
+                else:
+                    route.fulfill(status=409, headers={"X-Assignment-Outcome": "conflict"},
+                                  json={"detail": detail, "url": url})
+            else:
+                route.abort()
+
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch()
+            page = browser.new_page(offline=True, service_workers="block")
+            page.route("**/*", respond)
+            page.goto("http://127.0.0.1/assignment")
+            page.add_script_tag(path=Path(__file__).parents[1] / "app/web/static/staff-controls.js")
+            save = page.locator("#assignment-bind")
+            verify = page.locator("#assignment-verify-save")
+            conflict = page.locator("#assignment-sro-conflict")
+            record = page.locator("#assignment-sro-record")
+            docket = page.locator("#assignment-case-number")
+            save.click()
+            expect(conflict).to_be_visible()
+            expect(conflict).to_have_text("Сверить карточку в СРО ↗")
+            expect(conflict).to_have_attribute("href", url)
+            expect(page.locator("#assignment-progress")).to_have_text("Требует сверки")
+            expect(page.locator("#assignment-bind-status")).to_have_text(detail)
+            expect(record).to_be_hidden()
+            expect(page.locator("#assignment-package")).to_have_attribute("href", "/assignment_documents_page")
+            expect(save).to_be_hidden()
+            expect(verify).to_be_enabled()
+            docket.fill("А40-456/2099")
+            docket.fill(draft.case_number)
+            expect(conflict).to_be_hidden()
+            self.assertIsNone(conflict.get_attribute("href"))
+            verify.click()
+            expect(conflict).to_be_visible()
+            verify.click()
+            expect(page.locator("#assignment-bind-status")).to_have_text("Проверьте номер дела.")
+            expect(conflict).to_be_hidden()
+            self.assertIsNone(conflict.get_attribute("href"))
+            verify.click()
+            expect(save).to_be_visible()
+            page.get_by_label("Запись 2").check()
+            self.assertEqual([call["action"] for call in calls], ["submit", "check", "check", "check"])
+            save.click()
+            expect(conflict).to_be_visible()
+            self.assertEqual(calls[-1], {"scope": scope, "employee": 7, "action": "submit", "token": "proof",
+                                         "court": 1, "confirm_outgoing": False})
+            verify.click()
+            expect(record).to_be_visible()
+            expect(conflict).to_be_hidden()
+            self.assertIsNone(conflict.get_attribute("href"))
+            expect(save).to_be_hidden()
+            browser.close()
+
+    def test_staff_can_repeat_a_read_only_save_check_after_reopening(self):
+        draft, scope, rendered = self.ready_editor()
         calls = []
         saved_url = "https://sroarbitr.sro-service.ru/register/assignment_card.aspx?id=11111111-1111-1111-1111-111111111111"
         first = dict(url="/document1", number="11", registration="17/1", date="14.12.2099", document_date="12.12.2099",
