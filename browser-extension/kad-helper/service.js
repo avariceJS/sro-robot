@@ -66,7 +66,7 @@
     const panel = document.createElement('div');
     panel.className = 'kad-pdf-recovery';
     const description = document.createElement('p');
-    description.textContent = `Скачайте акт в КАД и загрузите PDF для распознавания. ${docket}${date ? ' · ' + date.split('-').reverse().join('.') : ''}${recovery.label ? ' · ' + recovery.label : ''}`;
+    description.textContent = `Проверьте загрузки браузера. Если PDF нет, откройте выбранный акт в КАД и скачайте его. Загрузите PDF для распознавания. ${docket}${date ? ' · ' + date.split('-').reverse().join('.') : ''}${recovery.label ? ' · ' + recovery.label : ''}`;
     const actions = document.createElement('div');
     actions.className = 'kad-queue-actions';
     panel.append(description, actions);

@@ -39,6 +39,7 @@ test('a PDF redirect error gives staff direct access to the selected act and upl
   await h.submit();
   const actions = h.choices.children[0]?.children[1];
   assert.ok(actions, 'the selected act remains actionable');
+  assert.match(h.choices.children[0].children[0].textContent, /загрузки браузера.*откройте выбранный акт в КАД.*Загрузите PDF/);
   assert.equal(actions.children.find(node => node.tagName === 'a').href, SELECTED_PDF);
   assert.ok(actions.children.some(node => node.tagName === 'button' && node.textContent === 'Загрузить скачанный PDF'));
   assert.equal(h.messages.filter(message => message.type === 'bridge-start').length, 1);

@@ -12,6 +12,7 @@ class StoreLink {
 function harness({store = true, recovery = false} = {}) {
   const events = new Map();
   const status = {dataset: {state: 'checking'}, textContent: ''};
+  const note = {hidden: false};
   const link = new StoreLink();
   const install = {
     hidden: true,
@@ -25,6 +26,7 @@ function harness({store = true, recovery = false} = {}) {
     addEventListener(name, handler) { events.set(name, handler); },
     querySelector(selector) {
       if (selector === '#kad-browser-status') return status;
+      if (selector === '.kad-background-note') return note;
       if (selector === '#kad-helper-install') return install;
       if (selector === '#kad-receipt-recovery:not([hidden])' && recovery) return {};
       return null;
@@ -39,7 +41,7 @@ function harness({store = true, recovery = false} = {}) {
     location: {reload() { reloads += 1; }},
   }, {filename: 'kad-helper-status.js'});
   return {
-    status, install, events,
+    status, install, events, note,
     setState(state, text = '') {
       status.dataset.state = state;
       status.textContent = text;
@@ -55,6 +57,19 @@ function harness({store = true, recovery = false} = {}) {
     get reloads() { return reloads; },
   };
 }
+
+test('legacy MIME failure offers the already downloaded file only before import', () => {
+  const legacy = 'КАД вернул документ с неожиданным типом содержимого. Распознавание не запущено.';
+  const h = harness();
+  h.setState('ready', legacy);
+  assert.match(h.status.textContent, /загрузки браузера.*откройте выбранный акт в КАД.*Загрузите PDF/);
+  assert.equal(h.note.hidden, true);
+  h.setState('ready', 'Получаю PDF');
+  assert.equal(h.note.hidden, false);
+  const pending = harness({recovery: true});
+  pending.setState('ready', legacy);
+  assert.equal(pending.status.textContent, legacy);
+});
 
 test('the direct install link is offered only when search cannot connect', () => {
   const h = harness();

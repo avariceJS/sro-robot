@@ -62,6 +62,29 @@
     for (let index = 0; index < PDF_MAGIC.length; index++) if (bytes[index] !== PDF_MAGIC[index]) return false;
     return true;
   }
+  const downloadMime = type => type === 'application/octet-stream' || type === 'application/x-pdf';
+  // A generic download must have more than a PDF prefix. Check the final
+  // cross-reference offset (table or stream) before allowing a transfer.
+  function completeDownload(bytes) {
+    if (!hasPdfMagic(bytes) || !/^%PDF-(?:1\.[0-7]|2\.0)[\r\n]/.test(String.fromCharCode(...bytes.subarray(0, 9)))) return false;
+    const end = String.fromCharCode(...bytes.subarray(-4096));
+    const trailer = /startxref\s+(\d{1,10})\s+%%EOF\s*$/.exec(end);
+    if (!trailer) return false;
+    const offset = Number(trailer[1]);
+    const limit = bytes.length - end.length + trailer.index;
+    if (offset >= limit) return false;
+    // Inspect only the edges of the section, even for a large table.
+    const head = String.fromCharCode(...bytes.subarray(offset, Math.min(offset + 4096, limit)));
+    const tail = String.fromCharCode(...bytes.subarray(Math.max(offset, limit - 4096), limit));
+    if (/^xref\s+\d+\s+\d+\s+\d{10}\s+\d{5}\s+[fn]\b/.test(head)) {
+      const dictionary = /\btrailer\s*<<([\s\S]*)>>\s*$/.exec(tail);
+      return !!dictionary && /\/Size\s+[1-9]\d*\b/.test(dictionary[1]);
+    }
+    const stream = /^\d+\s+\d+\s+obj\s*<<([\s\S]*?)>>\s*stream\r?\n/.exec(head);
+    return !!stream && !/\bendobj\b/.test(stream[1]) && /\/Type\s*\/XRef\b/.test(stream[1]) &&
+      /\/Size\s+[1-9]\d*\b/.test(stream[1]) && /\/W\s*\[\s*\d+\s+\d+\s+\d+\s*\]/.test(stream[1]) &&
+      /\bendstream\s+endobj\s*$/.test(tail);
+  }
   function looksLikeHtml(bytes) {
     let index = 0;
     if (bytes.length >= 3 && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) index = 3;
@@ -168,6 +191,7 @@
         if (settled) return;
         if (directGetPdf && getTerminal && getResponse?.magicSeen >= PDF_MAGIC.length) {
           const bytes = collect(getResponse);
+          if (downloadMime(getResponse.contentType) && !completeDownload(bytes)) { fail('not_pdf'); return; }
           settled = true;
           removeListeners();
           close(getResponse);
@@ -178,6 +202,7 @@
         }
         if (phase === 'await_post' && getTerminal && postTerminal && postResponse?.magicSeen >= PDF_MAGIC.length) {
           const bytes = collect(postResponse);
+          if (downloadMime(postResponse.contentType) && !completeDownload(bytes)) { fail('not_pdf'); return; }
           settled = true;
           removeListeners();
           close(getResponse);
@@ -318,7 +343,7 @@
             phase = 'await_post';
             return;
           }
-          if (response.contentType !== 'application/pdf') { fail('pdf_mime'); return; }
+          if (response.contentType !== 'application/pdf' && !downloadMime(response.contentType)) { fail('pdf_mime'); return; }
           if (response.method === 'POST' && phase !== 'await_post') { fail('pdf_handoff_mismatch'); return; }
           response.kind = 'pdf';
           if (response.method === 'GET') directGetPdf = true;
@@ -404,10 +429,13 @@
       let settled = false;
       let chain = Promise.resolve();
       const intercepted = new Map();
+      let pendingDownload = null;
+      let downloadTimer;
       const timer = setTimeout(() => fail('pdf_timeout'), TIMEOUT_MS);
 
       function detach() {
         clearTimeout(timer);
+        clearTimeout(downloadTimer);
         signal?.removeEventListener('abort', onAbort);
         api.debugger.onEvent.removeListener(onEvent);
         api.debugger.onDetach.removeListener(onDetach);
@@ -440,9 +468,8 @@
         else if (phase === 'await_post' && getTerminal && postTerminal && postBytes) succeed(postBytes);
       }
       function onRequest(params) {
-        if (params.type !== 'Document') return;
-        if (mainFrameId === null) mainFrameId = params.frameId;
-        else if (params.frameId !== mainFrameId) return;
+        if (params.type !== 'Document' || params.frameId !== mainFrameId) return;
+        if (pendingDownload) { fail('pdf_navigation_mismatch'); return; }
         const url = params.request?.url;
         const method = String(params.request?.method || '').toUpperCase();
         if (params.redirectResponse) {
@@ -480,6 +507,7 @@
           if (phase === 'await_post' && urlMatches(response.url)) fail('pdf_handoff_mismatch');
           return;
         }
+        if (pendingDownload?.record === record) { fail('pdf_duplicate_response'); return; }
         const status = Number(response.status);
         record.status = status;
         record.headersSeen = true;
@@ -500,7 +528,7 @@
           phase = 'await_post';
           return;
         }
-        if (mime !== 'application/pdf') { fail('pdf_mime'); return; }
+        if (mime !== 'application/pdf' && !downloadMime(mime)) { fail('pdf_mime'); return; }
         if (record.method === 'POST' && phase !== 'await_post') { fail('pdf_handoff_mismatch'); return; }
         record.kind = 'pdf';
         if (record.method === 'GET') directGetPdf = true;
@@ -509,7 +537,7 @@
         const record = recordFor(params.requestId);
         if (!record || record.redirect) return;
         if (!record.headersSeen || !record.kind) { fail('pdf_headers_missing'); return; }
-        if (record.terminal) { fail('pdf_duplicate_response'); return; }
+        if (record.terminal || pendingDownload?.record === record) { fail('pdf_duplicate_response'); return; }
         const limit = record.kind === 'html' ? MAX_HANDOFF_BYTES : MAX_BYTES;
         const encoded = Number(params.encodedDataLength);
         if (Number.isFinite(encoded) && encoded > limit) { fail(record.kind === 'html' ? 'pdf_handoff_too_large' : 'pdf_too_large'); return; }
@@ -521,7 +549,7 @@
           return bytesFromBody(result?.body, result?.base64Encoded === true);
         }
         try {
-          if (record.kind === 'pdf' && !hasPdfMagic(bytes)) {
+          if (record.mime === 'application/pdf' && !hasPdfMagic(bytes)) {
             const fallback = await readNetworkBody();
             if (hasPdfMagic(fallback)) bytes = fallback;
           } else if (!bytes) bytes = await readNetworkBody();
@@ -537,13 +565,54 @@
           return;
         }
         if (!hasPdfMagic(bytes)) { fail(looksLikeHtml(bytes) ? 'pdf_viewer_shell' : 'not_pdf'); return; }
+        if (downloadMime(record.mime) && !completeDownload(bytes)) { fail('not_pdf'); return; }
+        finishPdf(record, bytes);
+      }
+      function finishPdf(record, bytes) {
         if (record.method === 'GET') { getTerminal = true; getBytes = bytes; }
         else { postTerminal = true; postBytes = bytes; }
         maybeComplete();
       }
+      // Require both browser events for the same proven response in either
+      // order. A user cancellation or a download event alone is insufficient.
+      function downloadSignal(record, event) {
+        if (!pendingDownload) {
+          const captured = intercepted.get(record.method === 'GET' ? getRequestId : postRequestId);
+          if (captured?.error === 'too_large') { fail('pdf_too_large'); return; }
+          if (!captured) { fail('pdf_network'); return; }
+          if (!completeDownload(captured.bytes)) { fail('not_pdf'); return; }
+          pendingDownload = {record, bytes: captured.bytes, event};
+          downloadTimer = setTimeout(() => fail('pdf_network'), 1500);
+          return;
+        }
+        if (pendingDownload.record !== record || pendingDownload.event === event) {
+          fail('pdf_duplicate_response'); return;
+        }
+        clearTimeout(downloadTimer);
+        const {bytes} = pendingDownload;
+        pendingDownload = null;
+        record.terminal = true;
+        finishPdf(record, bytes);
+      }
+      function onDownload(params) {
+        const record = postRecord || getRecord;
+        if (record?.kind !== 'pdf' || !downloadMime(record.mime) || record.terminal) return;
+        if (params.frameId !== mainFrameId || params.url !== record.url || !urlMatches(params.url)) {
+          fail('pdf_navigation_mismatch'); return;
+        }
+        downloadSignal(record, 'download');
+      }
       function onFailed(params) {
         if (params.type && params.type !== 'Document') return;
-        if (mainFrameId !== null && params.frameId !== undefined && params.frameId !== mainFrameId) return;
+        if (params.frameId !== undefined && params.frameId !== mainFrameId) return;
+        // Chrome aborts a navigation when it hands a response to its download
+        // manager. An abort alone never authorizes using the intercepted body.
+        const record = recordFor(params.requestId);
+        if (params.canceled === true && params.errorText === 'net::ERR_ABORTED' && params.type === 'Document' &&
+            record?.kind === 'pdf' && downloadMime(record.mime) && !record.terminal) {
+          downloadSignal(record, 'abort');
+          return;
+        }
         if (params.requestId === getRequestId && getRecord && !getRecord.redirect) {
           if (params.canceled === true && phase === 'await_post' && postRequestId !== null && getRecord.kind === 'html') {
             getTerminal = true;
@@ -556,9 +625,6 @@
         if (params.requestId === postRequestId && postRecord) { fail('pdf_network'); return; }
         if (params.type === 'Document' && (getRequestId !== null || phase === 'await_post')) fail('pdf_navigation_mismatch');
       }
-      function ownedDocumentUrl(raw) {
-        try { responsePdfURL(raw, selected); return true; } catch { return false; }
-      }
       async function continuePaused(requestId) {
         try { await api.debugger.sendCommand({tabId}, 'Fetch.continueResponse', {requestId}); }
         catch {
@@ -570,9 +636,11 @@
         const requestId = params.requestId;
         if (!requestId) return;
         try {
-          const status = Number(params.responseStatusCode);
-          if (!settled && (!params.resourceType || params.resourceType === 'Document') && params.networkId &&
-              status >= 200 && status < 300 && ownedDocumentUrl(params.request?.url)) {
+          const record = recordFor(params.networkId);
+          if (!settled && record && !record.terminal && !intercepted.has(params.networkId) &&
+              params.responseStatusCode === 200 && params.resourceType === 'Document' &&
+              mainFrameId && params.frameId === mainFrameId && record.url === params.request?.url &&
+              record.method === params.request.method && urlMatches(record.url)) {
             try {
               const result = await api.debugger.sendCommand({tabId}, 'Fetch.getResponseBody', {requestId});
               const body = bytesFromBody(result?.body, result?.base64Encoded === true);
@@ -597,6 +665,7 @@
           else if (method === 'Network.responseReceived') onResponse(params || {});
           else if (method === 'Network.loadingFinished') await onFinished(params || {});
           else if (method === 'Network.loadingFailed') onFailed(params || {});
+          else if (method === 'Page.downloadWillBegin') onDownload(params || {});
         }).catch(error => fail(error?.message || 'pdf_capture'));
       }
       function onDetach(source) {
@@ -618,8 +687,15 @@
         });
       }).then(() => !settled && api.debugger.sendCommand({tabId}, 'Fetch.enable', {
         patterns: [{urlPattern: 'https://kad.arbitr.ru/*', resourceType: 'Document', requestStage: 'Response'}],
-      }).catch(() => {})).then(async () => {
+      }).catch(() => {})).then(() =>
+        !settled && api.debugger.sendCommand({tabId}, 'Page.enable', {}).catch(() => {})
+      ).then(async () => {
         if (settled) return;
+        // An iframe can request the same PDF before the main navigation.
+        const root = (await api.debugger.sendCommand({tabId}, 'Page.getFrameTree', {}))?.frameTree?.frame;
+        if (settled || signal?.aborted) return;
+        if (typeof root?.id !== 'string' || !root.id.trim() || root.parentId != null) return fail('pdf_capture');
+        mainFrameId = root.id;
         if (canNavigate && !await canNavigate().catch(() => false)) return fail('pdf_retry_cancelled');
         if (settled || signal?.aborted) return;
         stage = 'navigate';

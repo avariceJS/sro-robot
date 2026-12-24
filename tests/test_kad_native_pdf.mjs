@@ -10,6 +10,27 @@ const PDF_URL = `https://kad.arbitr.ru/Kad/PdfDocument/${CARD_ID}/${DOC_ID}/act.
 const PDF_REDIRECT = `https://kad.arbitr.ru/Document/Pdf/${CARD_ID}/${DOC_ID}/act.pdf?isAddStamp=True`;
 const OTHER_URL = `https://other.example/Kad/PdfDocument/${CARD_ID}/${DOC_ID}/act.pdf`;
 const bytes = new TextEncoder().encode('%PDF-1.7 synthetic body');
+function syntheticPdf({stream = false, catalogOffset = false} = {}) {
+  let pdf = '%PDF-1.7\n';
+  const offsets = [];
+  for (const object of ['/Type /Catalog /Pages 2 0 R', '/Type /Pages /Count 1 /Kids [3 0 R]',
+    '/Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Resources << >>']) {
+    offsets.push(pdf.length);
+    pdf += offsets.length + ' 0 obj\n<< ' + object + ' >>\nendobj\n';
+  }
+  const xref = pdf.length;
+  if (stream) {
+    pdf += '4 0 obj\n<< /Type/XRef /Size 5 /Root 1 0 R /W [1 2 2] /Length 25 >>\nstream\n';
+    pdf += String.fromCharCode(0, 0, 0, 255, 255);
+    for (const n of [...offsets, xref]) pdf += String.fromCharCode(1, n >> 8, n & 255, 0, 0);
+    return Uint8Array.from(pdf + '\nendstream\nendobj\nstartxref\n' + (catalogOffset ? offsets[0] : xref) +
+      '\n%%EOF\n', char => char.charCodeAt(0));
+  }
+  pdf += 'xref\n0 4\n0000000000 65535 f \n';
+  for (const offset of offsets) pdf += String(offset).padStart(10, '0') + ' 00000 n \n';
+  return new TextEncoder().encode(pdf + 'trailer\n<< /Size 4 /Root 1 0 R >>\nstartxref\n' +
+    (catalogOffset ? offsets[0] : xref) + '\n%%EOF\n');
+}
 
 function event() {
   const listeners = new Set();
@@ -310,6 +331,29 @@ test('requires status 200, PDF MIME and PDF magic on POST; rejects POST redirect
   }
 });
 
+test('Firefox requires a complete PDF for a binary download after the HTML handoff', async () => {
+  const pdf = syntheticPdf();
+  for (const [mime, body, error] of [
+    ['Application/Octet-stream; charset=binary', pdf],
+    ['application/x-pdf', pdf],
+    ['application/octet-stream', pdf.slice(0, -3), /not_pdf/],
+    ['application/octet-stream', new TextEncoder().encode('<html>access denied</html>'), /not_pdf/],
+    ['text/plain', pdf, /pdf_mime/],
+  ]) {
+    const h = await harness();
+    const pending = h.capture({tabId: 7, url: PDF_URL});
+    beginHtmlHandoff(h);
+    stream(h, 'r1', [new TextEncoder().encode('<form></form>')]);
+    beginPost(h, 'post-1', {responseHeaders: [{name: 'Content-Type', value: mime}]});
+    const filter = stream(h, 'post-1', [body.subarray(0, 3), body.subarray(3)]);
+    if (error) await assert.rejects(pending, error);
+    else {
+      assert.deepEqual(await pending, pdf);
+      assert.deepEqual(filter.writes.flatMap(chunk => [...chunk]), [...pdf]);
+    }
+  }
+});
+
 test('rejects invalid selected URLs, unavailable capture, network errors and oversize PDFs', async () => {
   for (const url of [OTHER_URL, `${PDF_URL}?x=1`, PDF_URL.replace('/Kad/PdfDocument/', '/other/')]) {
     const h = await harness();
@@ -369,7 +413,7 @@ test('abort and shared timeout clean up both accepted filters', async () => {
   assert.equal(timed.timers.size, 0);
 });
 
-async function chromiumHarness({updateFails = false, attachFails = false} = {}) {
+async function chromiumHarness({updateFails = false, attachFails = false, rootFrame = {id: 'main'}} = {}) {
   const listeners = {event: new Set(), detach: new Set()};
   const commands = [];
   const updates = [];
@@ -395,6 +439,7 @@ async function chromiumHarness({updateFails = false, attachFails = false} = {}) 
       async detach() { detached += 1; },
       async sendCommand(target, method, params) {
         commands.push({method, params, target});
+        if (method === 'Page.getFrameTree') return {frameTree: {frame: rootFrame}};
         if (method === 'Network.getResponseBody' || method === 'Fetch.getResponseBody') {
           if (!bodies.has(params.requestId)) throw new Error('missing_body');
           return bodies.get(params.requestId);
@@ -447,6 +492,87 @@ function chromiumResponse(overrides = {}) {
 function pdfBody() {
   return {body: Buffer.from(bytes).toString('base64'), base64Encoded: true};
 }
+
+test('Chromium binary responses must be complete PDFs, with no HTML, text or JSON fallback', async () => {
+  const pdf = syntheticPdf();
+  for (const [mimeType, body, error] of [
+    ['application/octet-stream', pdf],
+    ['application/octet-stream', syntheticPdf({stream: true})],
+    ['application/octet-stream', syntheticPdf({catalogOffset: true}), /not_pdf/],
+    ['application/octet-stream', syntheticPdf({stream: true, catalogOffset: true}), /not_pdf/],
+    ['application/octet-stream', Buffer.from(Buffer.from(pdf).toString().replace('trailer', 'invalid')), /not_pdf/],
+    ['application/octet-stream', Buffer.from(Buffer.from(syntheticPdf({stream: true})).toString('latin1')
+      .replace('/Type/XRef', '/Type/Page'), 'latin1'), /not_pdf/],
+    ['APPLICATION/X-PDF; binary', pdf],
+    ['application/octet-stream', pdf.slice(0, -4), /not_pdf/],
+    ['application/octet-stream', new TextEncoder().encode('%PDF-1.7\n<html>bad</html>\n%%EOF'), /not_pdf/],
+    ['application/octet-stream', new TextEncoder().encode('<html>error</html>'), /pdf_viewer_shell|not_pdf/],
+    ['application/json', pdf, /pdf_mime/],
+    ['text/plain', pdf, /pdf_mime/],
+    ['text/html', pdf, /pdf_html/],
+    ['', pdf, /pdf_mime/],
+  ]) {
+    const h = await chromiumHarness();
+    const pending = h.capture({tabId: 7, url: PDF_URL});
+    await chromiumReady(h);
+    h.fire('Network.requestWillBeSent', chromiumRequest());
+    h.fire('Network.responseReceived', chromiumResponse({response: {mimeType}}));
+    h.bodies.set('r1', {body: Buffer.from(body).toString('base64'), base64Encoded: true});
+    h.fire('Network.loadingFinished', {requestId: 'r1', encodedDataLength: body.length});
+    if (error) await assert.rejects(pending, error);
+    else assert.deepEqual(await pending, body);
+    assert.equal(h.updates.length, 1);
+  }
+});
+
+test('only the selected Chromium download can explain an aborted PDF navigation', async () => {
+  const pdf = syntheticPdf();
+  for (const mode of ['complete', 'reversed', 'no-abort', 'other-url', 'other-frame', 'no-download', 'no-body',
+    'wrong-request', 'wrong-method', 'wrong-capture-frame', 'wrong-capture-url', 'wrong-status',
+    'changed-tab', 'network-error', 'partial', 'detach', 'cancel']) {
+    const h = await chromiumHarness();
+    const controller = new AbortController();
+    const pending = h.capture({tabId: 7, url: PDF_URL, signal: controller.signal});
+    await chromiumReady(h);
+    h.fire('Network.requestWillBeSent', chromiumRequest());
+    h.fire('Network.requestWillBeSent', chromiumRequest({
+      request: {url: PDF_REDIRECT}, redirectResponse: {url: PDF_URL, status: 302},
+    }));
+    h.fire('Network.responseReceived', chromiumResponse({response: {url: PDF_REDIRECT, mimeType: 'text/html'}}));
+    h.bodies.set('r1', {body: '<form></form>'});
+    h.fire('Network.loadingFinished', {requestId: 'r1', encodedDataLength: 13});
+    h.fire('Network.requestWillBeSent', chromiumRequest({requestId: 'post', request: {url: PDF_REDIRECT, method: 'POST'}}));
+    if (mode !== 'no-body') h.bodies.set('paused', {
+      body: Buffer.from(mode === 'partial' ? pdf.slice(0, -4) : pdf).toString('base64'), base64Encoded: true,
+    });
+    h.fire('Fetch.requestPaused', {
+      requestId: 'paused', networkId: mode === 'wrong-request' ? 'other' : 'post', resourceType: 'Document',
+      responseStatusCode: mode === 'wrong-status' ? 206 : 200, frameId: mode === 'wrong-capture-frame' ? 'other' : 'main',
+      request: {url: mode === 'wrong-capture-url' ? PDF_URL : PDF_REDIRECT, method: mode === 'wrong-method' ? 'GET' : 'POST'},
+    });
+    h.fire('Network.responseReceived', chromiumResponse({requestId: 'post',
+      response: {url: PDF_REDIRECT, mimeType: 'application/octet-stream'}}));
+    if (mode === 'reversed' || mode === 'no-abort')
+      h.fire('Page.downloadWillBegin', {frameId: 'main', url: PDF_REDIRECT});
+    if (mode !== 'no-abort') h.fire('Network.loadingFailed', {requestId: 'post', type: 'Document', canceled: true,
+      errorText: mode === 'network-error' ? 'net::ERR_FAILED' : 'net::ERR_ABORTED'});
+    if (mode === 'changed-tab') h.fire('Network.requestWillBeSent', chromiumRequest({request: {url: OTHER_URL}}));
+    if (mode === 'detach' || mode === 'cancel' || mode === 'no-download' || mode === 'no-abort') {
+      await new Promise(resolve => setImmediate(resolve));
+      if (mode === 'detach') h.userDetach();
+      else if (mode === 'cancel') controller.abort();
+      else for (const timer of h.timers.values()) if (timer.delay < 60000) timer.fn();
+    } else if (mode !== 'reversed') h.fire('Page.downloadWillBegin', {
+      frameId: mode === 'other-frame' ? 'other' : 'main', url: mode === 'other-url' ? OTHER_URL : PDF_REDIRECT,
+    });
+    if (mode === 'complete' || mode === 'reversed') assert.deepEqual(await pending, pdf);
+    else await assert.rejects(pending, /pdf_network|pdf_navigation_mismatch|not_pdf|aborted|pdf_debug_detached/);
+    assert.equal(h.updates.length, 1);
+    assert.equal(h.timers.size, 0);
+    assert.equal(h.commands.some(c => c.method === 'Fetch.getResponseBody'), !mode.startsWith('wrong-'), mode);
+    assert.equal(h.commands.some(c => c.method === 'Network.getResponseBody' && c.params.requestId === 'post'), false);
+  }
+});
 
 test('pre-aborted signals and navigation failures reject without leaks', async () => {
   const h = await harness();
@@ -516,6 +642,33 @@ test('a concurrent document cannot satisfy a PDF capture awaiting final ownershi
   }
 });
 
+test('Chromium cannot navigate without a verified root frame', async () => {
+  for (const rootFrame of [null, {}, {id: ''}, {id: 'child', parentId: 'main'}]) {
+    const h = await chromiumHarness({rootFrame});
+    await assert.rejects(h.capture({tabId: 7, url: PDF_URL}), /pdf_capture/);
+    assert.equal(h.updates.length, 0);
+    assert.equal(h.detached(), 1);
+  }
+});
+
+test('a same-URL iframe arriving first cannot claim the selected Chromium PDF', async () => {
+  const h = await chromiumHarness();
+  const pending = h.capture({tabId: 7, url: PDF_URL});
+  await chromiumReady(h);
+  for (const frameId of ['child', 'main']) {
+    const requestId = frameId + '-network';
+    h.fire('Network.requestWillBeSent', chromiumRequest({requestId, frameId}));
+    h.bodies.set(frameId, frameId === 'main' ? pdfBody() : {body: '%PDF-1.7 iframe'});
+    h.fire('Fetch.requestPaused', {frameId, networkId: requestId, requestId: frameId, resourceType: 'Document',
+      responseStatusCode: 200, request: {url: PDF_URL, method: 'GET'}});
+    h.fire('Network.responseReceived', chromiumResponse({requestId, frameId}));
+    h.fire('Network.loadingFinished', {requestId, encodedDataLength: bytes.length});
+  }
+  assert.deepEqual(await pending, bytes);
+  assert.deepEqual(h.commands.filter(c => c.method.endsWith('.getResponseBody')).map(c => c.params.requestId), ['main']);
+  assert.deepEqual(h.commands.filter(c => c.method === 'Fetch.continueResponse').map(c => c.params.requestId), ['child', 'main']);
+});
+
 test('chromium capture reads only the owned document body and ignores posted secrets', async () => {
   const source = await readFile(new URL('native-pdf.js', ROOT), 'utf8');
   assert.doesNotMatch(source, /getRequestPostData|Fetch\.fulfillRequest|Runtime\.evaluate|setRequestInterception|continueInterceptedRequest|\bfetch\s*\(/);
@@ -529,7 +682,8 @@ test('chromium capture reads only the owned document body and ignores posted sec
   h.bodies.set('r1', pdfBody());
   h.fire('Network.loadingFinished', {requestId: 'r1', encodedDataLength: bytes.length});
   assert.deepEqual([...await pending], [...bytes]);
-  assert.deepEqual(h.commands.map(command => command.method), ['attach', 'Network.enable', 'Fetch.enable', 'Network.getResponseBody', 'Fetch.disable']);
+  assert.deepEqual(h.commands.map(command => command.method), ['attach', 'Network.enable', 'Fetch.enable',
+    'Page.enable', 'Page.getFrameTree', 'Network.getResponseBody', 'Fetch.disable']);
   assert.equal(h.commands[0].protocol, '1.3');
   assert.equal(h.commands[0].target.tabId, 7);
   assert.equal(JSON.stringify(h.commands[1].params), JSON.stringify({
@@ -540,7 +694,9 @@ test('chromium capture reads only the owned document body and ignores posted sec
   assert.equal(JSON.stringify(h.commands[2].params), JSON.stringify({
     patterns: [{urlPattern: 'https://kad.arbitr.ru/*', resourceType: 'Document', requestStage: 'Response'}],
   }));
-  assert.equal(JSON.stringify(h.commands[3].params), JSON.stringify({requestId: 'r1'}));
+  assert.equal(JSON.stringify(h.commands[3].params), '{}');
+  assert.equal(JSON.stringify(h.commands[4].params), '{}');
+  assert.equal(JSON.stringify(h.commands[5].params), JSON.stringify({requestId: 'r1'}));
   assert.equal(JSON.stringify(h.commands).includes('SYNTHETIC-SECRET'), false);
   assert.equal(h.detached(), 1);
   assert.equal(h.listeners.event.size, 0);
@@ -573,6 +729,7 @@ test('chromium reads the original PDF before the viewer shell and continues it u
   h.fire('Fetch.requestPaused', {
     requestId: 'fetch-1',
     networkId: 'r1',
+    frameId: 'main',
     resourceType: 'Document',
     responseStatusCode: 200,
     request: hiddenRequest(PDF_URL),
@@ -598,7 +755,7 @@ test('chromium reports the viewer shell when neither observed body is a PDF', as
   h.bodies.set('fetch-1', shell);
   h.bodies.set('r1', shell);
   h.fire('Fetch.requestPaused', {
-    requestId: 'fetch-1', networkId: 'r1', resourceType: 'Document', responseStatusCode: 200,
+    requestId: 'fetch-1', networkId: 'r1', frameId: 'main', resourceType: 'Document', responseStatusCode: 200,
     request: {url: PDF_URL, method: 'GET'},
   });
   h.fire('Network.loadingFinished', {requestId: 'r1', encodedDataLength: shell.body.length});

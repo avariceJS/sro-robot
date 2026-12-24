@@ -2,9 +2,16 @@
 
 ## State
 
+Source candidate `0.3.16` keeps the same manifest permissions and origins.
+Chromium uses the existing debugger to observe a browser download event for
+the selected act when a binary response becomes a download. It does not
+request download-manager access or open files on disk. Qualify and publish
+the package separately from Office. Source version does not establish store
+approval or the version installed on staff devices.
+
 Production links to the unlisted [Chrome Web Store listing](https://chromewebstore.google.com/detail/gidpbdligakmphhjmnkndmhnemlppdhg),
-with version `0.3.14` observed in the store and test Chrome profile on
-2026-12-21. The URL is configured in the web-only systemd
+with version `0.3.15` observed on the public listing on 2026-12-24.
+The URL is configured in the web-only systemd
 drop-in `sro-robot-web.service.d/90-kad-helper-store.conf`. Carry that setting to
 replacement hosts and verify **Установить помощник КАД** on the authenticated
 KAD search page after activation. Store publication, production configuration and a Windows

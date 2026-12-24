@@ -131,6 +131,19 @@ docket and requested date for comparison in review. It does not create an
 automatic KAD receipt. Access barriers stop the list, and uncertain imports
 must be reconciled before the helper offers a manual repeat.
 
+### Selected PDF downloads (0.3.16 source)
+
+An unexpected response type can be a binary download, a viewer or an error
+page. A screenshot alone does not identify the response. For a selected
+HTTP 200 document, `application/octet-stream` and `application/x-pdf` require
+a PDF version header, a final cross-reference offset pointing to a table or
+stream object, and an end marker. In Chromium a cancelled navigation needs
+an additional matching browser download event and complete response bytes
+captured for that exact tab, frame, request, method and URL. The helper never
+initiates a second download or reads the downloads folder. If acquisition
+stops before transfer, check the browser's downloads for the selected PDF
+before downloading it manually. A browser download is never an Office receipt.
+
 ### Interrupted list searches (0.3.15 source)
 
 A missed status response permits one read of the same request in the same lane.

@@ -3,9 +3,18 @@
   const install = document.querySelector('#kad-helper-install');
   if (!status || !install) return;
 
-  const showInstall = () => { install.hidden = status.dataset.state !== 'unavailable'; };
-  showInstall();
-  new MutationObserver(showInstall).observe(status, {attributes: true, attributeFilter: ['data-state']});
+  const note = document.querySelector('.kad-background-note');
+  const update = () => {
+    install.hidden = status.dataset.state !== 'unavailable';
+    // Older store versions use this exact message before any import begins.
+    if (status.textContent === 'КАД вернул документ с неожиданным типом содержимого. Распознавание не запущено.' &&
+        !document.querySelector('#kad-receipt-recovery:not([hidden])')) {
+      status.textContent = 'Распознавание не запущено. Проверьте загрузки браузера. Если PDF нет, откройте выбранный акт в КАД и скачайте его. Загрузите PDF вручную.';
+    }
+    if (note) note.hidden = status.textContent.includes('Распознавание не запущено.');
+  };
+  update();
+  new MutationObserver(update).observe(status, {attributes: true, attributeFilter: ['data-state'], childList: true});
 
   if (!install.querySelector('[data-kad-store-link]')) return;
   let openedStore = false;
