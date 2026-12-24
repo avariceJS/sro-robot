@@ -223,6 +223,35 @@ class AssignmentPrintBoundaryTests(unittest.TestCase):
             self.assertEqual(route.fetch.call_count, 2, change)
             self.assertFalse(client._registry_assets)
 
+    def test_late_style_response_cannot_undo_a_completed_search_during_close(self):
+        client = AssignmentRegistryClient(b"{}")
+        client.page = Mock()
+        route = Mock()
+        route.request.url = _ORIGIN + "/form.css"
+        route.request.method, route.request.resource_type = "GET", "stylesheet"
+        route.request.is_navigation_request.return_value = False
+        route.fetch.return_value.status = 200
+        route.fulfill.side_effect = BrowserError("Route.fulfill: Response has been disposed")
+        with self.assertRaises(BrowserError):
+            client._guard_prepare_only_request(route)
+        client._ctx = Mock()
+        client._ctx.close.side_effect = lambda: client._guard_prepare_only_request(route)
+        client.__exit__(None, None, None)
+        self.assertEqual(route.fulfill.call_count, 1)
+        route.continue_.assert_not_called()
+        route.abort.assert_called_once_with("blockedbyclient")
+
+        # A route that was already fulfilling when close began may also lose
+        # its background response. A live tab must still surface that failure.
+        client = AssignmentRegistryClient(b"{}")
+        client.page = Mock()
+        def finish_during_close(**kwargs):
+            client.__exit__(None, None, None)
+            raise BrowserError("Route.fulfill: Response has been disposed")
+        route.fulfill.side_effect = finish_during_close
+        client._guard_prepare_only_request(route)
+        self.assertEqual(route.fulfill.call_count, 2)
+
     def test_registry_rejects_failed_initial_response_even_with_a_search_form(self):
         client = AssignmentRegistryClient(b"{}")
         client.page = Mock()

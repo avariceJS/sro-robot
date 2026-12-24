@@ -111,6 +111,7 @@ class AssignmentPrintClient(SroClient):
     _reject_redirects = False
     _read_timeout_ms = 12_000
     _navigation_timed_out = False
+    _closing = False
     _list_path = _LIST
     _card_path = _CARD
 
@@ -118,6 +119,12 @@ class AssignmentPrintClient(SroClient):
         super().__init__(cfg=Config(timeout_ms=12_000), prepare_only=True, session_state=session_state)
         self._post: tuple[str, str, str, str] | None = None
         self._print_fields = self._print_response = None
+
+    def __exit__(self, *exc):
+        # A late stylesheet may finish after DOMContentLoaded while Playwright
+        # is disposing the context's responses. Never forward it to a closing tab.
+        self._closing = True
+        return super().__exit__(*exc)
 
     def _receive(self, response, url, limit, *, title="Сведения о соответствии"):
         destination = ""
@@ -161,6 +168,8 @@ class AssignmentPrintClient(SroClient):
             return
         path = target.path.lower()
         if request.method == "GET":
+            if self._closing:
+                return route.abort("blockedbyclient")
             allowed = True
             if path == _EXPORT:
                 # Only _receive may retrieve the exact file named in our own print response.
@@ -179,10 +188,15 @@ class AssignmentPrintClient(SroClient):
                             self._navigation_timed_out = True
                         route.abort("blockedbyclient")
                         return
-                    if 300 <= response.status < 400 and response.status != 304:
+                    if self._closing or (300 <= response.status < 400 and response.status != 304):
                         route.abort("blockedbyclient")
                     else:
-                        route.fulfill(response=response)
+                        try:
+                            route.fulfill(response=response)
+                        except BrowserError as exc:
+                            if (not self._closing or request.is_navigation_request()
+                                    or "Response has been disposed" not in str(exc)):
+                                raise
                 else:
                     route.continue_()
                 return
