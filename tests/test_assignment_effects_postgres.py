@@ -10,8 +10,11 @@ import unittest
 from unittest.mock import Mock, patch
 from uuid import uuid4
 
+from alembic import command
+from alembic.config import Config
 from fastapi import BackgroundTasks, HTTPException
-from sqlalchemy import select
+from sqlalchemy import select, text
+from sqlalchemy.exc import DBAPIError
 
 from app.api import routes_assignment_documents as routes
 from app.db.base import session_scope
@@ -20,6 +23,7 @@ from app.services import assignment_catalog, assignments, auth
 from app.services import assignment_submission as submission
 from app.services.assignment_documents import DocumentError
 from app.settings import settings
+from sro_robot.config import ROOT
 from sro_robot.core.validators import valid_inn
 from sro_robot.platform.assignment_binding import Binding, DocumentBinding
 from tests.postgres_safety import assert_disposable_postgres
@@ -29,8 +33,12 @@ from tests.postgres_safety import assert_disposable_postgres
                      and os.environ.get("SRO_CASE_PACKAGE_TEST_DATABASE") == "1",
                      "requires the forward-only disposable PostgreSQL database")
 class AssignmentEffectsPostgresTests(unittest.TestCase):
-    def test_two_employees_cannot_claim_the_same_outgoing_document(self):
+    def setUp(self):
         assert_disposable_postgres()
+        self.assertEqual(settings.database_url, os.environ["DATABASE_URL"])
+        self.assertEqual(settings.migration_database_url, os.environ["DATABASE_URL"])
+
+    def test_two_employees_cannot_claim_the_same_outgoing_document(self):
         sent = Binding("ctrl_selector2", "15", "15", str(uuid4()))
         attempts = {}
         with session_scope() as db:
@@ -69,7 +77,6 @@ class AssignmentEffectsPostgresTests(unittest.TestCase):
             self.assertEqual(db.get(AssignmentSroEffect, keys[0]).outgoing_guid, sent.guid)
 
     def test_verified_delivery_and_recheck(self):
-        assert_disposable_postgres()
         with session_scope() as db:
             actor = auth.resolve_sro_user(db, f"synthetic-{uuid4().hex}")
             login = auth.new_login_session(db, actor.id, uuid4().hex)
@@ -85,6 +92,25 @@ class AssignmentEffectsPostgresTests(unittest.TestCase):
             for mode in ("normal", "refusal"):
                 with self.subTest(mode=mode):
                     self._deliver(actor, card, manager, mode)
+
+        def linked_receipts():
+            with session_scope() as db:
+                revision = db.scalar(text("SELECT version_num FROM alembic_version"))
+                effects = db.execute(select(AssignmentSroEffect.key, AssignmentSroEffect.incoming_guid,
+                                            AssignmentSroEffect.outgoing_guid).where(
+                    AssignmentSroEffect.user_id == actor.id,
+                    AssignmentSroEffect.incoming_guid.is_not(None),
+                ).order_by(AssignmentSroEffect.key)).all()
+                return revision, effects
+
+        before = linked_receipts()
+        self.assertEqual(len(before[1]), 2)
+        with self.assertRaises(DBAPIError) as failure:
+            command.downgrade(Config(str(ROOT / "alembic.ini")), "20261216_kad_failure_closure")
+        self.assertEqual(failure.exception.orig.sqlstate, "P0001")
+        self.assertEqual(failure.exception.orig.diag.message_primary,
+                         "Assignment document links require a forward migration")
+        self.assertEqual(linked_receipts(), before)
 
     def _deliver(self, actor, card, manager, mode):
         with session_scope() as db:
