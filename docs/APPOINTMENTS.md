@@ -657,21 +657,24 @@ Remote read-only checks covered the empty search, court, debtor, manager,
 outgoing field mapping and registration dialog. An archived card led to
 a registration with a distinct outgoing field and a debtor-only annotation.
 The document list can omit that outgoing value. The appointment and document
-cards both exposed Delete. A live isolated Office trial then created an
-unpublished archived refusal using an existing individual, a unique court
-and its own manually numbered test outgoing document. A fresh registry
-search verified the allocated assignment, fields and selector IDs. Office
-received the extract and cover, rendered both PDFs and returned the reviewed
-pair in a ZIP. After deleting the assignment first and then its document,
-both archive filters and the original document lookup returned no matches.
-The pilot used a temporary 60 s read timeout. Subsequent isolated trials
-used the bounded search below, two distinct individuals, multiple courts
-and paired incoming and outgoing test documents. Both selected IDs were
-verified after Save and their original searches returned no results after
-dependent-first cleanup. These trials did not qualify the
-deployed UI, automated delivery, hearing reminders or number allocation.
-Never infer that numbered forms, publication or manager notifications are
-reversible from this refusal.
+cards both exposed Delete.
+
+The isolated Office route exercised 50 unpublished archived refusals against
+the live registry across successive development revisions. The pilot used
+a temporary 60 s read timeout. The final 15 ran on `538d9532`. Independent
+registry reads verified the allocated IDs, fields and bindings for 39 cases
+using two individuals and 11 using one organization across 11 courts.
+Five outgoing references used the short name on the registered company card.
+When readback timed out after Save, checking the original claim recovered
+the same ID. Never submit a second Save to recover missing files.
+
+All 50 paired archives reproduced the two original Word documents and
+their PDFs byte for byte. Both archive filters and document lookups were
+empty after dependent-first cleanup of 50 assignments, 50 outgoing and
+19 incoming documents. A separate manual pilot was also removed. Keep
+the private operation ledger outside Git. This evidence covers neither
+the deployed UI nor live candidacy, eligibility numbering, publication,
+delivery or manager notifications.
 
 An all-period registry read shares 90 s across the initial GET and both
 archive searches. Allow up to 60 s per navigation or ordinary
