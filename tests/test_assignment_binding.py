@@ -322,7 +322,53 @@ class BindingTests(unittest.TestCase):
         ])
         with self.assertRaises(SroError):
             client._documents("№ 15", COMPANY, FIRM["inn"], DOCKET, outgoing=True)
+        client._lookup.return_value = client._lookup.return_value[:1]
+        with self.assertRaises(SroError):
+            client._documents("№ 15", COMPANY, FIRM["inn"], DOCKET, outgoing=True)
+        client._lookup.return_value = [("№:15.00/04.01.2099; В:; И:", GUID)]
+        for query in ("150", "0015", "15-2"):
+            with self.assertRaises(SroError):
+                client._documents(query, COMPANY, FIRM["inn"], DOCKET, outgoing=True)
         client._open.assert_not_called()
+
+    def test_incoming_court_order_requires_matching_initials_and_one_exact_case_for_review(self):
+        client = native.AssignmentBindingClient(b"{}")
+        client.page = Mock()
+        client._open = Mock()
+        client._lookup = Mock(return_value=[("№:131.00/; В:131; И:", "2" + GUID[1:]),
+                                            ("№:31.00/2.1.2099; В:13; И:", GUID)])
+        order = ("о принятии заявления о признании должника банкротом, №дела А99-123/99, "
+                 "Тестовая обл., должник: Тестов И.П., АУ: __")
+        values = dict(txt_doc_id2="31", ctrl_doc_date_txt_date="02.01.2099",
+                      ctrl_doc_date_create_txt_date="__.__.____", txt_doc_num_in="13", txt_doc_comment=order)
+
+        def locate(selector):
+            if selector.endswith("dd_doc_direct option:checked"):
+                return SimpleNamespace(text_content=lambda: "Входящий")
+            return SimpleNamespace(input_value=lambda: values[selector.removeprefix("#" + native._PREFIX)])
+
+        client.page.locator.side_effect = locate
+
+        def search():
+            return client._documents("13", "Тестов Иван Петрович", "111111111111", DOCKET, outgoing=False)
+
+        item, = search()
+        client._open.assert_called_once_with(native._ORIGIN + native._DOC + "?id=" + GUID)
+        self.assertEqual((item.debtor, item.incomplete, item.registration_only), ("Тестов И.П.", True, False))
+        self.assertEqual((item.date, item.document_date), ("02.01.2099", ""))
+        values.update(ctrl_doc_date_txt_date="2.1.2099", ctrl_doc_date_create_txt_date="1.1.2099",
+                      txt_doc_comment=order.replace("/99", "/2099").replace("И.П.", "И. П."))
+        self.assertEqual(search()[0].document_date, "1.1.2099")
+        for field in ("ctrl_doc_date_txt_date", "ctrl_doc_date_create_txt_date"):
+            with patch.dict(values, {field: "31.2.2099"}), self.assertRaisesRegex(SroError, "даты"):
+                search()
+        for bad in ("", "Тестов Иван Петрович", order.replace("И.П.", "И.К."), order.replace("Тестов", "Другой"),
+                    order.replace("/99", "/98"), order.replace("/99", "/1999"), order.replace("123", "124"),
+                    order.replace("А99", "А98"), order + "\nДолжник: Другой", order + "\nИНН 222222222222",
+                    order + "\nДата акта: 1.1.2099", order + "\n" + DOCKET, order.replace("АУ: __", "АУ: Другой")):
+            with self.subTest(bad=bad), patch.dict(values, txt_doc_comment=bad), self.assertRaisesRegex(
+                    SroError, "Входящий документ найден"):
+                search()
 
     def test_empty_suggestion_requires_exact_registration_and_live_document_verification(self):
         client = native.AssignmentBindingClient(b"{}")
@@ -374,6 +420,14 @@ class BindingTests(unittest.TestCase):
             values[field] = ""
             with self.assertRaises(SroError):
                 search()
+            client._lookup.return_value = [("№:9876.00/04.01.2099; В:; И:", GUID)]
+            with patch.dict(values, txt_doc_id2="9876"):
+                for actual in ("", "01234", "12340"):
+                    values[field] = actual
+                    with self.assertRaises(SroError):
+                        search()
+                values[field] = "№ 1234"
+                self.assertEqual(search()[0].registration, "9876")
 
     def test_document_candidates_check_live_date_number_direction_and_ownership(self):
         client = native.AssignmentBindingClient(b"{}")
@@ -1031,6 +1085,15 @@ class SubmissionTests(unittest.TestCase):
         self.assertEqual(single["incoming"][0]["number"], "")
         with self.assertRaisesRegex(self.routes.HTTPException, "номеру регистрации"):
             self.submit("submit", single["token"])
+        received = (replace(all_received[0], incomplete=True, debtor="Тестов И.П."),)
+        short = json.loads(self.submit("check").body)
+        self.assertEqual(short["result"], "choose")
+        self.assertTrue(short["incoming"][0]["incomplete"])
+        with self.assertRaisesRegex(self.routes.HTTPException, "инициалы"):
+            self.submit("submit", short["token"])
+        received = (replace(received[0], annotation="Другая аннотация"),)
+        with self.assertRaisesRegex(self.routes.HTTPException, "изменились"):
+            self.submit("submit", short["token"], incoming=0)
         client.prepare_new.assert_not_called()
         received, sent = all_received, all_sent
         result = json.loads(self.submit("submit").body)

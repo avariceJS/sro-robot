@@ -588,13 +588,14 @@
         courts.hidden = !payload.courts.length;
         for (const [name, group] of Object.entries(documents)) {
           const items = payload[name];
-          const needsChoice = items.length > 1 || (name === "incoming" && items.length && !items[0].number);
+          const needsChoice = items.length > 1 || (name === "incoming" && items[0]?.incomplete);
           group.hidden = !items.length;
           items.forEach((item, index) => {
             const label = [item.number ? "№ " + item.number : "Номер не указан",
               item.document_date && "от " + item.document_date,
               item.registration && "рег. № " + item.registration + (item.date ? " от " + item.date : ""),
-              item.debtor || "Должник не указан"];
+              item.debtor || "Должник не указан",
+              name === "incoming" && item.incomplete && "Сверьте должника и дело"];
             option(group.querySelector("[data-options]"), needsChoice ? name : null, index,
               label.filter(Boolean).join(" · "), item.url, "Открыть документ");
           });

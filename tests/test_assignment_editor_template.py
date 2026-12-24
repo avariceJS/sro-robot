@@ -128,7 +128,9 @@ class AssignmentEditorTemplateTests(unittest.TestCase):
                     route.fulfill(status=409, json={"detail": "Проверьте номер дела.", "url": url})
                 elif len(calls) == 4:
                     route.fulfill(json={"result": "choose", "token": "proof", "courts": ["/court1", "/court2"],
-                                        "addresses": ["", ""], "incoming": [], "outgoing": []})
+                                        "addresses": ["", ""], "outgoing": [],
+                                        "incoming": [dict(url="/document", number="13", registration="31",
+                                                          debtor="Тестов И.П.", incomplete=True)]})
                 elif len(calls) == 6:
                     route.fulfill(json={"result": "existing", "url": url})
                 else:
@@ -171,11 +173,14 @@ class AssignmentEditorTemplateTests(unittest.TestCase):
             verify.click()
             expect(save).to_be_visible()
             page.get_by_label("Запись 2").check()
+            save.click()
+            expect(page.locator("#assignment-bind-status")).to_have_text("Выберите входящий документ.")
+            page.get_by_label("Тестов И.П. · Сверьте должника и дело").check()
             self.assertEqual([call["action"] for call in calls], ["submit", "check", "check", "check"])
             save.click()
             expect(conflict).to_be_visible()
             self.assertEqual(calls[-1], {"scope": scope, "employee": 7, "action": "submit", "token": "proof",
-                                         "court": 1, "confirm_outgoing": False})
+                                         "court": 1, "incoming": 0, "confirm_outgoing": False})
             verify.click()
             expect(record).to_be_visible()
             expect(conflict).to_be_hidden()

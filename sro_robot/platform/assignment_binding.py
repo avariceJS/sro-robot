@@ -29,8 +29,15 @@ _CONTEXTS = {
 _CARD_PATHS = {_PERSON_CARD, _FIRM, _DOC, _CARD}
 _EMPTY = "00000000-0000-0000-0000-000000000000"
 _DOCUMENT_LABEL = re.compile(
-    r"№\s*:\s*(?P<registration>[^;/]+)/\s*(?P<date>\d{2}\.\d{2}\.\d{4})\s*;"
+    r"№\s*:\s*(?P<registration>[^;/]+)/\s*(?P<date>[^;]*);"
     r"\s*В\s*:\s*(?P<incoming>[^;]*);\s*И\s*:\s*(?P<outgoing>[^;]*)(?:;.*)?", re.I
+)
+_INCOMING_ORDER = re.compile(
+    r"(?:о назначении судебного заседания|об отложении судебного заседания|"
+    r"о принятии заявления о признании должника банкротом) *, *"
+    r"№ *дела +(?P<case>[аa][0-9]{1,3}-[0-9]+/(?:20)?[0-9]{2}) *, *"
+    r"[а-я-]+ (?:обл\.|край|ао|респ\.) *, *"
+    r"должник: *(?P<name>[а-я-]+ [а-я]\. *[а-я]\.) *, *ау: *__"
 )
 
 
@@ -40,6 +47,28 @@ def _key(text):
 
 def _number(text):
     return _key(text).removeprefix("№").strip()
+
+
+def _document_date(text):
+    if not re.fullmatch(r"[0-9]{1,2}\.[0-9]{1,2}\.[0-9]{4}", text):
+        raise ValueError
+    return datetime.strptime(text, "%d.%m.%Y").strftime("%d.%m.%Y")
+
+
+def _incoming_initials(annotation, debtor, docket, sole_proprietor):
+    """A single structured court order can be offered for explicit review only."""
+    order = _INCOMING_ORDER.fullmatch(_key(annotation))
+    if not order or not re.fullmatch(r"А[0-9]{1,3}-[0-9]+/20[0-9]{2}", docket):
+        return ""
+    if order["case"].upper().replace("A", "А") not in (docket, docket.replace("/20", "/")):
+        return ""
+    parts = _person_name(debtor, sole_proprietor).split()
+    if len(parts) != 3 or not all(re.fullmatch(r"[а-я]+(?:-[а-я]+)*", part) for part in parts):
+        return ""
+    surname, first, middle = parts
+    if order["name"].replace(". ", ".") != f"{surname} {first[0]}.{middle[0]}.":
+        return ""
+    return f"{surname.title()} {first[0].upper()}.{middle[0].upper()}."
 
 
 def _registration(text):
@@ -365,18 +394,28 @@ class AssignmentBindingClient(AssignmentRegistryClient):
         direction_key = "outgoing" if outgoing else "incoming"
         field = "txt_doc_num_out" if outgoing else "txt_doc_num_in"
         matches = []
+        ownership_issue = ""
 
         def value(key):
             return self.page.locator("#" + _PREFIX + key).input_value().strip()
 
-        for label, guid in self._lookup(control, number):
+        suggestions = self._lookup(control, number)
+        for label, guid in suggestions:
             row = _DOCUMENT_LABEL.fullmatch(label.strip())
             if not row:
                 raise SroError(f"{role} документ. Не удалось проверить формат подсказок СРОАрбитра.")
             # Empty В:/И: in a suggestion does not prove the card has no number.
-            # A registration hit only authorizes inspection of this exact card.
+            # Inspect a lone unlabeled result only when neither direction nor
+            # a partial registration explains it. Require the real reference below.
             reference = _number(row[direction_key])
-            if reference != number and (reference or _registration(row["registration"]) != _registration(number)):
+            registered = _registration(row["registration"])
+            registration_hit = registered == _registration(number)
+            reg_token = registered.removesuffix(".00")
+            if reference and reference != number:
+                continue
+            if not reference and not registration_hit and (
+                    len(suggestions) != 1 or row["incoming"].strip() or row["outgoing"].strip()
+                    or number in registered or reg_token in number):
                 continue
             self._open(_ORIGIN + _DOC + "?id=" + guid)
             direction = self.page.locator("#" + _PREFIX + "dd_doc_direct option:checked").text_content()
@@ -385,26 +424,38 @@ class AssignmentBindingClient(AssignmentRegistryClient):
             registration = value("txt_doc_id2")
             actual = _number(value(field))
             try:
-                datetime.strptime(date, "%d.%m.%Y")
+                date = _document_date(date)
+                listed_date = _document_date(row["date"].strip())
+                # Existing receipts include the original optional field spelling.
+                if document_date == "__.__.____":
+                    document_date = ""
                 if document_date:
-                    datetime.strptime(document_date, "%d.%m.%Y")
+                    _document_date(document_date)
             except ValueError:
-                raise SroError(f"{role} документ. Проверьте дату документа в СРОАрбитре.") from None
+                raise SroError(f"{role} документ. Проверьте даты регистрации и документа в СРОАрбитре.") from None
             if (_key(direction) not in {_key(role), _key(role[:-2] + "ие")}
-                    or (reference and actual != reference) or date != row["date"]
+                    or (reference and actual != reference) or date != listed_date
                     or not registration or _registration(registration) != _registration(row["registration"])):
                 raise SroError(f"{role} документ. Не совпали направление, номер или дата с карточкой.")
-            if actual and actual != number:
+            if actual != number and (actual or not registration_hit):
                 continue
             annotation = value("txt_doc_comment")
             evidence, owner = _document_evidence(annotation, debtor, inn, docket, firm_names=firm_names,
                                                   sole_proprietor=sole_proprietor, act_date=act_date)
             if evidence == "conflict" or (not outgoing and evidence != "verified"):
-                continue
+                owner = "" if outgoing or firm_names else _incoming_initials(annotation, debtor, docket, sole_proprietor)
+                if not owner:
+                    ownership_issue = ("Сверьте должника, ИНН, дело и дату акта в аннотации."
+                                       if evidence == "conflict" else
+                                       "В аннотации нужны должник и номер дела или ИНН.")
+                    continue
+                evidence = "incomplete"
             matches.append(DocumentBinding(control, number, label, guid, registration, date, owner, annotation,
                                             incomplete=evidence == "incomplete" or not actual,
                                             registration_only=not actual, document_date=document_date))
         if not matches:
+            if ownership_issue:
+                raise SroError(f"{role} документ найден. {ownership_issue}", code="document_missing")
             raise SroError(f"{role} документ не найден для этого назначения. "
                            "Сверьте номер документа, должника, ИНН и дело в СРОАрбитре.", code="document_missing")
         if len({b.guid.lower() for b in matches}) != len(matches):
@@ -521,7 +572,7 @@ class AssignmentBindingClient(AssignmentRegistryClient):
             if selected is None:
                 return None
         elif (len(courts) == len(outgoing_options) == 1 and len(incoming_options) <= 1
-              and not outgoing_options[0].incomplete and not any(b.registration_only for b in incoming_options)):
+              and not outgoing_options[0].incomplete and not any(b.incomplete for b in incoming_options)):
             selected = courts[0], incoming_options[0] if incoming_options else None, outgoing_options[0]
         else:
             raise SroError("Уточните реквизиты назначения.")

@@ -448,7 +448,7 @@ DATABASE_URL="$case_packages_url" APP_DEBUG=1 SRO_UPLOAD_DIR="$upload_dir" \
 SRO_TEST_POSTGRES=1 SRO_DISPOSABLE_DRILL=1 SRO_CASE_PACKAGE_TEST_DATABASE=1 \
 SRO_DRILL_CONTAINER_NAME="$container_name" \
   "$python_bin" -m unittest tests.test_kad_source_identity tests.test_mixed_intake_postgres \
-    tests.test_company_submission_postgres -v
+    tests.test_company_submission_postgres tests.test_assignment_effects_postgres -v
 
 kad_closure_signature() {
   docker exec "$container_name" psql -v ON_ERROR_STOP=1 -U postgres -d "$1" -Atc \

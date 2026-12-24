@@ -336,7 +336,7 @@ def assignment_bindings(
                     selection.court, selection.incoming, selection.outgoing)):
                 raise documents.DocumentError("Повторите выбор записей в СРОАрбитре.")
             clear = (len(courts) == 1 and len(incoming) <= 1 and len(outgoing) == 1
-                     and not (incoming and incoming[0].registration_only) and not outgoing[0].incomplete)
+                     and not (incoming and incoming[0].incomplete) and not outgoing[0].incomplete)
             addresses = () if clear else client.court_addresses(courts)
             if selection.action == "check":
                 check_snapshot()
@@ -375,6 +375,8 @@ def assignment_bindings(
             sent = selected(outgoing, selection.outgoing, "исходящий документ")
             if received and received.registration_only and selection.incoming is None:
                 raise documents.DocumentError("Подтвердите входящий документ по номеру регистрации.")
+            if received and received.incomplete and selection.incoming is None:
+                raise documents.DocumentError("Сверьте инициалы должника и выберите входящий документ.")
             if sent.incomplete and not selection.confirm_outgoing:
                 raise documents.DocumentError("Подтвердите исходящий документ.")
             return court, received, sent

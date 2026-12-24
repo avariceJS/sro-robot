@@ -577,7 +577,11 @@ from initials or ignore a conflicting INN or docket.
 Read the registration number, registration date, document date and separate
 directional number from each linked card. A native label can end with sender
 text or show empty В/И fields. An exact registration hit permits opening
-the card. A genuinely empty directional number requires an explicit choice.
+the card. A single result with both directions empty and no partial registration
+match may be inspected, but must then have the exact requested directional
+number on the card. Compare registration dates as calendar dates. Treat
+the empty date mask as absent only for the optional document date.
+A genuinely empty directional number requires an exact registration and an explicit choice.
 Never overwrite a contradictory reference with the registration number. **№ исходящий**
 is distinct from the registration number. A matching debtor and INN or
 docket can share one line. Normalize spacing and compare the entire remaining
@@ -585,7 +589,15 @@ name across line breaks after removing case, INN and explicitly labelled act
 dates. A second party or conflicting date stops the operation. Compare native
 selector GUIDs independently of hex case. Require one value per selector
 through selection, Save, readback and printing.
-Incoming documents still require positive ownership evidence.
+Incoming documents still require positive ownership evidence. The incoming
+order journal also uses a structured hearing or petition description with
+a region, a two-digit case year, a surname with initials and an empty AU
+slot. Offer this for explicit staff review only when the entire template
+matches the one 20xx docket and both initials of the verified person.
+Do not expand short years in free text, match companies by initials, or
+automatically select even one such document for a new assignment. Recheck
+its signed choice and the saved selector GUID. See `tests.test_assignment_binding`
+and `tests.test_assignment_editor_template`.
 
 An exact court label can identify multiple distinct records. Before Add,
 show links to the native cards. For two or three options, include the
@@ -613,6 +625,9 @@ The primary row retains the actual document GUIDs. Display receipts bind them
 to the current assignment and debtor revisions. Starting a new verification
 suspends the display receipt until exact readback succeeds. An unknown result
 cannot issue a second Add or Save. The same table reserves overlapping print numbers.
+The disposable PostgreSQL restore drill exercises competing outgoing claims
+and receipt recovery in both modes using an offline registry. See
+`tests.test_assignment_effects_postgres`.
 When replacing the Office database, retain old global eligibility number
 key digests in the web service's space-separated `SRO_ARCHIVED_PRINT_KEYS`
 setting. Include unresolved numbers. Never import the old assignment
