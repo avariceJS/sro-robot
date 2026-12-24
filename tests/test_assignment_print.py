@@ -1,3 +1,4 @@
+from contextlib import nullcontext
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
@@ -5,6 +6,7 @@ from urllib.parse import urlencode
 
 from playwright.sync_api import Error as BrowserError, TimeoutError as BrowserTimeout, sync_playwright
 
+from sro_robot.platform.assignment_binding import AssignmentBindingClient
 from sro_robot.platform.assignment_print import (
     AssignmentPrintClient,
     AssignmentRegistryClient,
@@ -196,7 +198,7 @@ class AssignmentPrintBoundaryTests(unittest.TestCase):
         def exercise(docket):
             client._guard_prepare_only_request(route)
             client._guard_prepare_only_request(route)
-            route.fetch.assert_called_once()
+            route.fetch.assert_called_once_with(max_redirects=0, timeout=20_000)
             self.assertEqual(route.fulfill.call_count, 2)
             request.url = url + "2"
             client._guard_prepare_only_request(route)
@@ -229,6 +231,101 @@ class AssignmentPrintBoundaryTests(unittest.TestCase):
             client.inspect_docket(_CASE)
         client.page.locator.assert_not_called()
         client.page.expect_navigation.assert_not_called()
+
+    def test_registry_uses_one_budget_for_open_active_and_archived_searches(self):
+        client = self.client = AssignmentRegistryClient(b"{}")
+        page = client.page = Mock()
+        page.url = url = _ORIGIN + _LIST
+        filters = {"archive": "0"}
+        page.locator.return_value.input_value.return_value = _CASE
+        page.locator.return_value.inner_text.side_effect = ["№"] + ["№", "Найдено записей: 0"] * 2
+        page.locator.return_value.evaluate_all.return_value = []
+        response = SimpleNamespace(status=200, request=SimpleNamespace(method="POST"))
+        page.expect_navigation.return_value = nullcontext(SimpleNamespace(value=response))
+        calls = []
+
+        def fetch(method, seconds):
+            fields = {"__EVENTTARGET": _SEARCH_TARGET, _SEARCH_FIELD: _CASE, _KIND_NAME: _CASE, **filters}
+            route = self.request(url, method, fields)
+            timeout = route.fetch.call_args.kwargs["timeout"]
+            if method == "POST":
+                route.fetch.assert_called_once_with(max_redirects=0, max_retries=0, timeout=timeout)
+            calls.append((method, timeout))
+            if seconds * 1000 > timeout:
+                raise BrowserTimeout("synthetic delayed registry response")
+            clock.monotonic.return_value += seconds
+            return SimpleNamespace(status=200, request=SimpleNamespace(method=method))
+
+        page.goto.side_effect = lambda *args, **kw: fetch("GET", 28)
+        page.locator.return_value.click.side_effect = lambda **kw: fetch("POST", 29)
+        with (
+            patch("sro_robot.platform.assignment_print.time") as clock,
+            patch.object(client, "_list_filters", return_value=filters),
+            patch.object(client, "is_logged_in", return_value=True),
+        ):
+            clock.monotonic.return_value = 100
+            self.assertEqual(client.inspect_docket(_CASE), "not_found")
+        self.assertEqual(calls, [("GET", 60_000), ("POST", 60_000), ("POST", 33_000)])
+        self.assertEqual(page.goto.call_args.kwargs["timeout"], 70_000)
+        for action in (page.expect_navigation, page.locator.return_value.click):
+            self.assertEqual([call.kwargs["timeout"] for call in action.call_args_list], [62_000, 33_000])
+        self.assertIsNone(client._registry_deadline)
+        self.assertEqual(client._read_timeout_ms, 20_000)
+
+    def test_registry_expiry_does_not_start_or_repeat_a_postback(self):
+        client = AssignmentRegistryClient(b"{}")
+        client.page = Mock()
+
+        def delayed_filters(*args, **kwargs):
+            clock.monotonic.return_value += 90
+            return {"archive": "1"}
+
+        with (
+            patch("sro_robot.platform.assignment_print.time") as clock,
+            patch.object(client, "_list_filters", side_effect=delayed_filters),
+            patch.object(client, "_inspect_lists", side_effect=lambda docket:
+                         client._search_list(docket, "kind", "Архивные")),
+        ):
+            clock.monotonic.return_value = 100
+            with self.assertRaises(SroError) as stopped:
+                client.inspect_docket(_CASE)
+        self.assertEqual(stopped.exception.code, "registry_timeout")
+        self.assertIsNone(client._registry_deadline)
+        self.assertIsNone(client._post)
+        client.page.expect_navigation.assert_not_called()
+        client.page.locator.assert_not_called()
+
+    def test_late_empty_archive_page_cannot_authorize_add(self):
+        client = AssignmentBindingClient(b"{}")
+        page = client.page = Mock(url=_ORIGIN + _LIST)
+        page.locator.return_value.input_value.return_value = _CASE
+        page.locator.return_value.inner_text.side_effect = ["№"] + ["№", "Найдено записей: 0"] * 2
+        response = SimpleNamespace(status=200, request=SimpleNamespace(method="POST"))
+        page.expect_navigation.return_value = nullcontext(SimpleNamespace(value=response))
+
+        def read_rows(script):
+            if page.expect_navigation.call_count == 2:
+                clock.monotonic.return_value += 91
+            return []
+
+        page.locator.return_value.evaluate_all.side_effect = read_rows
+        values = dict(workflow_mode="refusal", arbitration_court="Суд", case_date="01.01.2099",
+                      protocol_date="04.01.2099", protocol_number="9", protocol_item_number="2", outgoing_number="10")
+        with (
+            patch("sro_robot.platform.assignment_print.time") as clock,
+            patch.object(client, "_open_registry"),
+            patch.object(client, "_list_filters", return_value={"archive": "0"}),
+            patch.object(client, "is_logged_in", return_value=True),
+            patch.object(client, "_check_add_link", side_effect=AssertionError("Late result reached Add")),
+        ):
+            clock.monotonic.return_value = 100
+            with self.assertRaises(SroError) as stopped:
+                client.resolve(docket=_CASE, debtor="Тестов Иван", inn="111111111111", registration="", values=values)
+        self.assertEqual(stopped.exception.code, "registry_timeout")
+        self.assertEqual(page.expect_navigation.call_count, 2)
+        with self.assertRaises(SroError):
+            client.prepare_new(lambda step: self.fail("Unexpected Add"))
+        page.goto.assert_not_called()
 
     def test_registry_transport_timeout_survives_abort_only_for_the_main_navigation(self):
         for method, navigation in (("GET", True), ("POST", True), ("GET", False)):

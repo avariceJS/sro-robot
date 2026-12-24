@@ -18,7 +18,7 @@
           message.textContent = `Получаем документы: ${index + 1} из ${selected.length} дел.`;
           const forms = JSON.parse(input.dataset.forms);
           const response = await fetch(input.dataset.workdaySroUrl, {
-            method: 'POST', redirect: 'error', signal: AbortSignal.timeout(120_000),
+            method: 'POST', redirect: 'error', signal: AbortSignal.timeout(300_000),
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ forms, employee: Number(receive.dataset.employee) }),
           });

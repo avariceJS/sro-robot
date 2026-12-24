@@ -147,8 +147,11 @@ class AssignmentPrintClient(SroClient):
         suffix = ".pdf" if content.startswith(b"%PDF-") else ".docx"
         return title + suffix, content
 
+    def _fetch_timeout(self, request):
+        return self._read_timeout_ms
+
     def _fetch_get(self, route):
-        return route.fetch(max_redirects=0, timeout=self._read_timeout_ms)
+        return route.fetch(max_redirects=0, timeout=self._fetch_timeout(route.request))
 
     def _guard_prepare_only_request(self, route) -> None:
         request = route.request
@@ -201,7 +204,7 @@ class AssignmentPrintClient(SroClient):
                     return
                 try:
                     response = route.fetch(max_redirects=0, max_retries=0,
-                                           timeout=30_000 if printing else self._read_timeout_ms)
+                                           timeout=30_000 if printing else self._fetch_timeout(request))
                 except BrowserError as exc:
                     if isinstance(exc, BrowserTimeout) and request.is_navigation_request():
                         self._navigation_timed_out = True
@@ -250,18 +253,12 @@ class AssignmentPrintClient(SroClient):
         finally:
             self._post = None
 
-    def _open_registry(self) -> None:
-        response = self.page.goto(_ORIGIN + _LIST, wait_until="domcontentloaded")
+    def _open_registry(self, *, timeout=None) -> None:
+        response = self.page.goto(_ORIGIN + _LIST, wait_until="domcontentloaded", timeout=timeout)
         if not response or response.status != 200 or response.request.method != "GET":
             raise SroError("СРОАрбитр не открыл реестр назначений.")
         if not _official_url(self.page.url, _LIST) or not self.is_logged_in():
             raise SroError("Войдите в СРО-робот заново, чтобы подключить СРОАрбитр.")
-
-    def _open_search(self, docket: str) -> None:
-        self._open_registry()
-        if self.page.locator("#" + _SEARCH + "dd_type option:checked").inner_text().strip() != "№":
-            raise SroError("В СРОАрбитр недоступен поиск назначения по номеру дела.")
-        self.page.locator("#" + _SEARCH_FIELD).fill(docket, timeout=self._read_timeout_ms)
 
     def download(self, address: str, docket: str, form: str, *, byte_limit: int,
                  values: dict, selectors: dict[str, str]) -> tuple[str, bytes]:
@@ -314,11 +311,28 @@ class AssignmentRegistryClient(AssignmentPrintClient):
 
     _reject_redirects = True
     _read_timeout_ms = 20_000
+    _registry_fetch_ms = 60_000
+    _registry_deadline = None
     _opened = False
     _kind = None
     _filters = None
     _candidate_url = None
     _registry_assets = None
+
+    def _registry_timeout(self, limit_ms=None):
+        if limit_ms is None:
+            limit_ms = self.cfg.timeout_ms
+        if self._registry_deadline is None:
+            return limit_ms
+        remaining = int((self._registry_deadline - time.monotonic()) * 1000)
+        if remaining < 1:  # Playwright treats zero as no timeout.
+            raise BrowserTimeout("Registry search deadline expired")
+        return min(remaining, limit_ms)
+
+    def _fetch_timeout(self, request):
+        if self._registry_deadline is not None and request.is_navigation_request():
+            return self._registry_timeout(self._registry_fetch_ms)
+        return self._registry_timeout(self._read_timeout_ms)
 
     def _fetch_get(self, route):
         # Playwright routing disables Chromium's cache. Reuse only explicitly
@@ -401,10 +415,17 @@ class AssignmentRegistryClient(AssignmentPrintClient):
         if self._opened or not _DOCKET.fullmatch(docket) or normalize_case_number(docket) != docket:
             raise SroError("Проверьте номер дела и начните проверку заново.")
         self.page.set_default_navigation_timeout(self._read_timeout_ms + 10_000)
+        # The standalone check has 105 s. A submission (300 s) may search
+        # twice. Share 90 s across the initial GET and both one-shot POSTs.
+        self._registry_deadline = time.monotonic() + 90
         self._registry_assets = {}
         try:
-            return self._inspect_lists(docket)
+            result = self._inspect_lists(docket)
+            # Reading the final rows with evaluate_all has no Playwright timeout.
+            self._registry_timeout()
+            return result
         except BrowserError as exc:
+            self._candidate_url = None
             # A route.fetch timeout becomes a generic navigation error after abort.
             if not self._navigation_timed_out and not isinstance(exc, BrowserTimeout):
                 raise
@@ -412,11 +433,15 @@ class AssignmentRegistryClient(AssignmentPrintClient):
                            code="registry_timeout") from None
         finally:
             self._registry_assets = None
+            self._registry_deadline = None
 
     def _inspect_lists(self, docket):
-        self._open_search(docket)
+        self._open_registry(timeout=self._registry_timeout(self._registry_fetch_ms + 10_000))
         kind = "#" + _SEARCH + "dd_type"
-        self._kind = self.page.locator(kind).input_value()
+        if self.page.locator(kind + " option:checked").inner_text(timeout=self._registry_timeout()).strip() != "№":
+            raise SroError("В СРОАрбитр недоступен поиск назначения по номеру дела.")
+        self.page.locator("#" + _SEARCH_FIELD).fill(docket, timeout=self._registry_timeout(self._read_timeout_ms))
+        self._kind = self.page.locator(kind).input_value(timeout=self._registry_timeout())
         for archive in ("Не архивные", "Архивные"):
             result, address = self._search_list(docket, kind, archive)
             if result == "multiple" or (address and self._candidate_url):
@@ -431,21 +456,23 @@ class AssignmentRegistryClient(AssignmentPrintClient):
         # A partial response cannot establish that the visible results were replaced.
         self._post = (_ORIGIN + _LIST, _SEARCH_TARGET, _SEARCH_NAME, docket)
         try:
-            with self.page.expect_navigation(wait_until="domcontentloaded") as navigation:
+            timeout = self._registry_timeout(self._registry_fetch_ms + 10_000)
+            with self.page.expect_navigation(wait_until="domcontentloaded", timeout=timeout) as navigation:
                 self.page.locator(f'a[href="javascript:__doPostBack(\'{_SEARCH_TARGET}\',\'\')"]').click(
-                    timeout=self._read_timeout_ms + 10_000)
+                    timeout=timeout)
             response = navigation.value
         finally:
             self._post = None
-        self.page.locator("#" + _SEARCH_FIELD).wait_for(state="visible", timeout=self._read_timeout_ms)
+        search = self.page.locator("#" + _SEARCH_FIELD)
+        search.wait_for(state="visible", timeout=self._registry_timeout(self._read_timeout_ms))
         if (not response or response.request.method != "POST" or response.status != 200
                 or self.page.url != _ORIGIN + _LIST or not self.is_logged_in()
-                or self.page.locator(kind).input_value() != self._kind
-                or self.page.locator(kind + " option:checked").inner_text().strip() != "№"
-                or self.page.locator("#" + _SEARCH_FIELD).input_value() != docket
+                or self.page.locator(kind).input_value(timeout=self._registry_timeout()) != self._kind
+                or self.page.locator(kind + " option:checked").inner_text(timeout=self._registry_timeout()).strip() != "№"
+                or search.input_value(timeout=self._registry_timeout()) != docket
                 or self._list_filters(archive) != self._filters):
             raise SroError("СРОАрбитр не подтвердил поиск по этому номеру дела.")
-        text = self.page.locator("body").inner_text()
+        text = self.page.locator("body").inner_text(timeout=self._registry_timeout())
         totals = re.findall(r"(?m)^\s*Найдено записей:[ \t\xa0]*([0-9]{1,8})\s*$", text)
         links = self.page.locator('a[href*="assignment_card.aspx?" i]').evaluate_all(
             "(links) => links.map(link => [link.href, link.closest('tr')?.innerText || ''])"

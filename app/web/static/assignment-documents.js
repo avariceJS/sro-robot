@@ -180,7 +180,7 @@ if (sroPrint) {
         credentials: "same-origin",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ forms, employee: Number(sroPrint.dataset.employee) }),
-        signal: AbortSignal.timeout(120_000),
+        signal: AbortSignal.timeout(300_000),
       });
       const result = await response.json();
       const count = result.loaded?.length || 0;

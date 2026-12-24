@@ -641,11 +641,23 @@ Remote read-only checks covered the empty search, court, debtor, manager,
 outgoing field mapping and registration dialog. An archived card led to
 a registration with a distinct outgoing field and a debtor-only annotation.
 The document list can omit that outgoing value. The appointment and document
-cards both exposed Delete, which does not establish reversibility. The message
-schedule includes hearing reminders. Treat number allocation, automatic
-delivery and cleanup as unqualified. Do not issue live test writes without
-establishing their side effects. Add, selection postbacks
-and Save have synthetic coverage only. A live numbered request returned an
+cards both exposed Delete. A live isolated Office trial then created an
+unpublished archived refusal using an existing individual, a unique court
+and its own manually numbered test outgoing document. A fresh registry
+search verified the allocated assignment, fields and selector IDs. Office
+received the extract and cover, rendered both PDFs and returned the reviewed
+pair in a ZIP. After deleting the assignment first and then its document,
+both archive filters and the original document lookup returned no matches.
+The pilot used a temporary 60 s read timeout. It did not qualify the
+deployed UI, automated delivery, hearing reminders or number allocation.
+Never infer that numbered forms, publication or manager notifications are
+reversible from this refusal.
+
+An all-period registry read shares 90 s across the initial GET and both
+archive searches. Allow up to 60 s per navigation and reject late results
+before Add. A timeout never retries a POST. Both manual file retrieval
+clients allow 300 s for search, verification, download and conversion.
+See `tests.test_assignment_print`. A live numbered request returned an
 export redirect but failed URL validation. The original claims remain held.
 After read-only reconciliation, an explicitly authorized server-side reprint
 with its own durable claims returned a DOCX. The stored original matched the
