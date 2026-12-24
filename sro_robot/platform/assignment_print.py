@@ -232,12 +232,15 @@ class AssignmentPrintClient(SroClient):
         finally:
             self._post = None
 
-    def _open_search(self, docket: str) -> None:
+    def _open_registry(self) -> None:
         response = self.page.goto(_ORIGIN + _LIST, wait_until="domcontentloaded")
         if not response or response.status != 200 or response.request.method != "GET":
             raise SroError("СРОАрбитр не открыл реестр назначений.")
         if not _official_url(self.page.url, _LIST) or not self.is_logged_in():
             raise SroError("Войдите в СРО-робот заново, чтобы подключить СРОАрбитр.")
+
+    def _open_search(self, docket: str) -> None:
+        self._open_registry()
         if self.page.locator("#" + _SEARCH + "dd_type option:checked").inner_text().strip() != "№":
             raise SroError("В СРОАрбитр недоступен поиск назначения по номеру дела.")
         self.page.locator("#" + _SEARCH_FIELD).fill(docket, timeout=self._read_timeout_ms)

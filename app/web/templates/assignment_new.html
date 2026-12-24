@@ -3,6 +3,9 @@
 {% block content %}
 <section class="page-heading app-page-heading">
   <h1>Выберите карточку должника <span class="result-count">Всего {{ total }}</span></h1>
+  {% if sro_lookup_enabled and not source_task_id|default(none) %}
+  <a class="btn" data-variant="outline" href="{{ url_for('new_debtor_card_page') }}?from_sro=1">Найти должника в СРО по ИНН</a>
+  {% endif %}
 </section>
 <div class="panel app-worklist card-picker">
   {% if source_task_id|default(none) %}

@@ -17,11 +17,15 @@ from sro_robot.core.models import confidence_at_least
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, RedirectResponse
+from playwright.sync_api import Error as BrowserError
+from pydantic import BaseModel, Field
 from sqlalchemy import BigInteger, String, and_, func, literal, or_, select
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Bundle, Session, aliased, joinedload, load_only, selectinload
 
+from sro_robot.core.validators import valid_inn
+from sro_robot.platform.errors import SroError
 from sro_robot.platform.pages import ASSIGNMENT_LIST_PATH
 
 from ..db.base import get_session
@@ -826,12 +830,56 @@ def debtor_cards_page(
     )
 
 
+def _sro_lookup_enabled():
+    return not training.active() and person_submission.enabled()
+
+
+class DebtorLookup(BaseModel, extra="forbid"):
+    employee: int = Field(strict=True, ge=1)
+    entity_kind: str = Field(max_length=32)
+    inn: str = Field(pattern=r"^[0-9]{10}(?:[0-9]{2})?$")
+
+
+@router.post("/debtors/lookup-sro", name="lookup_sro_debtor")
+def lookup_sro_debtor(
+    query: DebtorLookup,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_session),
+):
+    require_form_employee(query.employee, user.id)
+    if not _sro_lookup_enabled():
+        raise HTTPException(403, "В этом режиме поиск в СРОАрбитре отключён.")
+    kind, inn = query.entity_kind, query.inn
+    if (kind not in assignments.ENTITY_CARD_FIELDS or len(inn) != (10 if kind == "legal_entity" else 12)
+            or len(set(inn)) < 2 or not valid_inn(inn)):
+        raise HTTPException(422, "Проверьте тип должника и контрольные цифры ИНН.")
+    local = select(DebtorCardDraft.id).where(
+        DebtorCardDraft.entity_kind == kind, DebtorCardDraft.inn == inn,
+    )
+    existing = db.scalar(local)
+    if existing is None:
+        with routes_assignment_documents._exclusive_sro(db, user) as (_, _, state, current):
+            try:
+                with routes_assignment_documents.AssignmentBindingClient(state) as client:
+                    result = client.lookup_debtor(inn, kind)
+            except SroError as exc:
+                raise HTTPException(409, str(exc)) from None
+            except BrowserError:
+                raise HTTPException(502, "СРОАрбитр не ответил. Повторите поиск позже.") from None
+            current()
+            existing = db.scalar(local)
+    if existing is not None:
+        result = {"existing": f"/debtors/{existing}"}
+    return JSONResponse(result, headers={"Cache-Control": "no-store"})
+
+
 @router.get("/debtors/new", name="new_debtor_card_page")
 def new_debtor_card_page(request: Request, user: User = Depends(current_user)):
     entity_kind = request.query_params.get("entity_kind", "person")
     if entity_kind not in assignments.ENTITY_CARD_FIELDS:
         entity_kind = "person"
     return templates.TemplateResponse(request, "debtor_card_new.html", {
+        "sro_lookup_enabled": _sro_lookup_enabled(),
         "user": user, "fields_by_kind": assignments.ENTITY_CARD_FIELDS,
         "entity_kinds": assignments.ENTITY_KINDS, "entity_kind": entity_kind,
         "values": {}, "error": "", "has_pending_values": False,
@@ -870,6 +918,7 @@ async def create_manual_debtor_card(
     except assignments.DuplicateDraft:
         db.rollback()
         return templates.TemplateResponse(request, "debtor_card_new.html", {
+            "sro_lookup_enabled": _sro_lookup_enabled(),
             "user": user, "fields_by_kind": assignments.ENTITY_CARD_FIELDS,
             "entity_kinds": assignments.ENTITY_KINDS, "entity_kind": entity_kind, "values": values,
             "has_pending_values": has_pending_values,
@@ -879,6 +928,7 @@ async def create_manual_debtor_card(
     except assignments.DraftNotReady as exc:
         db.rollback()
         return templates.TemplateResponse(request, "debtor_card_new.html", {
+            "sro_lookup_enabled": _sro_lookup_enabled(),
             "user": user, "fields_by_kind": assignments.ENTITY_CARD_FIELDS,
             "entity_kinds": assignments.ENTITY_KINDS, "entity_kind": entity_kind, "values": values,
             "error": str(exc), "has_pending_values": has_pending_values,
@@ -887,6 +937,7 @@ async def create_manual_debtor_card(
     except IntegrityError as exc:
         db.rollback()
         return templates.TemplateResponse(request, "debtor_card_new.html", {
+            "sro_lookup_enabled": _sro_lookup_enabled(),
             "user": user, "fields_by_kind": assignments.ENTITY_CARD_FIELDS,
             "entity_kinds": assignments.ENTITY_KINDS, "entity_kind": entity_kind, "values": values,
             "has_pending_values": has_pending_values,
@@ -1256,6 +1307,9 @@ def _render_debtor_card_page(
             ),
             "source_task_approved": source_task_approved,
             "firm_submission": card_entity_kind == "legal_entity" and assignments.submitted_firm_source(source_task),
+            "firm_lookup": (card_entity_kind == "legal_entity" and assignments.submitted_firm_source(source_task)
+                            and card_progress["state"] == "reconcile" and not source_assignment
+                            and tasks.needs_firm_lookup(source_task)),
             "direct_sro_review": direct_sro_review,
             "address_note": address_note,
             "source_review_token": tasks.review_token(source_task) if source_task is not None else "",
@@ -1712,6 +1766,7 @@ def new_assignment_page(
         request, db, statement, DebtorCardDraft, "/assignments/new", filters,
     )
     return templates.TemplateResponse(request, "assignment_new.html", {
+        "sro_lookup_enabled": _sro_lookup_enabled(),
         "user": user, "cards": cards, "query": query,
         "source_task": source_task,
         "source_task_id": source_task.id if source_task is not None else None,

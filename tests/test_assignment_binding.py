@@ -94,6 +94,38 @@ class BindingTests(unittest.TestCase):
                 self.assertEqual(native._document_evidence(text, "Тестов Иван", "111111111111", DOCKET),
                                  ("conflict", ""))
 
+    def test_debtor_lookup_reads_unique_exact_inn_and_only_requested_fields(self):
+        client = native.AssignmentBindingClient(b"{}")
+        client.page = Mock()
+        client._open_registry = Mock()
+        client._open = Mock()
+        inn = "123456789047"
+        values = dict(inn=inn, last_name="Тестов", first_name="Иван", middle_name="")
+        fields = {native.PERSON_SELECTORS[k]: v for k, v in values.items()}
+        client.page.locator.side_effect = lambda key: SimpleNamespace(input_value=lambda: fields[key])
+        client._lookup = Mock(return_value=[("9" + inn, "2" + GUID[1:]), ("ИНН " + inn, GUID)])
+        self.assertEqual(client.lookup_debtor(inn, "person"), {"values": values, "url": PERSON})
+        client._lookup.assert_called_once_with("ctrl_select_debtor", inn)
+        client._open.assert_called_once_with(PERSON)
+        self.assertEqual(client.lookup_debtor(inn, "sole_proprietor"),
+                         {"values": {"inn": inn, "debtor_name": "Тестов Иван"}, "url": PERSON})
+        fields = {native.FIRM_SELECTORS["firm_" + k]: v for k, v in dict(FIRM, kpp="").items()
+                  if k != "url"}
+        client._lookup.return_value = [(FIRM["inn"], GUID)]
+        self.assertEqual(client.lookup_debtor(FIRM["inn"], "legal_entity"), {
+            "values": dict(inn=FIRM["inn"], legal_name=FIRM["full_name"], short_name=FIRM["short_name"],
+                           ogrn="", kpp=""), "url": FIRM["url"],
+        })
+        fields[native.FIRM_SELECTORS["firm_inn"]] = "2000000004"
+        with self.assertRaises(SroError):
+            client.lookup_debtor(FIRM["inn"], "legal_entity")
+        client._open.reset_mock()
+        for rows in ([], [(inn + "9", GUID)], [(inn, GUID), (inn, "2" + GUID[1:])]):
+            client._lookup.return_value = rows
+            with self.assertRaises(SroError):
+                client.lookup_debtor(inn, "person")
+        client._open.assert_not_called()
+
     def test_receipt_guid_distinguishes_namesakes_without_an_inn(self):
         client = native.AssignmentBindingClient(b"{}")
         client.page = Mock()

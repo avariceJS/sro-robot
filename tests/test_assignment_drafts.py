@@ -9,7 +9,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 from urllib.parse import parse_qs, urlsplit
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.staticfiles import StaticFiles
 from fastapi.testclient import TestClient
 from fastapi.responses import JSONResponse, PlainTextResponse
@@ -829,6 +829,54 @@ class AssignmentDraftRouteTests(unittest.TestCase):
 
     def tearDown(self):
         self.client.close()
+
+    def test_sro_lookup_rejects_invalid_identity_and_disabled_modes_before_search(self):
+        api = routes_assignments
+        path = "/debtors/lookup-sro"
+        query = dict(employee=7, entity_kind="person", inn="123456789047")
+        with patch.object(api.person_submission, "enabled", return_value=True) as enabled:
+            for change, status in ((dict(employee=8), 409), (dict(employee=True), 422),
+                                   (dict(inn="123456789048"), 422), (dict(inn="1000000002"), 422),
+                                   (dict(entity_kind="other"), 422), (dict(url="https://invalid"), 422)):
+                self.assertEqual(self.client.post(path, json=dict(query, **change)).status_code, status)
+            with patch.object(api.training, "active", return_value=True):
+                self.assertEqual(self.client.post(path, json=query).status_code, 403)
+            enabled.return_value = False
+            self.assertEqual(self.client.post(path, json=query).status_code, 403)
+            self.assertNotIn("data-sro-lookup", self.client.get("/debtors/new").text)
+        self.db.scalar.assert_not_called()
+
+    def test_sro_lookup_checks_same_session_and_local_card_before_and_after_read(self):
+        api = routes_assignments
+        docs = api.routes_assignment_documents
+        query = dict(employee=7, entity_kind="person", inn="123456789047")
+        current = MagicMock()
+        with (patch.object(api.person_submission, "enabled", return_value=True),
+              patch.object(docs, "_exclusive_sro") as lease,
+              patch.object(docs, "AssignmentBindingClient") as browser):
+            self.assertIn("data-sro-lookup", self.client.get("/debtors/new").text)
+            lease.return_value.__enter__.return_value = (7, 8, b"{}", current)
+            lookup = browser.return_value.__enter__.return_value.lookup_debtor
+            lookup.return_value = {"values": {"inn": query["inn"]}, "url": "native"}
+            def search(*ids):
+                self.db.scalar.side_effect = ids
+                return self.client.post("/debtors/lookup-sro", json=query)
+            self.assertEqual(search(12).json(), {"existing": "/debtors/12"})
+            lease.assert_not_called()
+            self.assertEqual(search(None, 13).json(), {"existing": "/debtors/13"})
+            lookup.assert_called_once_with(query["inn"], "person")
+            current.assert_called_once()
+            response = search(None, None)
+            self.assertEqual(response.json(), lookup.return_value)
+            self.assertEqual(response.headers["cache-control"], "no-store")
+            current.side_effect = HTTPException(409, "session changed")
+            self.assertEqual(search(None).status_code, 409)
+            lookup.side_effect = api.BrowserError("private")
+            response = search(None)
+            self.assertEqual(response.status_code, 502)
+            self.assertNotIn("private", response.text)
+        self.db.add.assert_not_called()
+        self.db.commit.assert_not_called()
 
     def test_staff_switch_rejects_stale_card_and_assignment_mutations(self):
         for path in ("/debtors/new", "/debtors/5", "/debtors/5/related-person",

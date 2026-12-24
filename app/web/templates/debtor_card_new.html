@@ -7,16 +7,24 @@
 <div class="panel">
   {% if error %}<p class="field-warning" role="alert">{{ error }}</p>{% endif %}
   {% set labels = {"last_name":"Фамилия", "first_name":"Имя", "middle_name":"Отчество", "inn":"ИНН", "address":"Адрес", "address_kind":"Тип адреса", "case_number":"Номер дела", "court":"Арбитражный суд", "doc_date":"Дата документа", "doc_type":"Тип документа", "legal_name":"Полное наименование", "short_name":"Сокращённое наименование", "legal_form":"Организационная форма", "debtor_name":"ФИО индивидуального предпринимателя", "ogrn":"ОГРН", "ogrnip":"ОГРНИП", "kpp":"КПП"} %}
-  <form method="post" action="{{ url_for('create_manual_debtor_card') }}" class="form-grid office-fields" data-entity-kind-form data-entity-kind-pending="{{ 'true' if has_pending_values else 'false' }}" data-unsaved-guard data-unsaved-initially-dirty="{{ 'true' if has_pending_values else 'false' }}">
+  <form method="post" action="{{ url_for('create_manual_debtor_card') }}" class="form-grid office-fields" data-entity-kind-form{% if sro_lookup_enabled %} data-sro-lookup="{{ url_for('lookup_sro_debtor') }}"{% endif %} data-entity-kind-pending="{{ 'true' if has_pending_values else 'false' }}" data-unsaved-guard data-unsaved-initially-dirty="{{ 'true' if has_pending_values else 'false' }}">
     <input type="hidden" name="employee" value="{{ user.id }}">
     <input type="hidden" name="request_key" value="{{ request_key }}">
     <label>Тип должника<select class="select" name="entity_kind" data-entity-kind-select>{% for kind, label in entity_kinds.items() %}<option value="{{ kind }}" {% if kind == entity_kind %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
     {% for kind, field_names in fields_by_kind.items() %}<div class="form-grid office-form-wide" data-entity-kind-fields="{{ kind }}" {% if kind != entity_kind %}hidden{% endif %}>
-      {% for name in field_names %}
-      {% if loop.first %}<h2 class="office-form-heading">Реквизиты должника</h2>
-      {% elif name == 'address' %}<h2 class="office-form-heading">Адресные данные</h2>
+      {% set fields = values if kind == entity_kind else {} %}
+      <h2 class="office-form-heading">Реквизиты должника</h2>
+      {% if sro_lookup_enabled %}
+      <div class="filters office-form-wide">
+        <label>ИНН<input class="input" name="inn" inputmode="numeric" maxlength="2000" autocomplete="off" value="{{ fields.get('inn', '') }}"{% if kind == entity_kind and request is defined and request.query_params.get('from_sro') == '1' %} autofocus{% endif %}></label>
+        <button class="btn" data-variant="outline" type="button" data-sro-search>Найти в СРО по ИНН</button>
+        <span role="status"></span>
+      </div>
+      {% endif %}
+      {% for name in field_names if name != 'inn' or not sro_lookup_enabled %}
+      {% if name == 'address' %}<h2 class="office-form-heading">Адресные данные</h2>
       {% elif name == 'case_number' %}<h2 class="office-form-heading">Дело и судебный акт</h2>{% endif %}
-      {% set max_length = 64 if name == 'case_number' else 512 if name in ('last_name', 'first_name', 'middle_name', 'legal_name', 'debtor_name') else 2000 %}<label>{{ 'Адрес регистрации' if name == 'address' and kind == 'person' else labels[name] }}{% if name == 'address_kind' %}<select class="select" name="{{ name }}"><option value="" {% if not values.get("address_kind") %}selected{% endif %}>Не установлен</option><option value="registration" {% if values.get(name, '') == 'registration' %}selected{% endif %}>Регистрационный</option><option value="postal" {% if values.get(name, '') == 'postal' %}selected{% endif %}>Почтовый</option><option value="actual" {% if values.get(name, '') == 'actual' %}selected{% endif %}>Фактический</option></select>{% elif name in ('address', 'case_number', 'court') %}<textarea class="textarea" name="{{ name }}" rows="2" maxlength="{{ max_length }}">{{ values.get(name, '') }}</textarea>{% else %}<input class="input" name="{{ name }}" maxlength="{{ max_length }}" value="{{ values.get(name, '') }}" {% if (kind == 'person' and name in ('last_name', 'first_name')) or (kind == 'legal_entity' and name == 'legal_name') or (kind == 'sole_proprietor' and name == 'debtor_name') %}required{% endif %}>{% endif %}</label>{% endfor %}
+      {% set max_length = 64 if name == 'case_number' else 512 if name in ('last_name', 'first_name', 'middle_name', 'legal_name', 'debtor_name') else 2000 %}<label>{{ 'Адрес регистрации' if name == 'address' and kind == 'person' else labels[name] }}{% if name == 'address_kind' %}<select class="select" name="{{ name }}"><option value="" {% if not fields.get("address_kind") %}selected{% endif %}>Не установлен</option><option value="registration" {% if fields.get(name, '') == 'registration' %}selected{% endif %}>Регистрационный</option><option value="postal" {% if fields.get(name, '') == 'postal' %}selected{% endif %}>Почтовый</option><option value="actual" {% if fields.get(name, '') == 'actual' %}selected{% endif %}>Фактический</option></select>{% elif name in ('address', 'case_number', 'court') %}<textarea class="textarea" name="{{ name }}" rows="2" maxlength="{{ max_length }}">{{ fields.get(name, '') }}</textarea>{% else %}<input class="input" name="{{ name }}" maxlength="{{ max_length }}" value="{{ fields.get(name, '') }}" {% if (kind == 'person' and name in ('last_name', 'first_name')) or (kind == 'legal_entity' and name == 'legal_name') or (kind == 'sole_proprietor' and name == 'debtor_name') %}required{% endif %}>{% endif %}</label>{% endfor %}
     </div>{% endfor %}
     <div class="form-actions"><button class="btn" data-variant="outline" type="submit" name="action" value="cancel" formnovalidate>Отменить</button><button class="btn" data-variant="outline" type="submit" name="action" value="draft" formnovalidate>Сохранить черновик</button><button class="btn" data-variant="primary" type="submit" name="action" value="confirm">Подтвердить данные</button></div>
   </form>

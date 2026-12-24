@@ -128,6 +128,9 @@ class CompanySubmissionPostgreSQLTests(unittest.TestCase):
                         lookup.side_effect = None
                         external.return_value = (19, b"new-login")
                         self.assertIn("Сверить по ИНН", http.get(target).text)
+                        card_page = http.get(f"/debtors/{debtor.id}")
+                        self.assertIn(f'{target}#sro-preview">Сверить организацию по ИНН', card_page.text)
+                        self.assertNotIn("Проверить отправку в СРОАрбитр", card_page.text)
                         self.assertEqual(http.post(retry, data=retry_data()).status_code, 303)
                         nonce = enqueue.call_args.args[2]
                     jobs._prepare_sro_form_locked(task_id, actor.id, submission=nonce)

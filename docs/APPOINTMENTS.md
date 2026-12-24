@@ -12,6 +12,21 @@ An unresolved source without identifiers offers a link for comparison only.
 Rejected tentative debtor work and untouched rejected applicant drafts can
 yield to a new run. The old records remain available for history.
 
+## Starting from a registry debtor
+
+Use **Найти должника в СРО по ИНН** from a standalone appointment.
+Select the entity type and look up its INN. Office checks for a local card
+of the same type before and after the read. An existing card opens for review.
+Otherwise the staff session reads one exact native suggestion and rechecks
+the INN on its card. People and sole proprietors use the person register.
+The employee chooses the role. The lookup cannot establish entrepreneur
+status. Companies use the firm register. Ambiguous matches stop the lookup.
+
+Review the suggested fields and confirm the internal card before choosing
+**Создать назначение**. Lookup creates no record or receipt. Submission
+resolves the identifiers again against the reviewed values. Source-bound
+OCR and KAD appointments retain their own debtor selection and checks.
+
 ## From uploaded act to pending assignment
 
 Upload the act in the office workspace and open the OCR review. For a person in

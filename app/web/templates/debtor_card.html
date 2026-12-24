@@ -9,13 +9,15 @@
   </div>
   {% set check_source = not (direct_sro_review and card.preparation_state == 'reviewed') and source_assignment and (source_assignment.values|default({})).get('_kad_prepared') %}
   {% set person = card.entity_kind == 'person' %}
-  {% set show_source = card.source_task_id and (not check_source or rejected_preparation) %}
+  {% set show_source = card.source_task_id and (not check_source or rejected_preparation) and not firm_lookup %}
   {% if show_source or person or test_record or card_progress.record_url or card_progress.state == 'reconcile' %}
   <div class="record-links">
     {% if show_source %}<a href="{{ url_for('task_page', task_id=card.source_task_id) }}">Открыть источник карточки</a>{% endif %}
     {% if test_record %}<a href="{{ test_record }}">Открыть запись в СРО · TEST</a>
     {% elif card_progress.record_url %}
     <a href="{{ card_progress.record_url }}" target="_blank" rel="noopener">{{ 'Открыть найденную запись в СРОАрбитре' if card_progress.state == 'existing' else 'Открыть подтверждённую запись в СРОАрбитре' }}</a>
+    {% elif firm_lookup %}
+    <a class="btn" data-variant="primary" href="{{ url_for('task_page', task_id=source_task.id) }}#sro-preview">Сверить организацию по ИНН</a>
     {% elif card_progress.state == 'reconcile' %}
     <span class="field-warning" role="alert">Проверьте результат предыдущего действия в СРОАрбитре.</span>
     {% endif %}
@@ -145,7 +147,9 @@
     {% if card.preparation_state != "reviewed" %}
     <p class="field-warning">Перед созданием назначения подтвердите карточку должника.</p>
     {% endif %}
-    {% if firm_submission and not card_progress.record_url and not source_assignment %}
+    {% if firm_lookup %}
+    <p>Перед созданием назначения сверьте реквизиты организации с карточкой в СРОАрбитре.</p>
+    {% elif firm_submission and not card_progress.record_url and not source_assignment %}
     <a class="btn" data-variant="primary" href="{{ url_for('task_page', task_id=source_task.id) }}">Проверить отправку в СРОАрбитр</a>
     {% elif card.preparation_state == "reviewed" and firm_submission and card_progress.record_url and not source_assignment %}
     <form method="post" action="{{ url_for('create_assignment_after_sro_save', task_id=source_task.id) }}">

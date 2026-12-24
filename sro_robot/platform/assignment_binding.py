@@ -281,6 +281,51 @@ class AssignmentBindingClient(AssignmentRegistryClient):
             raise SroError("Не найден единственный управляющий с указанными ФИО и номером в реестре.")
         return matches[0]
 
+    def _debtor_by_inn(self, inn):
+        if not re.fullmatch(r"[0-9]{10}(?:[0-9]{2})?", inn):
+            raise SroError("Проверьте ИНН должника.")
+        return [Binding("ctrl_select_debtor", inn, text, guid)
+                for text, guid in self._lookup("ctrl_select_debtor", inn)
+                if re.search(rf"(?<!\d){inn}(?!\d)", text)]
+
+    def _person_fields(self):
+        return {key: self.page.locator(PERSON_SELECTORS[key]).input_value().strip()
+                for key in ("last_name", "first_name", "middle_name", "inn")}
+
+    def _firm_fields(self):
+        return {key: self.page.locator(FIRM_SELECTORS["firm_" + key]).input_value().strip()
+                for key in ("inn", "ogrn", "short_name", "full_name")}
+
+    def lookup_debtor(self, inn, entity_kind):
+        """Read a single exact registry card for review. Never open a blank."""
+        firm = entity_kind == "legal_entity"
+        if (self._opened or entity_kind not in ("person", "sole_proprietor", "legal_entity")
+                or len(inn) != (10 if firm else 12)):
+            raise SroError("Проверьте тип должника и ИНН.")
+        self.page.set_default_navigation_timeout(self._read_timeout_ms + 10_000)
+        self._open_registry()
+        matches = self._debtor_by_inn(inn)
+        if not matches:
+            raise SroError("Карточка с таким ИНН не найдена в СРОАрбитре. Проверьте ИНН.")
+        if len(matches) != 1:
+            raise SroError("По этому ИНН найдено несколько карточек. Сверьте их в СРОАрбитре.")
+        url = _ORIGIN + (_FIRM if firm else _PERSON_CARD) + "?id=" + matches[0].guid
+        self._open(url)
+        if firm:
+            values = self._firm_fields()
+            values["legal_name"] = values.pop("full_name") or values["short_name"]
+            values["kpp"] = self.page.locator(FIRM_SELECTORS["firm_kpp"]).input_value().strip()
+            complete = bool(values["legal_name"])
+        else:
+            values = self._person_fields()
+            complete = bool(values["last_name"] and values["first_name"])
+            if entity_kind == "sole_proprietor":
+                name = " ".join(values[k] for k in ("last_name", "first_name", "middle_name") if values[k])
+                values = {"inn": values["inn"], "debtor_name": name}
+        if not complete or values["inn"] != inn:
+            raise SroError("Проверьте имя или название и ИНН в карточке СРОАрбитра.")
+        return {"values": values, "url": url}
+
     def _participant(self, name, inn, *, ogrn="", firm_binding=None, sole_proprietor=False, person_url=""):
         person = len(inn) == 12 or bool(person_url)
         if person_url:
@@ -294,11 +339,9 @@ class AssignmentBindingClient(AssignmentRegistryClient):
                        for text, guid in self._lookup("ctrl_select_debtor", query)
                        if person_url.lower() == _ORIGIN + _PERSON_CARD + "?id=" + guid.lower()]
         else:
-            if not re.fullmatch(r"[0-9]{10}(?:[0-9]{2})?", inn) or (sole_proprietor and not person):
+            if sole_proprietor and not person:
                 raise SroError("Проверьте ИНН должника.")
-            matches = [Binding("ctrl_select_debtor", inn, text, guid)
-                       for text, guid in self._lookup("ctrl_select_debtor", inn)
-                       if re.search(rf"(?<!\d){inn}(?!\d)", text)]
+            matches = self._debtor_by_inn(inn)
         if len(matches) != 1:
             raise SroError("Не удалось однозначно найти карточку должника. Сверьте её в СРОАрбитре.")
         binding = matches[0]
@@ -307,15 +350,13 @@ class AssignmentBindingClient(AssignmentRegistryClient):
             raise SroError("Для этого ИНН выбрана другая карточка. Сверьте организацию в СРОАрбитре.")
         self._open(url)
         if person:
-            actual = " ".join(self.page.locator(PERSON_SELECTORS[k]).input_value().strip()
-                              for k in ("last_name", "first_name", "middle_name"))
-            if (_person_name(name, sole_proprietor) != _key(actual)
-                    or self.page.locator(PERSON_SELECTORS["inn"]).input_value().strip() != inn):
+            fields = self._person_fields()
+            actual = " ".join(fields[k] for k in ("last_name", "first_name", "middle_name"))
+            if _person_name(name, sole_proprietor) != _key(actual) or fields["inn"] != inn:
                 raise SroError("Не совпали имя или ИНН должника в СРОАрбитре.")
             return binding, ()
 
-        live = {k: self.page.locator(FIRM_SELECTORS["firm_" + k]).input_value().strip()
-                for k in ("inn", "ogrn", "short_name", "full_name")}
+        live = self._firm_fields()
         match = compare_firm({"url": url, **live}, inn=inn, ogrn=ogrn, full_name=name)
         if match == "conflict":
             raise SroError("Сверьте ИНН и ОГРН организации с карточкой в СРОАрбитре.")
