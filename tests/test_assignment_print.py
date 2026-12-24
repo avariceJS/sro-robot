@@ -114,7 +114,7 @@ class AssignmentPrintBoundaryTests(unittest.TestCase):
             cb_as_reject="on",
         ).items()}
         manager = panel + "ctrl_as_owner$h_in_doc"
-        selectors = {debtor: "selected", manager: "00000000-0000-0000-0000-000000000000"}
+        selectors = {debtor: "a1234567-1234-5678-1234-567890abcdef", manager: "00000000-0000-0000-0000-000000000000"}
         appointment = "ctl00$pContent$dt_as_date_ass"
         fields.update(selectors)
         fields[appointment] = ""
@@ -159,7 +159,7 @@ class AssignmentPrintBoundaryTests(unittest.TestCase):
                 with self.assertRaisesRegex(SroError, "изменились реквизиты"):
                     download()
             self.assertEqual(posted, [])
-            actual = fields
+            actual = {**fields, debtor: selectors[debtor].upper()}
             self.assertEqual(download(), (form + ".pdf", b"%PDF-test"))
             self.assertEqual(posted, [_CARD_URL])
             browser.close()

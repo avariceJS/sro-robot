@@ -12,7 +12,7 @@ from ..core.extract import document_dockets
 from ..core.firm_identity import company_name, compare_firm
 from .assignment_print import (
     AssignmentRegistryClient, _BUTTON, _CARD, _LIST, _ORIGIN, _PERSON_CARD, _PREFIX,
-    _card_url, _form_fields, assignment_print_fields,
+    _GUID, _card_url, _form_fields, _selected, assignment_print_fields,
 )
 from .errors import SroError
 from .pages import FIRM_SELECTORS, PERSON_SELECTORS
@@ -28,7 +28,6 @@ _CONTEXTS = {
 }
 _CARD_PATHS = {_PERSON_CARD, _FIRM, _DOC, _CARD}
 _EMPTY = "00000000-0000-0000-0000-000000000000"
-_GUID = re.compile(r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}", re.I)
 _DOCUMENT_LABEL = re.compile(
     r"№\s*:\s*(?P<registration>[^;/]+)/\s*(?P<date>\d{2}\.\d{2}\.\d{4})\s*;"
     r"\s*В\s*:\s*(?P<incoming>[^;]*);\s*И\s*:\s*(?P<outgoing>[^;]*)(?:;.*)?", re.I
@@ -70,7 +69,7 @@ def _rows(data):
             label, guid = pair["First"], pair["Second"]
             if not isinstance(label, str) or not _GUID.fullmatch(guid) or not guid.replace("-", "").strip("0"):
                 raise ValueError
-            rows.append((label, guid))
+            rows.append((label, guid.lower()))
     except (ValueError, KeyError, TypeError):
         raise SroError("Справочник СРОАрбитра вернул неполный или неоднозначный список.") from None
     return rows
@@ -106,9 +105,12 @@ class DocumentBinding(Binding):
 
 def _document_evidence(annotation, debtor, inn, docket, *, firm_names=(), sole_proprietor=False, act_date=""):
     """Distinguish a missing annotation from contradictory ownership evidence."""
+    # Pasted WebForms text can contain non-breaking spaces and mixed line
+    # endings. Keep line boundaries so a second debtor can never disappear.
+    annotation = re.sub(r"[^\S\n]+", " ", "\n".join(annotation.splitlines()))
     # Registration date belongs to the document. Compare the court date only
     # when the annotation explicitly labels it as such.
-    act = r"(?i)\bдата\s+судебного\s+акта\b"
+    act = r"(?i)\bдата\s+(?:судебного\s+)?акта\b"
     dated = act + r"[\s:—–-]*(\d{1,2}\.\d{1,2}\.\d{4})\b"
     dates = re.findall(dated, annotation)
     if len(dates) != len(re.findall(act, annotation)):
@@ -131,30 +133,15 @@ def _document_evidence(annotation, debtor, inn, docket, *, firm_names=(), sole_p
     # Accept a name and identifiers on the same line, in either order.
     remaining = re.sub(inn_pattern, "", remaining)
     remaining = re.sub(r"(?i)\b(?:номер\s+)?дел[ао]\b[ \t:№-]*(?=[,;\r\n]|$)", "", remaining)
-    label = r"(?i)\bдолжник\b(?:[ \t]*[:—–-]|[ \t]+|(?=\r?$))"
-    names = re.findall(label + r"[ \t]*([^\r\n]*)", remaining)
-    if len(re.findall(label, remaining)) > 1:
-        return "conflict", ""
-    if names and not names[0].strip() and re.sub(label, "", remaining).strip(" \t\r\n,;№"):
-        return "conflict", ""
-    name = (names[0] if names else remaining).strip(" \t\r\n,;№")
+    # Compare the entire remainder, including any continuation of the name.
+    # Removing only an introductory label leaves conflicting parties visible.
+    remaining = remaining.strip(" \n,;№")
+    name = re.sub(r"(?i)^должник\b(?: *[:—–-]| +|$)", "", remaining).strip(" \n,;№")
     if name and _person_name(name, sole_proprietor) != _person_name(debtor, sole_proprietor):
         # Aliases come exclusively from the company card checked in this run.
         if not firm_names or company_name(name) not in {company_name(n) for n in (debtor, *firm_names)} - {""}:
             return "conflict", ""
     return ("verified" if name and (cases or numbers) else "incomplete"), name
-
-
-def _selected(fields, expected):
-    for name, value in expected.items():
-        if value is None:
-            if name in fields:
-                return False
-            continue
-        posted = fields.get(name, [])
-        if len(posted) != 1 or posted[0].replace("\r\n", "\n") != value.replace("\r\n", "\n"):
-            return False
-    return True
 
 
 class ExistingAssignmentConflict(SroError):

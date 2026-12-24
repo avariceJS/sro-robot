@@ -42,9 +42,28 @@ PRINT_FORMS = {
     "refusal_extract": "Выписка из протокола_ОТКАЗ",
     "refusal_cover": "Сопроводительное письмо_ОТКАЗ",
 }
-_GUID_CARD = re.compile(r"\?id=[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.I)
+_GUID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.I)
+_GUID_CARD = re.compile(r"\?id=" + _GUID.pattern, re.I)
 _DOCKET = re.compile(rf"\b{CASE_NUMBER_TOKEN}\b", re.I)
 _BUTTON = re.compile(r"(?:^|[$_])btn", re.I)
+
+
+def _selected(fields, expected):
+    """WebForms may render selector GUIDs in a different hex case after postback."""
+    for name, value in expected.items():
+        if value is None:
+            if name in fields:
+                return False
+            continue
+        posted = fields.get(name, [])
+        if len(posted) != 1:
+            return False
+        if name.endswith("$h_in_doc") and _GUID.fullmatch(value):
+            if not _GUID.fullmatch(posted[0]) or posted[0].lower() != value.lower():
+                return False
+        elif posted[0].replace("\r\n", "\n") != value.replace("\r\n", "\n"):
+            return False
+    return True
 
 
 def assignment_print_fields(docket: str, values: dict) -> dict[str, str | bool]:
@@ -177,8 +196,7 @@ class AssignmentPrintClient(SroClient):
                     route.abort("blockedbyclient")
                     return
                 self._post = None
-                if printing and any(fields.get(name) != ([item] if item is not None else None)
-                                    for name, item in self._print_fields.items()):
+                if printing and not _selected(fields, self._print_fields):
                     route.fulfill(status=409, content_type="text/html", body="<html></html>")
                     return
                 try:

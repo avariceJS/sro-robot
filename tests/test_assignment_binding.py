@@ -86,6 +86,20 @@ class BindingTests(unittest.TestCase):
         self.assertNotEqual(native._registration("12 345,01"), native._registration("12345.00"))
         self.assertNotEqual(native._number("№ 12.00"), native._number("12"))
 
+    def test_pasted_labels_cannot_hide_a_second_debtor_or_conflicting_act_date(self):
+        def check(annotation):
+            return native._document_evidence(annotation, "Тестов Иван", "0", DOCKET, act_date="01.01.2099")[0]
+
+        base = "Должник\u00a0— Тестов Иван\r\nДело " + DOCKET
+        self.assertEqual(check(base + "\nДата акта: 1.1.2099"), "verified")
+        self.assertEqual(check(base + "\nДата акта: 2.1.2099"), "conflict")
+        self.assertEqual(check(base + "\u2028Должник=Другой Человек"), "conflict")
+        self.assertEqual(check("Должник: Тестов Иван\u2028Петрович\nДело " + DOCKET), "conflict")
+        self.assertEqual(check("Должник: Тестов\nИван\nДело " + DOCKET), "verified")
+        for separator in ("=", "\u2010", "\u00a0— ", "\u202f:\u202f", "\n", "\r", "\r\n", "\u2028"):
+            with self.subTest(separator=separator):
+                self.assertEqual(check(base + "\nДолжник" + separator + "Другой Человек"), "conflict")
+
     def test_unresolved_or_conflicting_case_cannot_hide_behind_confirmed_identity(self):
         for reference in ("А99-456-7/2099", "A99–456/99", "А99-123/99", "А99-456-7/99", "А99-123/2099-7",
                           "СИП-123/99", "Дело № 456/2099", "А99-123-7-6/2099", "А99‑456/2099",
@@ -1064,7 +1078,7 @@ class SubmissionTests(unittest.TestCase):
         court = native.Binding("ctrl_select_court", "Суд", "Суд", "2" + GUID[1:])
         client._lookup = Mock(return_value=[("Суд", GUID), ("Суд", court.guid)])
         participant = native.Binding("ctrl_select_debtor", "0", "Должник", "3" + GUID[1:])
-        document = native.DocumentBinding("ctrl_selector2", "15", "15", "4" + GUID[1:],
+        document = native.DocumentBinding("ctrl_selector2", "15", "15", "c" + GUID[1:],
                                           "101", "07.01.2099", "", "Должник:", True)
         client._participant = Mock(return_value=(participant, ()))
         client._documents = Mock(return_value=(replace(document, guid="5" + GUID[1:]), document))
@@ -1073,9 +1087,14 @@ class SubmissionTests(unittest.TestCase):
         bindings = (court, participant, document)
         expected = native._expected(bindings, native.assignment_fields(DOCKET, data["values"]))
         posted = {k: [value] for k, value in expected.items() if value is not None}
+        posted[document.hidden] = [document.guid.upper()]
+        self.assertEqual(native._rows([dict(First="15", Second=document.guid.upper())]), [("15", document.guid)])
         client._form_values = Mock(return_value=posted)
         self.assertEqual(client.resolve(**data), bindings)
         client.verify_saved(owned=URL)
+        posted[document.hidden].append(document.guid)
+        with self.assertRaises(SroError):
+            client.verify_saved(owned=URL)
         posted[document.hidden] = [GUID]
         with self.assertRaises(SroError):
             client.verify_saved(owned=URL)

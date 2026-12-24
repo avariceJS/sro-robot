@@ -580,7 +580,11 @@ text or show empty В/И fields. An exact registration hit permits opening
 the card. A genuinely empty directional number requires an explicit choice.
 Never overwrite a contradictory reference with the registration number. **№ исходящий**
 is distinct from the registration number. A matching debtor and INN or
-docket can share one line. Conflicting evidence stops the operation.
+docket can share one line. Normalize spacing and compare the entire remaining
+name across line breaks after removing case, INN and explicitly labelled act
+dates. A second party or conflicting date stops the operation. Compare native
+selector GUIDs independently of hex case. Require one value per selector
+through selection, Save, readback and printing.
 Incoming documents still require positive ownership evidence.
 
 An exact court label can identify multiple distinct records. Before Add,
