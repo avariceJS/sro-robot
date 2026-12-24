@@ -12,10 +12,12 @@ class Session extends EventEmitter {
   constructor(status = 200, retryAfter) { super(); this.status = status; this.retryAfter = retryAfter; this.commands = []; }
   async send(method, params) {
     this.commands.push({method, params});
+    if (method === 'Page.getFrameTree') return {frameTree: {frame: {id: 'main'}}};
     if (method === 'Page.navigate') queueMicrotask(() => {
+      this.emit('Network.requestWillBeSent', {type: 'Document', frameId: 'child', requestId: 'child', request: {url: URL, method: 'GET'}});
       this.emit('Network.requestWillBeSent', {type: 'Document', frameId: 'main', requestId: 'n1', request: {url: URL, method: 'GET'}});
       this.emit('Network.responseReceived', {type: 'Document', frameId: 'main', requestId: 'n1', response: {url: URL, status: this.status, mimeType: 'application/pdf', headers: {'Retry-After': this.retryAfter}}});
-      this.emit('Fetch.requestPaused', {requestId: 'f1', networkId: 'n1', resourceType: 'Document', responseStatusCode: this.status, request: {url: URL}});
+      this.emit('Fetch.requestPaused', {requestId: 'f1', networkId: 'n1', frameId: 'main', resourceType: 'Document', responseStatusCode: this.status, request: {url: URL, method: 'GET'}});
       this.emit('Network.loadingFinished', {requestId: 'n1', encodedDataLength: PDF.length});
     });
     if (method === 'Fetch.getResponseBody') return {body: PDF.toString('base64'), base64Encoded: true};
@@ -28,6 +30,7 @@ test('the offline adapter checks the browser HTML handoff for access blocks', as
   const session = new EventEmitter();
   const url = URL.replace('/Kad/PdfDocument/', '/Document/Pdf/');
   session.send = async method => {
+    if (method === 'Page.getFrameTree') return {frameTree: {frame: {id: 'main'}}};
     if (method === 'Network.getResponseBody') return {body: '<p>Request blocked</p>', base64Encoded: false};
     if (method === 'Page.navigate') {
       const request = {type: 'Document', frameId: 'main', requestId: 'n1'};

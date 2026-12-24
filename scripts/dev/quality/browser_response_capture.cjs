@@ -7,7 +7,7 @@ const crypto = require('node:crypto');
 const REPO = path.resolve(__dirname, '../../..');
 const MAX_BYTES = 25 * 1024 * 1024;
 const EVENTS = ['Network.requestWillBeSent', 'Network.responseReceived',
-  'Network.loadingFinished', 'Network.loadingFailed', 'Fetch.requestPaused'];
+  'Network.loadingFinished', 'Network.loadingFailed', 'Fetch.requestPaused', 'Page.downloadWillBegin'];
 const CODES = new Set(['invalid_pdf_url', 'pdf_redirect', 'aborted', 'pdf_timeout',
   'pdf_navigation_mismatch', 'pdf_handoff_mismatch', 'pdf_duplicate_request',
   'pdf_duplicate_response', 'pdf_post_redirect', 'challenge', 'rate-limited',
@@ -73,8 +73,7 @@ async function captureWithSession(session, url, {signal} = {}) {
   let finalURL = url, mainFrameId = null, cooldownSeconds = 60;
   const track = params => {
     if (params.type !== 'Document') return;
-    if (mainFrameId === null) mainFrameId = params.frameId;
-    if (params.frameId === mainFrameId && params.request?.url) finalURL = params.request.url;
+    if (mainFrameId && params.frameId === mainFrameId && params.request?.url) finalURL = params.request.url;
   };
   session.on('Network.requestWillBeSent', track);
   const rate = params => {
@@ -90,7 +89,12 @@ async function captureWithSession(session, url, {signal} = {}) {
   const disconnected = () => onDetach.fire({tabId});
   session.on('Disconnected', disconnected);
   const chrome = {debugger: {onEvent, onDetach, async attach() {}, async detach() {},
-    sendCommand(_target, method, params) { return session.send(method, params); }},
+    async sendCommand(_target, method, params) {
+      const result = await session.send(method, params);
+      // Use the same top-level frame as the helper for URL and cooldown tracking.
+      if (method === 'Page.getFrameTree') mainFrameId = result?.frameTree?.frame?.id;
+      return result;
+    }},
     tabs: {async update(_tab, options) {
       const result = await session.send('Page.navigate', {url: options.url});
       if (result.errorText && result.errorText !== 'net::ERR_ABORTED') throw Error('pdf_navigation');
