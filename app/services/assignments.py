@@ -40,7 +40,7 @@ from ..db.models import (
     Task,
     TaskStatus,
 )
-from . import kad_import
+from . import assignment_choices, kad_import
 from .fields import card_of, person_address_note, scenario_of, source_snils
 from . import tasks as task_service
 
@@ -1341,6 +1341,15 @@ def bind_applicant_assignment_debtor(
     if card is None or card.preparation_state != "reviewed":
         raise DraftNotReady("Выберите проверенную внутреннюю карточку должника")
     draft.debtor_card_id = card.id
+    # A document chosen for a different party must not turn into a free-text lookup.
+    if any(f"_{direction}_document" in (draft.values or {}) for direction in assignment_choices.DIRECTIONS):
+        values = dict(draft.values)
+        for direction in assignment_choices.DIRECTIONS:
+            if values.pop(f"_{direction}_document", None):
+                values[direction + "_number"] = ""
+        values.pop("outgoing_debtor_card_id", None)
+        draft.values = values
+        draft.status = "draft"
     if (draft.values or {}).get("outgoing_number"):
         draft.values = {**draft.values, "outgoing_debtor_card_id": str(card.id)}
     draft.updated_by_id = user_id
@@ -1974,6 +1983,23 @@ def update_assignment_draft(
                     raise DraftNotReady("Выберите управляющего из действующего справочника СРО")
                 normalized_values["practitioner_reference"] = practitioner["id"]
                 normalized_values["practitioner"] = practitioner["name"]
+    for direction in assignment_choices.DIRECTIONS:
+        choice = direction + "_choice"
+        key = f"_{direction}_document"
+        number = normalized_values[direction + "_number"]
+        if values.get(choice):
+            if not assignment.debtor_card or len(values[choice]) > 2048:
+                raise DraftNotReady("Выберите документ заново.")
+            signature = assignment_choices.signer(user_id, assignment, expected_version, direction,
+                                                   normalized_case, normalized_values["case_date"])
+            try:
+                normalized_values[key] = assignment_choices.read_choice(values[choice], number, signature)
+            except ValueError as exc:
+                raise DraftNotReady(str(exc)) from None
+        elif (choice not in values and current_values.get(key) and number == current_values[key]["number"]
+              and assignment.case_number == normalized_case
+              and normalized_values["case_date"] == current_values.get("case_date")):
+            normalized_values[key] = current_values[key]
     if normalized_values["outgoing_number"]:
         debtor_card_id = getattr(assignment, "debtor_card_id", None)
         if debtor_card_id is None:

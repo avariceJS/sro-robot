@@ -18,6 +18,7 @@ templates.env.globals["review_asset_versions"] = {
     for name in (
         "workspace-mode.js", "staff-controls.js", "field-source.js", "document-text.js", "kad-helper-launch.js",
         "kad-helper-status.js", "kad-pipeline.js", "kad-page-location.js", "kad-upload-comparison.js", "upload-batch.js", "upload-batch-work.js",
-        "ui-basecoat.js", "ui-tabs.js", "lucide.svg", "assignment-evidence.js", "assignment-documents.js", "assignment-workday.js", "mixed-batches.js", "app.css",
+        "ui-basecoat.js", "ui-tabs.js", "lucide.svg", "assignment-evidence.js", "assignment-document-picker.js",
+        "assignment-documents.js", "assignment-workday.js", "mixed-batches.js", "app.css",
     )
 }

@@ -291,3 +291,139 @@ class AssignmentEditorTemplateTests(unittest.TestCase):
         direct = dict(check, action="submit")
         self.assertEqual(calls, [check, check, direct, dict(direct, token="test-proof", court=1, incoming=1,
                                                             outgoing=0, confirm_outgoing=True), direct])
+
+    def test_journal_pickers_keep_exact_choices_and_ignore_late_or_conflicting_results(self):
+        draft, scope, _ = self.ready_editor()
+        draft.debtor_card.version = 4
+        draft.values.update(outgoing_number="701", incoming_number="403")
+        url = "https://sroarbitr.sro-service.ru/register/doc_card.aspx?id=11111111-1111-1111-1111-"
+        options = [
+            dict(number=f"70{i}", registration=f"{i+100}", date="02.12.2099",
+                 ticket=f"ticket-{i}", url=url + f"{i:012}")
+            for i in range(20)
+        ]
+        context = dict(
+            draft=draft, statuses={"ready_for_review": "Готово"},
+            registry=SimpleNamespace(scope=scope, docket=draft.case_number, groups={}),
+            document_lookup_url="/journal",
+            document_choices={"incoming": dict(options[0], number="403", token="prior"),
+                              "outgoing": {"token": "expired"}},
+        )
+        training = self.render_editor(**context, test_mode=True)
+        self.assertNotIn('data-lookup=', training)
+        self.assertNotIn('name="incoming_choice"', training)
+        rendered = self.render_editor(**context)
+        self.assertIn('name="incoming_choice" value="prior"', rendered)
+        calls, pending = [], []
+        static = Path(__file__).parents[1] / "app/web/static"
+
+        def respond(route):
+            request = route.request
+            if request.url.endswith("/assignment"):
+                route.fulfill(content_type="text/html; charset=utf-8", body=rendered)
+            elif request.url == "http://127.0.0.1/journal" and request.method == "POST":
+                data = request.post_data_json
+                calls.append(data)
+                if data["query"] == "71":
+                    pending.append(route)
+                elif data["query"] == "72":
+                    route.fulfill(status=409, json={"detail": "Обновите страницу назначения."})
+                elif data["query"] == "73":
+                    route.fulfill(json={"options": []})
+                elif "tickets" not in data:
+                    route.fulfill(json={"options": options, "limited": True})
+                else:
+                    rows = [dict(item, debtor="Тестовый должник", match="act", token="signed-" + item["ticket"])
+                            for item in options if item["ticket"] in data["tickets"]]
+                    for row in rows:
+                        if row["ticket"] == "ticket-0":
+                            row.update(match="conflict", token="", debtor="<b>Другой должник</b>")
+                        if data["direction"] == "incoming":
+                            row.update(match="incomplete")
+                    route.fulfill(json={"options": rows[::-1]})
+            else:
+                route.abort()
+
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch()
+            page = browser.new_page(offline=True, service_workers="block")
+            page.route("**/*", respond)
+            page.goto("http://127.0.0.1/assignment")
+            page.add_style_tag(path=static / "app.css")
+            page.add_script_tag(path=static / "staff-controls.js")
+            page.add_script_tag(path=static / "assignment-document-picker.js")
+            outgoing = page.locator("#assignment-outgoing-number")
+            incoming = page.locator("#assignment-incoming-number")
+            selected = page.locator('[name="outgoing_choice"]')
+            grid = page.locator("#assignment-outgoing-options")
+            rows = grid.get_by_role("row")
+            status = page.locator("#assignment-outgoing-status")
+            expect(page.locator('[name="incoming_choice"]')).to_have_value("prior")
+            expect(page.locator('[data-direction="incoming"] [data-document-selection] a')).to_have_attribute(
+                "href", options[0]["url"])
+            outgoing.focus()
+            expect(rows.nth(1)).to_have_class("is-matched")
+            expect(selected).to_have_value("expired")
+            outgoing.press("ArrowDown")
+            outgoing.press("ArrowDown")
+            outgoing.press("Tab")
+            expect(selected).to_have_value("expired")
+            expect(grid).to_be_hidden()
+            expect(outgoing).to_have_value("701")
+            self.assertEqual(calls[0]["query"], "701")
+            calls.clear()
+            outgoing.fill("7")
+            expect(selected).to_have_value("")
+            outgoing.fill("№ 70")
+            expect(rows.first).to_contain_text("Не совпадают реквизиты")
+            expect(rows.first.locator("b")).to_have_count(0)
+            expect(rows.first.get_by_role("link")).to_have_attribute("href", options[0]["url"])
+            expect(status).to_contain_text("первые 20")
+            self.assertEqual(calls[0], dict(employee=7, version=2, card_version=4, direction="outgoing",
+                                            query="70", docket=draft.case_number, act_date="09.12.2099"))
+            self.assertLess(sum(len(c.get("tickets", [])) for c in calls), 20)
+            outgoing.press("ArrowDown")
+            outgoing.press("Enter")
+            expect(selected).to_have_value("")
+            expect(outgoing).to_have_value("№ 70")
+            outgoing.press("ArrowDown")
+            outgoing.press("ArrowRight")
+            expect(outgoing).to_have_attribute("aria-activedescendant", "assignment-outgoing-options-1-1")
+            outgoing.press("Escape")
+            expect(grid).to_be_hidden()
+            expect(selected).to_have_value("")
+            outgoing.press("ArrowDown")
+            expect(rows.nth(1)).to_have_class("is-matched")
+            outgoing.press("ArrowDown")
+            outgoing.press("ArrowDown")
+            outgoing.press("Enter")
+            expect(outgoing).to_have_value("701")
+            expect(selected).to_have_value("signed-ticket-1")
+            expect(page.locator("#assignment-transfer")).to_be_hidden()
+            expect(page.locator('[data-direction="outgoing"] [data-document-selection] a')).to_have_attribute(
+                "href", options[1]["url"])
+            page.locator("#assignment-case-date").fill("10.12.2099")
+            expect(selected).to_have_value("")
+            expect(page.locator('[name="incoming_choice"]')).to_have_value("")
+            expect(page.locator("[data-document-selection] a[href]")).to_have_count(0)
+            incoming.fill("70")
+            last = page.locator("#assignment-incoming-options").get_by_role("row").last
+            last.scroll_into_view_if_needed()
+            expect(last).to_contain_text("Потребуется сверка")
+            expect(last).not_to_have_class("is-matched")
+            last.locator("strong").click()
+            expect(page.locator('[name="incoming_choice"]')).to_have_value("signed-ticket-19")
+            self.assertEqual(calls[-1]["direction"], "incoming")
+            self.assertTrue(all(len(c.get("tickets", [])) <= 5 for c in calls))
+            with page.expect_request(lambda r: r.url.endswith("/journal") and r.post_data_json["query"] == "71"):
+                incoming.fill("71")
+            expect(page.locator('[name="incoming_choice"]')).to_have_value("")
+            expect(page.locator("#assignment-incoming-status")).to_contain_text("Поиск")
+            outgoing.fill("73")
+            expect(status).to_contain_text("ничего не найдено")
+            pending[0].fulfill(json={"options": options})
+            expect(page.locator("#assignment-incoming-options")).to_be_hidden()
+            outgoing.fill("72")
+            expect(status).to_contain_text("Обновите страницу")
+            expect(outgoing).to_have_value("72")
+            browser.close()

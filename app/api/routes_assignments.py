@@ -35,7 +35,7 @@ from ..db.models import (
     TaskStatus, UploadTransportBatch, UploadTransportBatchItem,
     UploadTransportChunkReceipt, User,
 )
-from ..services import assignment_documents, assignment_submission, assignments, training_registry
+from ..services import assignment_choices, assignment_documents, assignment_submission, assignments, training_registry
 from ..services import case_packages
 from ..services import bulk, tasks, fields, kad_import, kad_operations, kad_review, person_submission
 from ..observability import request_id_from_scope
@@ -1996,6 +1996,8 @@ def _render_assignment_page(
         except assignment_documents.DocumentError as exc:
             registry_incomplete = str(exc)
     receipt = _assignment_receipts(db, [draft], user.id).get(draft.id)
+    lookup = (draft.debtor_card and not training.active() and person_submission.enabled()
+              and not draft.values.get("_kad_prepared"))
     return templates.TemplateResponse(
         request,
         "assignment.html",
@@ -2033,6 +2035,9 @@ def _render_assignment_page(
             ),
             "debtor_options_url": str(request.url_for("applicant_debtor_options", assignment_id=draft.id)),
             "bind_debtor_url": str(request.url_for("bind_applicant_debtor", assignment_id=draft.id)),
+            "document_lookup_url": (str(request.url_for("assignment_document_suggestions", assignment_id=draft.id))
+                                    if lookup else ""),
+            "document_choices": assignment_choices.editor_choices(draft, user.id, form_values) if lookup else {},
             "practitioner_options_url": str(request.url_for("assignment_practitioner_options", assignment_id=draft.id)),
             "court_lookup_url": str(request.url_for("assignment_court_lookup", assignment_id=draft.id)),
             "workflow_regions": assignments.WORKFLOW_REGIONS,
@@ -2169,6 +2174,11 @@ async def save_assignment_draft(
     except ValueError as exc:
         raise HTTPException(status_code=422, detail="Обновите страницу и повторите сохранение") from exc
     values = {name: str(form.get(name, "") or "") for name, _label in assignments.ASSIGNMENT_FIELDS}
+    if not training.active() and person_submission.enabled():
+        for direction in assignment_choices.DIRECTIONS:
+            key = direction + "_choice"
+            if key in form:
+                values[key] = str(form[key])
     form_status = str(form.get("status", "draft"))
     simulated = form.get("save_to_test") == "1"
     if simulated and not training.active():

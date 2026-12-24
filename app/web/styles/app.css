@@ -136,6 +136,31 @@
   .assignment-practitioner-options > li { @apply cursor-pointer break-words rounded px-3 py-2; }
   .assignment-practitioner-options > li:hover,
   .assignment-practitioner-options > [aria-selected="true"] { @apply bg-accent text-foreground; }
+  .assignment-doc-field > label { display: block; }
+  .assignment-doc-input { position: relative; }
+  .assignment-doc-field [data-document-selection] a { white-space: nowrap; }
+  .assignment-doc-options {
+    @apply absolute inset-x-0 z-10 mt-1 overflow-y-auto rounded-md border border-input bg-card p-1 shadow-lg;
+    max-height: min(45vh, 18rem);
+    overscroll-behavior: contain;
+  }
+  .assignment-doc-options [role=row] {
+    display: grid; grid-template-columns: minmax(0, 1fr) 2.25rem;
+    border-radius: .35rem; overflow-wrap: anywhere;
+  }
+  .assignment-doc-options [role=row] + [role=row] { margin-top: 3px; }
+  .assignment-doc-options [role=gridcell]:first-child { padding: .45rem .55rem; cursor: pointer; }
+  .assignment-doc-options [role=gridcell][aria-disabled=true] { cursor: default; }
+  .assignment-doc-options [role=gridcell]:hover,
+  .assignment-doc-options [aria-selected=true] {
+    outline: 2px solid var(--office-accent); outline-offset: -2px; border-radius: .35rem;
+  }
+  .assignment-doc-options strong { margin-right: .5rem; font-weight: 620; }
+  .assignment-doc-options span, .assignment-doc-options small { color: var(--office-muted); font-size: .8125rem; }
+  .assignment-doc-options small { display: block; }
+  .assignment-doc-options .is-matched { background: var(--success-bg); }
+  .assignment-doc-options .is-matched small { color: var(--success); }
+  .assignment-doc-options a { display: grid; place-items: center; height: 100%; font-size: 18px; }
 
   .review-fields { min-width: 0; font-size: 1rem; }
   .review-workspace h2 { font-size: 1.25rem; }

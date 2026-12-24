@@ -87,6 +87,16 @@ class BindingTests(unittest.TestCase):
         self.assertNotEqual(native._registration("12 345,01"), native._registration("12345.00"))
         self.assertNotEqual(native._number("№ 12.00"), native._number("12"))
 
+    def test_partial_document_results_allow_a_full_page_but_no_duplicate_ids(self):
+        rows = [dict(First=f"№:{i}/02.01.2099; В:; И:{i}", Second=f"{i:08x}" + GUID[8:])
+                for i in range(1, 22)]
+        self.assertEqual(len(native._rows(rows[:20], suggestions=True)), 20)
+        with self.assertRaises(SroError):
+            native._rows(rows[:20])
+        for invalid in (rows, [rows[9], dict(First="other", Second=rows[9]["Second"].upper())]):
+            with self.assertRaises(SroError):
+                native._rows(invalid, suggestions=True)
+
     def test_pasted_labels_cannot_hide_a_second_debtor_or_conflicting_act_date(self):
         def check(annotation):
             return native._document_evidence(annotation, "Тестов Иван", "0", DOCKET, act_date="01.01.2099")[0]
@@ -505,7 +515,7 @@ class BindingTests(unittest.TestCase):
         client._participant = Mock(return_value=(participant, ()))
         act_id, debtor_id = "3" + GUID[1:], "2" + GUID[1:]
         suggestions = [("№:32/03.01.2099; В:; И:15", debtor_id), ("№:15/03.01.2099; В:; И:", act_id)]
-        client._lookup = lambda control, query: (
+        client._lookup = lambda control, query, **kwargs: (
             [("Суд", "5" + GUID[1:])] if control == "ctrl_select_court" else suggestions
         )
         data = dict(docket=DOCKET, debtor="Тестов Иван", inn="0", registration=None,
@@ -528,10 +538,24 @@ class BindingTests(unittest.TestCase):
                 client.resolve(**data)
         selected = client.resolve(**data, choose=lambda courts, linked, incoming, sent: (courts[0], None, sent[1]))
         self.assertEqual(selected[-1].guid, debtor_id)
+        pin = dict(guid=debtor_id, number="15", registration="32,00", date="3.1.2099")
+        with patch.dict(data["values"], _outgoing_document=pin):
+            self.assertEqual(client.resolve(**data)[-1].guid, debtor_id)
+            for changes in (dict(guid=GUID), dict(registration="31"), dict(date="4.1.2099"),
+                            dict(number="015"), dict(date="31.2.2099")):
+                with patch.dict(pin, changes), self.assertRaises(SroError):
+                    client.resolve(**data)
+                self.assertIsNone(client._resolved)
+            with patch.dict(by_debtor, txt_doc_comment="Должник: Другой"), self.assertRaises(SroError):
+                client.resolve(**data)
         client.inspect_docket.return_value = "candidate"
         expected = native._expected(selected, native.assignment_fields(DOCKET, data["values"]))
         client._form_values = Mock(return_value={k: [v] for k, v in expected.items() if v is not None})
         self.assertEqual(client.resolve(**data), selected)
+        different = dict(guid=act_id, number="15", registration="15", date="03.01.2099")
+        with patch.dict(data["values"], _outgoing_document=different), self.assertRaises(
+                native.ExistingAssignmentConflict):
+            client.resolve(**data)
         with patch.dict(by_debtor, txt_doc_comment=""):
             self.assertEqual(client.resolve(**data)[-1].guid, debtor_id)
             client.verify_saved(owned=URL)
@@ -541,6 +565,35 @@ class BindingTests(unittest.TestCase):
         with patch.dict(by_debtor, txt_doc_comment="Должник: Другой"), self.assertRaises(
                 native.ExistingAssignmentConflict):
             client.resolve(**data)
+
+    def test_selected_incoming_checks_card_even_when_suggestion_has_no_directional_number(self):
+        client = native.AssignmentBindingClient(b"{}")
+        client.page = Mock()
+        client._open = Mock()
+        client._lookup = Mock(return_value=[("№:1234/04.01.2099; В:; И:", GUID),
+                                            ("№:1235/04.01.2099; В:15; И:", "2" + GUID[1:])])
+        fields = dict(txt_doc_id2="1 234,00", txt_doc_num_in="№ 15", ctrl_doc_date_txt_date="04.01.2099",
+                      ctrl_doc_date_create_txt_date="", txt_doc_comment="Должник: Тестов Иван, " + DOCKET)
+
+        def locate(selector):
+            if selector.endswith("dd_doc_direct option:checked"):
+                return SimpleNamespace(text_content=lambda: "Входящие")
+            return SimpleNamespace(input_value=lambda: fields[selector.removeprefix("#" + native._PREFIX)])
+
+        client.page.locator.side_effect = locate
+        pin = dict(guid=GUID, number="15", registration="1234.00", date="04.01.2099")
+
+        def search():
+            return client._documents(pin["number"], "Тестов Иван", "0", DOCKET, outgoing=False, selection=pin)
+
+        self.assertEqual(search()[0].guid, GUID)
+        client._open.assert_called_once_with(native._ORIGIN + native._DOC + "?id=" + GUID)
+        for changed in ("", "015"):
+            with patch.dict(fields, txt_doc_num_in=changed), self.assertRaises(SroError):
+                search()
+        with patch.dict(fields, txt_doc_num_in=""), patch.dict(pin, number="1234"):
+            item, = search()
+            self.assertTrue(item.registration_only and item.incomplete)
 
     def test_clean_database_respects_print_numbers_from_the_previous_office(self):
         db = Mock()
@@ -623,6 +676,11 @@ class BindingTests(unittest.TestCase):
         return "".join(html)
 
     def test_offline_browser_selects_second_identical_court_and_saves_owned_id_once(self):
+        sent = self.bindings[-1]
+        self.assertEqual(sent.control, "ctrl_selector2")
+        self.bindings = (*self.bindings[:-1], native.DocumentBinding(
+            sent.control, "15", "№:15/07.01.2099; В:; И:15", sent.guid, "15", "07.01.2099",
+            "Тестов Иван", "Должник: Тестов Иван, " + DOCKET, False, pinned=True))
         with sync_playwright() as pw:
             browser = pw.chromium.launch()
             page = browser.new_page(offline=True, service_workers="block")
@@ -647,6 +705,9 @@ class BindingTests(unittest.TestCase):
                         rows = [dict(First=row.label, Second=row.guid)]
                         if row.control == "ctrl_select_court":
                             rows.insert(0, dict(First=row.label, Second=GUID))
+                        if row.control == "ctrl_selector2":
+                            # A fresh full page may place the exact document last with identical labels.
+                            rows[:0] = [dict(First=row.label, Second=f"{i:08x}" + GUID[8:]) for i in range(1, 20)]
                         body = json.dumps(dict(d=rows))
                     elif req.url == URL:
                         fields = _form_fields(req.headers.get("content-type", ""), req.post_data_buffer)
@@ -678,6 +739,7 @@ class BindingTests(unittest.TestCase):
             page.route("**/*", handle)
             self.assertEqual(client.prepare_new(lambda step: events.append(step) is None,
                                                 lambda owned: events.append(("owned", owned))), URL)
+            self.assertFalse(client._choosing_pinned)
             selector_posts = [native._PREFIX + b.control + "_h_in_doc" for b in self.bindings]
             self.assertEqual(assets, {"form.js": 1, "form.css": 1, "private.js": 1 + len(selector_posts)})
             display = page.locator("#" + native._PREFIX + self.bindings[0].control + "_txt_in_doc")

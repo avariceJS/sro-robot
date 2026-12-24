@@ -131,6 +131,18 @@ keeps unsaved form entries. The exact original remains available to download.
    outgoing number to the selected debtor card in this assignment. The editor
    shows the saved number, case, act date and debtor together. Search by this
    number in **Назначения** to reopen the assignment.
+   In an editable assignment, type at least two characters in the incoming
+   or outgoing number field to search the corresponding SROArbitr journal.
+   Refine the number if the journal returns its limit of 20. The arrow opens
+   the original. Visible rows are checked in small batches. Green indicates
+   matching evidence. Incomplete matches require staff review. Conflicting,
+   unlinked or unreadable rows cannot be picked. Click the row or use the
+   arrow keys and Enter. Manual number entry remains available.
+   A pick pins the exact journal ID, registration, date and number when
+   saving the draft. Changing the number, docket or act date clears the
+   selection. An expired selection must be made again. Transfer rechecks the
+   pinned record in the native selector before use, even for repeated numbers.
+   Searching or picking alone never creates a document or submits the form.
    Keeping a saved outgoing number while changing the case or act date requires
    confirmation for the new particulars. A newly entered number saves with the
    current case and act details.

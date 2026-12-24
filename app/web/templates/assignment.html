@@ -201,13 +201,33 @@
     </section>
     <p data-normal-workflow-section><label for="assignment-practitioner-date">Дата назначения АУ</label><input class="input" id="assignment-practitioner-date" type="text" name="practitioner_appointment_date" maxlength="32" placeholder="ДД.ММ.ГГГГ" value="{{ form_values.get('practitioner_appointment_date', draft.values.get('practitioner_appointment_date', '') if mode != 'refusal' else '') }}" data-normal-workflow></p>
     <h2 class="office-form-heading" id="protocol-section">Документы и протокол</h2>
-    <p><label for="assignment-outgoing-number">Исходящий номер</label>
-      <input class="input" id="assignment-outgoing-number" type="text" name="outgoing_number" maxlength="2000" value="{{ form_values.get('outgoing_number', draft.values.get('outgoing_number', '')) }}" aria-describedby="assignment-outgoing-hint">
+    {% set lookup = document_lookup_url and draft.debtor_card and not test_mode %}
+    {% for direction, label in [('outgoing', 'Исходящий номер'), ('incoming', 'Входящий номер (если есть)')] %}
+    {% set field = direction ~ '_number' %}
+    {% set prefix = 'assignment-' ~ direction %}
+    {% set choice = (document_choices|default({})).get(direction) if lookup else none %}
+    <div class="assignment-doc-field"{% if lookup %} data-direction="{{ direction }}" data-lookup="{{ document_lookup_url }}" data-card-version="{{ draft.debtor_card.version }}"{% endif %}>
+      <label for="{{ prefix }}-number">{{ label }}</label>
+      <div class="assignment-doc-input">
+        <input class="input" id="{{ prefix }}-number" type="text" name="{{ field }}" maxlength="2000" value="{{ form_values.get(field, draft.values.get(field, '')) }}"
+               {% if lookup %}role="combobox" autocomplete="off" aria-autocomplete="list" aria-haspopup="grid" aria-expanded="false" aria-controls="{{ prefix }}-options" aria-describedby="{{ prefix }}-status" placeholder="Введите от двух символов"{% elif direction == 'outgoing' %}aria-describedby="assignment-outgoing-hint"{% endif %}>
+        {% if lookup %}
+        <small id="{{ prefix }}-status" role="status" class="muted"></small>
+        <div class="assignment-doc-options" id="{{ prefix }}-options" role="grid" aria-label="{{ label }} в СРОАрбитре" hidden></div>
+        {% endif %}
+      </div>
+      {% if lookup %}
+      <input type="text" hidden autocomplete="off" name="{{ direction }}_choice" value="{{ choice.token if choice else '' }}">
+      {% if choice and choice.token == 'expired' %}{% set choice = none %}{% endif %}
+      <small data-document-selection{% if not choice %} hidden{% endif %}>
+        <span>{% if choice %}Рег. № {{ choice.registration }} от {{ choice.date }}{% endif %}</span>
+        <a{% if choice %} href="{{ choice.url }}"{% endif %} target="_blank" rel="noopener noreferrer">Открыть в СРО ↗</a>
+      </small>
+      {% elif direction == 'outgoing' %}
       <small id="assignment-outgoing-hint">{{ 'Среди документов с этим номером сначала сверяем дело и дату определения, затем должника.' if draft.debtor_card else 'Сначала выберите проверенную карточку должника.' }}</small>
-    </p>
-    <p><label for="assignment-incoming-number">Входящий номер (если есть)</label>
-      <input class="input" id="assignment-incoming-number" type="text" name="incoming_number" maxlength="2000" value="{{ form_values.get('incoming_number', draft.values.get('incoming_number', '')) }}">
-    </p>
+      {% endif %}
+    </div>
+    {% endfor %}
     {% if outgoing_confirmation_target %}
     <p class="office-form-wide"><label><input id="assignment-confirm-outgoing" type="checkbox" class="input" name="outgoing_confirmation" value="{{ outgoing_confirmation_target }}"> Сверен исходящий номер для дела {{ form_values.case_number }} и акта от {{ form_values.case_date }}.</label></p>
     {% endif %}
@@ -332,4 +352,7 @@
   </nav>{% endif %}{% else %}<p>История пока отсутствует.</p>{% endif %}
 </details>
 <script src="{{ url_for('static', path='assignment-evidence.js') }}?v={{ review_asset_versions['assignment-evidence.js'] }}" defer></script>
+{% if document_lookup_url and draft.debtor_card and not test_mode %}
+<script src="{{ url_for('static', path='assignment-document-picker.js') }}?v={{ review_asset_versions['assignment-document-picker.js'] }}" defer></script>
+{% endif %}
 {% endblock %}

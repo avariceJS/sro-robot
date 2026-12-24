@@ -239,7 +239,10 @@ def document_scope(draft: AssignmentDraft, kind: str) -> str:
         card = draft.debtor_card
         scope.extend((draft.source_task_id, draft.debtor_card_id, card.version if card else None))
         scope.extend(values.get(key) or "" for key in _DOCUMENT_FIELDS)
-        # Preserve existing digests when neither optional field was supplied.
+        # Older drafts without picker choices retain their existing digests.
+        for key in ("_incoming_document", "_outgoing_document"):
+            if values.get(key):
+                scope.append((key, values[key]["guid"]))
         scope.extend((key, values[key]) for key in ("incoming_number", "practitioner_appointment_date")
                      if values.get(key))
     return sha256(json.dumps(scope, ensure_ascii=False).encode()).hexdigest()

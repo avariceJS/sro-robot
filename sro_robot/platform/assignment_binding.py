@@ -88,10 +88,11 @@ def _person_name(name, sole_proprietor):
     return name
 
 
-def _rows(data):
+def _rows(data, *, suggestions=False):
+    """A full page can prove presence of one selected ID, never uniqueness by number."""
     rows = []
     try:
-        if not isinstance(data, list) or len(data) >= 20:
+        if not isinstance(data, list) or len(data) > (20 if suggestions else 19):
             raise ValueError
         for item in data:
             pair = json.loads(item) if isinstance(item, str) else item
@@ -99,6 +100,8 @@ def _rows(data):
             if not isinstance(label, str) or not _GUID.fullmatch(guid) or not guid.replace("-", "").strip("0"):
                 raise ValueError
             rows.append((label, guid.lower()))
+        if suggestions and len({guid for _, guid in rows}) != len(rows):
+            raise ValueError
     except (ValueError, KeyError, TypeError):
         raise SroError("Справочник СРОАрбитра вернул неполный или неоднозначный список.") from None
     return rows
@@ -131,6 +134,7 @@ class DocumentBinding(Binding):
     registration_only: bool = False
     document_date: str = ""
     act_match: bool = False
+    pinned: bool = False
 
 
 def preferred_outgoing(options):
@@ -210,6 +214,7 @@ class AssignmentBindingClient(AssignmentRegistryClient):
     _get = _lookup_body = _action = _owned = _result = _resolved = _prepared = None
     _prepared_bindings = ()
     _suggestions = ()
+    _choosing_pinned = False
 
     def _guard_prepare_only_request(self, route):
         req = route.request
@@ -268,7 +273,7 @@ class AssignmentBindingClient(AssignmentRegistryClient):
             return
         if self._owned and route.request.url == _LOOKUP:
             try:
-                self._suggestions = _rows(response.json()["d"])
+                self._suggestions = _rows(response.json()["d"], suggestions=self._choosing_pinned)
             except (BrowserError, SroError, ValueError, KeyError, TypeError):
                 route.abort("blockedbyclient")
                 return
@@ -288,7 +293,7 @@ class AssignmentBindingClient(AssignmentRegistryClient):
             self._get = None
             self._reading_related = False
 
-    def _lookup(self, control, query):
+    def _lookup(self, control, query, *, suggestions=False):
         body = {"prefixText": query, "count": 20, "contextKey": _CONTEXTS[control]}
         self._lookup_body = body
         try:
@@ -297,7 +302,7 @@ class AssignmentBindingClient(AssignmentRegistryClient):
               body: JSON.stringify(body)})).json()).d""", [_LOOKUP, body])
             if self._lookup_body:
                 raise SroError("Поиск не подтверждён.")
-            return _rows(data)
+            return _rows(data, suggestions=suggestions)
         finally:
             self._lookup_body = None
 
@@ -403,7 +408,7 @@ class AssignmentBindingClient(AssignmentRegistryClient):
         return binding, (live["short_name"], live["full_name"])
 
     def _documents(self, number, debtor, inn, docket, *, outgoing, firm_names=(), sole_proprietor=False,
-                   act_date="", allow_legacy=False):
+                   act_date="", allow_legacy=False, selection=None):
         role = "Исходящий" if outgoing else "Входящий"
         control = "ctrl_selector2" if outgoing else "ctrl_selector1"
         number = _number(number)
@@ -417,7 +422,20 @@ class AssignmentBindingClient(AssignmentRegistryClient):
         def value(key):
             return self.page.locator("#" + _PREFIX + key).input_value().strip()
 
-        suggestions = self._lookup(control, number)
+        if selection is not None:
+            changed = f"{role} документ изменился или недоступен. Выберите документ заново."
+            if (not isinstance(selection, dict)
+                    or not all(isinstance(selection.get(k), str) and selection[k].strip()
+                               for k in ("guid", "number", "registration", "date"))
+                    or not _GUID.fullmatch(selection["guid"]) or selection["guid"] == _EMPTY
+                    or _number(selection["number"]) != number):
+                raise SroError(changed, code="document_missing")
+            suggestions = [(label, guid) for label, guid in self._lookup(control, number, suggestions=True)
+                           if guid.lower() == selection["guid"].lower()]
+            if len(suggestions) != 1:
+                raise SroError(changed, code="document_missing")
+        else:
+            suggestions = self._lookup(control, number)
         for label, guid in suggestions:
             row = _DOCUMENT_LABEL.fullmatch(label.strip())
             if not row:
@@ -431,7 +449,7 @@ class AssignmentBindingClient(AssignmentRegistryClient):
             reg_token = registered.removesuffix(".00")
             if reference and reference != number:
                 continue
-            if not reference and not registration_hit and (
+            if selection is None and not reference and not registration_hit and (
                     len(suggestions) != 1 or row["incoming"].strip() or row["outgoing"].strip()
                     or number in registered or reg_token in number):
                 continue
@@ -444,6 +462,9 @@ class AssignmentBindingClient(AssignmentRegistryClient):
             try:
                 date = _document_date(date)
                 listed_date = _document_date(row["date"].strip())
+                if selection is not None and (date != _document_date(selection["date"])
+                                              or registered != _registration(selection["registration"])):
+                    raise SroError(changed, code="document_missing")
                 # Existing receipts include the original optional field spelling.
                 if document_date == "__.__.____":
                     document_date = ""
@@ -461,7 +482,7 @@ class AssignmentBindingClient(AssignmentRegistryClient):
             evidence, owner = _document_evidence(annotation, debtor, inn, docket, firm_names=firm_names,
                                                   sole_proprietor=sole_proprietor, act_date=act_date, outgoing=outgoing)
             if evidence == "unlinked":
-                if not allow_legacy:
+                if not allow_legacy or selection is not None:
                     ownership_issue = "В аннотации нужны номер дела и дата акта либо имя, название или ИНН должника."
                     continue
                 evidence = "incomplete"
@@ -476,7 +497,7 @@ class AssignmentBindingClient(AssignmentRegistryClient):
             matches.append(DocumentBinding(control, number, label, guid, registration, date, owner, annotation,
                                             incomplete=evidence == "incomplete" or not actual,
                                             registration_only=not actual, document_date=document_date,
-                                            act_match=evidence == "act"))
+                                            act_match=evidence == "act", pinned=selection is not None))
         if not matches:
             if ownership_issue:
                 raise SroError(f"{role} документ найден. {ownership_issue}", code="document_missing")
@@ -533,6 +554,8 @@ class AssignmentBindingClient(AssignmentRegistryClient):
         manager = values.get("practitioner")
         outgoing, incoming = values["outgoing_number"], values.get("incoming_number")
         mode = values["workflow_mode"]
+        if "_incoming_document" in values and not incoming:
+            raise SroError("Проверьте номер выбранного входящего документа.")
         if (mode not in {"normal", "refusal"} or not debtor or not court or not (inn or person_url)
                 or (mode == "normal" and not (manager and manager.strip() and registration and registration.strip("0")))
                 or (mode == "refusal" and (manager or values.get("practitioner_appointment_date")
@@ -567,8 +590,12 @@ class AssignmentBindingClient(AssignmentRegistryClient):
         reading_saved = bool(self.candidate and not recheck_choice)
 
         def find_document(number, outgoing):
+            key = "_outgoing_document" if outgoing else "_incoming_document"
+            if key in values and values[key] is None:
+                raise SroError("Выберите документ заново.")
             try:
-                return self._documents(number, outgoing=outgoing, allow_legacy=reading_saved and outgoing, **ownership)
+                return self._documents(number, outgoing=outgoing, allow_legacy=reading_saved and outgoing,
+                                       selection=values.get(key), **ownership)
             except SroError as exc:
                 if reading_saved and exc.code == "document_missing":
                     self._existing_fields(courts, participant, fields,
@@ -639,6 +666,7 @@ class AssignmentBindingClient(AssignmentRegistryClient):
         if field.input_value().strip():
             raise SroError("Поле участника уже заполнено.")
         self._suggestions = ()
+        self._choosing_pinned = isinstance(binding, DocumentBinding) and binding.pinned
         self._lookup_body = dict(prefixText=binding.query, count=20, contextKey=_CONTEXTS[binding.control])
         try:
             field.fill(binding.query)
@@ -656,6 +684,7 @@ class AssignmentBindingClient(AssignmentRegistryClient):
             self._verify_fields(selected)
         finally:
             self._lookup_body = None
+            self._choosing_pinned = False
 
     def _form_values(self):
         return self.page.locator("form").first.evaluate("""form => {

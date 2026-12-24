@@ -12,6 +12,7 @@ from zipfile import ZipFile
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Form, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, RedirectResponse, Response
+from itsdangerous import BadData
 from pdf2image.exceptions import PDFInfoNotInstalledError, PDFPageCountError
 from playwright.sync_api import Error as BrowserError
 from pydantic import BaseModel, Field
@@ -25,6 +26,7 @@ from .. import training
 from ..db.base import SessionLocal, get_session
 from ..db.models import AssignmentDocument, AssignmentDraft, DebtorCardDraft, User
 from sro_robot.core.validators import normalize_case_number
+from sro_robot.platform import document_suggestions as journal
 from sro_robot.platform.assignment_print import (
     PRINT_FORMS, AssignmentPrintClient, AssignmentRegistryClient, PractitionerCardClient,
 )
@@ -34,7 +36,7 @@ from sro_robot.platform.assignment_binding import (
 from sro_robot.platform.eligibility_print import EligibilityPrintClient
 from sro_robot.platform.errors import SroError
 
-from ..services import assignment_documents as documents, auth
+from ..services import assignment_choices, assignments, assignment_documents as documents, auth
 from ..services import assignment_submission as submission, person_submission
 from ..services.sro_account_lock import SroAccountBusy, sro_account_lease
 from ..services.assignment_catalog import canonical_act_date, resolve_practitioner
@@ -48,6 +50,96 @@ from .params import DatabaseId
 router = APIRouter(prefix="/assignments/{assignment_id}/documents", tags=["internal-work"])
 _preview_slots = BoundedSemaphore(2)
 _sro_print_slots = BoundedSemaphore(2)
+
+
+class JournalSearch(BaseModel):
+    employee: int = Field(strict=True, ge=1)
+    version: int = Field(strict=True, ge=1)
+    card_version: int = Field(strict=True, ge=1)
+    direction: Literal["incoming", "outgoing"]
+    query: str = Field(min_length=2, max_length=120)
+    docket: str = Field(max_length=64)
+    act_date: str = Field(max_length=32)
+    tickets: list[Annotated[str, Field(min_length=1, max_length=2048)]] = Field(default_factory=list, max_length=5)
+
+
+_journal_slots = BoundedSemaphore(3)
+
+
+@router.post("/suggestions", name="assignment_document_suggestions")
+def assignment_document_suggestions(
+    assignment_id: DatabaseId, search: JournalSearch,
+    user: User = Depends(current_user), db: Session = Depends(get_session),
+):
+    require_form_employee(search.employee, user.id)
+    if training.active() or not person_submission.enabled():
+        raise HTTPException(403, "Поиск документов СРОАрбитра отключён.")
+    query = search.query.strip().removeprefix("№").strip()
+    if len(query) < 2 or not query.isprintable() or len(set(search.tickets)) != len(search.tickets):
+        raise HTTPException(422, "Введите не менее двух символов номера.")
+    draft = _require_assignment(db, assignment_id)
+    card = draft.debtor_card
+    if (not card or draft.version != search.version or card.version != search.card_version
+            or draft.values.get("_kad_prepared")):
+        raise HTTPException(409, "Карточка изменилась. Обновите страницу назначения.")
+    actor, login = user.id, user.sro_login
+    session, state = _active_staff(db, actor, login)
+    scope = (actor, draft, draft.version, search.direction, search.docket, search.act_date)
+    ticket = assignment_choices.signer(*scope, search=[session, query])
+    choice = assignment_choices.signer(*scope)
+    selected = []
+    if search.tickets:
+        try:
+            selected = [ticket.loads(t, max_age=600) for t in search.tickets]
+        except BadData:
+            raise HTTPException(409, "Повторите поиск документа.") from None
+        aliases = ()
+        if card.entity_kind == "legal_entity":
+            try:
+                identity = assignments.firm_registry_binding(db, card)
+            except assignments.DraftNotReady:
+                identity = None
+            if identity:
+                aliases = (identity["full_name"], identity["short_name"])
+        owner = dict(debtor=card.display_name, inn=card.inn or "", docket=normalize_case_number(search.docket),
+                     act_date=canonical_act_date(search.act_date) or "", firm_names=aliases,
+                     sole_proprietor=card.entity_kind == "sole_proprietor")
+    db.rollback()
+    if not _journal_slots.acquire(blocking=False):
+        raise HTTPException(503, "Поиск занят. Повторите через несколько секунд.")
+    try:
+        with sro_account_lease(actor, shared=True, wait_s=1):
+            if selected:
+                rows = journal.document_details(state, search.direction, selected, **owner)
+            else:
+                rows = journal.suggest_documents(state, search.direction, query)
+    except SroAccountBusy:
+        raise HTTPException(409, "Дождитесь завершения сохранения в СРОАрбитре.") from None
+    except SroError as exc:
+        raise HTTPException(409, str(exc)) from None
+    except (BrowserError, OSError, ValueError, TypeError, KeyError):
+        raise HTTPException(502, "Не удалось получить документы из СРОАрбитра.") from None
+    finally:
+        _journal_slots.release()
+    if _active_staff(db, actor, login)[0] != session:
+        raise HTTPException(409, "Сеанс СРОАрбитра изменился. Повторите поиск.")
+    fresh = _require_assignment(db, assignment_id)
+    if (fresh.version != search.version or not fresh.debtor_card
+            or fresh.debtor_card.version != search.card_version):
+        raise HTTPException(409, "Карточка изменилась. Обновите страницу назначения.")
+    options = []
+    for i, row in enumerate(rows):
+        option = {key: row[key] for key in ("number", "registration", "date")}
+        option["url"] = journal.document_url(row["guid"])
+        if selected:
+            reference = dict(selected[i], number=row["number"])
+            can_choose = row["match"] in ("act", "verified", "incomplete")
+            option.update(ticket=search.tickets[i], debtor=row["debtor"], match=row["match"],
+                          token=choice.dumps(reference) if can_choose else "")
+        else:
+            option["ticket"] = ticket.dumps(row)
+        options.append(option)
+    return JSONResponse(dict(options=options, limited=len(rows) == 20), headers={"Cache-Control": "private, no-store"})
 
 
 class SroFormSelection(BaseModel):
