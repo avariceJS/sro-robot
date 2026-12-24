@@ -1,6 +1,7 @@
 """Offline WebForms transport. No credentials, real records or network access."""
 
 from dataclasses import replace
+from datetime import timedelta
 from html import escape
 import json
 from types import SimpleNamespace
@@ -1215,15 +1216,85 @@ class SubmissionTests(unittest.TestCase):
         self.writer.prepare_new.assert_not_called()
         self.writer.save_prepared.assert_not_called()
 
+    def test_recheck_can_complete_a_recent_partial_save_until_the_first_number_claim(self):
+        routes = self.routes
+        engine = create_engine("sqlite://")
+        self.addCleanup(engine.dispose)
+        AssignmentSroEffect.__table__.create(engine)
+        self.db = self.enterContext(Session(engine))
+        get = self.db.get
+        self.patch(self.db, "get").side_effect = lambda model, *args, **opts: (
+            self.user if model == routes.User else get(model, *args, **opts))
+        self.patch(routes, "SessionLocal").return_value.__enter__.return_value = self.db
+        self.patch(routes.training, "active").return_value = False
+        self.patch(routes, "_require_current")
+        self.patch(routes, "resolve_practitioner").return_value = self.manager
+        self.patch(routes.documents, "document_scope").return_value = "b" * 64
+        self.writer.prepare_new.side_effect = lambda authorize, on_owned: authorize("add") and on_owned(URL)
+        self.writer.save_prepared.side_effect = lambda authorize: authorize("save") and URL
+        self.reader.candidate = URL
+        self.browser.return_value.__enter__.side_effect = [self.writer, self.reader, self.reader, self.reader]
+        files = {}
+        self.patch(routes, "_file").side_effect = lambda db, aid, kind: files.get(kind)
+
+        def receive(db, user, aid, docket, forms, *args, **kwargs):
+            slot = "cover" if files else "extract"
+            self.assertEqual([form.kind for form in forms], [slot] if files else ["extract", "cover"])
+            files[slot] = SimpleNamespace(version=1, scope_digest="b" * 64, reviewed_at=None, valid_through=None,
+                                          case_check="matched", uploaded_at=1, filename=slot, pdf=b"pdf", original_docx=None)
+            return {"loaded": [slot], "errors": {} if slot == "cover" else {"cover": "timeout"}}, 200
+
+        def issue(*args):
+            self.assertTrue(args[4](175, 1))
+            raise SroError("lost")
+
+        self.patch(routes, "_receive_forms").side_effect = receive
+        download = self.patch(routes, "EligibilityPrintClient").return_value.__enter__.return_value.download_numbered
+        download.side_effect = issue
+
+        def collect(action):
+            self.assertEqual(self.submit(action), {"result": "saved", "url": URL})
+            task = self.background.tasks.pop()
+            task.func(*task.args, **task.kwargs)
+
+        collect("submit")
+        self.assertEqual(set(files), {"extract"})
+        download.assert_not_called()
+        scope = submission.effect_scope(self.scope, self.reader.resolve.return_value)
+
+        def permitted(actor=1, session=1, effect=scope, address=URL):
+            return submission.can_resume_collection(self.db, self.draft, actor, session, effect, address)
+
+        self.assertTrue(permitted())
+        self.assertFalse(permitted(actor=2))
+        self.assertFalse(permitted(session=2))
+        self.assertFalse(permitted(effect="c" * 64))
+        self.assertFalse(permitted(address=PERSON))
+        with patch.object(self.draft, "version", 2):
+            self.assertFalse(permitted())
+        key = submission.digest("assignment-forms", submission._readback_key(self.draft))
+        self.db.get(AssignmentSroEffect, key).confirmed_at -= timedelta(minutes=11)
+        self.db.flush()
+        self.assertFalse(permitted())
+        self.db.rollback()
+        collect("check")
+        self.assertEqual(set(files), {"extract", "cover"})
+        download.assert_called_once()
+        self.assertFalse(permitted())
+        collect("check")
+        download.assert_called_once()
+        self.writer.save_prepared.assert_called_once()
+
     def test_confirmed_collection_claims_proposed_number_once_even_when_response_is_lost(self):
         routes = self.routes
         self.patch(submission, "assignment_receipts").return_value = {
-            aid: {"state": "saved", "url": URL} for aid in (1, 2)
+            aid: {"state": "saved", "url": URL} for aid in (1, 2, 3)
         }
         self.patch(routes, "SessionLocal").return_value.__enter__.return_value = self.db
         self.patch(routes.training, "active").return_value = False
         current = SimpleNamespace(version=1, scope_digest="b" * 64, reviewed_at=None, valid_through=None,
-                                  case_check="matched")
+                                  case_check="matched", uploaded_at=1, filename="form.docx",
+                                  original_docx=b"source", pdf=b"converted")
         self.patch(routes, "_file").side_effect = lambda db, aid, kind: None if kind == "eligibility" else current
         self.patch(routes.documents, "document_scope").return_value = "b" * 64
         self.patch(routes, "_require_current")
@@ -1268,6 +1339,8 @@ class SubmissionTests(unittest.TestCase):
 
             def success(name, registration, first, copies, authorize, limit):
                 self.assertTrue(authorize(124, 1))
+                current.version += 1
+                current.reviewed_at = True
                 return "official.pdf", b"official"
 
             download.side_effect = success
@@ -1277,6 +1350,19 @@ class SubmissionTests(unittest.TestCase):
             store.assert_called_once_with(self.db, 1, 2, "eligibility", "b" * 64, "0", prepare.return_value)
             for key in submission.print_keys(2, 124, 1):
                 self.assertIsNotNone(receipts.get(AssignmentSroEffect, key).confirmed_at)
+
+            def swapped(*args):
+                self.assertTrue(args[4](125, 1))
+                current.original_docx = b"changed"
+                current.version += 1
+                current.reviewed_at = True
+                return "official.pdf", b"official"
+
+            current.reviewed_at = None
+            download.side_effect = swapped
+            collect(3)
+            store.assert_called_once()
+            self.assertTrue(submission.print_requested(receipts, 3))
 
     def test_numbered_receipt_and_file_share_commit_and_refuse_stale_catalogue(self):
         routes = self.routes

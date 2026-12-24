@@ -4,14 +4,20 @@ const collection = document.querySelector("[data-collection-progress]");
 if (collection) {
   const url = new URL(location.href);
   url.searchParams.delete("collecting");
-  history.replaceState(history.state, "", url);
   const displayed = new Set(Array.from(document.querySelectorAll("[data-form-kind]"), link => link.dataset.formKind));
-  const deadline = Date.now() + 180_000;
+  const deadline = history.state?.collectionDeadline ?? Date.now() + 600_000;
+  history.replaceState({...history.state, collectionDeadline: deadline}, "");
+  let failures = 0;
   let stopped = false;
   // Never navigate away while staff are selecting files or editing print settings.
   function stopCollection() {
     stopped = true;
     collection.hidden = true;
+  }
+  function incomplete() {
+    history.replaceState(history.state, "", url);
+    collection.hidden = false;
+    collection.textContent = "Обновите комплект и проверьте результат в СРОАрбитре. Не повторяйте сохранение и печать.";
   }
   for (const event of ["input", "submit", "pagehide"]) {
     window.addEventListener(event, stopCollection, {once: true});
@@ -23,22 +29,35 @@ if (collection) {
       const response = await fetch(collection.dataset.collectionProgress, {
         mode: "same-origin", redirect: "error", cache: "no-store", signal: AbortSignal.timeout(10000),
       });
+      if (stopped) return;
+      if (response.status >= 400 && response.status < 500) return incomplete();
       if (!response.ok) throw new Error();
       const { received, total } = await response.json();
       if (stopped) return;
-      if (received.length === total || Date.now() >= deadline) {
-        if (received.some(kind => !displayed.has(kind))) location.reload();
-        else if (received.length === total) stopCollection();
-        else throw new Error();
-        return;
+      failures = 0;
+      const done = received.length === total || Date.now() >= deadline;
+      if (done) history.replaceState(history.state, "", url);
+      // Show newly available downloads while waiting for the remaining forms.
+      if (received.some(kind => !displayed.has(kind) && !history.state.shownForms?.includes(kind))) {
+        history.replaceState({...history.state, shownForms: received}, "");
+        return location.reload();
       }
+      if (done) return received.length === total ? stopCollection() : incomplete();
       collection.hidden = false;
       collection.textContent = `Получено форм СРО — ${received.length} из ${total}. Ожидаем остальные…`;
+      if (Date.now() >= deadline - 510_000) {
+        collection.textContent += " Если формы не поступают, откройте назначение и нажмите «Сверить сохранение». Не повторяйте печать.";
+      }
       window.setTimeout(checkCollection, 5000);
     } catch {
       if (stopped) return;
       collection.hidden = false;
-      collection.textContent = "Обновите комплект и проверьте, какие формы получены. Не повторяйте сохранение назначения.";
+      if (++failures <= 2 && Date.now() < deadline) {
+        collection.textContent = "Проверяем готовность форм СРО…";
+        window.setTimeout(checkCollection, 5000);
+        return;
+      }
+      incomplete();
     }
   }
   checkCollection();

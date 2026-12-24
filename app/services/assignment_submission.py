@@ -1,7 +1,7 @@
 """One reviewed assignment snapshot and durable SRO operation receipts."""
 
 from dataclasses import astuple
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 import hmac
 import json
@@ -165,7 +165,7 @@ def verify_readback(db, draft, address, scope, keys, *, bindings=()):
     _check_document_ids(effect, bindings)
 
 
-def record_readback(db, draft, actor, address, scope, keys, *, bindings=()):
+def record_readback(db, draft, actor, address, scope, keys, *, bindings=(), collection_session=None):
     """Attach a display receipt to the locked revision within the verification transaction."""
     effect = _readback_effect(db, draft, address, scope, keys)
     now = datetime.now(timezone.utc)
@@ -199,7 +199,25 @@ def record_readback(db, draft, actor, address, scope, keys, *, bindings=()):
             proof.operation = "assignment_readback"
         if not _valid_proof(proof, effect):
             raise ReconciliationRequired("Изменились связи назначения. Сверьте их в СРОАрбитре.")
-    return _confirmed_state(effect)
+    state = _confirmed_state(effect)
+    if collection_session is not None and state == "saved" and effect.user_id == actor:
+        # Only a newly saved card can open this window. A recheck never extends it.
+        db.add(AssignmentSroEffect(key=digest("assignment-forms", proof_key), operation="assignment_forms",
+                                   assignment_id=draft.id, user_id=actor, confirmed_at=now,
+                                   scope=digest(collection_session, scope, address)))
+    return state
+
+
+def can_resume_collection(db, draft, actor, session, scope, address):
+    """Continue only a recent Office Save by this employee in the same SRO session."""
+    now = datetime.now(timezone.utc)
+    return db.scalar(select(AssignmentSroEffect.key).where(
+        AssignmentSroEffect.key == digest("assignment-forms", _readback_key(draft)),
+        AssignmentSroEffect.operation == "assignment_forms",
+        AssignmentSroEffect.assignment_id == draft.id, AssignmentSroEffect.user_id == actor,
+        AssignmentSroEffect.scope == digest(session, scope, address),
+        AssignmentSroEffect.confirmed_at.between(now - timedelta(minutes=10), now),
+    )) is not None and not print_requested(db, draft.id)
 
 
 def _valid_proof(proof, effect):
@@ -314,8 +332,9 @@ def start_prepared_save(db, keys, assignment_id, user_id, scope, owned):
 
 def print_requested(db, assignment_id):
     return db.scalar(select(AssignmentSroEffect.key).where(
-        AssignmentSroEffect.key == digest("eligibility", assignment_id)
-    )) is not None
+        (AssignmentSroEffect.key == digest("eligibility", assignment_id))
+        | ((AssignmentSroEffect.assignment_id == assignment_id) & (AssignmentSroEffect.operation == "eligibility"))
+    ).limit(1)) is not None
 
 
 def print_keys(assignment_id, first, copies):

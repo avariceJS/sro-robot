@@ -8,6 +8,7 @@ from unittest.mock import Mock, patch
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from playwright.sync_api import expect, sync_playwright
+from starlette.datastructures import URL
 
 from app.api import routes_assignment_documents as routes
 from app.services import assignment_documents as documents
@@ -273,15 +274,43 @@ class AssignmentDocumentTests(unittest.TestCase):
             browser.assert_not_called()
             db.commit.assert_not_called()
 
+    def test_collecting_package_withholds_manual_print_until_a_fresh_status_check(self):
+        template = routes.templates.get_template("assignment_documents.html")
+        self.draft.id, self.draft.version = 2, 3
+
+        def render(collecting, requested=False):
+            request = SimpleNamespace(query_params={"collecting": collecting}, url=URL("/assignments/2/documents"))
+            return template.render(request=request, draft=self.draft, user=SimpleNamespace(id=1),
+                                   url_for=lambda name, **params: URL("/" + name), rows=[], files={},
+                                   upload_slots=[{"kind": "eligibility"}], eligibility_scope="a" * 64,
+                                   numbered_enabled=True, print_requested=requested)
+
+        self.assertIn('id="eligibility-print"', render("0"))
+        for requested in (False, True):
+            page = render("1", requested)
+            self.assertIn("data-collection-progress", page)
+            self.assertIn("Печать уже запрошена" if requested else "Перед ручной печатью обновите комплект", page)
+            self.assertNotIn('id="eligibility-print"', page)
+            self.assertNotIn("нажмите «Печать»", page)
+
     def test_open_package_updates_after_collection_without_resubmitting_or_discarding_edits(self):
         requests = []
+        progress = []
 
         def respond(route):
             requests.append((route.request.method, route.request.url))
             if route.request.url.endswith("/progress"):
-                route.fulfill(json={"received": ["refusal_extract", "refusal_cover"], "total": 2})
+                if progress:
+                    response = progress.pop(0)
+                    if isinstance(response, int):
+                        route.fulfill(status=response)
+                    else:
+                        route.fulfill(json=response)
+                else:
+                    route.fulfill(json={"received": ["refusal_extract", "refusal_cover"], "total": 2})
             elif route.request.url.endswith("/package?collecting=1"):
-                route.fulfill(content_type="text/html", body='<p data-collection-progress="/progress"></p><input>')
+                files = '<a data-form-kind="extract"></a><a data-form-kind="cover"></a>' if len(progress) == 2 else ""
+                route.fulfill(content_type="text/html", body='<p data-collection-progress="/progress"></p><input>' + files)
             else:
                 route.fulfill(content_type="text/html", body="<p>Received</p>")
 
@@ -307,6 +336,37 @@ class AssignmentDocumentTests(unittest.TestCase):
                 page.evaluate("release()")
             expect(page.locator("input")).to_have_value("42")
             self.assertEqual(requests.count(("GET", base)), 1)
+            partial = {"received": ["extract", "cover"], "total": 3}
+            progress.extend([502, partial, partial, {"received": ["extract", "cover", "eligibility"], "total": 3}])
+            page.goto(base + "?collecting=1")
+
+            def install_poller():
+                page.evaluate("""() => {
+                    let now = Date.now() + (history.state?.collectionDeadline ? 185000 : 0);
+                    Date.now = () => now;
+                    window.setTimeout = cb => { now += 185000; window.nextPoll = cb; };
+                }""")
+                page.add_script_tag(path=script)
+
+            install_poller()
+            expect(page.locator("[data-collection-progress]")).to_contain_text("Проверяем")
+            deadline = page.evaluate("history.state.collectionDeadline")
+            page.evaluate("() => { nextPoll(); }")
+            expect(page.locator("[data-form-kind]")).to_have_count(2)
+            install_poller()
+            expect(page.locator("[data-collection-progress]")).to_contain_text("2 из 3")
+            expect(page.locator("[data-collection-progress]")).to_contain_text("Сверить сохранение")
+            self.assertEqual(page.evaluate("history.state.collectionDeadline"), deadline)
+            page.evaluate("() => { nextPoll(); }")
+            expect(page.get_by_text("Received")).to_be_visible()
+            self.assertEqual(requests.count(("GET", base)), 2)
+            self.assertFalse(progress)
+            progress.append(409)
+            page.goto(base + "?collecting=1")
+            install_poller()
+            expect(page.locator("[data-collection-progress]")).to_contain_text("Обновите комплект")
+            self.assertEqual(page.url, base)
+            self.assertFalse(page.evaluate("Boolean(window.nextPoll)"))
             browser.close()
 
     def test_numbered_print_reopens_only_after_a_preflight_validation_error(self):
@@ -651,6 +711,8 @@ class AssignmentDocumentTests(unittest.TestCase):
         data = {"protocol_number": "9", "protocol_date": "02.12.2026"}
         read_text.return_value = "  Выписка из протокола № 09 от 2.12.2026 г." + docket
         self.assertIs(documents.prepare_document("extract.pdf", pdf, "extract", self.draft.case_number, **data).pdf, pdf)
+        self.assertIs(documents.prepare_document("refusal.pdf", pdf, "refusal_extract",
+                                                 self.draft.case_number, **data).pdf, pdf)
         for heading in ("Выписка из протокола № 19 от 02.12.2026", "Выписка из протокола № 9 от 12.12.2026"):
             with self.subTest(heading=heading):
                 read_text.return_value = heading + docket
@@ -659,9 +721,11 @@ class AssignmentDocumentTests(unittest.TestCase):
                 with self.assertRaisesRegex(documents.DocumentError, "Другие реквизиты протокола"):
                     documents.prepare_document("extract.pdf", pdf, "extract", self.draft.case_number,
                                                protocol_number="9", protocol_date="2026-12-02")
+                with self.assertRaisesRegex(documents.DocumentError, "Другие реквизиты протокола"):
+                    documents.prepare_document("refusal.pdf", pdf, "refusal_extract", self.draft.case_number, **data)
+                read_text.return_value = "Сведения о другом документе:\n" + heading + docket
                 self.assertIs(documents.prepare_document("refusal.pdf", pdf, "refusal_extract",
                                                          self.draft.case_number, **data).pdf, pdf)
-                read_text.return_value = "Сведения о другом документе:\n" + heading + docket
                 self.assertIs(documents.prepare_document("extract.pdf", pdf, "extract",
                                                          self.draft.case_number, **data).pdf, pdf)
 
@@ -685,8 +749,8 @@ class AssignmentDocumentTests(unittest.TestCase):
         read_text.return_value = heading + wrong_act + hearing + "\f"
         with self.assertRaisesRegex(documents.DocumentError, "Другие реквизиты судебного акта"):
             documents.prepare_document("extract.pdf", pdf, "extract", self.draft.case_number, **options)
-        self.assertIs(documents.prepare_document(
-            "refusal.pdf", pdf, "refusal_extract", self.draft.case_number, **options).pdf, pdf)
+        with self.assertRaisesRegex(documents.DocumentError, "Другие реквизиты судебного акта"):
+            documents.prepare_document("refusal.pdf", pdf, "refusal_extract", self.draft.case_number, **options)
         for ambiguous in (
             "Сведения о другом документе:\n" + heading + wrong_act,
             heading + table + wrong_act,
@@ -726,8 +790,8 @@ class AssignmentDocumentTests(unittest.TestCase):
         read_text.return_value = heading + other + court + docket + "\f"
         with self.assertRaisesRegex(documents.DocumentError, "В выписке указан другой должник"):
             documents.prepare_document("extract.pdf", pdf, "extract", self.draft.case_number, **options)
-        self.assertIs(documents.prepare_document("refusal.pdf", pdf, "refusal_extract",
-                                                 self.draft.case_number, **options).pdf, pdf)
+        with self.assertRaisesRegex(documents.DocumentError, "В выписке указан другой должник"):
+            documents.prepare_document("refusal.pdf", pdf, "refusal_extract", self.draft.case_number, **options)
         for ambiguous in (
             heading + other.replace("Иванов Пётр Иванович", "Данные не указаны") + court + docket,
             heading + f"{field}    Иванов И. И.\n" + other + court + docket,

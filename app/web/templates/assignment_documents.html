@@ -102,6 +102,9 @@
   {% if print_requested %}
   <p>Печать уже запрошена. Обновите комплект через минуту. Если файла нет, проверьте результат в СРОАрбитре и загрузите полученный документ без повторной печати.</p>
   <a href="{{ request.url.path }}">Обновить комплект</a>
+  {% elif request.query_params.get('collecting') == '1' %}
+  <p>Перед ручной печатью обновите комплект и проверьте, не выдан ли номер в СРОАрбитре.</p>
+  <a href="{{ request.url.path }}">Обновить комплект</a>
   {% else %}
   {% if numbered_enabled %}
   <form id="eligibility-print" method="post" action="{{ url_for('receive_eligibility', assignment_id=draft.id) }}"

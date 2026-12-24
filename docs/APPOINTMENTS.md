@@ -181,9 +181,16 @@ saved scope and exact verified card URL. It fills empty slots only, leaves
 files pending review and never sends files. A confirmed candidate Save can also
 start one eligibility export, including when the same employee first confirms
 an uncertain Save through reconciliation. Both unnumbered forms must be current
-and each must have an unambiguous case match or staff review. A failed download,
-changed version, suspended receipt or unresolved case blocks automatic numbered
-printing. A historical match, preview,
+and each must have an unambiguous case match or staff review. If a download
+fails before any number is reserved, **Сверить сохранение** can resume the
+original request for ten minutes after a directly confirmed Save. This
+requires the same employee, session, appointment and debtor revisions,
+verified URL and bindings. Rechecking does not extend the window. The first
+exact reconciliation of a lost Save response can start collection once,
+but cannot open a continuation window for an earlier session.
+Reviewing a form during printing may advance its version once if the stored
+source and PDF are identical. Replacing either file, suspending the receipt
+or changing the case blocks completion. A historical match, preview,
 training session or refusal cannot trigger that export. The server reads
 the proposed first number and count after selecting the exact template.
 It accepts one copy with a positive integral number of at most nine digits.
@@ -191,8 +198,10 @@ It never increments a repeated proposal or substitutes another number.
 The assignment and number must both be claimed before dispatch. A collision
 leaves the other forms intact. If a request may already have reached the
 vendor, reconcile and attach the original without reprinting.
-Closing the browser does not cancel the server request. If interrupted,
-use the package to retrieve missing forms without repeating Save.
+Closing the browser does not cancel the server request. The package checks
+local progress for up to ten minutes and shows new files as they arrive.
+Edits stop automatic refresh. If interrupted, use the package to retrieve
+missing forms without repeating Save.
 In **Получить формы из СРОАрбитр**, select the extract, the configured cover
 letter, or both. The office uses the employee's authenticated SROArbitr session
 to find one saved appointment for the exact docket, rechecks the card,
@@ -302,14 +311,14 @@ and renders up to 30 pages. If the converter or a required font is unavailable,
 export the form on the office workstation and upload the finished PDF. Review
 each rendered page, especially after converting Word. The browser shows the
 saved particulars beside the PDF. An identifiable foreign case in the PDF
-prevents replacement. A candidacy extract opening with a numbered and dated
+prevents replacement. A candidacy or refusal extract opening with a numbered and dated
 protocol heading also prevents replacement when its protocol differs from the
-saved draft. The supplied candidacy extract format identifies the court order
+saved draft. The recognized extract format identifies the court order
 in a dedicated table. When that table identifies the saved case, a different
 printed order date also prevents replacement. Staff can compare the saved
 protocol item with the original during review. The same extract table can
-check the printed debtor against the linked reviewed person card and the
-named candidate against the selected practitioner. A recognizable different
+check the printed debtor against the linked reviewed person card. For a
+candidacy, it also checks the named practitioner. A recognizable different
 name prevents replacement. The supplied eligibility
 statement identifies the practitioner in its first table. A different
 recognizable full name in that field prevents replacement when the

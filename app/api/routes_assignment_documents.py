@@ -3,6 +3,7 @@
 from contextlib import contextmanager
 from typing import Annotated, Literal
 from datetime import datetime, timezone
+from hashlib import sha256
 from io import BytesIO
 from pathlib import Path
 from threading import BoundedSemaphore
@@ -302,13 +303,18 @@ def assignment_bindings(
         review = draft = None
 
         def verified(address, *, confirmed_save):
-            result = submission.record_readback(db, draft, actor, address, effect_scope, keys, bindings=bindings)
+            normal = draft.values.get("workflow_mode") == "normal"
+            result = submission.record_readback(
+                db, draft, actor, address, effect_scope, keys, bindings=bindings,
+                collection_session=session if normal and saving and confirmed_save else None,
+            )
             if confirmed_save and result != "saved":
                 raise submission.ReconciliationRequired("Не удалось подтвердить сохранение назначения.")
+            resume = normal and result == "saved" and not confirmed_save and selection.action == "check"
             db.commit()
             # Run after closing the binding browser and releasing its account lease.
             background.add_task(_collect_verified_forms, assignment_id, actor, session, selection.scope, address,
-                                confirmed_save=confirmed_save, bindings=bindings)
+                                confirmed_save=confirmed_save, bindings=bindings, resume=resume)
             return {"result": result, "url": address}
 
         def snapshot():
@@ -484,11 +490,13 @@ def receive_eligibility(
 
 
 def _receive_eligibility(db, user, assignment_id, actor, state, current, scope, version, *,
-                         first=None, copies=None, registry_scope=None, form_versions=None, verified_address=None):
+                         first=None, copies=None, registry_scope=None, form_versions=None, verified_address=None,
+                         continuation=None):
     kind = "eligibility"
     keys = None
+    dispatched = {}
 
-    def checked_manager():
+    def checked_manager(*, dispatch=False, received=False):
         draft = _require_assignment(db, assignment_id, lock=True)
         current()
         if registry_scope is not None:
@@ -497,6 +505,9 @@ def _receive_eligibility(db, user, assignment_id, actor, state, current, scope, 
             receipt = submission.assignment_receipts(db, [draft]).get(assignment_id)
             if not verified_address or receipt != {"state": "saved", "url": verified_address}:
                 raise HTTPException(409, "Сначала сверьте сохранение назначения в СРОАрбитре.")
+            if continuation and keys is None and not submission.can_resume_collection(
+                    db, draft, actor, *continuation, verified_address):
+                raise HTTPException(409, "Завершите получение сведений вручную.")
             # Recheck under the draft lock, including immediately before and after the number claim.
             required = documents.document_plan(draft).keys() & PRINT_FORMS.keys()
             if not form_versions or required != form_versions.keys():
@@ -505,9 +516,20 @@ def _receive_eligibility(db, user, assignment_id, actor, state, current, scope, 
             for slot in required:
                 attachment = _file(db, assignment_id, slot)
                 state = documents.document_state(draft, slot, attachment, today)
-                if (_version(attachment) != form_versions[slot]
-                        or not (state == "reviewed" or (state == "pending" and attachment.case_check == "matched"))):
+                if not (state == "reviewed" or (state == "pending" and attachment.case_check == "matched")):
                     raise HTTPException(409, "Сначала сверьте выписку и сопроводительное письмо.")
+                if _version(attachment) != form_versions[slot] and not (
+                        received and state == "reviewed" and str(attachment.version - 1) == form_versions[slot]):
+                    raise HTTPException(409, "Изменился состав комплекта.")
+                if dispatch or received:
+                    # Reviewing a file during printing increments its version without changing its source.
+                    identity = (attachment.uploaded_at, attachment.filename, attachment.case_check,
+                                sha256(attachment.pdf).digest(),
+                                sha256(attachment.original_docx).digest() if attachment.original_docx is not None else None)
+                    if dispatch:
+                        dispatched[slot] = identity
+                    elif dispatched.get(slot) != identity:
+                        raise HTTPException(409, "Изменился состав комплекта.")
         file = _file(db, assignment_id, kind)
         _require_current(db, draft, kind, scope, version, file)
         if file and file.scope_digest == scope:
@@ -536,7 +558,7 @@ def _receive_eligibility(db, user, assignment_id, actor, state, current, scope, 
         reserved = submission.print_keys(assignment_id, number, count)
         submission.claim(db, reserved, "eligibility", assignment_id, actor, scope)
         keys = reserved
-        valid = checked_manager() == manager
+        valid = checked_manager(dispatch=True) == manager
         db.rollback()
         return valid
 
@@ -554,7 +576,7 @@ def _receive_eligibility(db, user, assignment_id, actor, state, current, scope, 
             raise documents.DocumentError("Состав комплекта изменился.")
         case_number, _, particulars = start
         prepared = documents.prepare_document(filename, content, kind, case_number, **particulars)
-        if checked_manager() != manager:
+        if checked_manager(received=True) != manager:
             raise documents.DocumentError("Изменился управляющий.")
         submission.confirm(db, keys, "eligibility", assignment_id, actor, scope)
         _save_upload(db, actor, assignment_id, kind, scope, version, prepared)
@@ -645,7 +667,7 @@ def receive_assignment_forms(
 
 
 def _collect_verified_forms(assignment_id: int, actor: int, session: int, scope: str, address: str,
-                            *, confirmed_save: bool = False, bindings=()) -> None:
+                            *, confirmed_save: bool = False, bindings=(), resume=False) -> None:
     """A historical match alone must never initiate numbered printing."""
     if training.active() or not address:
         return
@@ -663,7 +685,7 @@ def _collect_verified_forms(assignment_id: int, actor: int, session: int, scope:
                     return
                 plan = documents.document_plan(draft)
                 eligibility = None
-                if confirmed_save and "eligibility" in plan and _file(db, assignment_id, "eligibility") is None:
+                if (confirmed_save or resume) and "eligibility" in plan and _file(db, assignment_id, "eligibility") is None:
                     eligibility = documents.document_scope(draft, "eligibility")
                 forms = []
                 versions = {}
@@ -684,7 +706,8 @@ def _collect_verified_forms(assignment_id: int, actor: int, session: int, scope:
                         return
                 if eligibility:
                     _receive_eligibility(db, user, assignment_id, actor, state, current, eligibility, "0",
-                                         registry_scope=scope, form_versions=versions, verified_address=address)
+                                         registry_scope=scope, form_versions=versions, verified_address=address,
+                                         continuation=(session, submission.effect_scope(scope, bindings)) if resume else None)
     except (HTTPException, SQLAlchemyError, documents.DocumentError, OSError):
         # The assignment is already confirmed. Missing forms can be requested separately.
         return
@@ -909,7 +932,7 @@ def _start_upload(
     particulars = {key: str(draft.values.get(key) or "") for key in ("protocol_number", "protocol_date", "case_date")}
     if kind in {"eligibility", "extract"} and draft.values.get("practitioner_reference"):
         particulars["practitioner"] = str(draft.values.get("practitioner") or "")
-    if kind == "extract":
+    if kind in {"extract", "refusal_extract"}:
         debtor = draft.debtor_card
         if debtor and debtor.entity_kind == "person" and debtor.preparation_state == "reviewed":
             particulars["debtor_name"] = debtor.display_name

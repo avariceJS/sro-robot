@@ -515,7 +515,7 @@ def prepare_document(
         raise DocumentError("В тексте указан другой номер дела. Выберите документ для текущего дела.")
     else:
         case_check = "manual"
-    if kind == "extract":
+    if kind in {"extract", "refusal_extract"}:
         layout = pages.replace("\u00a0", " ")
         if heading := _PROTOCOL_EXTRACT_HEADER.match(layout):
             _check_extract_protocol(heading, protocol_number, protocol_date)
@@ -525,7 +525,7 @@ def prepare_document(
                     layout, heading, case_row, debtor_name, _extract_debtor_name,
                     "В выписке указан другой должник. Выберите выписку для должника из назначения.",
                 )
-            if case_row and practitioner:
+            if case_row and kind == "extract" and practitioner:
                 _check_extract_person(
                     layout, heading, case_row, practitioner, _extract_practitioner_name,
                     "В выписке указан другой арбитражный управляющий. Выберите выписку для управляющего из назначения.",
