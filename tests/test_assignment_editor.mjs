@@ -173,10 +173,10 @@ test("practitioner search retains current reference until employee chooses a res
 test("refusal hides normal-only controls and retains entries before saving", async () => {
   const mode = new Control("normal");
   const hearing = new Control("30.11.2026");
+  hearing.name = "next_hearing";
   const practitioner = new Control("");
   const normalSections = [new Control(), new Control(), new Control()];
-  const flags = [new Control("1"), new Control(""), new Control("")];
-  flags[0].id = "assignment-publication";
+  const flags = [new Control(""), new Control("")];
   const comments = new Control("Комментарий сотрудника");
   const notice = new Control();
   const missingPractitioner = new Control(); missingPractitioner.dataset.completionField = "practitioner_reference";
@@ -198,7 +198,7 @@ test("refusal hides normal-only controls and retains entries before saving", asy
   await mode.fire("change");
   await form.fire("change");
   assert.equal(comments.value, "Отказ");
-  assert.deepEqual(flags.map((item) => item.value), ["1", "1", "1"]);
+  assert.deepEqual(flags.map((item) => item.value), ["1", "1"]);
   assert.equal(practitioner.disabled, true);
   assert.equal(hearing.disabled, true);
   assert.equal(hearing.value, "30.11.2026");
@@ -206,11 +206,15 @@ test("refusal hides normal-only controls and retains entries before saving", asy
   assert.ok(normalSections.every((item) => item.hidden));
   assert.equal(missingPractitioner.hidden, true);
   assert.equal(missingNotice.hidden, true);
+  const sent = new Map();
+  await form.fire("formdata", { formData: sent });
+  assert.equal(sent.get("next_hearing"), "30.11.2026");
+  assert.equal(sent.get("comments"), "Комментарий сотрудника");
   mode.value = "normal";
   await mode.fire("change");
   await form.fire("change");
   assert.equal(comments.value, "Комментарий сотрудника");
-  assert.deepEqual(flags.map((item) => item.value), ["1", "", ""]);
+  assert.deepEqual(flags.map((item) => item.value), ["", ""]);
   assert.equal(hearing.disabled, false);
   assert.ok(normalSections.every((item) => !item.hidden));
   assert.equal(missingPractitioner.hidden, false);

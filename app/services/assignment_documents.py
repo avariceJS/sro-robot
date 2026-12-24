@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import date, datetime, timezone
+from datetime import date, datetime
 from hashlib import sha256
 from io import BytesIO
 import json
@@ -22,7 +22,9 @@ from pdf2image import pdfinfo_from_path
 from pdf2image.exceptions import PDFInfoNotInstalledError, PDFPageCountError, PDFPopplerTimeoutError
 from sqlalchemy.orm import Session
 
-from sro_robot.core.extract import CASE_NUMBER_TOKEN, _outside_quotes
+from sro_robot.core.extract import (
+    CASE_NUMBER_TOKEN, DOCUMENT_CASE_NUMBER_TOKEN, _outside_quotes, document_dockets, normalize_document_case_number,
+)
 from sro_robot.core.morph import person_triplet
 from sro_robot.core.ocr import OcrProcessingTimeout, pdf_text_layer
 from sro_robot.core.validators import normalize_case_number
@@ -43,7 +45,7 @@ _PROTOCOL_EXTRACT_HEADER = re.compile(
     r"[ \t]*(?:года|г\.?)?\.?[ \t]*(?=\r?\n|\f|\Z)", re.I,
 )
 _EXTRACT_ACT_DATE = re.compile(
-    rf"^[ \t]*номер[ \t]+дела[ \t]+о[ \t]+банкротстве[ \t]{{2,}}(?P<case>{CASE_NUMBER_TOKEN})[ \t]*\r?\n"
+    rf"^[ \t]*номер[ \t]+дела[ \t]+о[ \t]+банкротстве[ \t]{{2,}}(?P<case>{DOCUMENT_CASE_NUMBER_TOKEN})[ \t]*\r?\n"
     r"[ \t]*основание[ \t]+проведения[ \t]+процедуры[ \t]+выбора[ \t]{2,}"
     r"определение[ \t]+арбитражного[ \t]+суда[ \t]+[а-яё][а-яё \t–—-]{1,120}[ \t]+от[ \t]*\r?\n"
     r"[ \t]*кандидатуры[ \t]+члена[ \t]+ассоциации[ \t]+для[ \t]+утверждения[ \t]+в[ \t]{2,}"
@@ -212,7 +214,8 @@ def registry_preparation(db: Session, draft: AssignmentDraft) -> RegistryPrepara
             ("Номер протокола", values.get("protocol_number")),
             ("Пункт протокола", values.get("protocol_item_number")),
             ("Дата протокола", values.get("protocol_date")),
-            ("Публикация", "Да"), ("Архив", "Да" if mode == "refusal" else "Нет"),
+            ("Публикация", "Нет" if values.get("publication") == "0" else "Да"),
+            ("Архив", "Да" if mode == "refusal" else "Нет"),
             ("Комментарий", values.get("comments")), ("Аннотация", values.get("annotation")),
             ("Кредиторы", values.get("creditors")),
         ],
@@ -236,6 +239,9 @@ def document_scope(draft: AssignmentDraft, kind: str) -> str:
         card = draft.debtor_card
         scope.extend((draft.source_task_id, draft.debtor_card_id, card.version if card else None))
         scope.extend(values.get(key) or "" for key in _DOCUMENT_FIELDS)
+        # Preserve existing digests when neither optional field was supplied.
+        scope.extend((key, values[key]) for key in ("incoming_number", "practitioner_appointment_date")
+                     if values.get(key))
     return sha256(json.dumps(scope, ensure_ascii=False).encode()).hexdigest()
 
 
@@ -354,19 +360,16 @@ def checked_upload_filename(filename: str, content: bytes, kind: str) -> str:
 def _check_extract_protocol(heading: re.Match[str], protocol_number: str, protocol_date: str) -> None:
     if not re.fullmatch(r"[0-9]{1,12}", protocol_number):
         return
-    try:
-        printed_on = datetime.strptime(heading['date'], "%d.%m.%Y").date()
-        saved_on = datetime.strptime(protocol_date, "%d.%m.%Y").date()
-    except ValueError:
-        return
-    if int(heading['number']) != int(protocol_number) or printed_on != saved_on:
+    printed_on = canonical_act_date(heading['date'])
+    saved_on = canonical_act_date(protocol_date)
+    if int(heading['number']) != int(protocol_number) or (printed_on and saved_on and printed_on != saved_on):
         raise DocumentError("Другие реквизиты протокола. Выберите выписку с номером и датой из назначения.")
 
 
 def _check_extract_act_date(text: str, case_number: str, case_date: str) -> re.Match[str] | None:
     first_page = text.split("\f", 1)[0]
     matches = list(_EXTRACT_ACT_DATE.finditer(first_page))
-    if len(matches) != 1 or normalize_case_number(matches[0]['case']) != case_number:
+    if len(matches) != 1 or normalize_document_case_number(matches[0]['case']) != case_number:
         return None
     printed, saved = canonical_act_date(matches[0]['date']), canonical_act_date(case_date)
     if not printed or not saved:
@@ -427,7 +430,7 @@ def _check_extract_person(
     printed_name = read_field(first_page, heading, case_row)
     if not printed_name or printed_name == saved_name:
         return
-    case = normalize_case_number(case_row['case'])
+    case = normalize_document_case_number(case_row['case'])
     act_date = canonical_act_date(case_row['date'])
     first_debtor = _extract_debtor_name(first_page, heading, case_row) if compare_debtors else None
     protocol_number = int(heading['number'])
@@ -439,7 +442,7 @@ def _check_extract_person(
                 and canonical_act_date(later_heading['date']) == protocol_date
                 and _outside_quotes(text, page_start, across_pages=True)):
             rows = list(_EXTRACT_ACT_DATE.finditer(page))
-            if (len(rows) == 1 and normalize_case_number(rows[0]['case']) == case
+            if (len(rows) == 1 and normalize_document_case_number(rows[0]['case']) == case
                     and canonical_act_date(rows[0]['date']) == act_date
                     and (later_name := read_field(page, later_heading, rows[0]))
                     and later_name != printed_name):
@@ -504,9 +507,9 @@ def prepare_document(
             pages = pdf_text_layer(path)
         except (OcrProcessingTimeout, UnicodeError):
             pages = ""
-    found = {normalize_case_number(match[0]) for match in _CASE.finditer(pages)}
+    found, _, unresolved = document_dockets(pages)
     expected = normalize_case_number(case_number)
-    if found == {expected}:
+    if found == {expected} and not unresolved:
         case_check = "matched"
     elif found and expected not in found:
         raise DocumentError("В тексте указан другой номер дела. Выберите документ для текущего дела.")

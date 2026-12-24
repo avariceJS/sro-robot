@@ -2065,8 +2065,7 @@ def _header(text: str) -> str:
 
 # --- отдельные поля ---------------------------------------------------------
 
-# Keep the ordinary grammar for formal assignment documents. OCR additionally
-# accepts a numeric sub-index before the year and retains the whole printed span.
+# Keep the canonical docket separate from its printed form with a numeric sub-index.
 CASE_NUMBER_TOKEN = r"(?:[АA]\s?\d{1,2}|СИП)\s?[-–—]\s?\d{1,7}\s?/\s?\d{4}"
 _INDEXED_CASE_TOKEN = (
     r"[АA][ \t]?\d{1,2}[ \t]?[-–—][ \t]?\d{1,7}[ \t]?[-–—][ \t]?\d{1,7}[ \t]?/[ \t]?\d{4}"
@@ -2094,6 +2093,20 @@ def normalize_document_case_number(value: str) -> str:
     if cleaned and "\f" not in value and re.fullmatch(_INDEXED_CASE_TOKEN, cleaned):
         return re.sub(r"-\d+(?=/)", "", cleaned)
     return cleaned
+
+
+_DOCUMENT_DOCKET = re.compile(rf"\b{DOCUMENT_CASE_NUMBER_TOKEN}\b(?!\s*[-‐‑–—−/]\s*\d)", re.I)
+_UNRESOLVED_DOCKET = re.compile(
+    r"\b(?:[АA]\s*\d+|СИП)\s*[-‐‑–—−/]|"
+    r"\bдел[аоу]\s*[:№N]*\s*(?:[АA]\s*\d|СИП|\d)", re.I,
+)
+
+
+def document_dockets(text: str) -> tuple[set[str], str, bool]:
+    """Return complete printed cases and flag any remaining ambiguous references."""
+    cases = {normalize_document_case_number(m[0]) for m in _DOCUMENT_DOCKET.finditer(text)}
+    remaining = _DOCUMENT_DOCKET.sub("", text)
+    return cases, remaining, bool(_UNRESOLVED_DOCKET.search(remaining))
 
 
 def find_case_number(text: str) -> Optional[str]:

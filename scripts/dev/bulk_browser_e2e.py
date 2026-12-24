@@ -743,7 +743,7 @@ def main() -> int:
                         assignment_row = entity_page.locator("tbody tr").filter(
                             has=entity_page.locator(assignment_link_selector),
                         )
-                        if assignment_row.count() != 1 or "Ожидает информацию" not in assignment_row.inner_text():
+                        if assignment_row.count() != 1 or "Требует заполнения" not in assignment_row.inner_text():
                             raise AssertionError(
                                 "Assignment worklist did not show the saved awaiting-information state: "
                                 f"matching_rows={assignment_row.count()}, "

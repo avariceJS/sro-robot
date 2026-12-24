@@ -77,8 +77,8 @@ ASSIGNMENT_FIELDS: tuple[tuple[str, str], ...] = (
     ("suspension_reason", "Причина приостановки"),
     ("practitioner_remuneration", "Вознаграждение АУ (руб./месяц, срок, процент, максимум)"),
     ("attracted_persons", "Привлечённые лица"),
-    ("archive", "В архиве — внутреннее значение, СРО не обновляется"),
-    ("publication", "Публикация — внутреннее значение, СРО не обновляется"),
+    ("archive", "В архиве"),
+    ("publication", "Публикация в СРОАрбитре"),
     ("workflow_mode", "Решение сотрудника: normal / refusal"),
     ("protocol_number", "Номер протокола"),
     ("protocol_item_number", "Порядковый номер в протоколе"),
@@ -1947,7 +1947,11 @@ def update_assignment_draft(
         ordinal = normalized_values["protocol_item_number"]
         if ordinal and (not re.fullmatch(r"[1-9][0-9]*", ordinal)):
             raise DraftNotReady("Порядковый номер в протоколе должен быть положительным целым числом")
-        normalized_values["publication"] = "1"
+        # Older editor versions omitted this disabled field. Never reset an opt-out.
+        publication = normalized_values["publication"] or current_values.get("publication") or "1"
+        if publication not in {"0", "1"}:
+            raise DraftNotReady("Проверьте выбор публикации в СРОАрбитре.")
+        normalized_values["publication"] = publication
         normalized_values["refusal"] = "1" if mode == "refusal" else ""
         normalized_values["archive"] = ""
         if mode == "refusal":

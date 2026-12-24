@@ -1,12 +1,11 @@
 """One guarded numbered export on a verified practitioner registration."""
 
-from html import unescape
 import re
-from urllib.parse import quote, urljoin, urlsplit
+from urllib.parse import urlsplit
 
 from .assignment_binding import _GUID, _EMPTY, _selected, check_practitioner
 from .assignment_print import (
-    PractitionerCardClient, _BUTTON, _PERSON_CARD, _ORIGIN, _card_url, _export_url, _form_fields,
+    PractitionerCardClient, _BUTTON, _PERSON_CARD, _ORIGIN, _card_url, _form_fields,
 )
 from .errors import SroError
 
@@ -53,34 +52,6 @@ class EligibilityPrintClient(PractitionerCardClient):
                 route.abort("blockedbyclient")
                 return
         return super()._guard_prepare_only_request(route)
-
-    def _receive(self, response, url, limit):
-        destination = ""
-        if response.status in (302, 303):
-            destination = urljoin(url, response.headers.get("location", ""))
-        elif response.status == 200 and "text/html" in response.headers.get("content-type", ""):
-            links = re.findall(r"""(?:window\.open\(|location(?:\.href)?\s*=)\s*['"]([^'"]*gf\.ashx\?[^'"]+)['"]""",
-                               response.text(), re.I)
-            if len(links) != 1:
-                raise SroError("Не подтверждена ссылка на файл печати.")
-            destination = urljoin(url, unescape(links[0]))
-        if destination:
-            if not _export_url(destination):
-                raise SroError("Не подтверждена ссылка на файл печати.")
-            # Fetch just the export returned by this response. Never run its HTML or follow redirects.
-            response = self.page.context.request.get(destination, max_redirects=0, max_retries=0, timeout=20_000)
-            # Playwright percent-encodes Cyrillic and spaces in the returned
-            # URL. Compare the same export without decoding reserved escapes.
-            encoded = quote(destination, safe=":/?&=+%$!()*,-._~;@[]|^")
-            if not _export_url(response.url) or response.url not in (destination, encoded):
-                raise SroError("СРОАрбитр сменил адрес файла.")
-        if response.status != 200:
-            raise SroError("Не удалось получить сведения.")
-        content = response.body()
-        if not 0 < len(content) <= limit or not content.startswith((b"%PDF-", b"PK\x03\x04")):
-            raise SroError("Проверьте размер и формат полученного файла.")
-        suffix = ".pdf" if content.startswith(b"%PDF-") else ".docx"
-        return "Сведения о соответствии" + suffix, content
 
     def _dialog(self, name, registration):
         self.page.set_default_navigation_timeout(self._read_timeout_ms + 10_000)

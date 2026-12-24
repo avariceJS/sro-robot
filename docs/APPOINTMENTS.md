@@ -17,7 +17,7 @@ yield to a new run. The old records remain available for history.
 Upload the act in the office workspace and open the OCR review. For a person in
 normal mode, save the reviewed card internally or in both the office and
 SROArbitr. After verified SROArbitr readback, **Создать назначение** opens an
-assignment in **Ожидает информацию** linked to the exact source task and debtor.
+assignment in **Требует заполнения** linked to the exact source task and debtor.
 A repeated click opens the same assignment. The internal card editor also offers
 assignment creation. Other review modes retain **Подтвердить и подготовить
 назначение** where applicable.
@@ -29,7 +29,7 @@ returned for correction. Keep a next hearing date when the act gives one.
 Select a practitioner from the office catalogue and enter the outgoing number
 and protocol details. Partial changes can be saved. **Завершить
 назначение** checks the required fields and moves the assignment to **Готово к
-проверке**. The refusal mode uses the same action with its existing refusal
+сохранению**. The refusal mode uses the same action with its existing refusal
 rules. These steps persist internal office records.
 
 A browser-imported KAD act selected by exact date can stage a local person
@@ -126,8 +126,8 @@ keeps unsaved form entries. The exact original remains available to download.
    linked PDF when the captured value still has matching source evidence. It
    remains disabled while viewing a different act from the case package.
 5. Choose whether to present a candidate or record a refusal. A normal draft
-   retains the hearing date and marks publication. A refusal records
-   `Отказ`, marks refusal, archive and publication, and clears the saved
+   retains the hearing date. A refusal records
+   `Отказ`, marks refusal and archive, and clears the saved
    practitioner, practitioner appointment date and next hearing. The refusal editor hides the practitioner,
    hearing and comment controls. Switching back before submitting restores
    the entries held in the form. The source hearing remains available for
@@ -142,7 +142,13 @@ card in that workflow. Partial drafts can be saved. Source-task actions use
 the current review token. Updates keep actor-attributed revisions and reject
 stale edits.
 
-Publication, archive and refusal are internal values.
+Saving the internal draft has no external effect. On external submission the
+publication choice **Публикация в СРОАрбитре** controls the native checkbox.
+Both modes retain the staff default **Да** unless **Нет** was chosen. Changing
+modes preserves this choice. Check it before submitting. The
+[vendor integration guide](https://sroarbitr.sro-service.ru/docs/#/api)
+describes this flag as eligibility for external publication. It does not
+guarantee that other side effects such as notices are disabled.
 
 The assignment list can filter by **Точный исходящий номер**. If several
 assignments carry that number, the saved case and act date identify the intended
@@ -157,9 +163,12 @@ refusal has its own extract and letter. After a successful assignment Save
 and readback or a verified match in SROArbitr, Office requests the two
 unnumbered forms in the background. The job checks the employee session,
 saved scope and exact verified card URL. It fills empty slots only, leaves
-files pending review and never sends files. A confirmed candidate Save also
-starts one eligibility export. This includes first reconciliation of the
-same staff member's previously unconfirmed Save. A historical match, preview,
+files pending review and never sends files. A confirmed candidate Save can also
+start one eligibility export, including when the same employee first confirms
+an uncertain Save through reconciliation. Both unnumbered forms must be current
+and each must have an unambiguous case match or staff review. A failed download,
+changed version, suspended receipt or unresolved case blocks automatic numbered
+printing. A historical match, preview,
 training session or refusal cannot trigger that export. The server reads
 the proposed first number and count after selecting the exact template.
 It accepts one copy with a positive integral number of at most nine digits.
@@ -171,8 +180,8 @@ Closing the browser does not cancel the server request. If interrupted,
 use the package to retrieve missing forms without repeating Save.
 In **Получить формы из СРОАрбитр**, select the extract, the configured cover
 letter, or both. The office uses the employee's authenticated SROArbitr session
-to find one saved appointment for the exact docket, checks the docket on that
-card and requests the corresponding **Печать документов** forms. The office
+to find one saved appointment for the exact docket, rechecks the card,
+party and document IDs, act and protocol and requests the corresponding **Печать документов** forms. The office
 imports the originals for staff review. If the appointment cannot be uniquely
 identified, use its existing print menu and upload the originals manually.
 A present file for the current document scope remains in the package.
@@ -525,7 +534,11 @@ against the live card. A missing registry OGRN may be supplied later if it
 matches the reviewed one. Accept the reviewed name and validated full and
 short registry names for both document annotations. Never infer an acronym
 from initials or ignore a conflicting INN or docket.
-Check each registered document's number and direction. **№ исходящий**
+Read the registration number, registration date, document date and separate
+directional number from each linked card. A native label can end with sender
+text or show empty В/И fields. An exact registration hit permits opening
+the card. A genuinely empty directional number requires an explicit choice.
+Never overwrite a contradictory reference with the registration number. **№ исходящий**
 is distinct from the registration number. A matching debtor and INN or
 docket can share one line. Conflicting evidence stops the operation.
 Incoming documents still require positive ownership evidence.
@@ -536,7 +549,7 @@ first available contact address in the signed choice. Also ask to confirm
 an incomplete outgoing annotation. The employee must select a court when
 ambiguous and explicitly confirm an incomplete outgoing document. The
 ten-minute proof binds the staff member, session, draft, ordered choices,
-other selector identities and incomplete annotation. Recheck the live
+other selector identities and all offered document GUIDs, dates, registrations and annotations. Recheck the live
 options on submission. Match identical labels against the fresh autocomplete
 response and check the actual hidden ID before releasing each postback.
 
@@ -551,7 +564,11 @@ after successful verification. Numbered printing requires a confirmed Save.
 A matching existing assignment is reported separately and never edited.
 SROArbitr may leave a blank record even if Save failed. A committed
 `assignment_sro_effect` claim prevents repeating Add by assignment, docket
-or outgoing record. The same table reserves overlapping print numbers.
+or outgoing record. A verified existing match reserves the same keys.
+The primary row retains the actual document GUIDs. Display receipts bind them
+to the current assignment and debtor revisions. Starting a new verification
+suspends the display receipt until exact readback succeeds. An unknown result
+cannot issue a second Add or Save. The same table reserves overlapping print numbers.
 When replacing the Office database, retain old global eligibility number
 key digests in the web service's space-separated `SRO_ARCHIVED_PRINT_KEYS`
 setting. Include unresolved numbers. Never import the old assignment
@@ -562,7 +579,13 @@ allocated GUID and verified fields and bindings match. An unconfirmed
 result keeps the original claim. Do not reset receipts to retry.
 
 Remote read-only checks covered the empty search, court, debtor, manager,
-outgoing field mapping and registration dialog. Add, selection postbacks
+outgoing field mapping and registration dialog. An archived card led to
+a registration with a distinct outgoing field and a debtor-only annotation.
+The document list can omit that outgoing value. The appointment and document
+cards both exposed Delete, which does not establish reversibility. The message
+schedule includes hearing reminders. Treat number allocation, automatic
+delivery and cleanup as unqualified. Do not issue live test writes without
+establishing their side effects. Add, selection postbacks
 and Save have synthetic coverage only. A live numbered request returned an
 export redirect but failed URL validation. The original claims remain held.
 After read-only reconciliation, an explicitly authorized server-side reprint

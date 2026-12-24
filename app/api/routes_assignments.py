@@ -31,7 +31,7 @@ from ..db.models import (
     TaskStatus, UploadTransportBatch, UploadTransportBatchItem,
     UploadTransportChunkReceipt, User,
 )
-from ..services import assignment_documents, assignments, training_registry
+from ..services import assignment_documents, assignment_submission, assignments, training_registry
 from ..services import case_packages
 from ..services import bulk, tasks, fields, kad_import, kad_operations, kad_review, person_submission
 from ..observability import request_id_from_scope
@@ -1580,6 +1580,45 @@ async def link_assignment_to_debtor(
     return RedirectResponse(f"/assignments/{draft.id}{created_query}", status_code=303)
 
 
+_ASSIGNMENT_STAGES = {
+    "draft": "Черновик", "awaiting_information": "Требует заполнения",
+    "ready_for_review": "Готово к сохранению",
+}
+_PROGRESS_LABELS = {
+    **_ASSIGNMENT_STAGES,
+    "error": "Ошибка",
+    "saved": "Сохранено в СРО", "existing": "Уже есть в СРО",
+    "prepared": "Ошибка", "reconcile": "Требует сверки",
+}
+
+
+def _assignment_progress(draft, receipt, *, error="", registry_error="", registry_incomplete=""):
+    state = draft.status
+    if error:
+        state = "error"
+    elif receipt:
+        state = receipt["state"]
+    elif registry_error:
+        state = "reconcile"
+    elif registry_incomplete or (state == "ready_for_review" and (
+        not draft.debtor_card_id or assignments.missing_office_completion_fields(
+            draft.case_number, draft.values, draft.values.get("workflow_mode")
+        )
+    )):
+        state = "awaiting_information"
+    tone = {
+        "error": "failed", "prepared": "failed", "reconcile": "needs_review",
+        "awaiting_information": "needs_review", "saved": "done", "existing": "done",
+    }.get(state, "")
+    return {"label": _PROGRESS_LABELS[state], "tone": tone}
+
+
+def _assignment_receipts(db, drafts, user_id):
+    if not drafts or training.active() or settings.sro_recognition_only or settings.sro_existing_card_test_mode:
+        return {}
+    return assignment_submission.assignment_receipts(db, drafts, user_id=user_id)
+
+
 @router.get("/assignments", name="assignments_page")
 def assignments_page(
     request: Request,
@@ -1621,10 +1660,12 @@ def assignments_page(
     )
     saved_id = _positive_int(request.query_params.get("saved", ""))
     saved_assignment = db.get(AssignmentDraft, saved_id) if saved_id is not None else None
+    receipts = _assignment_receipts(db, drafts, user.id)
     return templates.TemplateResponse(
         request,
         "assignments.html",
-        {"user": user, "drafts": drafts, "statuses": assignments.ASSIGNMENT_STATUSES,
+        {"user": user, "drafts": drafts, "statuses": _ASSIGNMENT_STAGES,
+         "progress": {item.id: _assignment_progress(item, receipts.get(item.id)) for item in drafts},
          "selected_status": status, "query": query, "exact_outgoing": exact_outgoing,
          "search_max_length": assignments.MAX_FIELD_CHARACTERS, "total": total,
          "page": page, "pages": pages, "previous_url": previous_url, "next_url": next_url,
@@ -1890,14 +1931,16 @@ def _render_assignment_page(
         )}
     registry = None
     registry_error = ""
+    registry_incomplete = ""
     if (not training.active() and draft.status == "ready_for_review" and form_values is None and not error
             and not settings.sro_recognition_only and not settings.sro_existing_card_test_mode):
         try:
             registry = assignment_documents.registry_preparation(db, draft)
         except assignment_documents.ManualRegistryOnly as exc:
             registry_error = str(exc)
-        except assignment_documents.DocumentError:
-            pass
+        except assignment_documents.DocumentError as exc:
+            registry_incomplete = str(exc)
+    receipt = _assignment_receipts(db, [draft], user.id).get(draft.id)
     return templates.TemplateResponse(
         request,
         "assignment.html",
@@ -1910,7 +1953,11 @@ def _render_assignment_page(
             "source_batch_work_url": source_batch_work_url,
             "membership_packages": membership_packages,
             "fields": assignments.ASSIGNMENT_FIELDS,
-            "statuses": assignments.ASSIGNMENT_STATUSES,
+            "statuses": _ASSIGNMENT_STAGES,
+            "history_statuses": assignments.ASSIGNMENT_STATUSES,
+            "receipt": receipt,
+            "progress": _assignment_progress(draft, receipt, error=error, registry_error=registry_error,
+                                             registry_incomplete=registry_incomplete),
             "entity_kinds": assignments.ENTITY_KINDS,
             "revisions": revisions,
             "revision_total": revision_total,
@@ -1944,6 +1991,7 @@ def _render_assignment_page(
             "registry": registry,
             "from_kad": _assignment_from_kad(db, draft),
             "registry_error": registry_error,
+            "registry_incomplete": registry_incomplete,
             "sro_assignment_list_url": urljoin(Config.base_url, ASSIGNMENT_LIST_PATH) if registry or registry_error else "",
         },
     )

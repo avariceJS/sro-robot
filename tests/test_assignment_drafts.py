@@ -621,6 +621,16 @@ class AssignmentDraftServiceTests(unittest.TestCase):
         self.assertEqual(result.values["practitioner_appointment_date"], "10.12.2026")
         self.assertEqual(result.values["case_date"], "09.12.2026")
 
+    def test_publication_opt_out_survives_mode_change_and_older_editor(self):
+        draft = SimpleNamespace(id=6, version=1, values={}, case_number="", status="draft")
+        self.db.scalar.return_value = draft
+        for values in (dict(workflow_mode="normal", publication="0"), dict(workflow_mode="refusal")):
+            assignments.update_assignment_draft(self.db, 6, 13, draft.version, "", values, "draft")
+            self.assertEqual(draft.values["publication"], "0")
+        with self.assertRaisesRegex(assignments.DraftNotReady, "публикации"):
+            assignments.update_assignment_draft(self.db, 6, 13, draft.version, "",
+                                                dict(workflow_mode="normal", publication="other"), "draft")
+
     def test_bad_appointment_date_does_not_change_draft(self):
         draft = SimpleNamespace(id=6, version=1, values={}, case_number="", status="draft")
         self.db.scalar.return_value = draft
@@ -1542,6 +1552,8 @@ class AssignmentDraftRouteTests(unittest.TestCase):
         missing = response.text.split('class="missing-field-list', 1)[1].split('</details>', 1)[0]
         self.assertIn("Черновик можно сохранить без этих данных.", missing)
         self.assertIn("Арбитражный управляющий", missing)
+        self.assertNotIn("Дата следующего заседания", missing)
+        self.assertIn('name="finish" value="1">Завершить назначение', response.text)
         self.assertNotIn('class="field-warning"><strong>Не заполнено', response.text)
 
     def test_office_draft_opens_missing_required_fields_directly(self):
@@ -1880,7 +1892,36 @@ class AssignmentDraftRouteTests(unittest.TestCase):
             self.assertIn("Сверьте исходящий номер", legacy)
             self.assertNotIn("assignment-registry-check", legacy)
             self.db.get.return_value.debtor_card.preparation_state = "draft"
-            self.assertNotIn(expected, self.client.get("/assignments/5").text)
+            incomplete = self.client.get("/assignments/5").text
+            self.assertNotIn(expected, incomplete)
+            self.assertIn("Подтвердите связанную карточку должника", incomplete)
+            self.assertIn('data-state="needs_review">Требует заполнения', incomplete)
+
+    def test_assignment_list_and_editor_show_verified_receipts_and_withhold_uncertain_save(self):
+        draft = SimpleNamespace(
+            id=5, debtor_card_id=9, source_task_id=None, source_role="debtor", case_number="А99-123/2099",
+            status="ready_for_review", version=1, values={"workflow_mode": "refusal"},
+            debtor_card=SimpleNamespace(id=9, version=2, source_task_id=None, display_name="Тестовый должник"),
+            updated_at=datetime(2026, 10, 21, 10, 30), updated_by=SimpleNamespace(full_name="Оператор"),
+        )
+        self.db.get.return_value = draft
+        prepared = SimpleNamespace(scope="a" * 64, docket=draft.case_number, groups={})
+        address = "https://sroarbitr.sro-service.ru/register/assignment_card.aspx?id=11111111-1111-1111-1111-111111111111"
+        with (patch.object(routes_assignments.assignment_documents, "registry_preparation", return_value=prepared),
+              patch.object(routes_assignments.assignment_submission, "assignment_receipts") as receipts):
+            for state, label in (("saved", "Сохранено в СРО"), ("existing", "Уже есть в СРО"),
+                                 ("reconcile", "Требует сверки"), ("prepared", "Ошибка")):
+                with self.subTest(state=state):
+                    verified = state in ("saved", "existing")
+                    receipts.return_value = {draft.id: {"state": state, "url": address if verified else ""}}
+                    with patch.object(routes_assignments, "_worklist_page", return_value=([draft], 1, 1, 1, "", "")):
+                        listing = self.client.get("/assignments").text
+                    editor = self.client.get("/assignments/5").text
+                    self.assertIn(f">{label}</span>", listing)
+                    self.assertIn(f">{label}</span>", editor)
+                    self.assertEqual(address in editor, verified)
+                    self.assertEqual(f'data-state="{state}" hidden' in editor, state != "prepared")
+                    receipts.assert_called_with(self.db, [draft], user_id=7)
 
     def test_manual_assignment_does_not_use_debtor_card_source_as_evidence(self):
         self.db.get.return_value = SimpleNamespace(

@@ -1,8 +1,9 @@
 """Retrieve official forms using the read-only SROArbitr appointment controls."""
 
+from html import unescape
 from pathlib import Path
 import re
-from urllib.parse import parse_qs, urljoin, urlsplit
+from urllib.parse import parse_qs, quote, urljoin, urlsplit
 
 from playwright.sync_api import Error as BrowserError
 
@@ -42,6 +43,16 @@ PRINT_FORMS = {
 _GUID_CARD = re.compile(r"\?id=[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.I)
 _DOCKET = re.compile(rf"\b{CASE_NUMBER_TOKEN}\b", re.I)
 _BUTTON = re.compile(r"(?:^|[$_])btn", re.I)
+
+
+def assignment_print_fields(docket: str, values: dict) -> dict[str, str | bool]:
+    """Common appointment identity for the assignment and print postbacks."""
+    prefix, number = docket.split("-", 1)
+    return {
+        "txt_as_file_num_px": prefix, "txt_as_file_num": number, "dt_as_file_date": values["case_date"],
+        "txt_as_protocol_num_1": values["protocol_number"], "txt_as_protocol_pt_1": values["protocol_item_number"],
+        "dt_as_protocol_date_1": values["protocol_date"], "cb_as_reject": values["workflow_mode"] == "refusal",
+    }
 
 
 def _official_url(url: str, path: str) -> bool:
@@ -84,7 +95,35 @@ class AssignmentPrintClient(SroClient):
     def __init__(self, session_state: bytes):
         super().__init__(cfg=Config(timeout_ms=12_000), prepare_only=True, session_state=session_state)
         self._post: tuple[str, str, str, str] | None = None
-        self._receiving_export = False
+        self._print_fields = self._print_response = None
+
+    def _receive(self, response, url, limit, *, title="Сведения о соответствии"):
+        destination = ""
+        if response.status in (302, 303):
+            destination = urljoin(url, response.headers.get("location", ""))
+        elif response.status == 200 and "text/html" in response.headers.get("content-type", ""):
+            links = re.findall(r"""(?:window\.open\(|location(?:\.href)?\s*=)\s*['"]([^'"]*gf\.ashx\?[^'"]+)['"]""",
+                               response.text(), re.I)
+            if len(links) != 1:
+                raise SroError("Не подтверждена ссылка на файл печати.")
+            destination = urljoin(url, unescape(links[0]))
+        if destination:
+            if not _export_url(destination):
+                raise SroError("Не подтверждена ссылка на файл печати.")
+            # Fetch just the export returned by this response. Never run its HTML or follow redirects.
+            response = self.page.context.request.get(destination, max_redirects=0, max_retries=0, timeout=20_000)
+            # Playwright percent-encodes Cyrillic and spaces in the returned
+            # URL. Compare the same export without decoding reserved escapes.
+            encoded = quote(destination, safe=":/?&=+%$!()*,-._~;@[]|^")
+            if not _export_url(response.url) or response.url not in (destination, encoded):
+                raise SroError("СРОАрбитр сменил адрес файла.")
+        if response.status != 200:
+            raise SroError("СРОАрбитр не выдал документ.")
+        content = response.body()
+        if not 0 < len(content) <= limit or not content.startswith((b"%PDF-", b"PK\x03\x04")):
+            raise SroError("Проверьте размер и формат полученного файла.")
+        suffix = ".pdf" if content.startswith(b"%PDF-") else ".docx"
+        return title + suffix, content
 
     def _guard_prepare_only_request(self, route) -> None:
         request = route.request
@@ -96,9 +135,8 @@ class AssignmentPrintClient(SroClient):
         if request.method == "GET":
             allowed = True
             if path == _EXPORT:
-                allowed = self._receiving_export and _export_url(request.url)
-                if allowed:
-                    self._receiving_export = False
+                # Only _receive may retrieve the exact file named in our own print response.
+                allowed = False
             elif path in {_CARD, _PERSON_CARD}:
                 allowed = _card_url(request.url, self._card_path)
             elif request.is_navigation_request():
@@ -126,18 +164,28 @@ class AssignmentPrintClient(SroClient):
                 and fields.get("__EVENTARGUMENT", [""]) == [""]
                 and fields.get(key) == [value] and not any(_BUTTON.search(name) for name in fields)
             ):
+                printing = event == _PRINT_TARGET
+                if printing and (not self._print_fields or not _card_url(url) or not request.is_navigation_request()):
+                    route.abort("blockedbyclient")
+                    return
                 self._post = None
+                if printing and any(fields.get(name) != ([item] if item is not None else None)
+                                    for name, item in self._print_fields.items()):
+                    route.fulfill(status=409, content_type="text/html", body="<html></html>")
+                    return
                 try:
-                    response = route.fetch(max_redirects=0, timeout=12_000)
+                    response = route.fetch(max_redirects=0, max_retries=0, timeout=30_000 if printing else 12_000)
                 except BrowserError:
                     route.abort("blockedbyclient")
                     return
-                # Only a follow-up GET for the current export or search page may be redirected.
+                if printing:
+                    self._print_response = response
+                    route.fulfill(status=200, content_type="text/html", body="<html></html>")
+                    return
                 destination = urljoin(request.url, response.headers.get("location", ""))
                 safe_redirect = not self._reject_redirects and response.status in {302, 303} and (
-                    (event == _PRINT_TARGET and _export_url(destination))
-                    or (event in {_SEARCH_TARGET, _PERSON_SEARCH_TARGET}
-                        and destination == _ORIGIN + self._list_path)
+                    event in {_SEARCH_TARGET, _PERSON_SEARCH_TARGET}
+                    and destination == _ORIGIN + self._list_path
                 )
                 if 300 <= response.status < 400 and not safe_redirect:
                     route.abort("blockedbyclient")
@@ -150,15 +198,26 @@ class AssignmentPrintClient(SroClient):
         address = self.page.url
         link = self.page.locator(selector or f'a[href="javascript:__doPostBack(\'{target}\',\'\')"]')
         self._post = (address, target, field, value)
+        timeout = 45_000 if target == _PRINT_TARGET else self._read_timeout_ms
         try:
-            with self.page.expect_response(
-                lambda response: response.url == address and response.request.method == "POST"
-            ) as reply:
-                link.click()
+            # A delayed postback can outlive click(). Finish its navigation before
+            # opening the same card for the next form.
+            wait = (self.page.expect_navigation(wait_until="domcontentloaded", timeout=timeout)
+                    if target == _PRINT_TARGET else self.page.expect_response(
+                        lambda response: response.url == address and response.request.method == "POST",
+                        timeout=timeout,
+                    ))
+            with wait as reply:
+                link.click(timeout=timeout)
             response = reply.value
+            if not response or response.url != address or response.request.method != "POST" or self._post:
+                raise SroError("СРОАрбитр не подтвердил запрос документа.")
+            if target == _PRINT_TARGET and response.status == 409:
+                raise SroError("В СРОАрбитре изменились реквизиты назначения. Сверьте акт, протокол и участников.")
             if response.status >= 400:
                 raise SroError("СРОАрбитр вернул ошибку при подготовке документа.")
-            response.finished()
+            if target != _PRINT_TARGET:
+                response.finished()
         finally:
             self._post = None
 
@@ -170,25 +229,13 @@ class AssignmentPrintClient(SroClient):
             raise SroError("В СРОАрбитр недоступен поиск назначения по номеру дела.")
         self.page.locator("#" + _SEARCH_FIELD).fill(docket)
 
-    def find_assignment(self, docket: str) -> str:
-        self._open_search(docket)
-        self._postback(_SEARCH_TARGET, _SEARCH_NAME, docket)
-        self.page.wait_for_load_state("domcontentloaded")
-        self.settle(pause=0)
-        total = re.search(r"Найдено записей:\s*(\d+)", self.page.locator("body").inner_text())
-        links = self.page.locator('a[href*="assignment_card.aspx?id="]').evaluate_all(
-            "(links) => links.map(link => [link.href, link.closest('tr')?.innerText || ''])"
-        )
-        matches = _matching_cards(links, docket)
-        if total is None or total[1] != "1" or len(matches) != 1:
-            if total and total[1] == "0":
-                raise SroError("СРОАрбитр не нашёл сохранённое назначение по номеру дела.")
-            raise SroError("СРОАрбитр не подтвердил одно назначение с этим номером дела.")
-        return matches.pop()
-
-    def download(self, address: str, docket: str, form: str, *, byte_limit: int) -> tuple[str, bytes]:
+    def download(self, address: str, docket: str, form: str, *, byte_limit: int,
+                 values: dict, selectors: dict[str, str]) -> tuple[str, bytes]:
         if not _card_url(address) or form not in PRINT_FORMS.values():
             raise SroError("Форма из этого назначения недоступна для скачивания.")
+        if (not _DOCKET.fullmatch(docket) or "-" not in docket or not all(values.get(key) for key in (
+                "case_date", "protocol_number", "protocol_item_number", "protocol_date", "workflow_mode"))):
+            raise SroError("Сверьте дело, дату акта и реквизиты протокола в назначении.")
         self.page.goto(address, wait_until="domcontentloaded")
         if self.page.url != address or not self.is_logged_in():
             raise SroError("СРОАрбитр не открыл сохранённое назначение.")
@@ -196,27 +243,36 @@ class AssignmentPrintClient(SroClient):
         number = self.page.locator("#" + _PREFIX + "txt_as_file_num").input_value().strip()
         if normalize_case_number(f"{prefix}-{number}" if prefix else number) != docket:
             raise SroError("Номер дела в открытой карточке СРОАрбитр не совпал.")
+        # Historical records can keep the full docket in one field. Bind the
+        # exact representation just checked, including a blank prefix.
+        fields = assignment_print_fields(docket, values)
+        if values.get("publication") == "0":
+            fields["cb_as_visible"] = False
+        fields.update(txt_as_file_num_px=prefix, txt_as_file_num=number)
+        expected = dict(selectors)
+        expected["ctl00$pContent$dt_as_date_ass"] = values.get("practitioner_appointment_date") or ""
+        for key, value in fields.items():
+            expected["ctl00$pContent$TabContainer1$TabPanel1$" + key] = (
+                ("on" if value else None) if isinstance(value, bool) else value
+            )
         select = self.page.locator("#" + _PRINT_FIELD)
-        values = select.select_option(label=form)
-        if len(values) != 1 or not values[0]:
+        if select.locator("option").all_inner_texts().count(form) != 1:
+            raise SroError("Форма печати не найдена однозначно.")
+        selected = select.select_option(label=form)
+        if len(selected) != 1 or not selected[0]:
             raise SroError("Шаблон документа отсутствует в карточке СРОАрбитр.")
 
-        self._receiving_export = True
+        self._print_fields = expected
+        self._print_response = None
         try:
-            with self.page.expect_download(timeout=18_000) as delivery:
-                self._postback(_PRINT_TARGET, "ctl00$pContent$TabContainer1$TabPanel1$dd_print_form", values[0])
-            download = delivery.value
-            if not _export_url(download.url):
-                raise SroError("СРОАрбитр вернул файл с неожиданного адреса.")
-            with download.path().open("rb") as stream:
-                content = stream.read(byte_limit + 1)
-            if not 0 < len(content) <= byte_limit:
-                raise SroError("СРОАрбитр вернул пустой файл или файл более 10 МБ.")
-            return download.suggested_filename, content
+            self._postback(_PRINT_TARGET, "ctl00$pContent$TabContainer1$TabPanel1$dd_print_form", selected[0])
+            if self._print_response is None:
+                raise SroError("Не подтверждён источник файла.")
+            return self._receive(self._print_response, address, byte_limit, title=form)
         except (BrowserError, OSError):
             raise SroError("СРОАрбитр не выдал готовый файл. Проверьте печать в карточке назначения.") from None
         finally:
-            self._receiving_export = False
+            self._print_fields = self._print_response = None
 
 
 class AssignmentRegistryClient(AssignmentPrintClient):

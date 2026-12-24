@@ -523,7 +523,7 @@ if (workflowMode) {
     notice.hidden = !refusal;
     for (const section of normalSections) section.hidden = refusal;
     for (const control of form.querySelectorAll("[data-normal-workflow]")) control.disabled = refusal;
-    for (const control of flags) control.value = refusal || control.id === "assignment-publication" ? "1" : "";
+    for (const control of flags) control.value = refusal ? "1" : "";
     // Keep normal-mode values in the form while comparing alternatives;
     // the server clears practitioner and hearing fields only when refusal is saved.
     comments.readOnly = refusal;
@@ -532,6 +532,15 @@ if (workflowMode) {
   };
   workflowMode.addEventListener("change", applyMode);
   workflowMode.addEventListener("input", applyMode);
+  form.addEventListener("formdata", ({formData}) => {
+    // Keep the alternate entries recoverable after a validation failure.
+    // A successful refusal always clears them in update_assignment_draft.
+    if (workflowMode.value !== "refusal") return;
+    for (const field of form.querySelectorAll("[data-normal-workflow]")) {
+      if (field.name) formData.set(field.name, field.value);
+    }
+    formData.set("comments", normalComment);
+  });
   applyMode();
 }
 

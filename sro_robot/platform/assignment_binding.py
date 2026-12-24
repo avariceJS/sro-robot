@@ -1,17 +1,18 @@
 """Resolve native selector identities before an operator requests a new assignment."""
 
 from dataclasses import dataclass
+from datetime import datetime
 import json
 import re
 from urllib.parse import urljoin
 
 from playwright.sync_api import Error as BrowserError
 
+from ..core.extract import document_dockets
 from ..core.firm_identity import company_name, compare_firm
-from ..core.validators import normalize_case_number
 from .assignment_print import (
-    AssignmentRegistryClient, _DOCKET, _BUTTON, _CARD, _LIST, _ORIGIN, _PERSON_CARD, _PREFIX,
-    _card_url, _form_fields,
+    AssignmentRegistryClient, _BUTTON, _CARD, _LIST, _ORIGIN, _PERSON_CARD, _PREFIX,
+    _card_url, _form_fields, assignment_print_fields,
 )
 from .errors import SroError
 from .pages import FIRM_SELECTORS, PERSON_SELECTORS
@@ -28,6 +29,10 @@ _CONTEXTS = {
 _CARD_PATHS = {_PERSON_CARD, _FIRM, _DOC, _CARD}
 _EMPTY = "00000000-0000-0000-0000-000000000000"
 _GUID = re.compile(r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}", re.I)
+_DOCUMENT_LABEL = re.compile(
+    r"№\s*:\s*(?P<registration>[^;/]+)/\s*(?P<date>\d{2}\.\d{2}\.\d{4})\s*;"
+    r"\s*В\s*:\s*(?P<incoming>[^;]*);\s*И\s*:\s*(?P<outgoing>[^;]*)(?:;.*)?", re.I
+)
 
 
 def _key(text):
@@ -36,6 +41,23 @@ def _key(text):
 
 def _number(text):
     return _key(text).removeprefix("№").strip()
+
+
+def _registration(text):
+    # Only the registration field uses decimal formatting. Never strip a
+    # suffix or leading zeros from the actual incoming/outgoing reference.
+    text = _number(text)
+    match = re.fullmatch(r"([0-9]+|[0-9]{1,3}(?: [0-9]{3})+)(?:[.,]([0-9]{2}))?", text)
+    if not match:
+        return text
+    return match[1].replace(" ", "") + "." + (match[2] or "00")
+
+
+def _person_name(name, sole_proprietor):
+    name = _key(name)
+    if sole_proprietor:
+        return re.sub(r"^(?:ип|индивидуальный предприниматель) ", "", name)
+    return name
 
 
 def _rows(data):
@@ -71,32 +93,56 @@ class Binding:
         return _ORIGIN + path + "?id=" + self.guid
 
 
-def _document_evidence(annotation, debtor, inn, docket, *, firm_names=()):
+@dataclass(frozen=True)
+class DocumentBinding(Binding):
+    registration: str
+    date: str
+    debtor: str
+    annotation: str
+    incomplete: bool
+    registration_only: bool = False
+    document_date: str = ""
+
+
+def _document_evidence(annotation, debtor, inn, docket, *, firm_names=(), sole_proprietor=False, act_date=""):
     """Distinguish a missing annotation from contradictory ownership evidence."""
-    cases = {normalize_case_number(m[0]) for m in _DOCKET.finditer(annotation)}
+    # Registration date belongs to the document. Compare the court date only
+    # when the annotation explicitly labels it as such.
+    act = r"(?i)\bдата\s+судебного\s+акта\b"
+    dated = act + r"[\s:—–-]*(\d{1,2}\.\d{1,2}\.\d{4})\b"
+    dates = re.findall(dated, annotation)
+    if len(dates) != len(re.findall(act, annotation)):
+        return "conflict", ""
+    try:
+        if any(datetime.strptime(date, "%d.%m.%Y").strftime("%d.%m.%Y") != act_date for date in dates):
+            return "conflict", ""
+    except ValueError:
+        return "conflict", ""
+    annotation = re.sub(dated, "", annotation)
+    cases, remaining, unresolved = document_dockets(annotation)
+    if unresolved:
+        return "conflict", ""
     inn_pattern = r"(?i)\bинн\b(?:\s+должника)?[\s:№—–-]*([0-9][0-9\xa0 \t-]*)"
     identifiers = re.findall(inn_pattern, annotation)
     numbers = {re.sub(r"\D", "", number) for number in identifiers}
     if (len(identifiers) != len(re.findall(r"(?i)\bинн\b", annotation))
             or cases - {docket} or numbers - {inn}):
-        return "conflict"
+        return "conflict", ""
     # Accept a name and identifiers on the same line, in either order.
-    remaining = re.sub(inn_pattern, "", _DOCKET.sub("", annotation))
+    remaining = re.sub(inn_pattern, "", remaining)
     remaining = re.sub(r"(?i)\b(?:номер\s+)?дел[ао]\b[ \t:№-]*(?=[,;\r\n]|$)", "", remaining)
-    label = r"(?i)\bдолжник[ \t]*[:—–-]"
+    label = r"(?i)\bдолжник\b(?:[ \t]*[:—–-]|[ \t]+|(?=\r?$))"
     names = re.findall(label + r"[ \t]*([^\r\n]*)", remaining)
     if len(re.findall(label, remaining)) > 1:
-        return "conflict"
+        return "conflict", ""
     if names and not names[0].strip() and re.sub(label, "", remaining).strip(" \t\r\n,;№"):
-        return "conflict"
-    name = _key((names[0] if names else remaining).strip(" \t\r\n,;№"))
-    if name and name != _key(debtor):
+        return "conflict", ""
+    name = (names[0] if names else remaining).strip(" \t\r\n,;№")
+    if name and _person_name(name, sole_proprietor) != _person_name(debtor, sole_proprietor):
         # Aliases come exclusively from the company card checked in this run.
         if not firm_names or company_name(name) not in {company_name(n) for n in (debtor, *firm_names)} - {""}:
-            return "conflict"
-    if name and (cases or numbers):
-        return "verified"
-    return "incomplete"
+            return "conflict", ""
+    return ("verified" if name and (cases or numbers) else "incomplete"), name
 
 
 def _selected(fields, expected):
@@ -212,16 +258,40 @@ class AssignmentBindingClient(AssignmentRegistryClient):
         finally:
             self._lookup_body = None
 
-    def _match(self, control, query, predicate, role):
-        options = [Binding(control, query, text, guid) for text, guid in self._lookup(control, query)
-                   if predicate(text)]
-        if len(options) != 1:
-            raise SroError(f"{role}. В справочнике СРОАрбитра нет единственного точного совпадения.")
-        return options[0]
+    def _practitioner(self, name, registration):
+        query = name.split()[0]
+        matches = []
+        for text, guid in self._lookup("ctrl_as_owner", query):
+            if _key(text) != _key(name):
+                continue
+            self._open(_ORIGIN + _PERSON_CARD + "?id=" + guid)
+            if _practitioner_number(self.page, name) == registration.lstrip("0"):
+                matches.append(Binding("ctrl_as_owner", query, text, guid))
+        if len(matches) != 1:
+            raise SroError("Не найден единственный управляющий с указанными ФИО и номером в реестре.")
+        return matches[0]
 
-    def _participant(self, name, inn, *, ogrn="", firm_binding=None):
-        binding = self._match("ctrl_select_debtor", inn, lambda t: inn in t, "Должник")
-        person = len(inn) == 12
+    def _participant(self, name, inn, *, ogrn="", firm_binding=None, sole_proprietor=False, person_url=""):
+        person = len(inn) == 12 or bool(person_url)
+        if person_url:
+            if not _card_url(person_url, _PERSON_CARD) or person_url.endswith(_EMPTY) or inn or sole_proprietor:
+                raise SroError("Проверьте привязку карточки должника в СРОАрбитре.")
+            # A surname is a search hint only. The verified receipt chooses the GUID.
+            query = " ".join(name.split()).partition(" ")[0]
+            if not query:
+                raise SroError("Укажите фамилию должника.")
+            matches = [Binding("ctrl_select_debtor", query, text, guid)
+                       for text, guid in self._lookup("ctrl_select_debtor", query)
+                       if person_url.lower() == _ORIGIN + _PERSON_CARD + "?id=" + guid.lower()]
+        else:
+            if not re.fullmatch(r"[0-9]{10}(?:[0-9]{2})?", inn) or (sole_proprietor and not person):
+                raise SroError("Проверьте ИНН должника.")
+            matches = [Binding("ctrl_select_debtor", inn, text, guid)
+                       for text, guid in self._lookup("ctrl_select_debtor", inn)
+                       if re.search(rf"(?<!\d){inn}(?!\d)", text)]
+        if len(matches) != 1:
+            raise SroError("Не удалось однозначно найти карточку должника. Сверьте её в СРОАрбитре.")
+        binding = matches[0]
         url = _ORIGIN + (_PERSON_CARD if person else _FIRM) + "?id=" + binding.guid
         if firm_binding is not None and (person or url.lower() != firm_binding["url"].lower()):
             raise SroError("Для этого ИНН выбрана другая карточка. Сверьте организацию в СРОАрбитре.")
@@ -229,7 +299,7 @@ class AssignmentBindingClient(AssignmentRegistryClient):
         if person:
             actual = " ".join(self.page.locator(PERSON_SELECTORS[k]).input_value().strip()
                               for k in ("last_name", "first_name", "middle_name"))
-            if (_key(name) != _key(actual)
+            if (_person_name(name, sole_proprietor) != _key(actual)
                     or self.page.locator(PERSON_SELECTORS["inn"]).input_value().strip() != inn):
                 raise SroError("Не совпали имя или ИНН должника в СРОАрбитре.")
             return binding, ()
@@ -248,26 +318,60 @@ class AssignmentBindingClient(AssignmentRegistryClient):
             raise SroError("Сначала подтвердите совпадение организации в сверке карточки должника.")
         return binding, (live["short_name"], live["full_name"])
 
-    def _document(self, number, debtor, inn, docket, *, outgoing, firm_names=()):
+    def _documents(self, number, debtor, inn, docket, *, outgoing, firm_names=(), sole_proprietor=False, act_date=""):
         role = "Исходящий" if outgoing else "Входящий"
         control = "ctrl_selector2" if outgoing else "ctrl_selector1"
         number = _number(number)
         if not number:
             raise SroError("Укажите номер документа.")
-        binding = self._match(control, number, lambda t: _number(t.rsplit(":", 1)[-1]) == number, role)
-        self._open(_ORIGIN + _DOC + "?id=" + binding.guid)
-        direction = self.page.locator("#" + _PREFIX + "dd_doc_direct option:checked").text_content()
+        direction_key = "outgoing" if outgoing else "incoming"
         field = "txt_doc_num_out" if outgoing else "txt_doc_num_in"
-        if (_key(direction) not in {_key(role), _key(role[:-2] + "ие")}
-                or _number(self.page.locator("#" + _PREFIX + field).input_value()) != number):
-            raise SroError(f"{role} документ. Не совпали направление или номер.")
-        annotation = self.page.locator("#" + _PREFIX + "txt_doc_comment").input_value()
-        evidence = _document_evidence(annotation, debtor, inn, docket, firm_names=firm_names)
-        if evidence == "conflict":
-            raise SroError(f"{role} документ. Сверьте должника, ИНН и номер дела в аннотации.")
-        if not outgoing and evidence != "verified":
-            raise SroError("Во входящем документе не подтверждены должник и ИНН или дело.")
-        return binding, annotation if evidence == "incomplete" else None
+        matches = []
+
+        def value(key):
+            return self.page.locator("#" + _PREFIX + key).input_value().strip()
+
+        for label, guid in self._lookup(control, number):
+            row = _DOCUMENT_LABEL.fullmatch(label.strip())
+            if not row:
+                raise SroError(f"{role} документ. Не удалось проверить формат подсказок СРОАрбитра.")
+            # Empty В:/И: in a suggestion does not prove the card has no number.
+            # A registration hit only authorizes inspection of this exact card.
+            reference = _number(row[direction_key])
+            if reference != number and (reference or _registration(row["registration"]) != _registration(number)):
+                continue
+            self._open(_ORIGIN + _DOC + "?id=" + guid)
+            direction = self.page.locator("#" + _PREFIX + "dd_doc_direct option:checked").text_content()
+            date = value("ctrl_doc_date_txt_date")
+            document_date = value("ctrl_doc_date_create_txt_date")
+            registration = value("txt_doc_id2")
+            actual = _number(value(field))
+            try:
+                datetime.strptime(date, "%d.%m.%Y")
+                if document_date:
+                    datetime.strptime(document_date, "%d.%m.%Y")
+            except ValueError:
+                raise SroError(f"{role} документ. Проверьте дату документа в СРОАрбитре.") from None
+            if (_key(direction) not in {_key(role), _key(role[:-2] + "ие")}
+                    or (reference and actual != reference) or date != row["date"]
+                    or not registration or _registration(registration) != _registration(row["registration"])):
+                raise SroError(f"{role} документ. Не совпали направление, номер или дата с карточкой.")
+            if actual and actual != number:
+                continue
+            annotation = value("txt_doc_comment")
+            evidence, owner = _document_evidence(annotation, debtor, inn, docket, firm_names=firm_names,
+                                                  sole_proprietor=sole_proprietor, act_date=act_date)
+            if evidence == "conflict" or (not outgoing and evidence != "verified"):
+                continue
+            matches.append(DocumentBinding(control, number, label, guid, registration, date, owner, annotation,
+                                            incomplete=evidence == "incomplete" or not actual,
+                                            registration_only=not actual, document_date=document_date))
+        if not matches:
+            raise SroError(f"{role} документ не найден для этого назначения. "
+                           "Сверьте номер документа, должника, ИНН и дело в СРОАрбитре.")
+        if len({b.guid.lower() for b in matches}) != len(matches):
+            raise SroError(f"{role} документ. Проверьте повторяющиеся записи в СРОАрбитре.")
+        return tuple(sorted(matches, key=lambda b: b.guid.lower()))
 
     def court_addresses(self, courts):
         """Show distinguishing contact rows for a small set of exact matches."""
@@ -290,7 +394,7 @@ class AssignmentBindingClient(AssignmentRegistryClient):
         return tuple(addresses)
 
     def resolve(self, *, docket, debtor, inn, registration, values, choose=None, recheck_choice=False,
-                ogrn="", firm_binding=None):
+                ogrn="", firm_binding=None, sole_proprietor=False, person_url=""):
         self._resolved = None
         # Loading the WebForms scripts can exceed the old 12s page deadline.
         # Wait for the guarded response and rendering without replaying a POST.
@@ -299,8 +403,8 @@ class AssignmentBindingClient(AssignmentRegistryClient):
         manager = values.get("practitioner")
         outgoing, incoming = values["outgoing_number"], values.get("incoming_number")
         mode = values["workflow_mode"]
-        if (mode not in {"normal", "refusal"} or not debtor or not court or not inn
-                or (mode == "normal" and not (manager and registration and registration.strip("0")))
+        if (mode not in {"normal", "refusal"} or not debtor or not court or not (inn or person_url)
+                or (mode == "normal" and not (manager and manager.strip() and registration and registration.strip("0")))
                 or (mode == "refusal" and (manager or values.get("practitioner_appointment_date")
                                             or values.get("next_hearing")))
                 or not all(values.get(key) for key in ("case_date", "protocol_number", "protocol_item_number",
@@ -322,37 +426,47 @@ class AssignmentBindingClient(AssignmentRegistryClient):
         if not matches:
             raise SroError("Суд не найден в справочнике СРОАрбитра. Проверьте название.")
         courts = tuple(matches[key] for key in sorted(matches))
-        participant, firm_names = self._participant(debtor, inn, ogrn=ogrn, firm_binding=firm_binding)
+        participant, firm_names = self._participant(debtor, inn, ogrn=ogrn, firm_binding=firm_binding,
+                                                    sole_proprietor=sole_proprietor, person_url=person_url)
         bindings = [participant]
         if manager:
-            au = self._match("ctrl_as_owner", manager.split()[0], lambda t: _key(t) == _key(manager), "Управляющий")
-            self._open(_ORIGIN + _PERSON_CARD + "?id=" + au.guid)
-            check_practitioner(self.page, manager, registration)
-            bindings.append(au)
-        if incoming:
-            document, _ = self._document(incoming, debtor, inn, docket, outgoing=False, firm_names=firm_names)
-            bindings.append(document)
-        document, incomplete = self._document(outgoing, debtor, inn, docket, outgoing=True, firm_names=firm_names)
-        bindings.append(document)
+            bindings.append(self._practitioner(manager, registration))
+        ownership = dict(debtor=debtor, inn=inn, docket=docket, firm_names=firm_names,
+                         sole_proprietor=sole_proprietor, act_date=values["case_date"])
+        incoming_options = self._documents(incoming, outgoing=False, **ownership) if incoming else ()
+        outgoing_options = self._documents(outgoing, outgoing=True, **ownership)
         if self.candidate and not recheck_choice:
-            # Only an unprompted read can derive the court from the registry.
-            # A pending staff choice must instead match in verify_saved.
+            # A pending staff selection must match in verify_saved. Only a fresh
+            # read can disambiguate court and document rows using their saved IDs.
             self._open(self.candidate)
-            registered = self._form_values().get(courts[0].hidden, [])
-            if len(registered) != 1 or registered[0].lower() not in matches:
-                raise SroError("У найденного назначения другой суд. Сверьте его в реестре.")
-            selected = matches[registered[0].lower()]
+            registered = self._form_values()
+
+            def saved(options):
+                if not options:
+                    return None
+                ids = registered.get(options[0].hidden, [])
+                selected = [b for b in options if len(ids) == 1 and b.guid.lower() == ids[0].lower()]
+                if len(selected) != 1:
+                    raise SroError("У найденного назначения другой суд или документ. Сверьте его в реестре.")
+                return selected[0]
+
+            selected = saved(courts), saved(incoming_options), saved(outgoing_options)
         elif choose:
-            selected = choose(courts, tuple(bindings), incomplete)
+            selected = choose(courts, tuple(bindings), incoming_options, outgoing_options)
             if selected is None:
                 return None
-        elif len(courts) == 1 and incomplete is None:
-            selected = courts[0]
+        elif (len(courts) == len(outgoing_options) == 1 and len(incoming_options) <= 1
+              and not outgoing_options[0].incomplete and not any(b.registration_only for b in incoming_options)):
+            selected = courts[0], incoming_options[0] if incoming_options else None, outgoing_options[0]
         else:
             raise SroError("Уточните реквизиты назначения.")
-        if selected not in courts:
-            raise SroError("Проверьте выбранный суд.")
-        bindings.insert(0, selected)
+        court, received, sent = selected
+        if court not in courts or received not in (incoming_options or (None,)) or sent not in outgoing_options:
+            raise SroError("Проверьте выбранный суд и документы.")
+        bindings.insert(0, court)
+        if received:
+            bindings.append(received)
+        bindings.append(sent)
         if len({b.guid.lower() for b in bindings}) != len(bindings):
             raise SroError("Проверьте роли участников и документов.")
         self._resolved = tuple(bindings), fields
@@ -459,8 +573,12 @@ class AssignmentBindingClient(AssignmentRegistryClient):
     def _fill_blank(self, bindings, fields):
         blank = {k: "" for k, v in fields.items() if isinstance(v, str)}
         blank.update({_PANEL + k + "$h_in_doc": _EMPTY for k in _CONTEXTS})
-        self._verify_fields(blank)
         selected = _expected([], {})
+        publication = _PANEL + "cb_as_visible"
+        if not fields[publication]:
+            # Do not release even a selector postback with unexpected publication.
+            blank[publication] = selected[publication] = None
+        self._verify_fields(blank)
         for binding in bindings:
             self._choose(binding, selected)
         for key, value in fields.items():
@@ -520,21 +638,24 @@ class AssignmentBindingClient(AssignmentRegistryClient):
         self._verify_fields(_expected(*self._resolved))
 
 
-def _expected(bindings, fields):
+def assignment_selector_fields(bindings):
+    """Native posted identities, including explicit empty selectors."""
     expected = {_PANEL + key + "$h_in_doc": _EMPTY for key in _CONTEXTS}
     expected.update({binding.hidden: binding.guid for binding in bindings})
+    return expected
+
+
+def _expected(bindings, fields):
+    expected = assignment_selector_fields(bindings)
     expected.update({key: ("on" if value else None) if isinstance(value, bool) else value
                      for key, value in fields.items()})
     return expected
 
 
 def assignment_fields(docket, values):
-    prefix, number = docket.split("-", 1)
     fields = {
-        "txt_as_file_num_px": prefix, "txt_as_file_num": number, "dt_as_file_date": values["case_date"],
-        "txt_as_protocol_num_1": values["protocol_number"], "txt_as_protocol_pt_1": values["protocol_item_number"],
-        "dt_as_protocol_date_1": values["protocol_date"], "cb_as_reject": values["workflow_mode"] == "refusal",
-        "cb_as_archive": values["workflow_mode"] == "refusal", "cb_as_visible": True,
+        **assignment_print_fields(docket, values),
+        "cb_as_archive": values["workflow_mode"] == "refusal", "cb_as_visible": values.get("publication") != "0",
     }
     for key, name in (("txt_as_judge", "judge_name"), ("txt_as_jude_code", "judge_code"),
                       ("txt_as_declarant_name", "applicant"), ("txt_as_declarant_address", "applicant_address"),
@@ -546,10 +667,16 @@ def assignment_fields(docket, values):
     return result
 
 
-def check_practitioner(page, name, registration):
+def _practitioner_number(page, name):
     heading = page.get_by_role("heading", name="Номер в реестре", exact=True)
     number = re.fullmatch(r"Номер в реестре\s+([0-9]+)", heading.locator("..").inner_text().strip())
     actual = " ".join(page.locator(PERSON_SELECTORS[k]).input_value().strip()
                       for k in ("last_name", "first_name", "middle_name"))
-    if not number or number[1].lstrip("0") != registration.lstrip("0") or _key(actual) != _key(name):
+    if not number or not number[1].strip("0") or _key(actual) != _key(name):
+        raise SroError("Не совпали ФИО или номер управляющего в реестре СРОАрбитра.")
+    return number[1].lstrip("0")
+
+
+def check_practitioner(page, name, registration):
+    if _practitioner_number(page, name) != registration.lstrip("0"):
         raise SroError("Не совпали ФИО или номер управляющего в реестре СРОАрбитра.")

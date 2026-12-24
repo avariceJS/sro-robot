@@ -27,14 +27,14 @@ from sro_robot.core.validators import normalize_case_number
 from sro_robot.platform.assignment_print import (
     PRINT_FORMS, AssignmentPrintClient, AssignmentRegistryClient, PractitionerCardClient,
 )
-from sro_robot.platform.assignment_binding import AssignmentBindingClient
+from sro_robot.platform.assignment_binding import AssignmentBindingClient, assignment_selector_fields
 from sro_robot.platform.eligibility_print import EligibilityPrintClient
 from sro_robot.platform.errors import SroError
 
 from ..services import assignment_documents as documents, auth
 from ..services import assignment_submission as submission, person_submission
 from ..services.sro_account_lock import SroAccountBusy, sro_account_lease
-from ..services.assignment_catalog import resolve_practitioner
+from ..services.assignment_catalog import canonical_act_date, resolve_practitioner
 from ..services.assignments import lock_assignment_completion_source
 from ..services.pdf_preview import render_pdf_preview
 from ..settings import settings
@@ -170,6 +170,30 @@ def assignment_documents_page(
     })
 
 
+@router.get("/progress", name="assignment_forms_progress")
+def assignment_forms_progress(
+    assignment_id: DatabaseId, employee: Annotated[int, Query(gt=0)], version: Annotated[int, Query(gt=0)],
+    user: User = Depends(current_user), db: Session = Depends(get_session),
+):
+    """Poll only the local slots for the verified revision. Never launch another print."""
+    require_form_employee(employee, user.id)
+    draft = _require_assignment(db, assignment_id)
+    if training.active() or draft.version != version:
+        raise HTTPException(409, "Назначение изменилось. Обновите комплект.")
+    receipt = submission.assignment_receipts(db, [draft], user_id=user.id).get(assignment_id)
+    if not receipt or not receipt["url"]:
+        raise HTTPException(409, "Сверьте сохранение назначения в СРОАрбитре.")
+    forms = documents.document_plan(draft)
+    forms.pop("consent", None)
+    if receipt["state"] != "saved":
+        forms.pop("eligibility", None)
+    files = _package_files(db, assignment_id, forms)
+    today = documents.office_date()
+    received = [kind for kind in forms if documents.document_state(draft, kind, files.get(kind), today)
+                in {"pending", "reviewed"}]
+    return JSONResponse({"received": received, "total": len(forms)}, headers={"Cache-Control": "private, no-store"})
+
+
 class RegistryCheck(BaseModel):
     scope: str = Field(pattern=r"^[a-f0-9]{64}$")
 
@@ -216,6 +240,8 @@ class BindingRequest(RegistryCheck):
     action: Literal["check", "submit"]
     token: str = Field(default="", max_length=75)
     court: int | None = Field(default=None, strict=True, ge=0, lt=19)
+    incoming: int | None = Field(default=None, strict=True, ge=0, lt=19)
+    outgoing: int | None = Field(default=None, strict=True, ge=0, lt=19)
     confirm_outgoing: bool = Field(default=False, strict=True)
     employee: int = Field(strict=True, ge=1)
 
@@ -269,15 +295,20 @@ def assignment_bindings(
     with _exclusive_sro(db, user) as (actor, session, state, current):
         added = saving = False
         prepared_url = None
-        review = None
+        review = draft = None
 
-        def verified(result, address, *, confirmed_save=False):
+        def verified(address, *, confirmed_save):
+            result = submission.record_readback(db, draft, actor, address, effect_scope, keys, bindings=bindings)
+            if confirmed_save and result != "saved":
+                raise submission.ReconciliationRequired("Не удалось подтвердить сохранение назначения.")
+            db.commit()
             # Run after closing the binding browser and releasing its account lease.
             background.add_task(_collect_verified_forms, assignment_id, actor, session, selection.scope, address,
-                                confirmed_save=confirmed_save)
-            return {"result": result}
+                                confirmed_save=confirmed_save, bindings=bindings)
+            return {"result": result, "url": address}
 
         def snapshot():
+            nonlocal draft
             draft = _require_assignment(db, assignment_id, lock=True)
             current()
             prepared = documents.registry_preparation(db, draft)
@@ -289,36 +320,58 @@ def assignment_bindings(
             if snapshot() != data:
                 raise documents.DocumentError("Изменились реквизиты назначения. Обновите страницу.")
 
-        def choose(courts, linked, incomplete):
+        def choose(courts, linked, incoming, outgoing):
             nonlocal review
             if selection.action == "check":
                 check_snapshot()
-                submission.check_available(db, submission.create_keys(assignment_id, data, linked))
+                keys = submission.create_keys(assignment_id, data, outgoing)
+                # A reserved alternative cannot rule out a different document.
+                submission.check_available(db, keys if len(outgoing) == 1 else keys[:2])
                 review = {"result": "ready"}
                 return None
-            if len(courts) == 1 and incomplete is None and not selection.token:
-                return courts[0]
+            if not selection.token and any(value is not None for value in (
+                    selection.court, selection.incoming, selection.outgoing)):
+                raise documents.DocumentError("Повторите выбор записей в СРОАрбитре.")
+            if (not selection.token and len(courts) == 1 and len(incoming) <= 1 and len(outgoing) == 1
+                    and not (incoming and incoming[0].registration_only)
+                    and not outgoing[0].incomplete):
+                return courts[0], incoming[0] if incoming else None, outgoing[0]
             addresses = client.court_addresses(courts)
-            token = submission.choice_token(selection.scope, actor, session, courts + linked, incomplete,
+            token = submission.choice_token(selection.scope, actor, session, courts + linked + incoming + outgoing, None,
                                             selection.token, addresses=addresses)
             if not selection.token:
-                outgoing = next(b for b in linked if b.control == "ctrl_selector2")
+                def rows(options):
+                    return [dict(url=b.review_url, number="" if b.registration_only else b.query,
+                                 registration=b.registration, date=b.date, document_date=b.document_date,
+                                 debtor=b.debtor, incomplete=b.incomplete) for b in options]
+
                 review = {
                     "result": "choose", "token": token,
                     "courts": [b.review_url for b in courts] if len(courts) > 1 else [],
-                    "addresses": addresses,
-                    "outgoing": outgoing.review_url if incomplete is not None else None,
+                    "addresses": addresses, "incoming": rows(incoming), "outgoing": rows(outgoing),
                 }
                 return None
-            index = selection.court if len(courts) > 1 else 0
-            if index is None or index >= len(courts):
-                raise documents.DocumentError("Выберите запись суда.")
-            if incomplete is not None and not selection.confirm_outgoing:
+
+            def selected(options, index, label):
+                if index is None and len(options) <= 1:
+                    return options[0] if options else None
+                if index is None or index >= len(options):
+                    raise documents.DocumentError(f"Выберите {label}.")
+                return options[index]
+
+            court = selected(courts, selection.court, "запись суда")
+            received = selected(incoming, selection.incoming, "входящий документ")
+            sent = selected(outgoing, selection.outgoing, "исходящий документ")
+            if received and received.registration_only and selection.incoming is None:
+                raise documents.DocumentError("Подтвердите входящий документ по номеру регистрации.")
+            if sent.incomplete and not selection.confirm_outgoing:
                 raise documents.DocumentError("Подтвердите исходящий документ.")
-            return courts[index]
+            return court, received, sent
 
         try:
             data = snapshot()
+            if selection.action == "check":
+                submission.begin_recheck(db, draft)
             db.rollback()
             with AssignmentBindingClient(state) as client:
                 bindings = client.resolve(**data, choose=choose, recheck_choice=bool(selection.token))
@@ -333,9 +386,7 @@ def assignment_bindings(
                     check_snapshot()
                     confirmed = submission.confirm_readback(db, keys, assignment_id, actor, effect_scope,
                                                             client.candidate)
-                    if confirmed:
-                        db.commit()
-                    return verified("existing", client.candidate, confirmed_save=confirmed)
+                    return verified(client.candidate, confirmed_save=confirmed)
                 if selection.action == "check":
                     check_snapshot()
                     submission.check_available(db, keys)
@@ -350,7 +401,7 @@ def assignment_bindings(
                     nonlocal added, saving
                     if step == "add" and not added and not prepared_url and not saving:
                         check_snapshot()
-                        submission.claim(db, keys, "assignment", assignment_id, actor, effect_scope)
+                        submission.claim(db, keys, "assignment", assignment_id, actor, effect_scope, bindings=bindings)
                         added = True
                         return True
                     if step == "save" and prepared_url and not saving:
@@ -371,7 +422,8 @@ def assignment_bindings(
                 if prepared_url:
                     client.prepare_owned(prepared_url)
                     check_snapshot()
-                    submission.refresh_prepared_scope(db, keys, assignment_id, actor, effect_scope, prepared_url)
+                    submission.refresh_prepared_scope(db, keys, assignment_id, actor, effect_scope, prepared_url,
+                                                      bindings=bindings)
                 else:
                     client.prepare_new(authorize, on_owned=record_owned)
                 owned = client.save_prepared(authorize)
@@ -384,13 +436,15 @@ def assignment_bindings(
                 reader.verify_saved(owned=owned)
             check_snapshot()
             submission.confirm(db, keys, "assignment", assignment_id, actor, effect_scope)
-            db.commit()
-            return verified("saved", owned, confirmed_save=True)
+            return verified(owned, confirmed_save=True)
         except (SroError, BrowserError, OSError, documents.DocumentError, SQLAlchemyError, HTTPException) as exc:
             db.rollback()
+            if isinstance(exc, submission.ReconciliationRequired):
+                raise HTTPException(409, str(exc), headers={"X-Assignment-Outcome": "uncertain"}) from None
             if saving or (added and not prepared_url):
                 raise HTTPException(409, "Результат не подтверждён. Нажмите «Сверить сохранение». "
-                                    "Не создавайте назначение повторно.") from None
+                                    "Не создавайте назначение повторно.",
+                                    headers={"X-Assignment-Outcome": "uncertain"}) from None
             if prepared_url and not isinstance(exc, (HTTPException, documents.DocumentError)):
                 reason = str(exc) if isinstance(exc, SroError) else "Не удалось заполнить бланк."
                 raise HTTPException(409, f"{reason} Сохранение не отправлено. Office сохранил ссылку на бланк.") from None
@@ -417,15 +471,30 @@ def receive_eligibility(
 
 
 def _receive_eligibility(db, user, assignment_id, actor, state, current, scope, version, *,
-                         first=None, copies=None, registry_scope=None):
+                         first=None, copies=None, registry_scope=None, form_versions=None, verified_address=None):
     kind = "eligibility"
     keys = None
 
     def checked_manager():
         draft = _require_assignment(db, assignment_id, lock=True)
         current()
-        if registry_scope is not None and documents.registry_preparation(db, draft).scope != registry_scope:
-            raise HTTPException(409, "Назначение изменилось.")
+        if registry_scope is not None:
+            if documents.registry_preparation(db, draft).scope != registry_scope:
+                raise HTTPException(409, "Назначение изменилось.")
+            receipt = submission.assignment_receipts(db, [draft]).get(assignment_id)
+            if not verified_address or receipt != {"state": "saved", "url": verified_address}:
+                raise HTTPException(409, "Сначала сверьте сохранение назначения в СРОАрбитре.")
+            # Recheck under the draft lock, including immediately before and after the number claim.
+            required = documents.document_plan(draft).keys() & PRINT_FORMS.keys()
+            if not form_versions or required != form_versions.keys():
+                raise HTTPException(409, "Изменился состав комплекта.")
+            today = documents.office_date()
+            for slot in required:
+                attachment = _file(db, assignment_id, slot)
+                state = documents.document_state(draft, slot, attachment, today)
+                if (_version(attachment) != form_versions[slot]
+                        or not (state == "reviewed" or (state == "pending" and attachment.case_check == "matched"))):
+                    raise HTTPException(409, "Сначала сверьте выписку и сопроводительное письмо.")
         file = _file(db, assignment_id, kind)
         _require_current(db, draft, kind, scope, version, file)
         if file and file.scope_digest == scope:
@@ -515,18 +584,55 @@ def receive_assignment_forms(
             _require_current(db, draft, form.kind, form.scope, form.version, file)
             if file and file.scope_digest == form.scope:
                 raise HTTPException(409, "Файл уже есть в комплекте. Обновите страницу.")
-        external = auth.active_external_state(db, user.id, settings.secret_key)
+        receipt = submission.assignment_receipts(db, [draft], user_id=user.id).get(assignment_id)
+        if receipt and not receipt["url"]:
+            raise HTTPException(409, "Сначала сверьте сохранение назначения в СРОАрбитре.")
+        actor = user.id
+        external = auth.active_external_state(db, actor, settings.secret_key)
+        prepared = documents.registry_preparation(db, draft)
+        data = submission.snapshot(draft, docket, db=db)
         db.rollback()
         if external is None:
             raise HTTPException(409, "Войдите в СРО-робот заново, чтобы подключить СРОАрбитр.")
 
-        return _receive_forms(db, user, assignment_id, docket, selection.forms, external[1])
+        # A stored URL identifies the card, but not the current records behind its selectors.
+        with AssignmentBindingClient(external[1]) as reader:
+            bindings = reader.resolve(**data)
+            address = reader.candidate
+            if not bindings or not address or (receipt and address != receipt["url"]):
+                raise HTTPException(409, "Не найдено проверенное назначение. Сверьте сохранение в СРОАрбитре.")
+            reader.verify_saved(owned=address)
+        scope = submission.effect_scope(prepared.scope, bindings)
+        keys = submission.create_keys(assignment_id, data, bindings)
+
+        def current():
+            fresh = _require_assignment(db, assignment_id, lock=True)
+            session = auth.active_external_state(db, actor, settings.secret_key)
+            if not session or session[0] != external[0]:
+                raise HTTPException(409, "Сеанс СРОАрбитра изменился. Войдите заново.")
+            if (documents.registry_preparation(db, fresh).scope != prepared.scope
+                    or submission.snapshot(fresh, docket, db=db) != data):
+                raise HTTPException(409, "Назначение изменилось. Обновите комплект.")
+            if receipt:
+                submission.verify_readback(db, fresh, address, scope, keys, bindings=bindings)
+            else:
+                # A historical appointment may predate Office. Never bypass a conflicting claim.
+                submission.check_available(db, keys)
+
+        result, status = _receive_forms(db, user, assignment_id, docket, selection.forms, external[1],
+                                        values=data["values"], bindings=bindings, verified_address=address,
+                                        current=current)
+        return JSONResponse(result, status_code=status)
+    except (SroError, documents.DocumentError) as exc:
+        raise HTTPException(409, str(exc)) from None
+    except (BrowserError, OSError):
+        raise HTTPException(502, "Не удалось сверить назначение в СРОАрбитре. Повторите получение форм позже.") from None
     finally:
         _sro_print_slots.release()
 
 
 def _collect_verified_forms(assignment_id: int, actor: int, session: int, scope: str, address: str,
-                            *, confirmed_save: bool = False) -> None:
+                            *, confirmed_save: bool = False, bindings=()) -> None:
     """A historical match alone must never initiate numbered printing."""
     if training.active() or not address:
         return
@@ -546,40 +652,52 @@ def _collect_verified_forms(assignment_id: int, actor: int, session: int, scope:
                 eligibility = None
                 if confirmed_save and "eligibility" in plan and _file(db, assignment_id, "eligibility") is None:
                     eligibility = documents.document_scope(draft, "eligibility")
-                forms = [
-                    SroFormSelection(kind=kind, scope=documents.document_scope(draft, kind), version="0")
-                    for kind in plan
-                    if kind in PRINT_FORMS and _file(db, assignment_id, kind) is None
-                ]
+                forms = []
+                versions = {}
+                for kind in plan:
+                    if kind in PRINT_FORMS:
+                        file = _file(db, assignment_id, kind)
+                        if file is None:
+                            forms.append(SroFormSelection(kind=kind, scope=documents.document_scope(draft, kind),
+                                                          version="0"))
+                        versions[kind] = _version(file) if file else "1"
+                values = dict(draft.values)
                 db.rollback()
                 if forms:
-                    _receive_forms(db, user, assignment_id, prepared.docket, forms, state,
-                                   verified_address=address, current=current)
+                    result, status = _receive_forms(db, user, assignment_id, prepared.docket, forms, state,
+                                                    values=values, bindings=bindings,
+                                                    verified_address=address, current=current)
+                    if status != 200 or result["errors"] or result["loaded"] != [form.kind for form in forms]:
+                        return
                 if eligibility:
                     _receive_eligibility(db, user, assignment_id, actor, state, current, eligibility, "0",
-                                         registry_scope=scope)
+                                         registry_scope=scope, form_versions=versions, verified_address=address)
     except (HTTPException, SQLAlchemyError, documents.DocumentError, OSError):
         # The assignment is already confirmed. Missing forms can be requested separately.
         return
 
 
-def _receive_forms(db, user, assignment_id, docket, forms, state, *, verified_address=None, current=None):
+def _receive_forms(db, user, assignment_id, docket, forms, state, *, values, bindings, verified_address, current):
     loaded: list[str] = []
     errors: dict[str, str] = {}
+    values = dict(values)
+    for key in ("case_date", "protocol_date", "practitioner_appointment_date"):
+        values[key] = canonical_act_date(values.get(key, "")) or ""
     try:
         with AssignmentPrintClient(state) as client:
-            address = verified_address or client.find_assignment(docket)
             for form in forms:
+                current()
+                db.rollback()
                 try:
                     filename, content = client.download(
-                        address, docket, PRINT_FORMS[form.kind], byte_limit=documents.MAX_FILE_BYTES,
+                        verified_address, docket, PRINT_FORMS[form.kind], byte_limit=documents.MAX_FILE_BYTES,
+                        values=values, selectors=assignment_selector_fields(bindings),
                     )
                 except SroError as exc:
                     errors[form.kind] = str(exc)
                     break
                 try:
-                    if current:
-                        current()
+                    current()
                     start = _start_upload(
                         db, user, assignment_id, form.kind, form.scope, form.version, filename, content,
                     )
@@ -588,8 +706,7 @@ def _receive_forms(db, user, assignment_id, docket, forms, state, *, verified_ad
                         prepared = documents.prepare_document(
                             filename, content, form.kind, case_number, **particulars,
                         )
-                        if current:
-                            current()
+                        current()
                         _save_upload(db, user_id, assignment_id, form.kind, form.scope, form.version, prepared)
                     loaded.append(form.kind)
                 except (documents.DocumentError, HTTPException) as exc:
@@ -597,8 +714,8 @@ def _receive_forms(db, user, assignment_id, docket, forms, state, *, verified_ad
                     errors[form.kind] = exc.detail if isinstance(exc, HTTPException) else str(exc)
     except (SroError, BrowserError) as exc:
         message = str(exc) if isinstance(exc, SroError) else "СРОАрбитр не ответил на запрос печати."
-        return JSONResponse({"loaded": loaded, "errors": errors, "detail": message}, status_code=502)
-    return JSONResponse({"loaded": loaded, "errors": errors})
+        return {"loaded": loaded, "errors": errors, "detail": message}, 502
+    return {"loaded": loaded, "errors": errors}, 200
 
 
 

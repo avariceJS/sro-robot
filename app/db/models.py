@@ -645,6 +645,8 @@ class AssignmentSroEffect(Base):
     confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     prepared_url: Mapped[str | None] = mapped_column(String(512))
     save_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    incoming_guid: Mapped[str | None] = mapped_column(String(36))
+    outgoing_guid: Mapped[str | None] = mapped_column(String(36))
     __table_args__ = (UniqueConstraint("prepared_url", name="uq_assignment_sro_effect_prepared_url"),)
 
 

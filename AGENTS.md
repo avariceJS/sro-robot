@@ -31,6 +31,17 @@ or reports. Do not add cosmetic work unrelated to the requested outcome.
 
 - Never create, change, submit, delete or save a real SROArbitr record while
   developing/testing. Do not click Save/Send or bypass the client's write guard.
+- The owner's 2026-12-23 appointment qualification task is a limited exception.
+  One coordinator may create, save, inspect, print and delete only its own test
+  appointments and associated test incoming/outgoing documents. Existing
+  debtors and documents are read-only. Never sign, publish, send or trigger
+  notices or real obligations. Establish numbering and automated effects before
+  writing. Record intent privately before Add, then the exact ID, URL,
+  ownership, readback and cleanup. Reconcile uncertain outcomes first.
+  Verify one complete reversible cycle before expanding. Stop affected trials
+  if deletion or number recovery is unavailable. Remove dependent appointments
+  first, then owned test documents and blanks, and verify absence. This grant
+  expires with that task and does not relax normal client protections.
 - The separately authorized blank-person prepare-only path is Add, approved-field
   fill, inspection, Close without saving. It does not authorize existing-record
   edits, nested address actions, assignment Add, or an uncertain retry.

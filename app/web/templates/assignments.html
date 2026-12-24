@@ -12,7 +12,7 @@
 {% if saved_assignment %}
 {% set incomplete = saved_assignment.status in ('draft', 'awaiting_information') %}
 <div class="notice info" role="status">
-  <strong>{{ 'Черновик сохранён' if incomplete else 'Назначение сохранено' }}</strong>
+  <strong>{{ 'Черновик сохранён' if incomplete else 'Изменения сохранены в Office' }}</strong>
   {% if saved_assignment.id not in (drafts|map(attribute='id')|list) %}
   <a href="{{ url_for('assignment_page', assignment_id=saved_assignment.id) }}">{{ 'Продолжить заполнение' if incomplete else 'Открыть назначение' }}</a>
   {% endif %}
@@ -23,7 +23,7 @@
     <div>
       <label>Поиск назначения <input class="input" type="search" title="По исходящему номеру, делу, должнику, управляющему, ИНН, ОГРН/ОГРНИП или КПП" name="q" value="{{ query }}" maxlength="{{ search_max_length }}" placeholder="Дело, исходящий номер, ФИО, ИНН или ОГРН"></label>
     </div>
-    <label>Статус <select class="select" name="status"><option value="">Все</option>{% for value, label in statuses.items() %}<option value="{{ value }}" {% if selected_status == value %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
+    <label>Этап заполнения <select class="select" name="status"><option value="">Все</option>{% for value, label in statuses.items() %}<option value="{{ value }}" {% if selected_status == value %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
     <button class="btn" data-variant="outline" type="submit">Найти</button>
     {% if query or selected_status or exact_outgoing %}<a href="{{ url_for('assignments_page') }}">Сбросить</a>{% endif %}
     <label class="outgoing-lookup"><input type="checkbox" class="input" name="exact_outgoing" value="1"{% if exact_outgoing %} checked{% endif %}> Точный исходящий номер</label>
@@ -41,6 +41,7 @@
   </thead>
   <tbody role="rowgroup">
     {% for draft in drafts %}
+    {% set stage = (progress|default({})).get(draft.id) %}
     <tr role="row">
       <td role="cell">
         {% if draft.debtor_card %}<a class="primary-link" href="{{ url_for('debtor_card_page', debtor_id=draft.debtor_card_id) }}">{{ draft.debtor_card.display_name }}</a>{% else %}<strong>Должник не выбран</strong>{% endif %}
@@ -52,7 +53,7 @@
         {% if draft.values.get('case_date') %}<small class="block">Акт от {{ draft.values['case_date'] }}</small>{% endif %}
         {% if draft.values.get('outgoing_number') %}<small class="block" style="overflow-wrap: anywhere">Исх. {{ draft.values['outgoing_number'] }}</small>{% endif %}
       </td>
-      <td role="cell"><span class="badge badge-{{ draft.status }}">{{ statuses.get(draft.status, draft.status) }}</span></td>
+      <td role="cell"><span class="status" data-state="{{ stage.tone if stage else '' }}">{{ stage.label if stage else statuses.get(draft.status, draft.status) }}</span></td>
       <td role="cell" class="assignment-worklist-meta"><span class="mobile-label" aria-hidden="true">Управляющий</span>{{ draft.values.get('practitioner') or ('Не указан' if draft.source_role == 'applicant' and draft.values.get('workflow_mode') != 'refusal' else '—') }}</td>
       <td role="cell" class="assignment-worklist-meta"><span class="mobile-label" aria-hidden="true">Обновлено</span>{{ received_time(draft.updated_at) }}<small>{{ draft.updated_by.full_name or draft.updated_by.login }}</small></td>
       <td role="cell">

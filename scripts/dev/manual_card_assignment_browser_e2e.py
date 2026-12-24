@@ -63,7 +63,7 @@ def main() -> int:
         context.add_cookies([{"name": "session", "value": cookie, "url": base}])
         page = context.new_page()
         page.goto(base + "/debtors/new", wait_until="networkidle")
-        if page.get_by_role("heading", name="Добавить должника").count() != 1:
+        if page.get_by_role("heading", name="Новая карточка должника", exact=True).count() != 1:
             raise AssertionError("Manual debtor-card form did not open")
 
         # The browser's required-field constraint must stop an empty confirmation

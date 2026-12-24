@@ -12,6 +12,7 @@ from sro_robot.platform.assignment_print import (
     PERSON_LIST_PATH,
     PERSON_SELECTORS,
     PractitionerCardClient,
+    PRINT_FORMS,
     _EXPORT,
     _LIST,
     _KIND_NAME,
@@ -69,13 +70,99 @@ class AssignmentPrintBoundaryTests(unittest.TestCase):
 
     def test_print_redirect_is_limited_to_a_single_expected_export(self):
         self.client._post = (_CARD_URL, _PRINT_TARGET, _PRINT_FIELD, "approved-template")
-        self.client._receiving_export = True
-        fields = {"__EVENTTARGET": _PRINT_TARGET, _PRINT_FIELD: "approved-template"}
+        self.client._print_fields = {"debtor": "selected"}
+        fields = {"__EVENTTARGET": _PRINT_TARGET, _PRINT_FIELD: "approved-template", "debtor": "selected"}
         self.request(_CARD_URL, "POST", {**fields, _PRINT_FIELD: "other-template"}).abort.assert_called_once()
-        self.request(_CARD_URL, "POST", fields, status=302, location=_EXPORT_PATH, multipart=True).fulfill.assert_called_once()
+        posted = self.request(_CARD_URL, "POST", fields, status=302, location=_EXPORT_PATH, multipart=True)
+        posted.fulfill.assert_called_once_with(status=200, content_type="text/html", body="<html></html>")
+        self.request(_CARD_URL, "POST", fields).abort.assert_called_once()
         self.request(_ORIGIN + _EXPORT + "?file=../other.docx&delete=y").abort.assert_called_once()
-        self.request(_ORIGIN + _EXPORT_PATH).continue_.assert_called_once()
         self.request(_ORIGIN + _EXPORT_PATH).abort.assert_called_once()
+        self.client.page.context = Mock()
+        get = self.client.page.context.request.get
+        get.return_value = SimpleNamespace(url=_ORIGIN + _EXPORT_PATH, status=200, body=lambda: b"PK\x03\x04file")
+        self.assertEqual(self.client._receive(self.client._print_response, _CARD_URL, 100, title="Выписка"),
+                         ("Выписка.docx", b"PK\x03\x04file"))
+        get.assert_called_once_with(_ORIGIN + _EXPORT_PATH, max_redirects=0, max_retries=0, timeout=20_000)
+
+    def test_print_follows_one_html_link_or_a_direct_pdf_without_a_browser_download(self):
+        self.client.page.context = Mock()
+        get = self.client.page.context.request.get
+        get.return_value = SimpleNamespace(url=_ORIGIN + _EXPORT_PATH, status=200, body=lambda: b"PK\x03\x04file")
+        script = f"<script>window.open('{_EXPORT_PATH}')</script>"
+        response = SimpleNamespace(status=200, headers={"content-type": "text/html"}, text=lambda: script)
+        self.assertEqual(self.client._receive(response, _CARD_URL, 100, title="Письмо")[1], b"PK\x03\x04file")
+        for unsafe in (script + script, script.replace("synthetic", "../other"), "<p>Войдите</p>"):
+            response.text = lambda: unsafe
+            with self.assertRaises(SroError):
+                self.client._receive(response, _CARD_URL, 100, title="Письмо")
+        for status in (307, 308):
+            with self.assertRaises(SroError):
+                self.client._receive(SimpleNamespace(status=status), _CARD_URL, 100, title="Письмо")
+        response = SimpleNamespace(status=200, headers={}, body=lambda: b"%PDF-test")
+        self.assertEqual(self.client._receive(response, _CARD_URL, 100, title="Письмо"), ("Письмо.pdf", b"%PDF-test"))
+        get.assert_called_once()
+
+    def test_offline_print_rechecks_the_actual_post_including_bound_ids_and_act(self):
+        panel = _PRINT_FIELD.removesuffix("dd_print_form")
+        debtor = panel + "ctrl_select_debtor$h_in_doc"
+        values = dict(case_date="01.01.2099", workflow_mode="refusal", publication="0", protocol_date="03.01.2099",
+                      protocol_number="1", protocol_item_number="7")
+        fields = {panel + name: value for name, value in dict(
+            txt_as_file_num_px="А40", txt_as_file_num="1789/2099", dt_as_file_date=values["case_date"],
+            txt_as_protocol_num_1="1", txt_as_protocol_pt_1="7", dt_as_protocol_date_1=values["protocol_date"],
+            cb_as_reject="on",
+        ).items()}
+        manager = panel + "ctrl_as_owner$h_in_doc"
+        selectors = {debtor: "selected", manager: "00000000-0000-0000-0000-000000000000"}
+        appointment = "ctl00$pContent$dt_as_date_ass"
+        fields.update(selectors)
+        fields[appointment] = ""
+        form = PRINT_FORMS["refusal_extract"]
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch()
+            page = self.client.page = browser.new_page(offline=True, service_workers="block")
+            page.set_default_timeout(2500)
+            posted = []
+
+            def respond(route):
+                if route.request.method == "GET":
+                    inputs = "".join(f'<input id="{key.replace("$", "_")}" name="{key}" value="{value}">'
+                                     for key, value in actual.items())
+                    route.fulfill(content_type="text/html", body=f"""<!doctype html><meta charset="utf-8">
+                        Вы вошли как Тест<form method="post"><input type="hidden" name="__EVENTTARGET">
+                        {inputs}<select id="{_PRINT_FIELD.replace('$', '_')}" name="{_PRINT_FIELD}">
+                        <option value="print-id">{form}</option></select>
+                        <a href="javascript:__doPostBack('{_PRINT_TARGET}','')">Печать</a></form>
+                        <script>function __doPostBack(target) {{
+                          document.forms[0].elements.__EVENTTARGET.value=target;
+                          setTimeout(() => document.forms[0].submit(), 10);
+                        }}</script>""")
+                    return
+
+                def fetch(**kwargs):
+                    posted.append(route.request.url)
+                    return SimpleNamespace(status=200, headers={}, body=lambda: b"%PDF-test")
+
+                self.client._guard_prepare_only_request(SimpleNamespace(
+                    request=route.request, abort=route.abort, fetch=fetch, fulfill=route.fulfill,
+                ))
+
+            def download():
+                return self.client.download(_CARD_URL, _CASE, form, values=values, byte_limit=1024,
+                                            selectors=selectors)
+
+            page.route("**/*", respond)
+            for key in (debtor, manager, appointment, panel + "dt_as_file_date", panel + "cb_as_reject",
+                        panel + "cb_as_visible", panel + "txt_as_protocol_pt_1"):
+                actual = {**fields, key: "changed"}
+                with self.assertRaisesRegex(SroError, "изменились реквизиты"):
+                    download()
+            self.assertEqual(posted, [])
+            actual = fields
+            self.assertEqual(download(), (form + ".pdf", b"%PDF-test"))
+            self.assertEqual(posted, [_CARD_URL])
+            browser.close()
 
     def test_registry_check_forbids_cards_exports_redirects_replay_and_changed_search_type(self):
         self.client = AssignmentRegistryClient(b"{}")

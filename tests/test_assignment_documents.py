@@ -5,6 +5,8 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 from playwright.sync_api import expect, sync_playwright
 
 from app.api import routes_assignment_documents as routes
@@ -32,12 +34,13 @@ class AssignmentDocumentTests(unittest.TestCase):
             if route.request.url.endswith("/package"):
                 route.fulfill(content_type="text/html; charset=utf-8", body="""
                     <div id="package-folder" hidden>
-                      <select><option value="pdf">PDF</option><option value="original">DOCX</option></select>
+                      <select aria-label="Формат"><option value="pdf">PDF</option><option value="original">DOCX</option></select>
+                      <select aria-label="Документы" data-folder-selection hidden><option value="">Все</option></select>
                       <button>Сохранить</button><small role="status"></small>
                     </div>
-                    <a data-folder-file="extract.pdf" data-original="/extract/file/3?original=1&amp;current=1"
+                    <a title="Выписка" data-folder-file="extract.pdf" data-original="/extract/file/3?original=1&amp;current=1"
                        href="/extract/file/3?current=1">PDF</a>
-                    <a data-folder-file="letter.pdf" href="/cover/file/1?current=1">PDF</a>
+                    <a title="Письмо" data-folder-file="letter.pdf" href="/cover/file/1?current=1">PDF</a>
                 """)
             elif "/file/" in route.request.url:
                 requests.append(route.request.url)
@@ -82,25 +85,33 @@ class AssignmentDocumentTests(unittest.TestCase):
             button.click()
             expect(status).to_contain_text("уже есть файл")
             page.evaluate("async () => { window.folder = await folder.getDirectoryHandle('New', {create:true}); }")
-            page.get_by_role("combobox").select_option("original")
+            page.get_by_label("Формат").select_option("original")
             button.click()
             expect(status).to_contain_text("2 из 2")
             self.assertEqual(page.evaluate(
                 "async () => (await (await folder.getFileHandle('extract.docx')).getFile()).text()"
             ), "PK-test")
+            page.evaluate("async () => { window.folder = await folder.getDirectoryHandle('One', {create:true}); }")
+            page.get_by_label("Документы").select_option(label="Выписка")
+            before = len(requests)
+            button.click()
+            expect(status).to_contain_text("1 из 1")
+            self.assertEqual(requests[before:], ["http://127.0.0.1/extract/file/3?original=1&current=1"])
+            self.assertEqual(page.evaluate("async () => (await folder.keys().next()).value"), "extract.docx")
             browser.close()
 
     def test_collection_only_fills_unoccupied_unnumbered_slots_for_verified_session_and_scope(self):
         db = Mock()
         db.get.return_value = SimpleNamespace(id=12, is_active=True)
+        present = SimpleNamespace(version=2)
         with (
             patch.object(routes, "SessionLocal") as session,
             patch.object(routes, "_exclusive_sro") as lease,
             patch.object(routes, "_require_assignment", return_value=self.draft),
-            patch.object(routes, "_file", side_effect=lambda db, aid, kind: object() if kind == "extract" else None),
+            patch.object(routes, "_file", side_effect=lambda db, aid, kind: present if kind == "extract" else None),
             patch.object(documents, "registry_preparation", return_value=SimpleNamespace(
                 scope="verified", docket=self.draft.case_number)),
-            patch.object(routes, "_receive_forms") as receive,
+            patch.object(routes, "_receive_forms", return_value=({"loaded": ["cover_krasnodar"], "errors": {}}, 200)) as receive,
             patch.object(routes, "_receive_eligibility") as numbered,
         ):
             session.return_value.__enter__.return_value = db
@@ -116,17 +127,187 @@ class AssignmentDocumentTests(unittest.TestCase):
             self.assertEqual([(form.kind, form.version) for form in receive.call_args.args[4]],
                              [("cover_krasnodar", "0")])
             numbered.assert_not_called()
-            routes._collect_verified_forms(2, 12, 8, "verified", "address", confirmed_save=True)
+            bound = (SimpleNamespace(hidden="debtor", guid="reviewed"),)
+            routes._collect_verified_forms(2, 12, 8, "verified", "address", confirmed_save=True, bindings=bound)
+            self.assertEqual(receive.call_args.kwargs["bindings"], bound)
             numbered.assert_called_once()
             self.assertEqual(numbered.call_args.args[-2:], (documents.document_scope(self.draft, "eligibility"), "0"))
             self.assertEqual(numbered.call_args.kwargs["registry_scope"], "verified")
+            self.assertEqual(numbered.call_args.kwargs["verified_address"], "address")
+            self.assertEqual(numbered.call_args.kwargs["form_versions"], {"extract": "2", "cover_krasnodar": "1"})
             numbered.reset_mock()
-            with patch.object(routes, "_file", return_value=object()):
+            with patch.object(routes, "_file", return_value=present):
                 routes._collect_verified_forms(2, 12, 8, "verified", "address", confirmed_save=True)
             self.draft.values["workflow_mode"] = "refusal"
             routes._collect_verified_forms(2, 12, 8, "verified", "address", confirmed_save=True)
             numbered.assert_not_called()
             self.assertEqual([form.kind for form in receive.call_args.args[4]], ["refusal_extract", "refusal_cover"])
+
+    def test_failed_or_partial_collection_never_requests_numbered_export(self):
+        with (
+            patch.object(routes, "SessionLocal") as session,
+            patch.object(routes, "_exclusive_sro") as lease,
+            patch.object(routes, "_require_assignment", return_value=self.draft),
+            patch.object(routes, "_file", return_value=None),
+            patch.object(documents, "registry_preparation", return_value=SimpleNamespace(
+                scope="verified", docket=self.draft.case_number)),
+            patch.object(routes, "AssignmentPrintClient") as browser,
+            patch.object(routes, "_start_upload", return_value=(self.draft.case_number, 12, {})),
+            patch.object(documents, "prepare_document") as prepare,
+            patch.object(routes, "_save_upload") as save,
+            patch.object(routes, "_receive_eligibility") as numbered,
+        ):
+            session.return_value.__enter__.return_value.get.return_value = SimpleNamespace(id=12, is_active=True)
+            lease.return_value.__enter__.return_value = (12, 8, b"session", Mock())
+            download = browser.return_value.__enter__.return_value.download
+            for failure in (routes.SroError("changed"), routes.BrowserError("timeout")):
+                download.side_effect = failure
+                routes._collect_verified_forms(2, 12, 8, "verified", "address", confirmed_save=True)
+                download.assert_called_once()
+                download.reset_mock()
+                numbered.assert_not_called()
+            download.side_effect = None
+            download.return_value = ("test.pdf", b"synthetic")
+            wrong_case = documents.DocumentError("wrong case")
+            for first in (wrong_case, "accepted"):
+                prepare.side_effect = [first, wrong_case]
+                routes._collect_verified_forms(2, 12, 8, "verified", "address", confirmed_save=True)
+                numbered.assert_not_called()
+            save.assert_called_once()
+
+    def test_numbered_print_rechecks_existing_files_before_claim(self):
+        self.draft.status = "ready_for_review"
+        slots = {"extract": "1", "cover_krasnodar": "2"}
+        files = {kind: SimpleNamespace(version=int(version), scope_digest=documents.document_scope(self.draft, kind),
+                                       reviewed_at=None, valid_through=None, case_check="matched")
+                 for kind, version in slots.items()}
+        db = Mock()
+        with (
+            patch.object(routes, "_require_assignment", return_value=self.draft),
+            patch.object(routes, "_file", side_effect=lambda db, aid, kind: files.get(kind)),
+            patch.object(routes, "_require_current"),
+            patch.object(routes, "resolve_practitioner", return_value={
+                "name": self.draft.values["practitioner"], "registry_number": "17",
+            }),
+            patch.object(documents, "registry_preparation", return_value=SimpleNamespace(scope="verified")),
+            patch.object(routes.submission, "assignment_receipts", return_value={
+                2: {"state": "saved", "url": "address"},
+            }) as receipts,
+            patch.object(routes, "EligibilityPrintClient") as browser,
+            patch.object(routes.submission, "print_requested", return_value=False),
+            patch.object(routes.submission, "claim") as claim,
+        ):
+            def run():
+                routes._receive_eligibility(db, Mock(), 2, 12, b"session", Mock(), "scope", "0",
+                                            registry_scope="verified", form_versions=slots, verified_address="address")
+
+            extract = files.pop("extract")
+            with self.assertRaises(routes.HTTPException):
+                run()
+            files["extract"] = extract
+            extract.scope_digest = "stale"
+            with self.assertRaises(routes.HTTPException):
+                run()
+            browser.assert_not_called()
+            extract.scope_digest = documents.document_scope(self.draft, "extract")
+            extract.case_check = "manual"
+            with self.assertRaises(routes.HTTPException):
+                run()
+            browser.assert_not_called()
+            extract.case_check = "matched"
+
+            def replace_before_claim(*args):
+                extract.version += 1
+                args[4](123, 1)
+                self.fail("changed version must stop the print")
+
+            browser.return_value.__enter__.return_value.download_numbered.side_effect = replace_before_claim
+            with self.assertRaises(routes.HTTPException):
+                run()
+            extract.version -= 1
+
+            def recheck_before_claim(*args):
+                receipts.return_value = {2: {"state": "reconcile", "url": ""}}
+                args[4](123, 1)
+                self.fail("concurrent reconciliation must stop the print")
+
+            browser.return_value.__enter__.return_value.download_numbered.side_effect = recheck_before_claim
+            with self.assertRaisesRegex(routes.HTTPException, "сверьте сохранение"):
+                run()
+            claim.assert_not_called()
+
+    def test_progress_counts_current_forms_without_dispatch_or_consent(self):
+        self.draft.version = 3
+        db = Mock()
+        user = SimpleNamespace(id=12)
+        files = {}
+        app = FastAPI()
+        app.include_router(routes.router)
+        app.dependency_overrides[routes.current_user] = lambda: user
+        app.dependency_overrides[routes.get_session] = lambda: db
+
+        def progress(employee=12, version=3):
+            return client.get("/assignments/2/documents/progress", params={"employee": employee, "version": version})
+
+        with (
+            TestClient(app) as client,
+            patch.object(routes, "_require_assignment", return_value=self.draft),
+            patch.object(routes, "_package_files", return_value=files),
+            patch.object(routes.submission, "assignment_receipts") as receipts,
+            patch.object(routes, "AssignmentPrintClient") as browser,
+        ):
+            receipts.return_value = {2: {"state": "saved", "url": "checked"}}
+            for kind in ("extract", "cover_krasnodar", "eligibility", "consent"):
+                files[kind] = SimpleNamespace(scope_digest=documents.document_scope(self.draft, kind),
+                                              reviewed_at=None, valid_through=None)
+            self.assertEqual(progress().json(), {"received": ["extract", "cover_krasnodar", "eligibility"], "total": 3})
+            files["extract"].scope_digest = "stale"
+            receipts.return_value[2]["state"] = "existing"
+            self.assertEqual(progress().json(), {"received": ["cover_krasnodar"], "total": 2})
+            self.draft.values["workflow_mode"] = "refusal"
+            self.assertEqual(progress().json(), {"received": [], "total": 2})
+            for employee, version in ((12, 4), (13, 3)):
+                self.assertEqual(progress(employee, version).status_code, 409)
+            receipts.return_value = {}
+            self.assertEqual(progress().status_code, 409)
+            browser.assert_not_called()
+            db.commit.assert_not_called()
+
+    def test_open_package_updates_after_collection_without_resubmitting_or_discarding_edits(self):
+        requests = []
+
+        def respond(route):
+            requests.append((route.request.method, route.request.url))
+            if route.request.url.endswith("/progress"):
+                route.fulfill(json={"received": ["refusal_extract", "refusal_cover"], "total": 2})
+            elif route.request.url.endswith("/package?collecting=1"):
+                route.fulfill(content_type="text/html", body='<p data-collection-progress="/progress"></p><input>')
+            else:
+                route.fulfill(content_type="text/html", body="<p>Received</p>")
+
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch()
+            page = browser.new_page(offline=True, service_workers="block")
+            page.route("**/*", respond)
+            script = Path(__file__).parents[1] / "app/web/static/assignment-documents.js"
+            base = "http://127.0.0.1/package"
+            page.goto(base + "?collecting=1")
+            page.add_script_tag(path=script)
+            expect(page.get_by_text("Received")).to_be_visible()
+            self.assertEqual(requests, [("GET", base + "?collecting=1"), ("GET", "http://127.0.0.1/progress"),
+                                        ("GET", base)])
+            page.goto(base + "?collecting=1")
+            page.evaluate("""() => {
+                const get = window.fetch;
+                window.fetch = (...args) => new Promise(resolve => window.release = () => resolve(get(...args)));
+            }""")
+            page.add_script_tag(path=script)
+            page.locator("input").fill("42")
+            with page.expect_response("**/progress"):
+                page.evaluate("release()")
+            expect(page.locator("input")).to_have_value("42")
+            self.assertEqual(requests.count(("GET", base)), 1)
+            browser.close()
 
     def test_numbered_print_reopens_only_after_a_preflight_validation_error(self):
         requests = []
@@ -261,7 +442,8 @@ class AssignmentDocumentTests(unittest.TestCase):
             for kind in ("extract", "cover_krasnodar")
         ])
         client = Mock()
-        client.find_assignment.return_value = "saved external assignment"
+        reader = Mock(candidate="verified assignment")
+        reader.resolve.return_value = (SimpleNamespace(control="ctrl_selector2", guid="original", hidden="out"),)
         client.download.side_effect = [
             ("synthetic.docx", b"official file"),
             routes.SroError("СРОАрбитр вернул ошибку при подготовке документа."),
@@ -272,21 +454,47 @@ class AssignmentDocumentTests(unittest.TestCase):
             patch.object(routes, "_require_assignment", return_value=self.draft),
             patch.object(routes, "_file", return_value=None),
             patch.object(routes, "_require_current") as require_current,
+            patch.object(routes.submission, "assignment_receipts", return_value={
+                2: {"state": "saved", "url": "verified assignment"},
+            }) as receipts,
             patch.object(routes.auth, "active_external_state", return_value=(1, b"private synthetic session")),
+            patch.object(documents, "registry_preparation", return_value=SimpleNamespace(scope="verified")),
+            patch.object(routes.submission, "snapshot", return_value={
+                "values": dict(self.draft.values), "docket": self.draft.case_number,
+            }),
+            patch.object(routes.submission, "verify_readback") as verify,
+            patch.object(routes, "AssignmentBindingClient") as lookup,
             patch.object(routes, "AssignmentPrintClient") as browser,
             patch.object(routes, "_start_upload", return_value=(self.draft.case_number, user.id, {})),
             patch.object(documents, "prepare_document", return_value="prepared original"),
             patch.object(routes, "_save_upload") as save,
         ):
+            lookup.return_value.__enter__.return_value = reader
             browser.return_value.__enter__.return_value = client
             response = routes.receive_assignment_forms(2, selected, user, db)
+            reader.verify_saved.assert_called_once_with(owned="verified assignment")
+            self.assertEqual(client.download.call_args.kwargs["selectors"]["out"], "original")
+            self.assertEqual(require_current.call_count, 2)
+            verify.side_effect = routes.submission.ReconciliationRequired("record changed")
+            reader.resolve.return_value = (SimpleNamespace(control="ctrl_selector2", guid="changed", hidden="out"),)
+            with self.assertRaisesRegex(routes.HTTPException, "record changed"):
+                routes.receive_assignment_forms(2, selected, user, db)
+            reader.candidate = "different assignment"
+            with self.assertRaises(routes.HTTPException):
+                routes.receive_assignment_forms(2, selected, user, db)
+            receipts.return_value = {}
+            db.scalar.return_value = "conflicting claim"
+            with self.assertRaisesRegex(routes.HTTPException, "Создание уже запрашивали"):
+                routes.receive_assignment_forms(2, selected, user, db)
+            reader.verify_saved.assert_called_with(owned="different assignment")
+        self.assertEqual([call.args[0] for call in client.download.call_args_list], ["verified assignment"] * 2)
         self.assertEqual([call.args[2] for call in client.download.call_args_list],
                          [routes.PRINT_FORMS[kind] for kind in ("extract", "cover_krasnodar")])
-        self.assertEqual(require_current.call_count, 2)
         save.assert_called_once_with(db, 12, 2, "extract", selected.forms[0].scope, "0", "prepared original")
         payload = json.loads(response.body)
         self.assertEqual(payload["loaded"], ["extract"])
         self.assertEqual(list(payload["errors"]), ["cover_krasnodar"])
+        db.commit.assert_not_called()
 
     def test_package_filename_uses_only_a_canonical_docket_and_act_date(self):
         self.draft.id = 7
@@ -346,6 +554,21 @@ class AssignmentDocumentTests(unittest.TestCase):
         self.draft.case_number = "А99-124/2026"
         self.assertNotEqual(documents.document_scope(self.draft, "consent"), consent)
 
+    def test_optional_incoming_and_appointment_fields_do_not_invalidate_unrelated_files(self):
+        extract = documents.document_scope(self.draft, "extract")
+        consent = documents.document_scope(self.draft, "consent")
+        self.draft.values.update(incoming_number="", practitioner_appointment_date="")
+        self.assertEqual(documents.document_scope(self.draft, "extract"), extract)
+        self.draft.values["incoming_number"] = "01.12.2026"
+        incoming = documents.document_scope(self.draft, "extract")
+        self.assertNotEqual(incoming, extract)
+        self.draft.values.update(incoming_number="", practitioner_appointment_date="01.12.2026")
+        appointment = documents.document_scope(self.draft, "extract")
+        self.assertNotIn(appointment, (extract, incoming))
+        self.draft.values["incoming_number"] = "01.12.2026"
+        self.assertNotIn(documents.document_scope(self.draft, "extract"), (extract, appointment, incoming))
+        self.assertEqual(documents.document_scope(self.draft, "consent"), consent)
+
     def test_consent_does_not_count_after_expiry(self):
         signed, expires = documents.consent_dates("2026-12-01", "2026-12-09", self.today)
         attachment = SimpleNamespace(
@@ -376,6 +599,16 @@ class AssignmentDocumentTests(unittest.TestCase):
         with self.assertRaisesRegex(documents.DocumentError, "другой номер дела"):
             documents.prepare_document("consent.pdf", pdf, "consent", self.draft.case_number)
         self.assertFalse(Path(read_text.call_args.args[0]).exists())
+
+        for text, expected in (("А99-123-1/2026", "matched"),
+                               ("А99-123/2026 и А99-456-1/2026", "manual"),
+                               ("А99-123/2026 и А99-456/26", "manual")):
+            read_text.return_value = text
+            self.assertEqual(documents.prepare_document(
+                "cover.pdf", pdf, "cover", self.draft.case_number).case_check, expected)
+        read_text.return_value = "Дело № А99-456-1/2026"
+        with self.assertRaisesRegex(documents.DocumentError, "другой номер дела"):
+            documents.prepare_document("cover.pdf", pdf, "cover", self.draft.case_number)
 
     def test_consent_keeps_the_pdf_original_and_documents_reject_other_file_types(self):
         with self.assertRaisesRegex(documents.DocumentError, "оригинал PDF"):
@@ -416,6 +649,9 @@ class AssignmentDocumentTests(unittest.TestCase):
                 read_text.return_value = heading + docket
                 with self.assertRaisesRegex(documents.DocumentError, "Другие реквизиты протокола"):
                     documents.prepare_document("extract.pdf", pdf, "extract", self.draft.case_number, **data)
+                with self.assertRaisesRegex(documents.DocumentError, "Другие реквизиты протокола"):
+                    documents.prepare_document("extract.pdf", pdf, "extract", self.draft.case_number,
+                                               protocol_number="9", protocol_date="2026-12-02")
                 self.assertIs(documents.prepare_document("refusal.pdf", pdf, "refusal_extract",
                                                          self.draft.case_number, **data).pdf, pdf)
                 read_text.return_value = "Сведения о другом документе:\n" + heading + docket

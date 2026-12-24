@@ -454,6 +454,13 @@
     const choices = document.getElementById("assignment-choices");
     const courts = document.getElementById("assignment-courts");
     const outgoing = document.getElementById("assignment-outgoing");
+    const documents = {
+      incoming: document.getElementById("assignment-incoming-choices"),
+      outgoing: document.getElementById("assignment-outgoing-choices"),
+    };
+    const progress = document.getElementById("assignment-progress");
+    const record = document.getElementById("assignment-sro-record");
+    const packageLink = document.getElementById("assignment-package");
     let proof = "";
     let revision = 0;
     let stale = false;
@@ -462,12 +469,16 @@
       if (result) result.textContent = "";
       proof = "";
       if (choices) {
+        if (!choices.hidden) feedback.textContent = "";
         choices.hidden = courts.hidden = outgoing.hidden = true;
         courts.querySelector("[data-court-options]").replaceChildren();
         outgoing.querySelector("input").checked = false;
-        outgoing.querySelector("a").removeAttribute("href");
+        for (const group of Object.values(documents)) {
+          group.hidden = true;
+          group.onchange = null;
+          group.querySelector("[data-options]").replaceChildren();
+        }
       }
-      if (feedback) feedback.textContent = "";
     };
     const refresh = () => {
       const dirty = form.dataset.unsavedInitiallyDirty === "true" || hasUnsavedChanges(form);
@@ -528,53 +539,103 @@
     }
     if (controls && save && verify && choices && feedback && check) {
       controls.hidden = false;
-      const showChoices = payload => {
-        proof = payload.token;
-        const options = courts.querySelector("[data-court-options]");
-        payload.courts.forEach((url, index) => {
-          const row = document.createElement("p");
+      let verified = ["saved", "existing"].includes(save.dataset.state);
+      const setProgress = (text, tone) => {
+        progress.textContent = text;
+        progress.dataset.state = tone;
+      };
+      const reconcile = message => {
+        setProgress("Требует сверки", "needs_review");
+        save.hidden = true;
+        record.hidden = true;
+        record.removeAttribute("href");
+        feedback.textContent = message;
+      };
+      const option = (container, name, index, text, url, linkText) => {
+        const row = document.createElement("p");
+        if (name) {
           const radio = document.createElement("input");
           radio.type = "radio";
-          radio.name = "assignment-court-choice";
+          radio.name = "assignment-" + name + "-choice";
           radio.value = String(index);
           const label = document.createElement("label");
+          label.append(radio, " " + text);
+          row.append(label);
+        } else {
+          row.append(text);
+        }
+        const link = document.createElement("a");
+        link.href = url;
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
+        link.textContent = linkText + " ↗";
+        row.append(" · ", link);
+        container.append(row);
+      };
+      const showChoices = payload => {
+        const options = courts.querySelector("[data-court-options]");
+        payload.courts.forEach((url, index) => {
           const address = payload.addresses[index];
-          label.append(radio, " Запись " + (index + 1) + (address ? " · " + address : ""));
-          const link = document.createElement("a");
-          link.href = url;
-          link.target = "_blank";
-          link.rel = "noopener noreferrer";
-          link.textContent = "Открыть карточку суда ↗";
-          row.append(label, " · ", link);
-          options.append(row);
+          option(options, "court", index, "Запись " + (index + 1) + (address ? " · " + address : ""),
+            url, "Открыть карточку суда");
         });
         courts.hidden = !payload.courts.length;
-        outgoing.hidden = !payload.outgoing;
-        if (payload.outgoing) outgoing.querySelector("a").href = payload.outgoing;
+        for (const [name, group] of Object.entries(documents)) {
+          const items = payload[name];
+          const needsChoice = items.length > 1 || (name === "incoming" && items.length && !items[0].number);
+          group.hidden = !items.length;
+          items.forEach((item, index) => {
+            const label = [item.number ? "№ " + item.number : "Номер не указан",
+              item.document_date && "от " + item.document_date,
+              item.registration && "рег. № " + item.registration + (item.date ? " от " + item.date : ""),
+              item.debtor || "Должник не указан"];
+            option(group.querySelector("[data-options]"), needsChoice ? name : null, index,
+              label.filter(Boolean).join(" · "), item.url, "Открыть документ");
+          });
+          if (name === "outgoing") {
+            const update = () => {
+              const index = needsChoice ? group.querySelector("input:checked")?.value : 0;
+              outgoing.hidden = !items[index]?.incomplete;
+              outgoing.querySelector("input").checked = false;
+            };
+            group.onchange = update;
+            update();
+          }
+        }
+        proof = payload.token;
         choices.hidden = false;
+        setProgress("Требует сверки", "needs_review");
         feedback.textContent = "Уточните реквизиты выше и нажмите «Сохранить назначение в СРО».";
-        choices.querySelector("input:not([type=hidden])")?.focus();
+        choices.querySelector("fieldset:not([hidden]) input, p:not([hidden]) > label > input")?.focus();
       };
       const submit = async (event, action) => {
-        if (event.defaultPrevented || save.disabled || check.disabled || !refresh()) return;
+        if (event.defaultPrevented || save.disabled || check.disabled || !refresh()
+            || (action === "submit" && save.hidden)) return;
         const request = {scope: check.dataset.scope, action, token: "", employee: Number(save.dataset.employee)};
         if (action === "submit" && proof) {
-          const court = courts.querySelector("input:checked");
-          if (!courts.hidden && !court) {
-            feedback.textContent = "Выберите запись суда.";
-            return;
+          for (const [name, group, label] of [
+            ["court", courts, "запись суда"], ["incoming", documents.incoming, "входящий документ"],
+            ["outgoing", documents.outgoing, "исходящий документ"],
+          ]) {
+            if (!group.querySelector("input")) continue;
+            const selected = group.querySelector("input:checked");
+            if (!selected) {
+              feedback.textContent = "Выберите " + label + ".";
+              return;
+            }
+            request[name] = Number(selected.value);
           }
           if (!outgoing.hidden && !outgoing.querySelector("input").checked) {
             feedback.textContent = "Подтвердите исходящий документ.";
             return;
           }
           request.token = proof;
-          if (court) request.court = Number(court.value);
           request.confirm_outgoing = !outgoing.hidden;
         }
         clearCheck();
         const current = revision;
-        save.disabled = verify.disabled = check.disabled = true;
+        save.disabled = verify.disabled = check.disabled = form.inert = true;
+        setProgress(action === "submit" ? "Сохраняется в СРО" : "Сверяем с СРО", "recognizing");
         feedback.textContent = action === "submit"
           ? "Проверяем реквизиты и сохраняем назначение в СРОАрбитре…"
           : "Сверяем сохранённое назначение с реестром СРОАрбитра…";
@@ -586,24 +647,43 @@
             signal: AbortSignal.timeout(300000),
           });
           const payload = await response.json();
-          if (current !== revision || !refresh()) return;
+          if (current !== revision || !refresh()) {
+            reconcile("Страница изменилась. Сверьте сохранение в СРО.");
+            return;
+          }
           if (!response.ok) {
-            feedback.textContent = typeof payload.detail === "string" ? payload.detail : "Проверьте результат в реестре.";
+            const detail = typeof payload.detail === "string" ? payload.detail : "Проверьте результат в реестре.";
+            if (response.headers.get("X-Assignment-Outcome") === "uncertain" || save.hidden) {
+              reconcile(detail);
+            } else if (response.status >= 500 && action === "submit") {
+              reconcile(detail + " Нажмите «Сверить сохранение».");
+            } else {
+              setProgress("Ошибка", "failed");
+              feedback.textContent = detail;
+            }
           } else if (action === "submit" && payload.result === "choose") {
             showChoices(payload);
-          } else if (payload.result === "existing" || (action === "submit" && payload.result === "saved")) {
-            save.hidden = true;
+          } else if ((payload.result === "existing" || payload.result === "saved") && payload.url) {
+            verified = save.hidden = true;
+            setProgress(payload.result === "saved" ? "Сохранено в СРО" : "Уже есть в СРО", "done");
             feedback.textContent = payload.result === "saved" ? "Назначение сохранено и проверено в СРОАрбитре." : "Назначение уже есть в СРОАрбитре. Реквизиты и связи совпадают.";
             feedback.textContent += " Запрашиваем недостающие формы. Проверьте файлы в комплекте.";
-          } else if (action === "check" && payload.result === "ready") {
+            record.href = payload.url;
+            record.hidden = false;
+            const target = new URL(packageLink.href);
+            target.searchParams.set("collecting", "1");
+            packageLink.href = target.href;
+          } else if (action === "check" && payload.result === "ready" && !verified) {
+            setProgress("Готово к сохранению", "");
+            save.hidden = false;
             feedback.textContent = "Соответствующее назначение в СРОАрбитре не найдено.";
           } else {
-            feedback.textContent = "Результат не подтверждён. Нажмите «Сверить сохранение».";
+            reconcile("Результат не подтверждён. Нажмите «Сверить сохранение».");
           }
         } catch {
-          if (current === revision) feedback.textContent = "Ответ не получен. Нажмите «Сверить сохранение».";
+          reconcile("Ответ не получен. Нажмите «Сверить сохранение».");
         } finally {
-          save.disabled = verify.disabled = check.disabled = false;
+          save.disabled = verify.disabled = check.disabled = form.inert = false;
         }
       };
       save.addEventListener("click", event => submit(event, "submit"));

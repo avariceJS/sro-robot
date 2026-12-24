@@ -44,7 +44,7 @@ class AssignmentEditorTemplateTests(unittest.TestCase):
         context = dict(
             user=SimpleNamespace(id=7),
             draft=draft, url_for=lambda name, **params: "/" + name, statuses={"draft": "Черновик"},
-            entity_kinds={}, fields=[("judge_name", "Судья")], form_values={}, form_initially_dirty=False,
+            entity_kinds={}, fields=[("judge_name", "Судья"), ("incoming_number", "Входящий номер")], form_values={}, form_initially_dirty=False,
             source_documents=[], membership_packages=[], revisions=[], revision_total=0,
             conflict_rows=[], conflict_values={}, error="", notice="", debtor_options_url="/debtors",
             bind_debtor_url="/bind", court_lookup_url="/court", practitioner_options_url="/practitioners",
@@ -61,7 +61,7 @@ class AssignmentEditorTemplateTests(unittest.TestCase):
         self.assertFalse(parser.nested_forms)
         names = [name for form, name in parser.controls if form == "assignment-edit-form"]
         ordered = ["case_number", "case_date", "arbitration_court", "next_hearing", "workflow_mode", "applicant",
-                   "practitioner_reference", "practitioner_appointment_date", "outgoing_number", "protocol_number", "protocol_item_number",
+                   "practitioner_reference", "practitioner_appointment_date", "outgoing_number", "incoming_number", "protocol_number", "protocol_item_number",
                    "protocol_date", "publication", "archive", "refusal", "comments"]
         positions = [names.index(name) for name in ordered]
         self.assertEqual(positions, sorted(positions))
@@ -83,7 +83,10 @@ class AssignmentEditorTemplateTests(unittest.TestCase):
         self.assertIn('id="assignment-publication"', flags)
         self.assertIn('id="assignment-archive"', flags)
         self.assertIn('id="assignment-refusal"', flags)
-        self.assertEqual(flags.count('data-workflow-flag disabled'), 3)
+        self.assertEqual(flags.count('data-workflow-flag disabled'), 2)
+        self.assertIn('name="publication">', flags)
+        private = self.render_editor(form_values={"publication": "0"})
+        self.assertIn('<option value="0" selected>Нет</option>', private)
 
     def test_conflicting_reference_and_name_are_applied_together(self):
         rendered = self.render_editor(
@@ -109,6 +112,10 @@ class AssignmentEditorTemplateTests(unittest.TestCase):
             registry=SimpleNamespace(scope=scope, docket=draft.case_number, groups={}),
         )
         calls = []
+        saved_url = "https://sroarbitr.sro-service.ru/register/assignment_card.aspx?id=11111111-1111-1111-1111-111111111111"
+        first = dict(url="/document1", number="11", registration="17/1", date="14.12.2099", document_date="12.12.2099",
+                     debtor="Должник Тестовый", incomplete=False)
+        second = dict(first, url="/document2", registration="17/2", document_date="13.12.2099")
 
         def respond(route):
             if route.request.url.endswith("/assignment"):
@@ -116,15 +123,21 @@ class AssignmentEditorTemplateTests(unittest.TestCase):
             elif route.request.url.endswith("/assignment_bindings"):
                 calls.append(route.request.post_data_json)
                 if len(calls) == 1:
-                    route.fulfill(status=409, json={"detail": "Результат не подтверждён."})
+                    route.fulfill(status=409, headers={"X-Assignment-Outcome": "uncertain"},
+                                  json={"detail": "Результат не подтверждён."})
                 elif len(calls) == 2:
-                    route.fulfill(json={"result": "existing"})
+                    route.fulfill(json={"result": "existing", "url": saved_url})
                 elif len(calls) == 3:
                     route.fulfill(json={"result": "choose", "token": "test-proof",
                                         "courts": ["/court1", "/court2"], "addresses": ["Тестовая улица", ""],
-                                        "outgoing": "/document"})
+                                        "incoming": [first, second], "outgoing": [
+                                            dict(first, number="41", incomplete=True, debtor=""),
+                                            dict(second, number="41"),
+                                        ]})
+                elif len(calls) == 5:
+                    route.abort()
                 else:
-                    route.fulfill(json={"result": "saved"})
+                    route.fulfill(json={"result": "saved", "url": saved_url})
             else:
                 route.abort()
 
@@ -135,28 +148,58 @@ class AssignmentEditorTemplateTests(unittest.TestCase):
             page.route("**/*", respond)
             verify = page.get_by_role("button", name="Сверить сохранение")
             feedback = page.locator("#assignment-bind-status")
+            progress = page.locator("#assignment-progress")
+            save = page.get_by_role("button", name="Сохранить назначение в СРО", exact=True)
             for expected in ("Результат не подтверждён", "Реквизиты и связи совпадают"):
                 page.goto("http://127.0.0.1/assignment")
                 page.add_script_tag(path=script)
                 verify.click()
                 expect(feedback).to_contain_text(expected)
+                expect(save).to_be_hidden()
                 expect(page.locator("#assignment-confirm, #assignment-sro-shot")).to_have_count(0)
+            expect(progress).to_have_text("Уже есть в СРО")
             page.reload()
             page.add_script_tag(path=script)
-            save = page.get_by_role("button", name="Сохранить назначение в СРО", exact=True)
             save.click()
             expect(page.locator("#assignment-choices")).to_contain_text("Тестовая улица")
             save.click()
             expect(feedback).to_contain_text("Выберите запись суда")
             page.get_by_label("Запись 2").check()
             save.click()
+            expect(feedback).to_contain_text("Выберите входящий документ")
+            page.get_by_label("№ 11 · от 13.12.2099 · рег. № 17/2 от 14.12.2099 · Должник Тестовый").check()
+            save.click()
+            expect(feedback).to_contain_text("Выберите исходящий документ")
+            first_outgoing = page.get_by_label("№ 41 · от 12.12.2099")
+            first_outgoing.check()
+            save.click()
             expect(feedback).to_contain_text("Подтвердите исходящий документ")
-            page.get_by_label("Подтверждаю, что документ").check()
+            confirm = page.get_by_label("Подтверждаю, что документ")
+            confirm.check()
+            page.get_by_label("№ 41 · от 13.12.2099").check()
+            expect(confirm).to_be_hidden()
+            first_outgoing.check()
+            expect(confirm).not_to_be_checked()
+            confirm.check()
             save.click()
             expect(feedback).to_contain_text("Назначение сохранено и проверено")
+            expect(progress).to_have_text("Сохранено в СРО")
+            expect(page.locator("#assignment-sro-record")).to_have_attribute("href", saved_url)
+            expect(page.locator("#assignment-package")).to_have_attribute(
+                "href", "http://127.0.0.1/assignment_documents_page?collecting=1")
             expect(save).to_be_hidden()
+            page.reload()
+            page.add_script_tag(path=script)
+            save.click()
+            expect(progress).to_have_text("Требует сверки")
+            expect(feedback).to_contain_text("Сверить сохранение")
+            expect(save).to_be_hidden()
+            expect(verify).to_be_enabled()
+            expect(page.locator("#assignment-sro-record")).to_be_hidden()
+            expect(page.locator("#assignment-case-number")).to_have_value(draft.case_number)
             browser.close()
 
         check = {"action": "check", "scope": scope, "token": "", "employee": 7}
         direct = dict(check, action="submit")
-        self.assertEqual(calls, [check, check, direct, dict(direct, token="test-proof", court=1, confirm_outgoing=True)])
+        self.assertEqual(calls, [check, check, direct, dict(direct, token="test-proof", court=1, incoming=1,
+                                                            outgoing=0, confirm_outgoing=True), direct])
