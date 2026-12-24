@@ -2,28 +2,23 @@
 
 ## State
 
-Source candidate `0.3.16` keeps the same manifest permissions and origins.
+Chrome release `0.3.16` keeps the same manifest permissions and origins.
 Chromium uses the existing debugger to observe a browser download event for
 the selected act when a binary response becomes a download. It does not
-request download-manager access or open files on disk. Qualify and publish
-the package separately from Office. Source version does not establish store
-approval or the version installed on staff devices.
+request download-manager access or open files on disk.
 
 Production links to the unlisted [Chrome Web Store listing](https://chromewebstore.google.com/detail/gidpbdligakmphhjmnkndmhnemlppdhg),
-with version `0.3.15` observed on the public listing on 2026-12-24.
+with version `0.3.16` observed on the public listing on 2026-12-24.
 The URL is configured in the web-only systemd
 drop-in `sro-robot-web.service.d/90-kad-helper-store.conf`. Carry that setting to
 replacement hosts and verify **Установить помощник КАД** on the authenticated
 KAD search page after activation. Store publication, production configuration and a Windows
 pilot are separate outcomes.
 
-The verified Chrome 0.3.15 package from Office tag `sro-v1.8.15` has SHA-256
-`81cf1e024d4a2407279cb3b5af867e52c43eb15d7581fca5930d13afa8fa5599`.
-The manifest differs from 0.3.14 only in version. On 2026-12-21 the
-publisher dashboard confirmed **Ожидает рассмотрения** for 0.3.15 with
-automatic publication on approval. Only the ZIP was replaced. All 179
-description characters matched before and after submission. Verify approval
-and the installed version separately.
+The Chrome 0.3.16 ZIP matches the package built from Office tag `sro-v1.8.18`
+with SHA-256 `b63d92f9ed32a5776e38c3b51a381e100b4f8c7f36dd786e173d63118d480d0c`.
+Only the ZIP was replaced. All 179 description characters matched before
+and after submission. Verify the installed version separately on staff devices.
 
 The 0.3.14 source includes 0.3.13 direct card navigation, employee-scoped
 Office PDF reuse, selective chronology expansion and shared PDF pacing.
