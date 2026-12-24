@@ -49,8 +49,6 @@ class AssignmentEditorTemplateTests(unittest.TestCase):
             conflict_rows=[], conflict_values={}, error="", notice="", debtor_options_url="/debtors",
             bind_debtor_url="/bind", court_lookup_url="/court", practitioner_options_url="/practitioners",
             appointment_source_values={"doc_date": "20.11.2026", "hearing_date": "30.11.2026"},
-            printing_plan=[{"id": "extract", "label": "Выписка из протокола"},
-                           {"id": "refusal_cover", "label": "Письмо об отказе"}],
         )
         context.update(overrides)
         return env.from_string(path.read_text()).render(**context)
@@ -69,12 +67,15 @@ class AssignmentEditorTemplateTests(unittest.TestCase):
         self.assertNotIn("debtor_card_id", names)
         self.assertIn(("applicant-debtor-bind", "debtor_card_id"), parser.controls)
 
-    def test_refusal_keeps_readonly_act_dates_and_honest_saved_output_plan(self):
+    def test_refusal_keeps_act_dates_and_links_to_one_package_without_duplicate_navigation(self):
         rendered = self.render_editor()
         self.assertIn("20.11.2026", rendered)
         self.assertIn("30.11.2026", rendered)
-        self.assertIn('data-print-form="extract"', rendered)
-        self.assertIn('data-print-form="refusal_cover"', rendered)
+        self.assertNotIn("data-print-form=", rendered)
+        self.assertNotIn("Комплект для суда", rendered)
+        self.assertNotIn("record-index", rendered)
+        self.assertNotIn("История изменений", rendered)
+        self.assertEqual(rendered.count('id="assignment-package"'), 1)
         self.assertIn('href="/assignment_documents_page">Открыть комплект', rendered)
         self.assertNotIn("приложить действующее согласие", rendered)
         self.assertIn('data-normal-workflow', rendered)
@@ -112,6 +113,28 @@ class AssignmentEditorTemplateTests(unittest.TestCase):
             registry=SimpleNamespace(scope=scope, docket=draft.case_number, groups={}),
         )
         return draft, scope, rendered
+
+    def test_copy_name_uses_one_header_and_keeps_the_unsaved_number_guard(self):
+        draft, _, _ = self.ready_editor()
+        draft.values.update(outgoing_number="121", outgoing_debtor_card_id="17")
+        rendered = self.render_editor(draft=draft)
+        self.assertEqual(rendered.count(draft.debtor_card.display_name), 1)
+        self.assertNotIn("Исходящий 121", rendered)
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch()
+            page = browser.new_page(offline=True, service_workers="block")
+            page.set_content(rendered)
+            page.evaluate("""Object.defineProperty(navigator, "clipboard", {
+                value: {writeText: async text => {window.copied = text;}}
+            })""")
+            page.add_script_tag(path=Path("app/web/static/staff-controls.js"))
+            copy = page.get_by_role("button", name="Скопировать имя")
+            copy.click()
+            self.assertEqual(page.evaluate("window.copied"), draft.debtor_card.display_name)
+            page.locator("#assignment-outgoing-number").fill("122")
+            copy.click()
+            expect(page.locator("#assignment-outgoing-copy-status")).to_contain_text("Сохраните изменения")
+            browser.close()
 
     def test_docket_conflict_is_a_temporary_review_link_and_check_choices_need_a_click(self):
         draft, scope, rendered = self.ready_editor()

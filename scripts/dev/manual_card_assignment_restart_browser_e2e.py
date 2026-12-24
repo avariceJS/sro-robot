@@ -151,8 +151,8 @@ def verify_resumed_work(base: str, cookie: str, card_id: int, assignment_id: int
         body = page.locator("body").inner_text()
         if (
             "Синтетическая Перезапуск" not in body
-            or "Черновик" not in body
-            or "СРОАрбитр: не связано" not in body
+            or "Черновик в Office" not in body
+            or page.locator("#assignment-sro-record[href]").count()
         ):
             raise AssertionError("Assignment did not resume as the same internal draft after restart")
         page.goto(f"{base}/debtors/{card_id}", wait_until="networkidle")

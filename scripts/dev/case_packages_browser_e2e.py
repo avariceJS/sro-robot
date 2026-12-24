@@ -1768,7 +1768,7 @@ def main() -> int:
                     raise AssertionError("Assignment membership did not retain actor-attributed history")
             page.goto(base + f"/assignments/{manual_assignment_id}", wait_until="networkidle")
             expect(page.locator("#assignment-edit-form")).to_be_visible()
-            if page.locator('section[aria-labelledby="assignment-case-packages-heading"], #assignment-package-select').count():
+            if page.locator('.assignment-package-evidence, #assignment-package-select').count():
                 raise AssertionError("Removed assignment remained linked to a case package")
             page.goto(base + f"/case-packages/{second_package_id}", wait_until="networkidle")
             page.locator('input[type="search"][name="aq"]').fill(f"#{manual_assignment_id}")
@@ -1797,6 +1797,8 @@ def main() -> int:
             if assignment_event_count != 3:
                 raise AssertionError("Assignment membership history did not retain re-add as a separate event")
             page.goto(base + f"/assignments/{manual_assignment_id}", wait_until="networkidle")
+            expect(page.locator("#assignment-package-select")).to_be_hidden()
+            page.get_by_text("Задания и папки дела", exact=True).click()
             package_selector = page.locator("#assignment-package-select")
             if package_selector.count() != 1:
                 raise AssertionError("Explicitly included manual assignment did not expose package document review")
@@ -1895,6 +1897,7 @@ def main() -> int:
                 raise AssertionError("A second employee did not see the explicit assignment link")
             observer_context.close()
             page.goto(base + f"/assignments/{manual_assignment_id}", wait_until="networkidle")
+            page.get_by_text("Задания и папки дела", exact=True).click()
             assignment_package_link = page.locator(
                 f'a[href$="/case-packages/{second_package_id}"]'
             )
@@ -1918,7 +1921,7 @@ def main() -> int:
             package_popup.close()
             page.goto(base + f"/assignments/{assignment_id}", wait_until="networkidle")
             expect(page.locator("#assignment-edit-form")).to_be_visible()
-            if page.locator('section[aria-labelledby="assignment-case-packages-heading"], #assignment-package-select').count():
+            if page.locator('.assignment-package-evidence, #assignment-package-select').count():
                 raise AssertionError("Source task membership was misreported as direct assignment membership")
 
             # Exercise the new read-only assignment revision view with two
@@ -2103,9 +2106,9 @@ def main() -> int:
             ):
                 raise AssertionError("Assignment source act disappeared when another package member was removed")
             page.goto(base + f"/assignments/{manual_assignment_id}", wait_until="networkidle")
-            if page.locator("#assignment-source-select").count() != 0:
+            if page.locator("#assignment-source-select, #assignment-source-preview, #assignment-source-download").count() != 0:
                 raise AssertionError("Manual assignment borrowed evidence from its debtor card's source task")
-            if "Документ карточки должника не используется" not in page.locator("body").inner_text():
+            if "Документ из карточки должника не подставляется" not in page.locator("body").inner_text():
                 raise AssertionError("Manual assignment did not explain that its debtor-card source is not evidence")
 
             task_url = base + f"/tasks/{task_id}"

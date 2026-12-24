@@ -128,9 +128,10 @@ keeps unsaved form entries. The exact original remains available to download.
    an unclosed organization name. The hearing keeps its literal span.
 4. Enter the outgoing number allocated on the office list for this act. Enter
    the protocol number, item and date in their own fields. Saving binds the
-   outgoing number to the selected debtor card in this assignment. The editor
-   shows the saved number, case, act date and debtor together. Search by this
-   number in **Назначения** to reopen the assignment.
+   outgoing number to the selected debtor card in this assignment. Search
+   by this number in **Назначения**. Check the docket and act date and
+   select the debtor name or row to reopen that exact assignment. The
+   debtor name in the editor links to the separate debtor card.
    In an editable assignment, type at least two characters in the incoming
    or outgoing number field to search the corresponding SROArbitr journal.
    Refine the number if the journal returns its limit of 20. The arrow opens
@@ -581,7 +582,7 @@ collection or write. A pending selection requires a fresh comparison.
 
 **Открыть реестр назначений** opens the list for manual verification, including
 legacy ready entries whose saved bindings cannot support the automatic check.
-**Реквизиты для переноса** groups saved office fields for explicit copying.
+**Проверка дела и копирование реквизитов** groups saved office fields for explicit copying.
 The debtor comes from the linked card, the applicant from the assignment and
 the practitioner number from the matching catalogue reference. Refusals omit
 practitioner and hearing information. Unsaved edits hide the prepared controls.

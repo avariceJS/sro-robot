@@ -8,6 +8,7 @@
     <span class="badge badge-{{ card.preparation_state }}">{{ 'Источник отклонён' if rejected_preparation else {'draft': 'Черновик', 'prepared': 'Требует проверки', 'reviewed': 'Данные подтверждены'}.get(card.preparation_state, card.preparation_state) }}</span>
   </div>
   {% set check_source = not (direct_sro_review and card.preparation_state == 'reviewed') and source_assignment and (source_assignment.values|default({})).get('_kad_prepared') %}
+  {% set linked_assignment_id = none %}
   {% set person = card.entity_kind == 'person' %}
   {% set show_source = card.source_task_id and (not check_source or rejected_preparation) and not firm_lookup %}
   {% if show_source or person or test_record or card_progress.record_url or card_progress.state == 'reconcile' %}
@@ -81,6 +82,7 @@
       {% elif card.entity_kind == 'person' %}
       <button class="btn" data-variant="outline" type="submit" name="action" value="close">Сохранить и выйти</button>
       {% if source_assignment and source_assignment.debtor_card_id == card.id %}
+      {% set linked_assignment_id = source_assignment.id %}
       <a class="btn" data-variant="primary" href="{{ url_for('assignment_page', assignment_id=source_assignment.id) }}">Открыть назначение по акту</a>
       <details class="office-disclosure">
         <summary>Другое назначение</summary>
@@ -162,6 +164,7 @@
       <button class="btn" data-variant="primary" type="submit">Создать назначение по проверенному судебному заданию</button>
     </form>
     {% elif source_assignment %}
+    {% set linked_assignment_id = source_assignment.id %}
     <p><a href="{{ url_for('assignment_page', assignment_id=source_assignment.id) }}">Открыть назначение по исходному документу</a></p>
     <form method="post" action="{{ url_for('create_assignment_draft', debtor_id=card.id) }}"><input type="hidden" name="request_key" value="{{ assignment_request_key }}">
       <input type="hidden" name="employee" value="{{ user.id }}">
@@ -205,14 +208,17 @@
     {% if revision_next_url %}<a href="{{ revision_next_url }}">Старее →</a>{% endif %}
   </nav>{% endif %}
 </details>
+{% set only_linked = linked_assignment_id and assignment_total == 1 and assignments and assignments[0].id == linked_assignment_id %}
+{% if not person or (assignments and not only_linked) or assignment_previous_url or assignment_next_url %}
 <div class="panel">
   <div class="section-heading"><h2>Назначения по этой карточке</h2>{% if card.entity_kind != 'person' %}<a class="btn" data-variant="outline" href="{{ url_for('new_assignment_page') }}?q={{ card.display_name|urlencode }}">Импортировать карточку в назначение</a>{% endif %}</div>
-  {% if assignments %}{% if assignment_pages > 1 %}<p class="muted">Показано {{ assignments|length }} из {{ assignment_total }}</p>{% endif %}<ul>{% for draft in assignments %}<li><a href="{{ url_for('assignment_page', assignment_id=draft.id) }}">Дело {{ draft.case_number or "без номера" }} · {{ assignment_status_labels.get(draft.status, draft.status) }}</a></li>{% endfor %}</ul>
+  {% if assignments and not only_linked %}{% if assignment_pages > 1 %}<p class="muted">Показано {{ assignments|length }} из {{ assignment_total }}</p>{% endif %}<ul>{% for draft in assignments %}<li><a href="{{ url_for('assignment_page', assignment_id=draft.id) }}">Дело {{ draft.case_number or "без номера" }}{% if (draft.values|default({})).get("case_date") %} · акт от {{ draft.values.case_date }}{% endif %} · {{ assignment_status_labels.get(draft.status, draft.status) }}</a></li>{% endfor %}</ul>
   {% if assignment_previous_url or assignment_next_url %}<nav class="pagination" aria-label="Страницы назначений по карточке">
     {% if assignment_previous_url %}<a href="{{ assignment_previous_url }}">← Новее</a>{% endif %}
     <span>Страница {{ assignment_page }} из {{ assignment_pages }}</span>
     {% if assignment_next_url %}<a href="{{ assignment_next_url }}">Старее →</a>{% endif %}
   </nav>{% endif %}
-  {% else %}<p>Черновиков назначений пока нет.</p>{% endif %}
+  {% endif %}
 </div>
+{% endif %}
 {% endblock %}

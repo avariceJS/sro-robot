@@ -342,12 +342,12 @@
   :is(.intake-worklist, .assignment-worklist, .debtor-worklist) tbody tr + tr { @apply border-t border-border; }
   :is(.intake-worklist, .assignment-worklist, .debtor-worklist) td { @apply border-0 p-0; overflow-wrap: anywhere; }
   :is(.intake-worklist, .assignment-worklist, .debtor-worklist) td:first-child,
-  :is(.intake-worklist, .assignment-worklist, .debtor-worklist) td:last-child,
+  :is(.intake-worklist, .debtor-worklist) td:last-child,
   .intake-worklist td:nth-child(2) { @apply col-span-full; }
 
   :is(.intake-worklist, .assignment-worklist, .debtor-worklist) td:first-child { @apply font-semibold text-foreground; }
   .intake-worklist td:first-child .muted { @apply font-normal; }
-  :is(.intake-worklist, .assignment-worklist, .debtor-worklist) td:last-child a { @apply inline-block py-0.5; }
+  :is(.intake-worklist, .debtor-worklist) td:last-child a { @apply inline-block py-0.5; }
   .assignment-worklist tbody tr { @apply grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]; }
   .debtor-worklist tbody tr { @apply grid-cols-2 gap-y-2; }
   .mobile-label { @apply block text-xs text-muted-foreground; }
@@ -393,7 +393,19 @@
 .assignment-evidence-workspace:not(:has(#assignment-source-preview)) > .assignment-source:has(#assignment-source-heading) {
   border: none; padding: 0; margin-top: 12px;
 }
-.assignment-evidence-workspace > .assignment-package-evidence { grid-column: 1/-1; }
+.assignment-party, .assignment-sro-actions { display: flex; align-items: center; gap: 8px 14px; flex-wrap: wrap; }
+.assignment-party { margin-bottom: 16px; overflow-wrap: anywhere; }
+.assignment-party button { font-size: 14px; padding: 4px 10px; min-height: 32px; }
+.assignment-related { border-top: 1px solid var(--border); padding-top: 12px; margin-top: 16px; }
+.assignment-related summary { width: fit-content; }
+#assignment-edit-form select.select { width: 100%; min-width: 0; }
+#assignment-court-picker { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 8px; align-items: end; }
+#assignment-court-picker > :is(label, p), #assignment-court-picker:not(:has(button)) input { grid-column: 1/-1; }
+#assignment-court-picker #assignment-court-search { margin: 0; }
+#assignment-court-picker p { margin: 6px 0 0; }
+#assignment-edit-form > .form-actions { position: static; }
+#assignment-transfer #assignment-bind-status { margin: 10px 0 0; }
+#assignment-transfer .office-disclosure:only-child summary { margin: 0; }
 .notice.info > span { display: block; }
 .record-index { margin-top: 10px; }
 #task-status.badge { padding: 0; }

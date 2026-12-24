@@ -1878,11 +1878,12 @@ class AssignmentDraftRouteTests(unittest.TestCase):
         with patch.object(routes_assignments, "_assignment_source_documents", return_value=[]):
             response = self.client.get("/assignments/5")
         self.assertEqual(response.status_code, 200)
-        self.assertIn("Задание-источник назначения 41", response.text)
+        self.assertIn("Задание по акту №41", response.text)
         self.assertEqual(response.text.count('href="http://testserver/debtors/9"'), 1)
-        self.assertNotIn("Задание-источник карточки 41", response.text)
+        self.assertNotIn("Задание по должнику №41", response.text)
         self.assertIn("Исходный документ недоступен", response.text)
-        self.assertEqual(response.text.count("СРОАрбитр: не связано"), 1)
+        self.assertIn("Черновик в Office", response.text)
+        self.assertNotIn('id="assignment-sro-record"', response.text)
         self.assertIn("Арбитражный управляющий", response.text)
         self.assertIn("Черновик можно сохранить без этих данных.", response.text)
         self.assertIn('id="assignment-edit-form"', response.text)
@@ -1891,7 +1892,7 @@ class AssignmentDraftRouteTests(unittest.TestCase):
         with patch.object(routes_assignments, "_assignment_source_documents", return_value=[]):
             separate_source = self.client.get("/assignments/5")
         self.assertEqual(separate_source.status_code, 200)
-        self.assertIn('href="http://testserver/tasks/42">Задание-источник карточки 42', separate_source.text)
+        self.assertIn('href="http://testserver/tasks/42">Задание по должнику №42', separate_source.text)
 
     def test_completed_assignment_can_open_the_external_list_without_creating_a_record(self):
         self.db.get.return_value = SimpleNamespace(
@@ -1980,8 +1981,8 @@ class AssignmentDraftRouteTests(unittest.TestCase):
         self.db.scalars.return_value.all.return_value = []
         response = self.client.get("/assignments/6")
         self.assertEqual(response.status_code, 200)
-        self.assertIn("Карточка подготовлена из задания 41 (источник назначения не связан)", response.text)
-        self.assertIn("Документ карточки должника не используется как основание", response.text)
+        self.assertIn("Задание по должнику №41", response.text)
+        self.assertIn("К назначению не привязан судебный акт", response.text)
         self.assertNotIn('id="assignment-source-select"', response.text)
 
     def test_debtor_card_assignment_history_is_bounded_and_keyset_paginated(self):

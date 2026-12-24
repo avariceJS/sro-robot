@@ -331,9 +331,6 @@
     --tw-tracking: var(--tracking-tight);
     letter-spacing: var(--tracking-tight);
   }
-  .whitespace-nowrap {
-    white-space: nowrap;
-  }
   .text-foreground {
     color: var(--color-foreground);
   }
@@ -11164,6 +11161,17 @@ tbody tr:hover,tbody tr:focus-within {
 .debtor-worklist td:nth-child(2),.debtor-worklist td:nth-child(3),.assignment-worklist td:nth-child(2) {
   white-space: nowrap;
 }
+.assignment-worklist tbody tr {
+  cursor: pointer;
+}
+.assignment-worklist tbody tr:is(:hover, :focus-within) {
+  background: var(--muted);
+}
+.assignment-worklist td:first-child > a.primary-link {
+  color: var(--office-accent);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
 .assignment-worklist td:nth-child(2) small {
   white-space: normal;
 }
@@ -11650,14 +11658,11 @@ th[aria-sort] button,th[data-sort] button:hover {
   --tint: var(--danger-bg);
 }
 @media (min-width: 721px) {
-  .assignment-worklist td:last-child {
-    width: 10%;
-  }
   .assignment-worklist td:nth-child(5) {
     width: 17%;
   }
   .assignment-worklist td:first-child {
-    width: 22%;
+    width: 27%;
   }
   :is(.assignment-worklist,.debtor-worklist) :is(th,td small) {
     white-space: normal;
@@ -13790,7 +13795,7 @@ ol.panel > li {
     overflow-wrap: anywhere;
   }
   :is(.intake-worklist, .assignment-worklist, .debtor-worklist) td:first-child,
-  :is(.intake-worklist, .assignment-worklist, .debtor-worklist) td:last-child,
+  :is(.intake-worklist, .debtor-worklist) td:last-child,
   .intake-worklist td:nth-child(2) {
     grid-column: 1 / -1;
   }
@@ -13803,7 +13808,7 @@ ol.panel > li {
     --tw-font-weight: var(--font-weight-normal);
     font-weight: var(--font-weight-normal);
   }
-  :is(.intake-worklist, .assignment-worklist, .debtor-worklist) td:last-child a {
+  :is(.intake-worklist, .debtor-worklist) td:last-child a {
     display: inline-block;
     padding-block: calc(var(--spacing) * 0.5);
   }
@@ -13936,8 +13941,56 @@ ol.panel > li {
   padding: 0;
   margin-top: 12px;
 }
-.assignment-evidence-workspace > .assignment-package-evidence {
+.assignment-party, .assignment-sro-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px 14px;
+  flex-wrap: wrap;
+}
+.assignment-party {
+  margin-bottom: 16px;
+  overflow-wrap: anywhere;
+}
+.assignment-party button {
+  font-size: 14px;
+  padding: 4px 10px;
+  min-height: 32px;
+}
+.assignment-related {
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
+  margin-top: 16px;
+}
+.assignment-related summary {
+  width: fit-content;
+}
+#assignment-edit-form select.select {
+  width: 100%;
+  min-width: 0;
+}
+#assignment-court-picker {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0 8px;
+  align-items: end;
+}
+#assignment-court-picker > :is(label, p), #assignment-court-picker:not(:has(button)) input {
   grid-column: 1/-1;
+}
+#assignment-court-picker #assignment-court-search {
+  margin: 0;
+}
+#assignment-court-picker p {
+  margin: 6px 0 0;
+}
+#assignment-edit-form > .form-actions {
+  position: static;
+}
+#assignment-transfer #assignment-bind-status {
+  margin: 10px 0 0;
+}
+#assignment-transfer .office-disclosure:only-child summary {
+  margin: 0;
 }
 .notice.info > span {
   display: block;

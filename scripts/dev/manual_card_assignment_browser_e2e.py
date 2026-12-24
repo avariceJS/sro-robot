@@ -97,7 +97,7 @@ def main() -> int:
         page.wait_for_url("**/assignments/*?created=1")
         assignment_id = int(urlsplit(page.url).path.rsplit("/", 1)[1])
         assignment_text = page.locator("body").inner_text()
-        if "Черновик" not in assignment_text or "СРОАрбитр: не связано" not in assignment_text:
+        if "Черновик в Office" not in assignment_text or page.locator("#assignment-sro-record[href]").count():
             raise AssertionError("The assignment was not clearly shown as an internal draft")
         if "Синтетическая Проверка" not in assignment_text:
             raise AssertionError("The assignment lost its debtor-card relationship")

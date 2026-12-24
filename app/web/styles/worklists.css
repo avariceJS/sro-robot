@@ -31,6 +31,9 @@ tbody tr:hover,tbody tr:focus-within { background: var(--muted); }
 .mobile-label { display: none; }
 .debtor-worklist td:first-child,.assignment-worklist td:first-child { width: 28%; }
 .debtor-worklist td:nth-child(2),.debtor-worklist td:nth-child(3),.assignment-worklist td:nth-child(2) { white-space: nowrap; }
+.assignment-worklist tbody tr { cursor: pointer; }
+.assignment-worklist tbody tr:is(:hover, :focus-within) { background: var(--muted); }
+.assignment-worklist td:first-child > a.primary-link { color: var(--office-accent); text-decoration: underline; text-underline-offset: 3px; }
 .assignment-worklist td:nth-child(2) small { white-space: normal; }
 .registry-intake { margin: 0 0 20px; }
 .registry-drop,.common-upload-drop,.drop-zone {
@@ -162,9 +165,8 @@ th[aria-sort] button,th[data-sort] button:hover { color: var(--office-accent); }
 .package-missing ul { display: flex; flex-wrap: wrap; gap: 6px 26px; padding-left: 18px; margin-bottom: 0; }
 .badge-stale,.badge-expired { --tone: var(--error); --tint: var(--danger-bg); }
 @media (min-width: 721px) {
-  .assignment-worklist td:last-child { width: 10%; }
   .assignment-worklist td:nth-child(5) { width: 17%; }
-  .assignment-worklist td:first-child { width: 22%; }
+  .assignment-worklist td:first-child { width: 27%; }
   :is(.assignment-worklist,.debtor-worklist) :is(th,td small) { white-space: normal; }
   :is(.assignment-worklist,.debtor-worklist) .table th { overflow-wrap: normal; }
   .intake-worklist table { min-width: 0; }

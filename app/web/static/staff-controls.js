@@ -33,6 +33,14 @@
     }
   }
 
+  // Keep the real assignment link for keyboard and modified clicks.
+  document.getElementById("assignment-rows")?.addEventListener("click", event => {
+    if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey ||
+        event.shiftKey || event.altKey || event.target.closest("a, button, input, select, textarea") ||
+        window.getSelection()?.isCollapsed === false) return;
+    event.target.closest("tr")?.querySelector("a.primary-link")?.click();
+  });
+
   const pollWarning = document.getElementById("poll-warning");
   if (document.getElementById("kad-receipts")) {
     let query = "";

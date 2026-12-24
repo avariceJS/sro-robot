@@ -237,7 +237,10 @@ Expand **Назначение по этому акту** and check the operative
 assignment basis was not recognized. Other reviews offer **Подтвердить и
 подготовить назначение** where applicable.
 The assignment waits for office data and can be resumed from the assignment
-list. On an appointment linked directly to a KAD source run, **Сохранить
+list. The name and row open the assignment by ID, including when several
+acts share a debtor. The separate batch link opens the batch. The debtor
+card is available from the editor header. Expand **Задания и папки дела**
+for linked tasks and case folders. On an appointment linked directly to a KAD source run, **Сохранить
 и выйти** returns to the focused docket field and shows a one-time saved
 indicator. Manual appointments and
 legacy sources without a run return to **Назначения**, where **Продолжить
@@ -245,7 +248,7 @@ legacy sources without a run return to **Назначения**, where **Про�
 назначение** validates the required data and leaves the completed form open
 for review and court package preparation. See [Internal appointment preparation](APPOINTMENTS.md).
 
-Open **Комплект для суда** on the saved assignment to attach the official
+Choose **Открыть комплект** on the saved assignment to attach the official
 forms, review them as PDFs and download the checked package. Normal
 appointments include the selected practitioner's signed consent for the case.
 
