@@ -1293,6 +1293,25 @@ class BulkProcessingPostgresTests(unittest.TestCase):
                 AssignmentDraft.debtor_card_id == card_id,
             )) or 0), 0)
 
+    def test_source_assignment_uses_locked_approval_order_when_transactions_overlap(self):
+        with session_scope() as db:
+            # Start the editing transaction first. The independent initial approval
+            # then gets a later PostgreSQL now() than the edit it precedes.
+            db.scalar(select(func.now()))
+            task_id, card_id, version, token, values = self.approved_person_card()
+            task = db.get(Task, task_id)
+            previous = dict(task.values)
+            values["last_name"] = "Изменённая фамилия"
+            draft = assignments.create_assignment_draft_once(
+                db, card_id, self.users[1], os.urandom(32).hex(),
+                expected_version=version, values=values, source_task=task,
+                source_review_token=token,
+            )
+            self.assertEqual(draft.source_task_id, task_id)
+        with SessionLocal() as db:
+            self.assertTrue(tasks.approval_matches(db, db.get(Task, task_id)))
+            self.assertFalse(tasks.approval_matches(db, SimpleNamespace(id=task_id, values=previous)))
+
     def test_concurrent_same_key_source_linked_edited_assignment_has_one_result(self):
         task_id, card_id, version, source_token, values = self.approved_person_card()
         values.update(last_name="Параллельно изменённая фамилия", address="Общий синтетический адрес")

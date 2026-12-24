@@ -249,10 +249,12 @@ def log_intake_replay(
 
 
 def _latest_approval_event(db: Session, task_id: int) -> Event | None:
+    # approve() holds the task lock while appending the event. PostgreSQL
+    # now() records transaction start, which can precede a prior approval.
     return db.scalar(
         select(Event)
         .where(Event.task_id == task_id, Event.kind == "approved")
-        .order_by(Event.created_at.desc(), Event.id.desc())
+        .order_by(Event.id.desc())
         .limit(1)
     )
 
