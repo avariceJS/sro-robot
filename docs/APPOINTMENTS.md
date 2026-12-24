@@ -226,10 +226,17 @@ Add the signed consent separately.
 
 Current files can be downloaded directly in the package, including pending files
 for review. In browsers supporting the directory picker, **Сохранить в папку**
-writes available current originals or PDFs directly into a staff-selected
+writes available current originals, PDFs or both directly into a staff-selected
 directory on explicit request. An existing filename stops the export. Other
 browsers retain individual downloads and ZIP. No directory handle is stored.
-The separate forms ZIP contains the three reviewed PDFs without consent.
+When every current SRO form has an original Word file, the working ZIP
+stores the actual DOCX files under `Word/` and the corresponding converted
+files under `PDF/`. A candidacy has three pairs and a refusal has two.
+The link pins the draft and all form versions and scopes. A stale link
+requires a refresh. Pending pairs are available for inspection. Never
+reconstruct a missing original from the PDF. The signed consent remains
+separate. See `tests.test_assignment_documents`.
+The separate reviewed forms ZIP contains the three reviewed PDFs without consent.
 The complete ZIP still requires all applicable checks, including current consent
 for candidacy. Refusals use the two-document package.
 
@@ -584,6 +591,13 @@ match may be inspected, but must then have the exact requested directional
 number on the card. Compare registration dates as calendar dates. Treat
 the empty date mask as absent only for the optional document date.
 A genuinely empty directional number requires an exact registration and an explicit choice.
+For a new outgoing link, prefer the exact docket and a matching explicitly
+labelled act date in the annotation. Never substitute a document date or
+registration date. Otherwise require a matching debtor identity. A name
+or INN alone requires confirmation. Empty annotations, bare dockets and
+contradictory evidence cannot authorize a new link. Sign the complete list
+when an employee must choose. An existing saved selector is checked against
+the full set of non-conflicting results, even if a stronger option appears.
 Never overwrite a contradictory reference with the registration number. **№ исходящий**
 is distinct from the registration number. A matching debtor and INN or
 docket can share one line. Normalize spacing and compare the entire remaining

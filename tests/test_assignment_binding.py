@@ -101,6 +101,26 @@ class BindingTests(unittest.TestCase):
             with self.subTest(separator=separator):
                 self.assertEqual(check(base + "\nДолжник" + separator + "Другой Человек"), "conflict")
 
+    def test_outgoing_requires_explicit_act_or_matching_debtor_without_conflicts(self):
+        def check(text):
+            return native._document_evidence(text, "Тестов Иван", "111111111111", DOCKET,
+                                             outgoing=True, act_date="06.01.2099")[0]
+
+        act = f"Дело № {DOCKET}\nДата судебного акта: 6.1.2099"
+        debtor = "Должник: Тестов Иван"
+        for text in (act, f"Определение от 06.01.2099 по делу № {DOCKET}",
+                     f"Дата определения: 06.01.2099, {DOCKET}", debtor + "\n" + act):
+            self.assertEqual(check(text), "act", text)
+        for text in (debtor + "\nИНН: 111111111111", debtor + ", " + DOCKET):
+            self.assertEqual(check(text), "verified", text)
+        for text in (debtor, "ИНН должника: 111111111111"):
+            self.assertEqual(check(text), "incomplete", text)
+        for text in ("", "Должник:", DOCKET, "Дата определения: 6.1.2099"):
+            self.assertEqual(check(text), "unlinked", text)
+        for extra in ("Должник: Другой Иван", "ИНН 222222222222", "А99-124/2099",
+                      "Определение от 7.1.2099", "Дата акта: 31.2.2099", "Дата определения:"):
+            self.assertEqual(check(act + "\n" + extra), "conflict", extra)
+
     def test_unresolved_or_conflicting_case_cannot_hide_behind_confirmed_identity(self):
         for reference in ("А99-456-7/2099", "A99–456/99", "А99-123/99", "А99-456-7/99", "А99-123/2099-7",
                           "СИП-123/99", "Дело № 456/2099", "А99-123-7-6/2099", "А99‑456/2099",
@@ -452,16 +472,75 @@ class BindingTests(unittest.TestCase):
         client.page.locator.side_effect = locate
 
         def search():
-            return client._documents("15", "Тестов Иван", "0", DOCKET, outgoing=True)
+            return client._documents("15", "Тестов Иван", "0", DOCKET, outgoing=True, act_date="02.01.2099")
 
         matches = search()
-        self.assertEqual([b.guid for b in matches], [GUID, "2" + GUID[1:]])
-        self.assertEqual([(b.date, b.debtor, b.incomplete) for b in matches],
-                         [("01.01.2099", "Тестов Иван", False), ("02.01.2099", "", True)])
+        self.assertEqual([b.guid for b in matches], [GUID])
+        self.assertEqual((matches[0].date, matches[0].debtor, matches[0].incomplete),
+                         ("01.01.2099", "Тестов Иван", False))
+        changes["ctrl_doc_date_create_txt_date"] = "02.01.2099"
+        with patch.dict(annotations, {"1": "", "2": DOCKET}), self.assertRaisesRegex(SroError, "Исходящий"):
+            search()
+        act = f"Дело № {DOCKET}, дата акта 02.01.2099"
+        with patch.dict(annotations, {"2": act}):
+            choices = search()
+            self.assertEqual([(b.guid, b.act_match) for b in choices], [("2" + GUID[1:], True), (GUID, False)])
+            self.assertEqual(native.preferred_outgoing(choices), choices[:1])
+            with patch.dict(annotations, {"3": act}):
+                tied = search()
+                self.assertEqual(native.preferred_outgoing(tied), tied[:2])
         for changes in (dict(txt_doc_id2="15"), dict(txt_doc_num_out="015"), dict(direction="Входящие"),
                         dict(ctrl_doc_date_txt_date="29.02.2099"), dict(ctrl_doc_date_txt_date="14.02.2099")):
             with self.subTest(changes=changes), self.assertRaises(SroError):
                 search()
+
+    def test_preferred_act_never_overrides_explicit_choice_or_verified_saved_id(self):
+        client = native.AssignmentBindingClient(b"{}")
+        client.page = Mock(url=URL)
+        client._candidate_url = URL
+        client.inspect_docket = Mock(return_value="not_found")
+        client._check_add_link = Mock()
+        client._open = Mock()
+        participant = native.Binding("ctrl_select_debtor", "0", "Тестов Иван", "4" + GUID[1:])
+        client._participant = Mock(return_value=(participant, ()))
+        act_id, debtor_id = "3" + GUID[1:], "2" + GUID[1:]
+        suggestions = [("№:32/03.01.2099; В:; И:15", debtor_id), ("№:15/03.01.2099; В:; И:", act_id)]
+        client._lookup = lambda control, query: (
+            [("Суд", "5" + GUID[1:])] if control == "ctrl_select_court" else suggestions
+        )
+        data = dict(docket=DOCKET, debtor="Тестов Иван", inn="0", registration=None,
+                    values=dict(VALUES, workflow_mode="refusal", arbitration_court="Суд", outgoing_number="15"))
+        act = f"Определение от 06.01.2099 по делу № {DOCKET}"
+        by_act = dict(txt_doc_id2="15", txt_doc_comment=act, txt_doc_num_out="15")
+        by_debtor = dict(txt_doc_id2="32", txt_doc_comment="Тестов Иван, " + DOCKET, txt_doc_num_out="15")
+
+        def locate(selector):
+            if selector.endswith("dd_doc_direct option:checked"):
+                return SimpleNamespace(text_content=lambda: "Исходящий")
+            card = by_act if client._open.call_args.args[0].endswith(act_id) else by_debtor
+            values = dict(card, ctrl_doc_date_txt_date="03.01.2099", ctrl_doc_date_create_txt_date="04.01.2099")
+            return SimpleNamespace(input_value=lambda: values[selector.removeprefix("#" + native._PREFIX)])
+
+        client.page.locator.side_effect = locate
+        self.assertEqual(client.resolve(**data)[-1].guid, act_id)
+        for card, change in ((by_act, dict(txt_doc_num_out="")), (by_debtor, dict(txt_doc_comment=act))):
+            with patch.dict(card, change), self.assertRaisesRegex(SroError, "Уточните"):
+                client.resolve(**data)
+        selected = client.resolve(**data, choose=lambda courts, linked, incoming, sent: (courts[0], None, sent[1]))
+        self.assertEqual(selected[-1].guid, debtor_id)
+        client.inspect_docket.return_value = "candidate"
+        expected = native._expected(selected, native.assignment_fields(DOCKET, data["values"]))
+        client._form_values = Mock(return_value={k: [v] for k, v in expected.items() if v is not None})
+        self.assertEqual(client.resolve(**data), selected)
+        with patch.dict(by_debtor, txt_doc_comment=""):
+            self.assertEqual(client.resolve(**data)[-1].guid, debtor_id)
+            client.verify_saved(owned=URL)
+            choose = Mock(return_value=None)
+            client.resolve(**data, choose=choose, recheck_choice=True)
+            self.assertEqual([b.guid for b in choose.call_args.args[-1]], [act_id])
+        with patch.dict(by_debtor, txt_doc_comment="Должник: Другой"), self.assertRaises(
+                native.ExistingAssignmentConflict):
+            client.resolve(**data)
 
     def test_clean_database_respects_print_numbers_from_the_previous_office(self):
         db = Mock()
@@ -964,7 +1043,7 @@ class SubmissionTests(unittest.TestCase):
         self.reader.verify_saved.assert_called_once_with(owned=URL)
         self.assertEqual(self.db.commit.call_count, 2)
 
-    def test_two_courts_and_missing_outgoing_evidence_are_resolved_together_before_add(self):
+    def test_two_courts_and_name_only_outgoing_are_resolved_together_before_add(self):
         client = native.AssignmentBindingClient(b"{}")
         self.browser.return_value.__enter__.return_value = client
         client.page = Mock()
@@ -976,7 +1055,7 @@ class SubmissionTests(unittest.TestCase):
         client._lookup = Mock(return_value=[other, court, court])
         client._participant = Mock(return_value=(native.Binding("ctrl_select_debtor", "0", "Должник", GUID), ()))
         document = native.DocumentBinding("ctrl_selector2", "15", "15", "4" + GUID[1:],
-                                          "101", "07.01.2099", "", "Должник:", True)
+                                          "101", "07.01.2099", "Тестов Иван", "Должник: Тестов Иван", True)
         client._documents = Mock(return_value=(document,))
         self.draft.values.update(workflow_mode="refusal", practitioner="", practitioner_reference="")
         client.prepare_new = Mock(side_effect=SroError("stop"))
@@ -993,7 +1072,8 @@ class SubmissionTests(unittest.TestCase):
         self.assertEqual(len(result["courts"]), 2)
         self.assertTrue(result["courts"][1].endswith(other[1]))
         self.assertEqual(result["outgoing"], [dict(url=document.review_url, number="15", registration="101",
-                                                   date="07.01.2099", document_date="", debtor="", incomplete=True)])
+                                                   date="07.01.2099", document_date="", debtor="Тестов Иван",
+                                                   link_basis="debtor", incomplete=True)])
         token = result["token"]
         for options in (dict(court=1), dict(confirm_outgoing=True), dict(court=2, confirm_outgoing=True)):
             with self.assertRaises(self.routes.HTTPException):
@@ -1082,6 +1162,39 @@ class SubmissionTests(unittest.TestCase):
         client.save_prepared.assert_not_called()
         self.assertFalse(self.background.tasks)
         self.db.commit.assert_not_called()
+
+    def test_one_exact_act_wins_over_debtor_but_tied_acts_need_a_signed_choice(self):
+        client = native.AssignmentBindingClient(b"{}")
+        self.browser.return_value.__enter__.return_value = client
+        client.inspect_docket = Mock(return_value="not_found")
+        client._check_add_link = Mock()
+        client._lookup = Mock(return_value=[("Суд", "2" + GUID[1:])])
+        client._participant = Mock(return_value=(native.Binding("ctrl_select_debtor", "0", "Должник", GUID), ()))
+        debtor = native.DocumentBinding("ctrl_selector2", "15", "15", "3" + GUID[1:],
+                                        "101", "07.01.2099", "Должник", f"Должник, {DOCKET}", False)
+        act = replace(debtor, guid="4" + GUID[1:], registration="102", debtor="", act_match=True,
+                      annotation=f"Определение от 06.01.2099 по делу № {DOCKET}")
+        client._documents = Mock(return_value=(act, debtor))
+        self.draft.values.update(workflow_mode="refusal", practitioner="", practitioner_reference="")
+        client.prepare_new = Mock(side_effect=SroError("stop"))
+        self.patch(submission, "prepared_effect").return_value = None
+        available = self.patch(submission, "check_available")
+        self.assertEqual(json.loads(self.submit("check").body), {"result": "ready"})
+        self.assertIn(submission.digest("outgoing", act.guid), available.call_args.args[1])
+        with self.assertRaisesRegex(self.routes.HTTPException, "stop"):
+            self.submit("submit")
+        self.assertEqual(client._resolved[0][-1], act)
+        client.prepare_new.reset_mock()
+        other = replace(act, guid="5" + GUID[1:], registration="103")
+        client._documents.return_value = (act, other, debtor)
+        review = json.loads(self.submit("submit").body)
+        self.assertEqual([b["link_basis"] for b in review["outgoing"]], ["act", "act", "debtor"])
+        with self.assertRaisesRegex(self.routes.HTTPException, "Выберите"):
+            self.submit("submit", review["token"])
+        client._documents.return_value = (act, other, replace(debtor, annotation="Другая запись"))
+        with self.assertRaisesRegex(self.routes.HTTPException, "изменились"):
+            self.submit("submit", review["token"], outgoing=0)
+        client.prepare_new.assert_not_called()
 
     def test_each_selected_document_is_signed_and_bound_through_registry_readback(self):
         client = native.AssignmentBindingClient(b"{}")

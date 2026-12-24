@@ -105,7 +105,7 @@ class AssignmentEditorTemplateTests(unittest.TestCase):
             debtor_card_id=17, debtor_card=SimpleNamespace(
                 id=17, display_name="Должник Тестовый", entity_kind="person", source_task_id=None,
             ),
-            case_number="А40-123/2099", values={"workflow_mode": "refusal"},
+            case_number="А40-123/2099", values={"workflow_mode": "refusal", "case_date": "09.12.2099"},
         )
         rendered = self.render_editor(
             draft=draft, statuses={"ready_for_review": "Готово"},
@@ -210,8 +210,10 @@ class AssignmentEditorTemplateTests(unittest.TestCase):
                     route.fulfill(json={"result": "choose", "token": "test-proof",
                                         "courts": ["/court1", "/court2"], "addresses": ["Тестовая улица", ""],
                                         "incoming": [first, second], "outgoing": [
-                                            dict(first, number="41", incomplete=True, debtor=""),
-                                            dict(second, number="41"),
+                                            dict(first, number="", incomplete=True, debtor="", link_basis="act"),
+                                            dict(second, number="41", link_basis="debtor"),
+                                            dict(second, number="41", debtor="", incomplete=True, link_basis="debtor"),
+                                            dict(first, number="41", date="09.12.2099", incomplete=True, link_basis=""),
                                         ]})
                 elif len(calls) == 5:
                     route.abort()
@@ -246,16 +248,23 @@ class AssignmentEditorTemplateTests(unittest.TestCase):
             page.get_by_label("Запись 2").check()
             save.click()
             expect(feedback).to_contain_text("Выберите входящий документ")
-            page.get_by_label("№ 11 · от 13.12.2099 · рег. № 17/2 от 14.12.2099 · Должник Тестовый").check()
+            page.get_by_label("№ 11 · документ от 13.12.2099 · регистрация № 17/2 от 14.12.2099 · Должник Тестовый").check()
             save.click()
             expect(feedback).to_contain_text("Выберите исходящий документ")
-            first_outgoing = page.get_by_label("№ 41 · от 12.12.2099")
+            outgoing = page.locator("#assignment-outgoing-choices")
+            exact_act = "Совпало определение от 09.12.2099 по делу А40-123/2099"
+            expect(outgoing.locator("strong")).to_have_text([
+                exact_act, "Совпал должник · Должник Тестовый", "Совпал ИНН должника", "Связь не подтверждена",
+            ])
+            expect(outgoing.locator("label").first).to_contain_text(
+                "Номер не указан · документ от 12.12.2099 · регистрация № 17/1 от 14.12.2099")
+            first_outgoing = page.get_by_label(exact_act)
             first_outgoing.check()
             save.click()
             expect(feedback).to_contain_text("Подтвердите исходящий документ")
             confirm = page.get_by_label("Подтверждаю, что документ")
             confirm.check()
-            page.get_by_label("№ 41 · от 13.12.2099").check()
+            page.get_by_label("Совпал должник · Должник Тестовый").check()
             expect(confirm).to_be_hidden()
             first_outgoing.check()
             expect(confirm).not_to_be_checked()

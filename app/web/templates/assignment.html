@@ -69,13 +69,14 @@
           <legend>Входящий документ</legend>
           <div data-options></div>
         </fieldset>
-        <fieldset id="assignment-outgoing-choices" hidden>
+        <fieldset id="assignment-outgoing-choices" hidden data-docket="{{ registry.docket }}"
+                  data-act-date="{{ draft.values.get('case_date', '') }}">
           <legend>Исходящий документ</legend>
           <div data-options></div>
         </fieldset>
         <p id="assignment-outgoing" hidden>
-          Сверьте номер, дату и должника по ссылке на документ.<br>
-          <label><input type="checkbox"> Подтверждаю, что документ относится к делу {{ registry.docket }} ({{ draft.debtor_card.display_name }}).</label>
+          Откройте документ и сверьте реквизиты.<br>
+          <label><input type="checkbox"> Подтверждаю, что документ относится к определению от {{ draft.values.get('case_date', '') }} по делу {{ registry.docket }} или к должнику {{ draft.debtor_card.display_name }}.</label>
         </p>
       </div>
       <button class="btn" data-variant="primary" type="button" id="assignment-bind"
@@ -202,7 +203,7 @@
     <h2 class="office-form-heading" id="protocol-section">Документы и протокол</h2>
     <p><label for="assignment-outgoing-number">Исходящий номер</label>
       <input class="input" id="assignment-outgoing-number" type="text" name="outgoing_number" maxlength="2000" value="{{ form_values.get('outgoing_number', draft.values.get('outgoing_number', '')) }}" aria-describedby="assignment-outgoing-hint">
-      <small id="assignment-outgoing-hint">{{ 'Номер из списка, выданный для этого судебного акта.' if draft.debtor_card else 'Сначала выберите проверенную карточку должника.' }}</small>
+      <small id="assignment-outgoing-hint">{{ 'Среди документов с этим номером сначала сверяем дело и дату определения, затем должника.' if draft.debtor_card else 'Сначала выберите проверенную карточку должника.' }}</small>
     </p>
     <p><label for="assignment-incoming-number">Входящий номер (если есть)</label>
       <input class="input" id="assignment-incoming-number" type="text" name="incoming_number" maxlength="2000" value="{{ form_values.get('incoming_number', draft.values.get('incoming_number', '')) }}">
@@ -216,7 +217,7 @@
     {% if draft.debtor_card and draft.case_number and draft.values.get('case_date') and draft.values.get('outgoing_number') and draft.values.get('outgoing_debtor_card_id') == draft.debtor_card.id|string %}
     <div class="notice info office-form-wide">
       <strong style="overflow-wrap: anywhere">Исходящий {{ draft.values['outgoing_number'] }} · дело {{ draft.case_number }} · акт от {{ draft.values['case_date'] }}</strong>
-      <span>Должник в сохранённой привязке: <span id="assignment-outgoing-debtor">{{ draft.debtor_card.display_name }}</span></span>
+      <span>Должник в Office · <span id="assignment-outgoing-debtor">{{ draft.debtor_card.display_name }}</span></span>
       <div><button id="assignment-outgoing-copy" type="button" hidden>Скопировать имя должника</button></div>
       <span id="assignment-outgoing-copy-status" role="status"></span>
     </div>

@@ -74,13 +74,24 @@ if (folderExport && typeof window.showDirectoryPicker === "function") {
     for (const [index, link] of links.entries()) selection.add(new Option(link.title, String(index)));
   }
   if (format) format.hidden = !links.some(link => link.dataset.original);
+  const pairs = format?.querySelector('option[value="pairs"]');
+  if (pairs && selection) selection.addEventListener("change", () => {
+    pairs.disabled = !!selection.value && !links[Number(selection.value)].dataset.original;
+    if (pairs.disabled && format.value === "pairs") format.value = "pdf";
+  });
   const status = folderExport.querySelector("[role=status]");
   folderExport.hidden = !links.length;
   button.addEventListener("click", async () => {
     if (button.disabled) return;
     button.disabled = true;
-    const originals = format?.value === "original";
+    const both = format?.value === "pairs";
     const chosen = selection?.value ? [links[Number(selection.value)]] : links;
+    const downloads = chosen.flatMap(link => {
+      if (both && link.dataset.formKind === "consent") return [];
+      const docx = link.dataset.original;
+      if (both) return [{link}, {link, docx}];
+      return [{link, docx: format?.value === "original" && docx}];
+    });
     if (selection) selection.disabled = true;
     if (format) format.disabled = true;
     status.textContent = "";
@@ -90,8 +101,7 @@ if (folderExport && typeof window.showDirectoryPicker === "function") {
       status.textContent = "Проверяем файлы…";
       // Fetch the displayed versions before creating any local file.
       const files = [];
-      for (const link of chosen) {
-        const docx = originals && link.dataset.original;
+      for (const {link, docx} of downloads) {
         const response = await fetch(docx || link.href, {
           mode: "same-origin", redirect: "error", cache: "no-store",
         });
@@ -128,10 +138,10 @@ if (folderExport && typeof window.showDirectoryPicker === "function") {
         }
         written++;
       }
-      status.textContent = `Сохранено в «${directory.name}» — ${written} из ${chosen.length}.`;
+      status.textContent = `Сохранено в «${directory.name}» — ${written} из ${downloads.length}.`;
     } catch (error) {
       status.textContent = error.name === "AbortError" && !written ? "Сохранение отменено."
-        : `Сохранено ${written} из ${chosen.length}. Проверьте папку и доступ к ней.`;
+        : `Сохранено ${written} из ${downloads.length}. Проверьте папку и доступ к ней.`;
     } finally {
       button.disabled = false;
       if (selection) selection.disabled = false;

@@ -557,18 +557,25 @@
         record.removeAttribute("href");
         feedback.textContent = message;
       };
-      const option = (container, name, index, text, url, linkText) => {
+      const option = (container, name, index, text, url, linkText, basis) => {
         const row = document.createElement("p");
+        const caption = document.createDocumentFragment();
+        if (basis) {
+          const evidence = document.createElement("strong");
+          evidence.textContent = basis;
+          caption.append(evidence, document.createElement("br"));
+        }
+        caption.append(text);
         if (name) {
           const radio = document.createElement("input");
           radio.type = "radio";
           radio.name = "assignment-" + name + "-choice";
           radio.value = String(index);
           const label = document.createElement("label");
-          label.append(radio, " " + text);
+          label.append(radio, " ", caption);
           row.append(label);
         } else {
-          row.append(text);
+          row.append(caption);
         }
         const link = document.createElement("a");
         link.href = url;
@@ -592,12 +599,23 @@
           group.hidden = !items.length;
           items.forEach((item, index) => {
             const label = [item.number ? "№ " + item.number : "Номер не указан",
-              item.document_date && "от " + item.document_date,
-              item.registration && "рег. № " + item.registration + (item.date ? " от " + item.date : ""),
-              item.debtor || "Должник не указан",
-              name === "incoming" && item.incomplete && "Сверьте должника и дело"];
+              item.document_date && "документ от " + item.document_date,
+              item.registration && "регистрация № " + item.registration + (item.date ? " от " + item.date : "")];
+            let basis;
+            if (name === "outgoing") {
+              const {actDate, docket} = group.dataset;
+              if (item.link_basis === "act" && actDate && docket) {
+                basis = "Совпало определение от " + actDate + " по делу " + docket;
+              } else if (item.link_basis === "debtor") {
+                basis = item.debtor ? "Совпал должник · " + item.debtor : "Совпал ИНН должника";
+              } else {
+                basis = "Связь не подтверждена";
+              }
+            }
+            if (name !== "outgoing" || item.link_basis !== "debtor") label.push(item.debtor || "Должник не указан");
+            if (name === "incoming" && item.incomplete) label.push("Сверьте должника и дело");
             option(group.querySelector("[data-options]"), needsChoice ? name : null, index,
-              label.filter(Boolean).join(" · "), item.url, "Открыть документ");
+              label.filter(Boolean).join(" · "), item.url, "Открыть документ", basis);
           });
           if (name === "outgoing") {
             const update = () => {

@@ -29,7 +29,7 @@ from sro_robot.platform.assignment_print import (
     PRINT_FORMS, AssignmentPrintClient, AssignmentRegistryClient, PractitionerCardClient,
 )
 from sro_robot.platform.assignment_binding import (
-    AssignmentBindingClient, ExistingAssignmentConflict, assignment_selector_fields,
+    AssignmentBindingClient, ExistingAssignmentConflict, assignment_selector_fields, preferred_outgoing,
 )
 from sro_robot.platform.eligibility_print import EligibilityPrintClient
 from sro_robot.platform.errors import SroError
@@ -130,6 +130,12 @@ def _detail_redirect(request: Request, assignment_id: int, kind: str) -> Redirec
     )), status_code=303)
 
 
+def _pair_revision(draft, files):
+    return submission.digest("assignment-pairs", draft.id, draft.version, {
+        kind: (file.version, file.scope_digest) for kind, file in files.items() if kind != "consent"
+    })
+
+
 @router.get("", name="assignment_documents_page")
 def assignment_documents_page(
     request: Request,
@@ -143,6 +149,12 @@ def assignment_documents_page(
     today = documents.office_date()
     rows = [(kind, label, documents.document_state(draft, kind, files.get(kind), today))
             for kind, label in plan.items()]
+    originals = set(db.scalars(select(AssignmentDocument.kind).where(
+        AssignmentDocument.assignment_id == assignment_id, AssignmentDocument.kind.in_(plan),
+        func.length(AssignmentDocument.original_docx) > 0,
+    )))
+    forms = [(kind, label, state) for kind, label, state in rows if kind != "consent"]
+    forms_current = all(state in {"pending", "reviewed"} for _, _, state in forms)
     consent = files.get("consent")
     missing = documents.package_missing(db, draft)
     upload_slots = [{
@@ -159,7 +171,10 @@ def assignment_documents_page(
         "user": user, "draft": draft, "rows": rows, "missing": missing,
         "upload_slots": upload_slots,
         "files": files,
-        "originals": {kind for kind, file in files.items() if Path(file.filename).suffix.casefold() == ".docx"},
+        "originals": originals,
+        "pair_count": len(forms) if forms_current and not missing else 0,
+        "pair_revision": _pair_revision(draft, files) if forms_current and not missing else None,
+        "missing_originals": [label for kind, label, _ in forms if kind not in originals],
         "forms_ready": "consent" in plan and all(state == "reviewed" for kind, _, state in rows if kind != "consent"),
         "print_requested": "eligibility" in plan and not training.active() and submission.print_requested(db, assignment_id),
         "numbered_enabled": not training.active() and person_submission.enabled() and draft.status == "ready_for_review",
@@ -335,31 +350,33 @@ def assignment_bindings(
             if not selection.token and any(value is not None for value in (
                     selection.court, selection.incoming, selection.outgoing)):
                 raise documents.DocumentError("Повторите выбор записей в СРОАрбитре.")
-            clear = (len(courts) == 1 and len(incoming) <= 1 and len(outgoing) == 1
-                     and not (incoming and incoming[0].incomplete) and not outgoing[0].incomplete)
+            preferred = preferred_outgoing(outgoing)
+            clear = (len(courts) == 1 and len(incoming) <= 1 and len(preferred) == 1
+                     and not (incoming and incoming[0].incomplete) and not preferred[0].incomplete)
             addresses = () if clear else client.court_addresses(courts)
             if selection.action == "check":
                 check_snapshot()
-                keys = submission.create_keys(assignment_id, data, outgoing)
+                keys = submission.create_keys(assignment_id, data, preferred if clear else outgoing)
                 # A reserved alternative cannot rule out a different document.
-                submission.check_available(db, keys if len(outgoing) == 1 else keys[:2])
+                submission.check_available(db, keys if clear or len(outgoing) == 1 else keys[:2])
                 if clear:
                     review = {"result": "ready"}
                     return None
             if not selection.token and clear:
-                return courts[0], incoming[0] if incoming else None, outgoing[0]
+                return courts[0], incoming[0] if incoming else None, preferred[0]
             token = submission.choice_token(selection.scope, actor, session, courts + linked + incoming + outgoing, None,
                                             selection.token, addresses=addresses)
             if not selection.token:
-                def rows(options):
+                def rows(options, *, sent=False):
                     return [dict(url=b.review_url, number="" if b.registration_only else b.query,
                                  registration=b.registration, date=b.date, document_date=b.document_date,
-                                 debtor=b.debtor, incomplete=b.incomplete) for b in options]
+                                 debtor=b.debtor, incomplete=b.incomplete,
+                                 link_basis=("act" if b.act_match else "debtor") if sent else "") for b in options]
 
                 review = {
                     "result": "choose", "token": token,
                     "courts": [b.review_url for b in courts] if len(courts) > 1 else [],
-                    "addresses": addresses, "incoming": rows(incoming), "outgoing": rows(outgoing),
+                    "addresses": addresses, "incoming": rows(incoming), "outgoing": rows(outgoing, sent=True),
                 }
                 return None
 
@@ -801,27 +818,43 @@ def download_assignment_package(
     forms_only: bool = False,
     user: User = Depends(current_user),
     db: Session = Depends(get_session),
+    pairs: bool = False,
+    revision: str = "",
 ):
     draft = _require_assignment(db, assignment_id, lock=True)
     plan = documents.document_plan(draft)
-    if forms_only:
+    if forms_only or pairs:
         plan.pop("consent", None)
     files = _package_files(db, assignment_id, plan)
     today = documents.office_date()
+    # Paired working copies follow the individual download rules. Court PDFs still require review.
+    allowed = {"pending", "reviewed"} if pairs else {"reviewed"}
     if documents.package_missing(db, draft) or any(
-        documents.document_state(draft, kind, files.get(kind), today) != "reviewed" for kind in plan
+        documents.document_state(draft, kind, files.get(kind), today) not in allowed for kind in plan
     ):
         raise HTTPException(409, "Проверьте все документы по текущему назначению.")
-    pdfs = dict(db.execute(select(AssignmentDocument.kind, AssignmentDocument.pdf).where(
-        AssignmentDocument.assignment_id == assignment_id,
-        AssignmentDocument.kind.in_(plan),
-    )).tuples().all())
-    filename = ("Формы СРО - " if forms_only else "") + documents.package_filename(draft)
+    if pairs and revision != _pair_revision(draft, files):
+        raise HTTPException(409, "Назначение или файлы изменились. Обновите комплект перед скачиванием.")
+    document = AssignmentDocument
+    original = document.original_docx if pairs else literal(None)
+    contents = {kind: (pdf, docx) for kind, pdf, docx in db.execute(select(
+        document.kind, document.pdf, original,
+    ).where(document.assignment_id == assignment_id, document.kind.in_(plan)))}
+    if contents.keys() != plan.keys() or any(not pdf for pdf, _ in contents.values()):
+        raise HTTPException(409, "Обновите комплект и проверьте доступность PDF.")
+    if pairs and any(not docx for _, docx in contents.values()):
+        raise HTTPException(409, "Не для всех форм есть исходный DOCX. Загрузите оригиналы Word.")
+    prefix = "Формы СРО PDF и Word - " if pairs else "Формы СРО - " if forms_only else ""
+    filename = prefix + documents.package_filename(draft)
     db.rollback()  # Release read locks before constructing and sending the download.
     with BytesIO() as data:
         with ZipFile(data, "w") as archive:
             for index, (kind, label) in enumerate(plan.items(), start=1):
-                archive.writestr(f"{index:02d} {label}.pdf", pdfs[kind])
+                pdf, docx = contents[kind]
+                name = f"{index:02d} {label}"
+                archive.writestr(("PDF/" if pairs else "") + name + ".pdf", pdf)
+                if pairs:
+                    archive.writestr(f"Word/{name}.docx", docx)
         return _attachment(data.getvalue(), "application/zip", filename)
 
 

@@ -57,8 +57,17 @@
     </li>
     {% endfor %}
   </ul>
+  {% if pair_count %}
+  {% if missing_originals %}
+  <p class="muted">Для архива PDF и Word загрузите исходные DOCX. Отсутствуют оригиналы следующих форм — {{ missing_originals|join(', ') }}.</p>
+  {% else %}
+  <a class="btn" data-variant="primary" href="{{ url_for('download_assignment_package', assignment_id=draft.id).include_query_params(pairs=1, revision=pair_revision) }}">Скачать {{ pair_count }} PDF и {{ pair_count }} Word в ZIP</a>
+  <p class="muted">Рабочие копии форм СРО. Для суда используйте комплект проверенных PDF.</p>
+  {% endif %}
+  {% endif %}
   <div id="package-folder" hidden>
     <select aria-label="Формат файлов" hidden>
+      {% if pair_count and not missing_originals %}<option value="pairs">PDF и Word — формы СРО</option>{% endif %}
       <option value="original">Оригиналы</option>
       <option value="pdf">PDF</option>
     </select>

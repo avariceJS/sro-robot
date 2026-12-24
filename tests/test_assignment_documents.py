@@ -1,17 +1,23 @@
 from datetime import date, datetime, timezone
+from io import BytesIO
 import json
 from pathlib import Path
+from shutil import which
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
+from zipfile import ZipFile
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from playwright.sync_api import expect, sync_playwright
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session
 from starlette.datastructures import URL
 
 from app.api import routes_assignment_documents as routes
 from app.services import assignment_documents as documents
+from app.services.assignment_workday import Protocol, protocol_docx
 
 
 class AssignmentDocumentTests(unittest.TestCase):
@@ -27,6 +33,98 @@ class AssignmentDocumentTests(unittest.TestCase):
                     "practitioner_reference": "staff-1", "practitioner": "Тестовый Управляющий"},
         )
         self.today = date(2026, 12, 9)
+
+    @unittest.skipUnless(documents._soffice() and which("pdfinfo"), "LibreOffice and Poppler required")
+    def test_writer_keeps_source_bytes_for_every_converted_sro_form(self):
+        for mode in ("normal", "refusal"):
+            self.draft.values["workflow_mode"] = mode
+            for kind in documents.document_plan(self.draft).keys() - {"consent"}:
+                with self.subTest(kind=kind):
+                    source = protocol_docx(self.today, Protocol(kind, [], ""))
+                    prepared = documents.prepare_document(f"{kind}.DOCX", source, kind, self.draft.case_number)
+                    self.assertEqual(prepared.original_docx, source)
+                    self.assertTrue(prepared.pdf.startswith(b"%PDF-"))
+
+    def test_working_archive_contains_only_current_word_pdf_pairs_and_preserves_court_review(self):
+        engine = create_engine("sqlite://")
+        self.addCleanup(engine.dispose)
+        routes.AssignmentDocument.__table__.create(engine)
+        db = self.enterContext(Session(engine))
+        self.draft.version, self.draft.status = 1, "ready_for_review"
+        self.enterContext(patch.object(routes, "_require_assignment", return_value=self.draft))
+        self.enterContext(patch.object(documents, "package_missing", return_value=[]))
+        self.enterContext(patch.object(routes.submission, "print_requested", return_value=False))
+        user = SimpleNamespace(id=7)
+        request = SimpleNamespace(query_params={}, url=URL("/documents"), scope={},
+                                  url_for=lambda name, **params: URL("/" + name))
+
+        def page():
+            return routes.assignment_documents_page(request, self.draft.id, user, db).body.decode()
+
+        def download(**options):
+            return routes.download_assignment_package(self.draft.id, user=user, db=db, **options)
+
+        for aid, mode, count in ((1, "normal", 3), (2, "refusal", 2)):
+            self.draft.id = aid
+            self.draft.values["workflow_mode"] = mode
+            plan = documents.document_plan(self.draft)
+            expected, court = {}, {}
+            for index, (kind, label) in enumerate(plan.items(), 1):
+                source = None if kind == "consent" else protocol_docx(self.today, Protocol(kind, [], ""))
+                pdf = b"%PDF-" + kind.encode()
+                prepared = documents.PreparedDocument("same.docx" if source else "consent.pdf", source, pdf, "matched")
+                routes._save_upload(db, user.id, aid, kind, documents.document_scope(self.draft, kind), "0", prepared)
+                name = f"{index:02d} {label}"
+                court[f"{name}.pdf"] = pdf
+                if source:
+                    expected[f"PDF/{name}.pdf"] = pdf
+                    expected[f"Word/{name}.docx"] = source
+
+            html = page()
+            self.assertIn(f"Скачать {count} PDF и {count} Word в ZIP", html)
+            self.assertIn("/download_assignment_package?pairs=1", html)
+            self.assertIn('option value="pairs"', html)
+            revision = html.split("revision=", 1)[1].split('"', 1)[0]
+            self.assertRegex(revision, "^[a-f0-9]{64}$")
+            with self.assertRaisesRegex(routes.HTTPException, "Обновите комплект"):
+                download(pairs=True)
+            with patch.object(self.draft, "version", 2), self.assertRaisesRegex(routes.HTTPException, "Обновите комплект"):
+                download(pairs=True, revision=revision)
+            slot = db.get(routes.AssignmentDocument, (aid, next(iter(plan))))
+            slot.version += 1
+            db.commit()
+            with self.assertRaisesRegex(routes.HTTPException, "Обновите комплект"):
+                download(pairs=True, revision=revision)
+            revision = page().split("revision=", 1)[1].split('"', 1)[0]
+            response = download(pairs=True, revision=revision)
+            self.assertEqual(response.headers["cache-control"], "private, no-store")
+            with ZipFile(BytesIO(response.body)) as archive:
+                self.assertEqual(len(archive.namelist()), count * 2)
+                self.assertEqual({name: archive.read(name) for name in archive.namelist()}, expected)
+            for forms_only in (False, True):
+                with self.assertRaises(routes.HTTPException) as caught:
+                    download(forms_only=forms_only)
+                self.assertEqual(caught.exception.status_code, 409)
+            for slot in routes._package_files(db, aid, plan).values():
+                slot.reviewed_at = datetime.now(timezone.utc)
+            db.commit()
+            with ZipFile(BytesIO(download().body)) as archive:
+                self.assertEqual({name: archive.read(name) for name in archive.namelist()}, court)
+
+            slot = db.get(routes.AssignmentDocument, (aid, next(iter(plan))))
+            slot.scope_digest = "stale"
+            db.commit()
+            self.assertNotIn("?pairs=1", page())
+            with self.assertRaises(routes.HTTPException):
+                download(pairs=True, revision=revision)
+            slot.scope_digest = documents.document_scope(self.draft, slot.kind)
+            slot.original_docx = None
+            db.commit()
+            html = page()
+            self.assertNotIn("?pairs=1", html)
+            self.assertIn("загрузите исходные DOCX", html)
+            with self.assertRaisesRegex(routes.HTTPException, "DOCX"):
+                download(pairs=True, revision=revision)
 
     def test_folder_export_is_explicit_versioned_and_never_replaces_a_file(self):
         requests = []
@@ -99,6 +197,38 @@ class AssignmentDocumentTests(unittest.TestCase):
             expect(status).to_contain_text("1 из 1")
             self.assertEqual(requests[before:], ["http://127.0.0.1/extract/file/3?original=1&current=1"])
             self.assertEqual(page.evaluate("async () => (await folder.keys().next()).value"), "extract.docx")
+            page.goto("http://127.0.0.1/package")
+            page.evaluate("""async () => {
+                const root = await navigator.storage.getDirectory();
+                window.folder = await root.getDirectoryHandle("Pairs", {create:true});
+                window.showDirectoryPicker = async () => window.folder;
+                document.querySelector("select").add(new Option("PDF и Word", "pairs"));
+                const letter = document.querySelector('a[data-folder-file="letter.pdf"]');
+                letter.dataset.original = "/letter/file/3?original=1&current=1";
+                for (const kind of ["eligibility", "consent"]) {
+                    const link = letter.cloneNode();
+                    link.dataset.formKind = link.title = kind;
+                    link.dataset.folderFile = kind + ".pdf";
+                    link.href = "/" + kind + "/file/3?current=1";
+                    if (kind === "consent") delete link.dataset.original;
+                    else link.dataset.original = link.href + "&original=1";
+                    document.body.append(link);
+                }
+            }""")
+            page.add_script_tag(path=Path(__file__).parents[1] / "app/web/static/assignment-documents.js")
+            page.get_by_label("Формат").select_option("pairs")
+            before = len(requests)
+            button.click()
+            expect(status).to_contain_text("6 из 6")
+            self.assertEqual(len(requests[before:]), 6)
+            self.assertFalse(any("consent" in url for url in requests[before:]))
+            for kind in ("extract", "letter", "eligibility"):
+                for ext, expected in (("docx", "PK-test"), ("pdf", "%PDF-test")):
+                    self.assertEqual(page.evaluate(
+                        "async name => (await (await folder.getFileHandle(name)).getFile()).text()", f"{kind}.{ext}"
+                    ), expected)
+            page.get_by_label("Документы").select_option(label="consent")
+            expect(page.get_by_label("Формат")).to_have_value("pdf")
             browser.close()
 
     def test_collection_only_fills_unoccupied_unnumbered_slots_for_verified_session_and_scope(self):

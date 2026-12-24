@@ -130,22 +130,34 @@ class DocumentBinding(Binding):
     incomplete: bool
     registration_only: bool = False
     document_date: str = ""
+    act_match: bool = False
 
 
-def _document_evidence(annotation, debtor, inn, docket, *, firm_names=(), sole_proprietor=False, act_date=""):
-    """Distinguish a missing annotation from contradictory ownership evidence."""
+def preferred_outgoing(options):
+    """Keep ties for explicit choice. Saved IDs must use the original full list."""
+    return tuple(b for b in options if b.act_match) or options
+
+
+def _document_evidence(annotation, debtor, inn, docket, *, firm_names=(), sole_proprietor=False,
+                       act_date="", outgoing=False):
+    """Require consistent ownership evidence before ranking an outgoing document."""
     # Pasted WebForms text can contain non-breaking spaces and mixed line
     # endings. Keep line boundaries so a second debtor can never disappear.
     annotation = re.sub(r"[^\S\n]+", " ", "\n".join(annotation.splitlines()))
     # Registration date belongs to the document. Compare the court date only
     # when the annotation explicitly labels it as such.
-    act = r"(?i)\bдата\s+(?:судебного\s+)?акта\b"
+    act = r"дата\s+(?:судебного\s+)?акта"
+    case_label = r"(?:номер\s+)?дел[ао]"
+    if outgoing:
+        act += r"|дата\s+определения|(?:определение|судебный\s+акт)\s+от"
+        case_label += r"|по\s+делу"
+    act = rf"(?i)\b(?:{act})\b"
     dated = act + r"[\s:—–-]*(\d{1,2}\.\d{1,2}\.\d{4})\b"
     dates = re.findall(dated, annotation)
     if len(dates) != len(re.findall(act, annotation)):
         return "conflict", ""
     try:
-        if any(datetime.strptime(date, "%d.%m.%Y").strftime("%d.%m.%Y") != act_date for date in dates):
+        if any(_document_date(date) != _document_date(act_date) for date in dates):
             return "conflict", ""
     except ValueError:
         return "conflict", ""
@@ -161,7 +173,7 @@ def _document_evidence(annotation, debtor, inn, docket, *, firm_names=(), sole_p
         return "conflict", ""
     # Accept a name and identifiers on the same line, in either order.
     remaining = re.sub(inn_pattern, "", remaining)
-    remaining = re.sub(r"(?i)\b(?:номер\s+)?дел[ао]\b[ \t:№-]*(?=[,;\r\n]|$)", "", remaining)
+    remaining = re.sub(rf"(?i)\b(?:{case_label})\b[ \t:№-]*(?=[,;\r\n]|$)", "", remaining)
     # Compare the entire remainder, including any continuation of the name.
     # Removing only an introductory label leaves conflicting parties visible.
     remaining = remaining.strip(" \n,;№")
@@ -170,6 +182,11 @@ def _document_evidence(annotation, debtor, inn, docket, *, firm_names=(), sole_p
         # Aliases come exclusively from the company card checked in this run.
         if not firm_names or company_name(name) not in {company_name(n) for n in (debtor, *firm_names)} - {""}:
             return "conflict", ""
+    if outgoing:
+        if cases and dates:
+            return "act", name
+        if not (name or numbers):
+            return "unlinked", ""
     return ("verified" if name and (cases or numbers) else "incomplete"), name
 
 
@@ -385,7 +402,8 @@ class AssignmentBindingClient(AssignmentRegistryClient):
             raise SroError("Сначала подтвердите совпадение организации в сверке карточки должника.")
         return binding, (live["short_name"], live["full_name"])
 
-    def _documents(self, number, debtor, inn, docket, *, outgoing, firm_names=(), sole_proprietor=False, act_date=""):
+    def _documents(self, number, debtor, inn, docket, *, outgoing, firm_names=(), sole_proprietor=False,
+                   act_date="", allow_legacy=False):
         role = "Исходящий" if outgoing else "Входящий"
         control = "ctrl_selector2" if outgoing else "ctrl_selector1"
         number = _number(number)
@@ -441,7 +459,12 @@ class AssignmentBindingClient(AssignmentRegistryClient):
                 continue
             annotation = value("txt_doc_comment")
             evidence, owner = _document_evidence(annotation, debtor, inn, docket, firm_names=firm_names,
-                                                  sole_proprietor=sole_proprietor, act_date=act_date)
+                                                  sole_proprietor=sole_proprietor, act_date=act_date, outgoing=outgoing)
+            if evidence == "unlinked":
+                if not allow_legacy:
+                    ownership_issue = "В аннотации нужны номер дела и дата акта либо имя, название или ИНН должника."
+                    continue
+                evidence = "incomplete"
             if evidence == "conflict" or (not outgoing and evidence != "verified"):
                 owner = "" if outgoing or firm_names else _incoming_initials(annotation, debtor, docket, sole_proprietor)
                 if not owner:
@@ -452,7 +475,8 @@ class AssignmentBindingClient(AssignmentRegistryClient):
                 evidence = "incomplete"
             matches.append(DocumentBinding(control, number, label, guid, registration, date, owner, annotation,
                                             incomplete=evidence == "incomplete" or not actual,
-                                            registration_only=not actual, document_date=document_date))
+                                            registration_only=not actual, document_date=document_date,
+                                            act_match=evidence == "act"))
         if not matches:
             if ownership_issue:
                 raise SroError(f"{role} документ найден. {ownership_issue}", code="document_missing")
@@ -460,7 +484,7 @@ class AssignmentBindingClient(AssignmentRegistryClient):
                            "Сверьте номер документа, должника, ИНН и дело в СРОАрбитре.", code="document_missing")
         if len({b.guid.lower() for b in matches}) != len(matches):
             raise SroError(f"{role} документ. Проверьте повторяющиеся записи в СРОАрбитре.")
-        return tuple(sorted(matches, key=lambda b: b.guid.lower()))
+        return tuple(sorted(matches, key=lambda b: (not b.act_match, b.guid.lower())))
 
     def _existing_fields(self, courts, participant, fields, *, missing=""):
         self._open(self.candidate)
@@ -540,18 +564,20 @@ class AssignmentBindingClient(AssignmentRegistryClient):
         ownership = dict(debtor=debtor, inn=inn, docket=docket, firm_names=firm_names,
                          sole_proprietor=sole_proprietor, act_date=values["case_date"])
 
+        reading_saved = bool(self.candidate and not recheck_choice)
+
         def find_document(number, outgoing):
             try:
-                return self._documents(number, outgoing=outgoing, **ownership)
+                return self._documents(number, outgoing=outgoing, allow_legacy=reading_saved and outgoing, **ownership)
             except SroError as exc:
-                if self.candidate and not recheck_choice and exc.code == "document_missing":
+                if reading_saved and exc.code == "document_missing":
                     self._existing_fields(courts, participant, fields,
                                           missing="исходящий документ" if outgoing else "входящий документ")
                 raise
 
         incoming_options = find_document(incoming, False) if incoming else ()
         outgoing_options = find_document(outgoing, True)
-        if self.candidate and not recheck_choice:
+        if reading_saved:
             # A pending staff selection must match in verify_saved. Only a fresh
             # read can disambiguate court and document rows using their saved IDs.
             registered = self._existing_fields(courts, participant, fields)
@@ -571,11 +597,12 @@ class AssignmentBindingClient(AssignmentRegistryClient):
             selected = choose(courts, tuple(bindings), incoming_options, outgoing_options)
             if selected is None:
                 return None
-        elif (len(courts) == len(outgoing_options) == 1 and len(incoming_options) <= 1
-              and not outgoing_options[0].incomplete and not any(b.incomplete for b in incoming_options)):
-            selected = courts[0], incoming_options[0] if incoming_options else None, outgoing_options[0]
         else:
-            raise SroError("Уточните реквизиты назначения.")
+            preferred = preferred_outgoing(outgoing_options)
+            if (len(courts) != 1 or len(preferred) != 1 or len(incoming_options) > 1
+                    or preferred[0].incomplete or any(b.incomplete for b in incoming_options)):
+                raise SroError("Уточните реквизиты назначения.")
+            selected = courts[0], incoming_options[0] if incoming_options else None, preferred[0]
         court, received, sent = selected
         if court not in courts or received not in (incoming_options or (None,)) or sent not in outgoing_options:
             raise SroError("Проверьте выбранный суд и документы.")
