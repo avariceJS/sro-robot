@@ -12,7 +12,7 @@ from playwright.sync_api import Error as BrowserError, TimeoutError as BrowserTi
 from ..config import Config
 from ..core.extract import CASE_NUMBER_TOKEN, document_dockets
 from ..core.validators import normalize_case_number
-from .client import SroClient
+from .client import SroClient, check_search_transport
 from .errors import SroError
 from .pages import ASSIGNMENT_LIST_PATH, COMMON_SELECTORS, PERSON_LIST_PATH, PERSON_SELECTORS
 from .webforms import form_fields as _form_fields
@@ -269,6 +269,7 @@ class AssignmentPrintClient(SroClient):
 
     def _open_registry(self, *, timeout=None) -> None:
         response = self.page.goto(_ORIGIN + _LIST, wait_until="domcontentloaded", timeout=timeout)
+        check_search_transport(response, _ORIGIN + _LIST, method="GET")
         if not response or response.status != 200 or response.request.method != "GET":
             raise SroError("СРОАрбитр не открыл реестр назначений.")
         if not _official_url(self.page.url, _LIST) or not self.is_logged_in():
@@ -470,6 +471,7 @@ class AssignmentRegistryClient(AssignmentPrintClient):
                 self._candidate_url = None
                 return "multiple"
             if address:
+                self.registry_match_seen = True
                 self._candidate_url = address
         return "candidate" if self._candidate_url else "not_found"
 
@@ -485,10 +487,12 @@ class AssignmentRegistryClient(AssignmentPrintClient):
             response = navigation.value
         finally:
             self._post = None
+        check_search_transport(response, _ORIGIN + _LIST)
+        if not response or response.request.method != "POST" or response.status != 200:
+            raise SroError("СРОАрбитр не подтвердил поиск по этому номеру дела.")
         search = self.page.locator("#" + _SEARCH_FIELD)
         search.wait_for(state="visible", timeout=self._registry_timeout(self._read_timeout_ms))
-        if (not response or response.request.method != "POST" or response.status != 200
-                or self.page.url != _ORIGIN + _LIST or not self.is_logged_in()
+        if (self.page.url != _ORIGIN + _LIST or not self.is_logged_in()
                 or self.page.locator(kind).input_value(timeout=self._registry_timeout()) != self._kind
                 or self.page.locator(kind + " option:checked").inner_text(timeout=self._registry_timeout()).strip() != "№"
                 or search.input_value(timeout=self._registry_timeout()) != docket
@@ -496,6 +500,8 @@ class AssignmentRegistryClient(AssignmentPrintClient):
             raise SroError("СРОАрбитр не подтвердил поиск по этому номеру дела.")
         text = self.page.locator("body").inner_text(timeout=self._registry_timeout())
         totals = re.findall(r"(?m)^\s*Найдено записей:[ \t\xa0]*([0-9]{1,8})\s*$", text)
+        if any(int(total) > 0 for total in totals):
+            self.registry_match_seen = True
         links = self.page.locator('a[href*="assignment_card.aspx?" i]').evaluate_all(
             "(links) => links.map(link => [link.href, link.closest('tr')?.innerText || ''])"
         )

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import unittest
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from redis.exceptions import ConnectionError as RedisConnectionError
 
@@ -29,6 +29,31 @@ class QueueAdmissionTests(unittest.TestCase):
         queue = SimpleNamespace(enqueue=lambda *_args: SimpleNamespace(id="synthetic-job-id"))
 
         self.assertEqual(_enqueue(queue, lambda: None, 17), "synthetic-job-id")
+
+    def test_card_delivery_reconciles_one_rq_identity_without_reissuing_a_known_job(self):
+        job = Mock(origin="sro_preview", func_name="app.workers.jobs.submit_person",
+                   args=(7, 8, "nonce"), kwargs={})
+        job.get_status.return_value = queues.JobStatus.STARTED
+        with (patch.object(queues, "sleep"), patch.object(queues, "uuid4", return_value="delivery"),
+              patch.object(queues.sro_preview_queue, "enqueue", side_effect=RedisConnectionError()) as send,
+              patch.object(queues.Job, "fetch", return_value=job) as read):
+            self.assertEqual(queues.enqueue_person_submission(7, 8, "nonce"), "delivery")
+            send.assert_called_once()
+            self.assertEqual(send.call_args.kwargs, dict(unique=True, at_front=True, job_id="delivery"))
+            send.reset_mock()
+            read.side_effect = [queues.NoSuchJobError(), job]
+            send.side_effect = [RedisConnectionError(), queues.DuplicateJobError()]
+            self.assertEqual(queues.enqueue_person_submission(7, 8, "nonce"), "delivery")
+            self.assertEqual(send.call_count, 2)
+            self.assertEqual(send.call_args_list[0], send.call_args_list[1])
+            job.args = (7, 8, "other")
+            for result in (job, RedisConnectionError(), ValueError()):
+                send.reset_mock()
+                send.side_effect = RedisConnectionError()
+                read.side_effect = [result]
+                with self.assertRaises(QueueUnavailable):
+                    queues.enqueue_person_submission(7, 8, "nonce")
+                send.assert_called_once()
 
     def test_active_ocr_task_lookup_matches_only_recognize_jobs(self) -> None:
         jobs = [

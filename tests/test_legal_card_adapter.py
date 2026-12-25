@@ -5,7 +5,7 @@ from __future__ import annotations
 import unittest
 from html import escape
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from playwright.sync_api import sync_playwright
 
@@ -240,6 +240,29 @@ class FirmAdapterTests(unittest.TestCase):
         self.assertNotIn("fill:firm_inn", ownership[0][2])
         return result, ownership[0][1]
 
+    def test_firm_hit_before_ogrn_outage_cannot_be_lost_on_retry(self):
+        from app.workers import jobs
+
+        scenario, card = FirmCardScenario(), self.card()
+        client = MagicMock()
+        client.cfg.base_url = "https://synthetic.invalid"
+        listing = client.page.url = client.cfg.base_url + scenario.list_path
+        response = client.page.expect_navigation.return_value.__enter__.return_value.value
+        response.request.method, response.url, response.headers = "POST", listing, {}
+        client.el.return_value.input_value.return_value = card.inn.value
+        client.page.locator.return_value.evaluate_all.return_value = ["https://synthetic.invalid/record"]
+        client.page.locator.return_value.count.return_value = 1
+        client.page.locator.return_value.inner_text.return_value = "Найдено записей: 1"
+
+        def search():
+            response.status = 200 if client.page.expect_navigation.call_count == 1 else 502
+
+        client.el.return_value.click.side_effect = search
+        with patch.object(scenario, "registry"), self.assertRaises(SroError) as conflict:
+            jobs._existing_submission_target(client, scenario, card, firm=True, direct=True)
+        self.assertEqual(conflict.exception.code, "firm_card_possible_duplicate")
+        self.assertEqual(client.page.expect_navigation.call_count, 2)
+
     def test_direct_company_browser_verifies_empty_search_before_one_add_and_save(self):
         origin = "https://synthetic.invalid"
         url = origin + "/register/firm_card.aspx?id=11111111-2222-3333-4444-555555555555"
@@ -250,7 +273,7 @@ class FirmAdapterTests(unittest.TestCase):
                            prepare_only=True, owned_add_required=True)
         client.settle = lambda *_: None
         client.shot = lambda *_: self.fail("Direct submission must not capture a screenshot")
-        events, saved = [], {}
+        events, saved, reads = [], {}, []
         count = ""
         add = "ctl00$pContent$BtnAddPerson"
         search = "ctl00$pContent$ctrl_search$BtnSearch"
@@ -282,6 +305,14 @@ class FirmAdapterTests(unittest.TestCase):
                 if fields:
                     self.assertEqual(fields["__EVENTTARGET"], [FIRM_SAVE_TARGET])
                     saved.update({k: v[0] for k, v in fields.items()})
+                    # The upstream accepted Save, then the gateway lost its response.
+                    route.fulfill(status=502, body="upstream unavailable")
+                    return
+                elif saved:
+                    reads.append(request.url)
+                    if len(reads) == 1:
+                        route.fulfill(status=503, body="try later")
+                        return
                 html += '<form method="post" enctype="multipart/form-data">'
                 for key in (*scenario._values(card), "firm_previous_name", "firm_comment"):
                     html += f'<input id="{client.sel(key)[1:]}" name="{key}" value="{escape(saved.get(key, ""))}">'
@@ -327,6 +358,7 @@ class FirmAdapterTests(unittest.TestCase):
             result = scenario.run(client, card, gate=SimpleNamespace(claim_direct_save=claim),
                                   before_add=client.arm_owned_firm_add, on_add=record, direct=True)
             self.assertEqual(events, [search] * 4 + [add, "owned", "claim", FIRM_SAVE_TARGET])
+            self.assertEqual(reads, [url, url])
             self.assertTrue(result.saved)
             self.assertEqual(result.record_url, url)
             self.assertEqual(result.screenshots, [])

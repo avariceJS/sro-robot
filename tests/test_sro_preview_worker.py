@@ -295,6 +295,38 @@ class SroPreviewWorkerTests(unittest.TestCase):
         client.goto.assert_not_called()
         controls["add_button"].click.assert_not_called()
 
+    def test_temporary_search_failure_restarts_only_the_read_before_add(self):
+        listing = "https://sroarbitr.sro-service.ru/register/person_list.aspx"
+        for status, headers, attempts in ((502, {}, 2), (403, {}, 1), (503, {"retry-after": "20"}, 1)):
+            client = MagicMock()
+            client.cfg.base_url = listing
+            response = client.page.expect_navigation.return_value.__enter__.return_value.value
+            response.request.method, response.status = "POST", status
+            response.url, response.headers = listing, headers
+            card = SimpleNamespace(form_inn="990000061012", fio="Синтетический Иван")
+            with (patch.object(jobs.sro_person_preview.PersonCardScenario, "registry"),
+                  self.assertRaises(SroError)):
+                jobs._existing_submission_target(client, None, card, firm=False, direct=True)
+            self.assertEqual(client.page.expect_navigation.call_count, attempts)
+            client.arm_owned_person_add.assert_not_called()
+
+    def test_lost_read_of_a_person_hit_cannot_turn_into_an_empty_search(self):
+        client = MagicMock()
+        listing = "https://sroarbitr.sro-service.ru/register/person_list.aspx"
+        client.cfg.base_url = client.page.url = listing
+        response = client.page.expect_navigation.return_value.__enter__.return_value.value
+        response.request.method, response.status, response.url = "POST", 200, listing
+        card = SimpleNamespace(form_inn="990000061012", fio="Синтетический Иван")
+        client.el.return_value.input_value.return_value = card.form_inn
+        client.page.locator.return_value.evaluate_all.side_effect = [
+            ["https://sroarbitr.sro-service.ru/register/person_card.aspx?id=01234567-89ab-cdef-0123-456789abcdef"], []]
+        client.goto.side_effect = jobs.BrowserTimeout("synthetic")
+        with (patch.object(jobs.sro_person_preview.PersonCardScenario, "registry"),
+              self.assertRaises(SroError) as conflict):
+            jobs._existing_submission_target(client, None, card, firm=False, direct=True)
+        self.assertEqual(conflict.exception.code, "person_card_possible_duplicate")
+        client.page.expect_navigation.assert_called_once()
+
     def test_submit_checks_completed_search_and_unique_person_identity(self):
         client = MagicMock()
         base = "https://sroarbitr.sro-service.ru"

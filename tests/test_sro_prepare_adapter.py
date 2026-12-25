@@ -157,6 +157,7 @@ class SaveReviewGate:
 
 
 class OperatorSaveAdapter(SyntheticSroFormAdapter):
+    registry_match_seen = False
     operator_save_enabled = True
 
     def __init__(self, saved_url="https://synthetic.invalid/register/person_card.aspx?id=123",
@@ -550,6 +551,27 @@ class SroPrepareAdapterTests(unittest.TestCase):
         self.assertEqual(adapter.events.count("operator_save"), 1)
         self.assertEqual(adapter.events.count("fresh_get:/register/person_card.aspx?id=opaque-123"), 1)
         self.assertEqual(adapter.values["comment"], "Другой номер дела")
+
+    def test_lost_top_save_requires_matching_fresh_person_card(self):
+        from sro_robot.platform.client import CardSaveResponseLost
+
+        for changed in (False, True):
+            adapter = OperatorSaveAdapter(saved_url=RESUME_URL, add_return_url=RESUME_URL)
+
+            def lose_response():
+                OperatorSaveAdapter.click_operator_person_save(adapter)
+                if changed:
+                    adapter.saved_snapshot["comment"] = "Другое дело"
+                raise CardSaveResponseLost("synthetic")
+
+            adapter.click_operator_person_save = lose_response
+            if changed:
+                with self.assertRaisesRegex(SroError, "read-back mismatch"):
+                    PersonCardScenario().run(adapter, self.card(), SaveReviewGate())
+            else:
+                self.assertTrue(PersonCardScenario().run(adapter, self.card(), SaveReviewGate()).saved)
+            self.assertEqual(adapter.events.count("operator_save"), 1)
+            self.assertEqual(adapter.events.count("fresh_get:" + RESUME_PATH), 1)
 
     def test_live_person_save_with_local_address_uses_only_top_level_save(self):
         card = self.card()

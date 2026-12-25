@@ -1,6 +1,7 @@
 """Authenticated court document preparation for one internal assignment."""
 
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
+import time
 from typing import Annotated, Literal
 from datetime import datetime, timezone
 from hashlib import sha256
@@ -27,6 +28,7 @@ from ..db.base import SessionLocal, get_session
 from ..db.models import AssignmentDocument, AssignmentDraft, DebtorCardDraft, User
 from sro_robot.core.validators import normalize_case_number
 from sro_robot.platform import document_suggestions as journal
+from sro_robot.platform.client import interrupted_navigation
 from sro_robot.platform.assignment_print import (
     PRINT_FORMS, AssignmentPrintClient, AssignmentRegistryClient, PractitionerCardClient,
 )
@@ -414,6 +416,8 @@ def assignment_bindings(
     require_form_employee(selection.employee, user.id)
     with _exclusive_sro(db, user) as (actor, session, state, current):
         added = saving = False
+        # Leave time for the final readback within the employee request.
+        retry_until = time.monotonic() + 160
         prepared_url = None
         review = draft = None
 
@@ -444,6 +448,18 @@ def assignment_bindings(
         def check_snapshot():
             if snapshot() != data:
                 raise documents.DocumentError("Изменились реквизиты назначения. Обновите страницу.")
+
+        def retry_read(exc, browser):
+            transient = (interrupted_navigation(exc) or isinstance(exc, (ConnectionError, TimeoutError))
+                         or isinstance(exc, SroError) and exc.code in {"registry_timeout", "pending_readback", "search_interrupted"}
+                         or isinstance(exc, BrowserError) and browser.interrupted_read is True)
+            if not transient or browser.refused_read is True or time.monotonic() >= retry_until:
+                return False
+            db.rollback()
+            time.sleep(0.5)
+            check_snapshot()
+            db.rollback()
+            return True
 
         def choose(courts, linked, incoming, outgoing):
             nonlocal review
@@ -505,9 +521,18 @@ def assignment_bindings(
                     raise documents.DocumentError("Начните сверку заново без предыдущего выбора.")
                 submission.begin_recheck(db, draft)
             db.rollback()
-            with AssignmentBindingClient(state) as client:
+            with ExitStack() as browsers:
                 try:
-                    bindings = client.resolve(**data, choose=choose, recheck_choice=bool(selection.token))
+                    for attempt in range(2):
+                        client = browsers.enter_context(AssignmentBindingClient(state))
+                        try:
+                            bindings = client.resolve(**data, choose=choose, recheck_choice=bool(selection.token))
+                            break
+                        except (BrowserError, SroError, OSError) as exc:
+                            if (attempt or review is not None or client.registry_match_seen is True
+                                    or not retry_read(exc, client)):
+                                raise
+                            browsers.close()
                 except ExistingAssignmentConflict as exc:
                     check_snapshot()
                     submission.begin_recheck(db, draft)
@@ -557,21 +582,61 @@ def assignment_bindings(
                     check_snapshot()
                     db.rollback()
 
-                if prepared_url:
+                def resume_blank():
                     client.prepare_owned(prepared_url)
                     check_snapshot()
                     submission.refresh_prepared_scope(db, keys, assignment_id, actor, effect_scope, prepared_url,
                                                       bindings=bindings)
-                else:
-                    client.prepare_new(authorize, on_owned=record_owned)
-                owned = client.save_prepared(authorize)
+
+                try:
+                    if prepared_url:
+                        resume_blank()
+                    else:
+                        client.prepare_new(authorize, on_owned=record_owned)
+                except (BrowserError, SroError, OSError) as exc:
+                    # Never repeat Add. Resume only a committed blank with the
+                    # same identity, selected bindings and unchanged decision.
+                    if not prepared_url or not retry_read(exc, client):
+                        raise
+                    browsers.close()
+                    client = browsers.enter_context(AssignmentBindingClient(state))
+                    if (client.resolve(**data, choose=choose, recheck_choice=bool(selection.token)) != bindings
+                            or client.candidate):
+                        raise SroError("Изменились связи назначения.")
+                    check_snapshot()
+                    if submission.prepared_effect(db, keys, assignment_id, actor, effect_scope,
+                                                  refresh=True) != prepared_url:
+                        raise submission.ReconciliationRequired("Сверьте назначение в СРОАрбитре.")
+                    db.rollback()
+                    resume_blank()
+
+                try:
+                    owned = client.save_prepared(authorize)
+                except (BrowserError, OSError, SroError):
+                    if not saving:
+                        raise
+                    # The durable Save claim was consumed. Only read the exact
+                    # allocated record from a new session, never call Save again.
+                    owned = prepared_url
+                    check_snapshot()
                 if not saving or owned != prepared_url:
                     raise SroError("Не подтверждён адрес назначения.")
                 db.rollback()
-            with AssignmentBindingClient(state) as reader:
-                if bindings != reader.resolve(**data):
-                    raise SroError("Изменились связи назначения.")
-                reader.verify_saved(owned=owned)
+            for attempt in range(2):
+                reader = None
+                try:
+                    with AssignmentBindingClient(state) as reader:
+                        if bindings != reader.resolve(**data):
+                            raise SroError("Изменились связи назначения.")
+                        if reader.candidate is None:
+                            raise SroError("Назначение пока не видно в реестре.", code="pending_readback")
+                        if reader.candidate != owned:
+                            raise SroError("Не подтверждён адрес сохранённого назначения.")
+                        reader.verify_saved(owned=owned)
+                    break
+                except (BrowserError, SroError, OSError) as exc:
+                    if attempt or reader is None or not retry_read(exc, reader):
+                        raise
             check_snapshot()
             submission.confirm(db, keys, "assignment", assignment_id, actor, effect_scope)
             return verified(owned, confirmed_save=True)

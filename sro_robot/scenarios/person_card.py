@@ -439,7 +439,11 @@ class PersonCardScenario(Scenario):
                 if self._general_field_snapshot(client) != preview_values:
                     raise SroError("Поля карточки СРО изменились после сохранения адреса")
             client.arm_operator_person_save(preview_url)
-            client.click_operator_person_save()
+            try:
+                client.click_operator_person_save()
+            except client_module.CardSaveResponseLost:
+                # The mandatory fresh GET and field checks below are the only proof.
+                pass
             self._verify_saved_person(client, card, sex, preview_url, expected_inn=form_inn)
             if address_receipt is not None:
                 verify_saved_person_address(client, address_receipt)

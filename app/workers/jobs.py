@@ -8,7 +8,7 @@ from pathlib import Path
 import time
 from urllib.parse import urljoin
 
-from playwright.sync_api import TimeoutError as BrowserTimeout
+from playwright.sync_api import Error as BrowserError, TimeoutError as BrowserTimeout
 
 from sro_robot.config import _read_private_env
 from sro_robot.core.deepseek import DeepSeek, DeepSeekError, DeepSeekUnavailable, ENGINE
@@ -18,6 +18,7 @@ from sro_robot.core.models import DebtorCard
 from sro_robot.core.person_attributes import keep_registration
 from sro_robot.core.native_tesseract import configure_native_tesseract
 from sro_robot.platform import SroClient
+from sro_robot.platform.client import interrupted_navigation
 from sro_robot.platform.errors import SroError
 from sro_robot.scenarios import get_scenario
 
@@ -336,12 +337,17 @@ def _existing_submission_target(client, scenario, card, *, firm: bool, direct: b
                 return sro_person_preview.existing_target(client, card, before_add=True), None
             report = scenario.preflight(client, card, direct=True)
             break
-        except BrowserTimeout as timeout:
-            if not direct:
+        except (BrowserError, SroError) as exc:
+            if not direct or not (interrupted_navigation(exc)
+                                  or isinstance(exc, SroError) and exc.code == "search_interrupted"):
                 raise
+            if client.registry_match_seen is True:
+                code = "firm_card_possible_duplicate" if firm else "person_card_possible_duplicate"
+                raise SroError("Interrupted verification of a registry match", code=code) from exc
             if attempt:
                 code = "firm_lookup_invalid" if firm else "person_lookup_timeout"
-                raise SroError("Registry lookup timed out", code=code) from timeout
+                raise SroError("Registry lookup interrupted", code=code) from exc
+            time.sleep(0.5)
     if not report.ok:
         raise SroError("Firm search was incomplete", code="firm_lookup_invalid")
     if not report.duplicates and not report.duplicate_identity_confirmed and report.firm_identity is None:

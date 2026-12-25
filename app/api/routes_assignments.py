@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from hashlib import sha256
 import secrets
 import re
 from pathlib import Path
@@ -21,7 +22,7 @@ from playwright.sync_api import Error as BrowserError
 from pydantic import BaseModel, Field
 from sqlalchemy import BigInteger, String, and_, func, literal, or_, select
 from sqlalchemy.dialects.postgresql import JSONB
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.orm import Bundle, Session, aliased, joinedload, load_only, selectinload
 
 from sro_robot.core.validators import valid_inn
@@ -30,8 +31,8 @@ from sro_robot.platform.pages import ASSIGNMENT_LIST_PATH
 
 from ..db.base import get_session
 from ..db.models import (
-    AssignmentDraft, AssignmentDraftRevision, CasePackage, CasePackageTaskEvent,
-    DebtorCardDraft, DebtorCardDraftRevision, Document, IntakeItem, KadSourceRun, Task,
+    AssignmentCreateRequest, AssignmentDraft, AssignmentDraftRevision, CasePackage, CasePackageTaskEvent,
+    DebtorCardCreateRequest, DebtorCardDraft, DebtorCardDraftRevision, Document, IntakeItem, KadSourceRun, Task,
     TaskStatus, UploadTransportBatch, UploadTransportBatchItem,
     UploadTransportChunkReceipt, User,
 )
@@ -887,6 +888,36 @@ def new_debtor_card_page(request: Request, user: User = Depends(current_user)):
     })
 
 
+def _create_local_once(request, db, actor_id, key, *, debtor_id=None, manual=None):
+    """Only standalone internal creates have a receipt and no registry effects."""
+    for attempt in range(2):
+        try:
+            if debtor_id is None:
+                result = assignments.create_manual_debtor_card_once(db, actor_id, *manual, key)
+            else:
+                result = assignments.create_assignment_draft_once(db, debtor_id, actor_id, key)
+            db.commit()
+            return result
+        except DBAPIError as exc:
+            aborted = getattr(exc.orig, "sqlstate", None) in {"40001", "40P01"}
+            if (attempt or training.active() or isinstance(exc, IntegrityError)
+                    or not (aborted or exc.connection_invalidated)
+                    or not re.fullmatch(r"[0-9a-f]{64}", key)):
+                raise
+            db.rollback()
+            if current_user(request, db).id != actor_id:
+                raise HTTPException(409, "Сотрудник изменился. Откройте список заново.") from None
+            if not aborted:
+                model = DebtorCardCreateRequest if debtor_id is None else AssignmentCreateRequest
+                receipt = db.get(model, sha256(bytes.fromhex(key)).hexdigest())
+                if receipt is not None:
+                    # Reuse the service's payload and ownership checks. A
+                    # committed receipt is immutable and returns the same ID.
+                    if receipt.user_id != actor_id or (debtor_id is not None and receipt.debtor_card_id != debtor_id):
+                        raise HTTPException(409, "Проверьте результат предыдущего действия.") from None
+            # A competing commit still serializes on the original unique key.
+
+
 @router.post("/debtors/new", name="create_manual_debtor_card")
 async def create_manual_debtor_card(
     request: Request,
@@ -907,11 +938,8 @@ async def create_manual_debtor_card(
     values = {name: str(form.get(name, "") or "") for name in field_names}
     has_pending_values = any(value.strip() for value in values.values())
     try:
-        card = assignments.create_manual_debtor_card_once(
-            db, user.id, entity_kind, values, action == "confirm",
-            str(form.get("request_key", "")),
-        )
-        db.commit()
+        card = _create_local_once(request, db, user.id, str(form.get("request_key", "")),
+                                  manual=(entity_kind, values, action == "confirm"))
     except assignments.DebtorCardRequestConflict as exc:
         db.rollback()
         raise HTTPException(status_code=409, detail=str(exc)) from exc
@@ -1556,10 +1584,7 @@ async def create_assignment_draft(
     form = await request.form()
     require_form_employee(form.get("employee"), user.id)
     try:
-        draft = assignments.create_assignment_draft_once(
-            db, debtor_id, user.id, str(form.get("request_key", "")),
-        )
-        db.commit()
+        draft = _create_local_once(request, db, user.id, str(form.get("request_key", "")), debtor_id=debtor_id)
     except assignments.AssignmentRequestConflict as exc:
         db.rollback()
         raise HTTPException(status_code=409, detail=str(exc)) from exc
@@ -1821,10 +1846,7 @@ async def create_assignment_from_card(
             raise HTTPException(status_code=409, detail="Исходное задание уже связано с назначением") from exc
         return RedirectResponse(f"/assignments/{draft.id}?created=1", status_code=303)
     try:
-        draft = assignments.create_assignment_draft_once(
-            db, debtor_id, user.id, str(form.get("request_key", "")),
-        )
-        db.commit()
+        draft = _create_local_once(request, db, user.id, str(form.get("request_key", "")), debtor_id=debtor_id)
     except assignments.AssignmentRequestConflict as exc:
         db.rollback()
         raise HTTPException(status_code=409, detail=str(exc)) from exc

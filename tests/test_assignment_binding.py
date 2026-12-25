@@ -45,6 +45,25 @@ class BindingTests(unittest.TestCase):
         )
         self.fields = native.assignment_fields(DOCKET, VALUES)
 
+    def test_only_authorized_read_interruptions_are_recoverable(self):
+        from playwright.sync_api import TimeoutError as BrowserTimeout
+
+        for method, url, status, retryable in (
+            ("GET", URL, 503, True), ("POST", native._LOOKUP, 502, True),
+            ("GET", URL, None, True), ("GET", URL, 403, False),
+            ("GET", ADD, 503, False), ("POST", URL, 503, False),
+        ):
+            client = native.AssignmentBindingClient(b"{}")
+            route = Mock(request=SimpleNamespace(method=method, url=url))
+            if status:
+                route.fetch.return_value = SimpleNamespace(status=status, headers={})
+            else:
+                route.fetch.side_effect = BrowserTimeout("connection lost")
+            client._deliver(route, add=url == ADD, save=method == "POST" and url == URL)
+            self.assertEqual(client.interrupted_read, retryable)
+            route.fetch.assert_called_once()
+            route.abort.assert_called_once()
+
     def test_unpublished_assignment_rejects_checked_blank_and_changed_save(self):
         key = native._PANEL + "cb_as_visible"
         for mode in ("normal", "refusal"):
@@ -1028,7 +1047,7 @@ class SubmissionTests(unittest.TestCase):
         self.patch(submission, "resolve_practitioner").return_value = self.manager
         self.patch(submission, "valid_inn").return_value = True
         self.browser = self.patch(routes, "AssignmentBindingClient")
-        self.writer, self.reader = Mock(), Mock()
+        self.writer, self.reader = Mock(), Mock(candidate=URL)
         self.writer.candidate = None
         self.writer.resolve.return_value = self.reader.resolve.return_value = (
             native.Binding("ctrl_selector2", "15", "№ 15", GUID),
@@ -1365,6 +1384,82 @@ class SubmissionTests(unittest.TestCase):
         posted[court.hidden] = [native._EMPTY]
         with self.assertRaises(SroError):
             client.resolve(**data)
+
+    def test_recover_assignment_across_transport_interruptions(self):
+        from playwright.sync_api import TimeoutError as BrowserTimeout
+
+        self.patch(submission, "prepared_effect").side_effect = [None, URL]
+        self.patch(submission, "record_prepared")
+        self.patch(submission, "refresh_prepared_scope")
+        claim = self.patch(submission, "start_prepared_save")
+        interrupted = Mock(candidate=None, interrupted_read=True)
+        interrupted.resolve.side_effect = native.BrowserError("Failed to fetch")
+        resumed = Mock(candidate=None)
+        resumed.resolve.return_value = self.writer.resolve.return_value
+
+        def allocate(authorize, on_owned):
+            self.assertTrue(authorize("add"))
+            on_owned(URL)
+            raise BrowserTimeout("disconnected during fill")
+
+        def lost(authorize):
+            self.assertTrue(authorize("save"))
+            raise BrowserTimeout("response lost after dispatch")
+
+        self.writer.prepare_new.side_effect = allocate
+        resumed.save_prepared.side_effect = lost
+        unavailable = Mock(candidate=None)
+        unavailable.resolve.return_value = self.writer.resolve.return_value
+        self.browser.return_value.__enter__.side_effect = [interrupted, self.writer, resumed, unavailable, self.reader]
+        self.assertEqual(self.submit("submit"), {"result": "saved", "url": URL})
+        self.writer.prepare_new.assert_called_once()
+        self.writer.save_prepared.assert_not_called()
+        resumed.prepare_new.assert_not_called()
+        resumed.prepare_owned.assert_called_once_with(URL)
+        resumed.save_prepared.assert_called_once()
+        claim.assert_called_once()
+        self.reader.verify_saved.assert_called_once_with(owned=URL)
+        self.reader.save_prepared.assert_not_called()
+        self.assertEqual(len(self.background.tasks), 1)
+
+    def test_refused_lookup_and_changed_session_never_start_creation(self):
+        from playwright.sync_api import TimeoutError as BrowserTimeout
+
+        self.writer.resolve.side_effect = BrowserTimeout("lookup")
+        self.writer.refused_read = True
+        with self.assertRaises(self.routes.HTTPException):
+            self.submit("submit")
+        self.writer.resolve.assert_called_once()
+        self.writer.refused_read = False
+        self.routes.auth.active_external_state.side_effect = [(1, b"first"), (1, b"first"), (2, b"next")]
+        with self.assertRaises(self.routes.HTTPException) as changed:
+            self.submit("submit")
+        self.assertEqual(changed.exception.status_code, 409)
+        self.assertEqual(self.writer.resolve.call_count, 2)
+        self.writer.prepare_new.assert_not_called()
+
+    def test_partial_archive_hit_prevents_restart_that_could_grant_add(self):
+        self.writer.registry_match_seen = True
+        self.writer.resolve.side_effect = SroError("interrupted", code="registry_timeout")
+        with self.assertRaises(self.routes.HTTPException):
+            self.submit("submit")
+        self.writer.resolve.assert_called_once()
+        self.writer.prepare_new.assert_not_called()
+
+    def test_interrupted_blank_never_reuses_changed_bindings(self):
+        from playwright.sync_api import TimeoutError as BrowserTimeout
+
+        self.patch(submission, "prepared_effect").return_value = URL
+        self.writer.prepare_owned.side_effect = BrowserTimeout("disconnected")
+        self.reader.candidate = None
+        self.reader.resolve.return_value = ()
+        self.browser.return_value.__enter__.side_effect = [self.writer, self.reader]
+        with self.assertRaises(self.routes.HTTPException):
+            self.submit("submit")
+        self.reader.prepare_new.assert_not_called()
+        self.reader.prepare_owned.assert_not_called()
+        self.reader.save_prepared.assert_not_called()
+        self.assertFalse(self.background.tasks)
 
     def test_lost_save_does_not_repeat_add_or_trigger_numbered_print(self):
         self.patch(submission, "prepared_effect").return_value = URL

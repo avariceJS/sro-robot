@@ -293,7 +293,26 @@ revision. Commit the one-shot claim before the first nested or main Save.
 Verify the saved fields and address on the same record before publishing
 the link. A timeout after the claim requires read-only reconciliation.
 
-A direct submission retries one timed-out registry search before arming Add.
+A standalone internal card or assignment creation may recover once from a
+database disconnect, serialization failure or deadlock. Recheck the current
+employee and use the original receipt key and payload. This path excludes
+combined edits, source approval and submissions to SROArbitr.
+
+Card delivery uses a unique RQ job ID within one enqueue call. After a lost
+Redis acknowledgement, check that job, its worker function, arguments and
+state. Retry admission only after an absent job, using RQ atomic uniqueness.
+An uncertain queue read stops delivery recovery. The worker must still
+claim the employee decision before browser work.
+
+A direct submission retries one interrupted registry search before arming Add.
+After observing a candidate, never restart the search on a path that can
+authorize Add. A later empty response cannot override an earlier match.
+See `tests.test_sro_preview_worker` and `tests.test_legal_card_adapter`.
+On transient response loss after a consumed top-level Save to an owned
+person or company GUID, continue to the same mandatory field and address
+checks. Only the exact readback GET can repeat. Never retry the nested
+address write or top-level Save. See `tests.test_queues`,
+`tests.test_sro_mutation_guard` and `tests.test_legal_card_adapter`.
 A timeout or an unreadable page cannot revoke the Office login. A completed
 HTTP 200 response with the visible login form on the configured SRO origin
 can confirm session rejection. **Попробовать снова** renews only the same

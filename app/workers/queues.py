@@ -7,10 +7,14 @@
 
 from __future__ import annotations
 
+from time import sleep
+from uuid import uuid4
+
 from redis import Redis
 from redis.exceptions import RedisError
 from rq import Queue
-from rq.job import Job
+from rq.exceptions import DuplicateJobError, NoSuchJobError
+from rq.job import Job, JobStatus
 from rq.registry import DeferredJobRegistry, ScheduledJobRegistry, StartedJobRegistry
 
 from .. import training
@@ -68,7 +72,8 @@ def active_ocr_task_ids(task_ids: set[int]) -> set[int]:
         raise QueueUnavailable(type(exc).__name__) from None
 
 
-def _enqueue(queue: Queue, function, *args, job_id: str | None = None, at_front: bool = False) -> str:
+def _enqueue(queue: Queue, function, *args, job_id: str | None = None, at_front: bool = False,
+             unique: bool = False) -> str:
     if training.active():
         from .jobs import recognize_training
         if queue is not ocr_queue or function is not recognize_training:
@@ -77,6 +82,8 @@ def _enqueue(queue: Queue, function, *args, job_id: str | None = None, at_front:
         options = {"job_id": job_id} if job_id is not None else {}
         if at_front:
             options['at_front'] = True
+        if unique:
+            options["unique"] = True
         return queue.enqueue(function, *args, **options).id
     except (RedisError, OSError, TimeoutError) as exc:
         raise QueueUnavailable(type(exc).__name__) from None
@@ -110,7 +117,31 @@ def enqueue_sro_form_preview(task_id: int, user_id: int, *, job_id: str | None =
 def enqueue_person_submission(task_id: int, user_id: int, nonce: str) -> str:
     from .jobs import submit_person
 
-    return _enqueue(sro_preview_queue, submit_person, task_id, user_id, nonce, at_front=True)
+    # One delivery attempt may lose its Redis acknowledgement. The RQ key
+    # spans only this call. The durable employee decision remains the same.
+    if training.active():
+        raise QueueUnavailable("TrainingOnly")
+    job_id = str(uuid4())
+    args = (task_id, user_id, nonce)
+    for attempt in range(2):
+        try:
+            return _enqueue(sro_preview_queue, submit_person, *args, job_id=job_id, at_front=True, unique=True)
+        except (QueueUnavailable, DuplicateJobError):
+            sleep(0.3)
+        try:
+            # Queue.fetch_job can remove a concurrently arriving list entry.
+            job = Job.fetch(job_id, connection=redis)
+            if (job.origin == sro_preview_queue.name and job.func_name == "app.workers.jobs.submit_person"
+                    and job.args == args and not job.kwargs
+                    and job.get_status(refresh=False) in (JobStatus.QUEUED, JobStatus.STARTED, JobStatus.FINISHED)):
+                return job_id
+            break
+        except NoSuchJobError:
+            if attempt:
+                break
+        except Exception:
+            break
+    raise QueueUnavailable("SubmissionUnconfirmed")
 
 
 def enqueue_sro_durable_save(task_id: int, user_id: int, expected_token: str,

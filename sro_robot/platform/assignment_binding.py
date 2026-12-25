@@ -14,6 +14,7 @@ from .assignment_print import (
     AssignmentRegistryClient, _BUTTON, _CARD, _LIST, _ORIGIN, _PERSON_CARD, _PREFIX,
     _GUID, _card_url, _form_fields, _selected, assignment_print_fields,
 )
+from .client import interrupted_navigation
 from .errors import SroError
 from .pages import FIRM_SELECTORS, PERSON_SELECTORS
 
@@ -208,6 +209,9 @@ class ExistingAssignmentConflict(SroError):
 class AssignmentBindingClient(AssignmentRegistryClient):
     """A read-only lookup until the single Add transition on a clean registry result."""
 
+    # Chromium reports an aborted route as blocked even for upstream timeouts.
+    # Preserve the cause only for allowed card GETs and autocomplete requests.
+    interrupted_read = refused_read = False
     _reading_related = False
     _add_pending = False
     _prepared_existing = False
@@ -253,11 +257,19 @@ class AssignmentBindingClient(AssignmentRegistryClient):
         return super()._guard_prepare_only_request(route)
 
     def _deliver(self, route, *, add=False, save=False):
+        reading = not (add or save) and (route.request.method == "GET" or route.request.url == _LOOKUP)
+        self.interrupted_read = self.refused_read = False
         try:
             response = route.fetch(max_redirects=0, max_retries=0, timeout=self._read_timeout_ms)
-        except BrowserError:
+        except BrowserError as exc:
+            self.interrupted_read = reading and interrupted_navigation(exc)
+            self.refused_read = reading and not self.interrupted_read
             route.abort("blockedbyclient")
             return
+        if reading and response.status != 200:
+            self.interrupted_read = (response.status in {408, 500, 502, 503, 504}
+                                     and not response.headers.get("retry-after"))
+            self.refused_read = not self.interrupted_read
         location = response.headers.get("location")
         destination = urljoin(route.request.url, location) if location else ""
         if add and response.status in (302, 303) and _card_url(destination) and not destination.endswith(_EMPTY):

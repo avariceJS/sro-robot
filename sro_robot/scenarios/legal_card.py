@@ -124,6 +124,7 @@ class FirmCardScenario(EntityReviewScenario):
             with client.page.expect_navigation(wait_until="domcontentloaded") as navigation:
                 client.el("search_button").click()
             response = navigation.value
+            client_module.check_search_transport(response, list_url)
             if (not response or response.request.method != "POST" or response.status != 200
                     or response.url != list_url or client.page.url != list_url or not client.is_logged_in()
                     or client.el("search_input").input_value().strip() != query):
@@ -131,6 +132,8 @@ class FirmCardScenario(EntityReviewScenario):
             links = set(client.page.locator("a[href*='firm_card.aspx?' i]").evaluate_all(
                 "(links) => links.map(link => link.href)"
             ))
+            if links:
+                client.registry_match_seen = True
             count = client.page.locator("#ctl00_pContent_txt_cnt")
             total = " ".join(count.inner_text().split()) if count.count() == 1 else ""
             if not links:
@@ -472,7 +475,11 @@ class FirmCardScenario(EntityReviewScenario):
                 client.settle()
                 self._verify(client, values, opf, opf_value)
             client.arm_operator_firm_save(preview_url)
-            client.click_operator_firm_save()
+            try:
+                client.click_operator_firm_save()
+            except client_module.CardSaveResponseLost:
+                # The mandatory fresh GET and field checks below are the only proof.
+                pass
             self._verify_saved(client, values, opf, opf_value, preview_url)
             if address_receipt is not None:
                 verify_saved_address(client, address_receipt)

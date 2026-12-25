@@ -7,6 +7,7 @@ from playwright.sync_api import Error as BrowserError
 from sro_robot.core.models import DebtorCard
 from sro_robot.core.morph import guess_sex
 from sro_robot.platform import SroClient, SroError
+from sro_robot.platform.client import check_search_transport
 from sro_robot.scenarios.person_card import ADDRESS_KIND_OPTIONS, CARD_STATUS, PersonCardScenario
 
 from ..settings import settings
@@ -36,6 +37,7 @@ def existing_target(client: SroClient, card: DebtorCard, *, before_add: bool = F
             with client.page.expect_navigation(wait_until="domcontentloaded") as navigation:
                 client.el("search_button").click()
             response = navigation.value
+            check_search_transport(response, list_url)
             if (not response or response.request.method != "POST" or response.status != 200
                     or response.url != list_url or client.page.url != list_url or not client.is_logged_in()
                     or client.el("search_input").input_value().strip() != query
@@ -45,6 +47,7 @@ def existing_target(client: SroClient, card: DebtorCard, *, before_add: bool = F
                 "(links) => links.map(link => link.href)"
             ))
             if targets:
+                client.registry_match_seen = True
                 break
             # A missing selector or a partial list cannot establish absence.
             count = client.page.locator("#ctl00_pContent_txt_cnt")

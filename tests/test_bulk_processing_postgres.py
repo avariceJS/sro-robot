@@ -1888,6 +1888,38 @@ class BulkProcessingPostgresTests(unittest.TestCase):
         self.assertNotEqual(independent.id, results[0])
         self.assertEqual(independent.case_number, replay.case_number)
 
+    def test_disconnect_before_and_after_local_create_commit_keeps_one_receipt(self):
+        from sqlalchemy.exc import OperationalError
+        actor = self.users[0]
+        with session_scope() as db, patch.object(routes_assignments, "current_user") as authenticate:
+            authenticate.return_value = db.get(User, actor)
+            commit = db.commit
+
+            def create(*, before=False, **kwargs):
+                key = os.urandom(32).hex()
+                calls = []
+
+                def interrupt_once():
+                    calls.append(True)
+                    if len(calls) > 1:
+                        return commit()
+                    if not before:
+                        commit()
+                    raise OperationalError(None, None, ConnectionResetError(), connection_invalidated=True)
+
+                with patch.object(db, "commit", side_effect=interrupt_once):
+                    item = routes_assignments._create_local_once(None, db, actor, key, **kwargs)
+                self.assertEqual(routes_assignments._create_local_once(None, db, actor, key, **kwargs).id, item.id)
+                return item
+
+            values = dict(last_name="Тестовый", first_name="Должник")
+            card = create(manual=("person", values, True))
+            draft = create(debtor_id=card.id, before=True)
+            self.assertEqual(draft.debtor_card_id, card.id)
+            self.assertEqual(db.scalar(select(func.count()).select_from(AssignmentDraft).where(
+                AssignmentDraft.debtor_card_id == card.id)), 1)
+            self.assertEqual(authenticate.call_count, 2)
+
     def test_manual_card_creation_request_replays_safely_under_concurrency(self):
         request_key = os.urandom(32).hex()
         values = {name: "" for name in assignments.ENTITY_CARD_FIELDS["person"]}

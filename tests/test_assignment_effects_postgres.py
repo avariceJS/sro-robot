@@ -152,7 +152,13 @@ class AssignmentEffectsPostgresTests(unittest.TestCase):
 
         writer.resolve.side_effect = resolve
         writer.prepare_new.side_effect = prepare
-        writer.save_prepared.side_effect = lambda authorize: authorize("save") and url
+        def save(authorize):
+            self.assertTrue(authorize("save"))
+            if mode == "normal":
+                raise ConnectionResetError("lost response after save")
+            return url
+
+        writer.save_prepared.side_effect = save
         reader.resolve.return_value = bindings
 
         def request(action, *clients):

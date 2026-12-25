@@ -92,8 +92,30 @@ def _is_login_post(path: str, values: dict) -> bool:
     return bool(event_target or len(button_fields) == 1)
 
 
+class CardSaveResponseLost(SroError):
+    """A consumed top-level Save may proceed only to exact card verification."""
+
+
+_TRANSIENT_STATUS = {408, 500, 502, 503, 504}
+
+
+def check_search_transport(response, list_url, *, method="POST"):
+    """Only the exact registry Search can report a retryable gateway failure."""
+    if (response and response.status in _TRANSIENT_STATUS and response.request.method == method
+            and response.url == list_url and not response.headers.get("retry-after")):
+        raise SroError("Реестр временно не ответил на поиск.", code="search_interrupted")
+
+
+def interrupted_navigation(exc):
+    return isinstance(exc, PWTimeout) or (isinstance(exc, BrowserError) and any(code in str(exc) for code in (
+        "net::ERR_CONNECTION_RESET", "net::ERR_TIMED_OUT", "net::ERR_CONNECTION_CLOSED",
+    )))
+
+
 class SroClient:
     _block_service_workers = False
+    # Sticky within this client. A later empty search cannot erase a hit.
+    registry_match_seen = False
 
     def __init__(
         self,
@@ -119,6 +141,8 @@ class SroClient:
             raise SroError("Owned Add requires guarded preview mode")
         self._operator_save_url: str | None = None
         self._operator_save_used = False
+        self._save_transport_lost = False
+        self._readback_interrupted = False
         self._operator_save_request_pending = False
         self._operator_save_request = None
         self._operator_person_redirect_url: str | None = None
@@ -528,10 +552,12 @@ class SroClient:
         try:
             response = route.fetch(max_redirects=0, max_retries=0, timeout=15_000)
         except BrowserError:
+            self._save_transport_lost = True
             logger.warning("Person Save transport failed after one guarded request")
             route.abort("blockedbyclient")
             return
         logger.info("Person Save upstream status=%d", response.status)
+        self._save_transport_lost = response.status in _TRANSIENT_STATUS
         if response.status in {302, 303}:
             original = urlsplit(route.request.url)
             location = response.headers.get("location", "")
@@ -565,9 +591,11 @@ class SroClient:
         try:
             response = route.fetch(max_redirects=0, max_retries=0, timeout=15_000)
         except BrowserError:
+            self._readback_interrupted = True
             route.abort("blockedbyclient")
             return
-        if not 200 <= response.status < 300:
+        if response.status != 200:
+            self._readback_interrupted = response.status in _TRANSIENT_STATUS and not response.headers.get("retry-after")
             route.abort("blockedbyclient")
             return
         route.fulfill(response=response)
@@ -726,8 +754,45 @@ class SroClient:
 
     def goto(self, path: str) -> None:
         """Переход прямой ссылкой: пункты меню дублируются, клик по ним ненадёжен."""
-        self.page.goto(urljoin(self.cfg.base_url, path), wait_until="domcontentloaded")
+        url = urljoin(self.cfg.base_url, path)
+        if (self._operator_save_used and self._operator_save_request is not None
+                and url == self._operator_save_url and urlsplit(url).query):
+            self._read_saved_card(url)
+        else:
+            self.page.goto(url, wait_until="domcontentloaded")
         self.settle()
+
+    def _read_saved_card(self, url: str) -> None:
+        # The postback is spent. Only repeat a GET of its exact bound URL.
+        for attempt in range(2):
+            self._readback_interrupted = False
+            try:
+                response = self.page.goto(url, wait_until="domcontentloaded")
+            except BrowserError as exc:
+                if attempt or not (self._readback_interrupted or interrupted_navigation(exc)):
+                    raise
+            else:
+                if not response or response.url != url or response.request.redirected_from is not None:
+                    break
+                if response.status == 200 and response.request.method == "GET":
+                    return
+                if attempt or response.status not in _TRANSIENT_STATUS or response.headers.get("retry-after"):
+                    break
+            time.sleep(0.5)
+        raise SroError("Не удалось сверить сохранённую карточку в СРО.")
+
+    def _raise_uncertain_save(self) -> None:
+        message = "Результат запроса сохранения СРО неизвестен. Повторная отправка остановлена."
+        target = self._operator_save_url
+        owned = (self._owned_person_form_url if self._operator_save_target == PERSON_SAVE_TARGET
+                 else self._owned_firm_form_url)
+        if (self._save_transport_lost and self._operator_save_used and self.owned_add_required
+                and target and target == owned and self._operator_save_request is not None
+                and self._operator_save_request.url == target
+                and PERSON_GUID_QUERY.fullmatch(urlsplit(target).query)
+                and not urlsplit(target).query.endswith("00000000-0000-0000-0000-000000000000")):
+            raise CardSaveResponseLost(message)
+        raise SroError(message)
 
     def ensure_logged_in(self) -> None:
         # Вызывается каждым шагом сценария, поэтому на уже открытой сессии
@@ -1266,19 +1331,19 @@ class SroClient:
                 self.page.locator(PERSON_SAVE_SELECTOR).click()
             self.settle(1.0)
             self._read_person_save_response()
-        except PWTimeout:
+        except BrowserError:
             logger.warning("Person Save response missing: request_consumed=%s",
                            self._operator_save_request is not None)
-            raise SroError("Результат запроса сохранения СРО неизвестен; повтор запрещён") from None
+            self._raise_uncertain_save()
         finally:
             self._operator_save_request_pending = False
 
     def _read_person_save_response(self) -> None:
         response = self._operator_save_request.response() if self._operator_save_request else None
         if response is None or not 200 <= response.status < 400:
-            raise SroError("Результат запроса сохранения СРО неизвестен; повтор запрещён")
+            self._raise_uncertain_save()
         if self._operator_person_redirect_url is not None:
-            self.page.goto(self._operator_person_redirect_url, wait_until="domcontentloaded")
+            self._read_saved_card(self._operator_person_redirect_url)
 
     def arm_operator_firm_save(self, form_url: str) -> None:
         """Bind exactly one operator decision to the fresh, Add-created firm ID."""
@@ -1322,7 +1387,11 @@ class SroClient:
             self.settle(1.0)
             response = self._operator_save_request.response() if self._operator_save_request else None
             if response is None or not 200 <= response.status < 400:
-                raise SroError("Результат запроса сохранения СРО неизвестен; повтор запрещён")
+                self._save_transport_lost = response is None or response.status in _TRANSIENT_STATUS
+                self._raise_uncertain_save()
+        except BrowserError as exc:
+            self._save_transport_lost = interrupted_navigation(exc)
+            self._raise_uncertain_save()
         finally:
             self._operator_save_request_pending = False
 

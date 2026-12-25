@@ -641,6 +641,20 @@ response and check the actual hidden ID before releasing each postback.
 For a new assignment, allocate one technical blank, record its URL, fill
 and verify all native fields, then issue one guarded Save in the same
 request. The Office form is the review surface. No screenshot is needed.
+A transient search failure allows one new browser before Add if neither
+the current nor archived list has shown a candidate. After
+allocation, an interrupted fill can resume once on the committed blank
+only after checking the employee session, draft, chosen records and
+ownership again. A lost Add with no recorded URL stays held. Automatic
+retries have a shared start cutoff. They cannot grant another Add or Save.
+
+After a lost Save response, use the original committed claim and read the
+exact allocated URL through the registry. A transient read failure or a
+matching selection whose record is not visible yet permits one more read.
+A different record, changed fields or missing proof cannot trigger document
+collection. See `tests.test_assignment_binding` and
+`tests.test_assignment_effects_postgres`.
+
 A pre-Save retry can reuse a known blank only after revalidation. A fresh
 browser verifies the registry result, card URL, fields and chosen identities.
 The saved court ID resolves duplicate labels on readback. The confirmation

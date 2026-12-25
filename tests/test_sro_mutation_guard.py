@@ -266,6 +266,25 @@ class SroMutationGuardTests(unittest.TestCase):
         with self.assertRaises(SroError):
             client.click_operator_person_save()
 
+    def test_only_consumed_owned_card_transport_loss_permits_readback(self):
+        from sro_robot.platform.client import CardSaveResponseLost
+
+        for status in (502, 403, 302):
+            with self.subTest(status=status):
+                client = self.operator_client()
+                client.owned_add_required = True
+                client.page.url += "?id=11111111-2222-3333-4444-555555555555"
+                client._owned_person_form_url = client.page.url
+                client.arm_operator_person_save(client.page.url)
+                click = client.page.locator.return_value.click
+                click.side_effect = lambda: self.save_route(client, status=status, location="https://unexpected.invalid")
+                with self.assertRaises(SroError) as caught:
+                    client.click_operator_person_save()
+                self.assertEqual(isinstance(caught.exception, CardSaveResponseLost), status == 502)
+                with self.assertRaises(SroError):
+                    client.click_operator_person_save()
+                click.assert_called_once()
+
     def test_failed_save_response_is_unknown_without_second_request(self):
         client = self.operator_client()
         client.arm_operator_person_save(client.page.url)
@@ -300,6 +319,28 @@ class SroMutationGuardTests(unittest.TestCase):
                 if permitted:
                     route.fulfill.assert_called_once_with(status=204)
                 self.save_route(client).abort.assert_called_once_with("blockedbyclient")
+
+    def test_lost_first_redirect_read_repeats_only_the_bound_get(self):
+        from sro_robot.platform.client import BrowserError
+
+        client = self.operator_client()
+        target = client.page.url + "?id=11111111-2222-3333-4444-555555555555"
+        client.arm_operator_person_save(client.page.url)
+        click = client.page.locator.return_value.click
+        click.side_effect = lambda: self.save_route(client, status=303, location=target)
+        reads = []
+
+        def navigate(url, **options):
+            reads.append(url)
+            if len(reads) == 1:
+                client._readback_interrupted = True
+                raise BrowserError("blockedbyclient")
+            return SimpleNamespace(url=url, status=200, request=SimpleNamespace(method="GET", redirected_from=None))
+
+        client.page.goto.side_effect = navigate
+        client.click_operator_person_save()
+        self.assertEqual(reads, [target, target])
+        click.assert_called_once()
 
     def test_operator_person_readback_blocks_the_second_redirect(self):
         client = self.operator_client()
