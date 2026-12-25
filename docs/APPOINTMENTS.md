@@ -661,6 +661,13 @@ When replacing the Office database, retain old global eligibility number
 key digests in the web service's space-separated `SRO_ARCHIVED_PRINT_KEYS`
 setting. Include unresolved numbers. Never import the old assignment
 records into a clean office or reuse their sequence positions.
+When the browser loses the response to an assignment Save, it checks
+the local progress endpoint up to three times for a verified receipt
+bound to the employee, assignment and current draft and card versions.
+This path cannot submit, print or contact SROArbitr. A pending receipt
+keeps Save hidden. See `tests.test_assignment_documents` and
+`tests.test_assignment_editor_template`.
+
 Use **Сверить сохранение** after an uncertain assignment Save. A registry
 match closes the original claim only if the saved scope, staff member,
 allocated GUID and verified fields and bindings match. An unconfirmed

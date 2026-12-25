@@ -25,6 +25,23 @@ original order, names, sizes and hashes before sending missing chunks.
 Dismissing a batch removes it from the browser queue. Its accepted
 files remain in the upload log.
 
+### Interrupted transfers
+
+A disconnect can occur after a commit. The browser looks up the original
+employee request key, checks the returned digest and ordered manifest and
+continues with the original chunk boundaries. Resuming an explicit shared
+batch checks its ID and manifest instead. A missing registration response
+never triggers a second registration in the same attempt.
+
+For each missing chunk, read back the batch after an interrupted response.
+Check earlier operation IDs before accepting a receipt. Only an explicit
+gap after a transport interruption or selected transient status allows one
+automatic replay of the identical chunk. Stop on ambiguous receipts.
+A missing or partial batch action response blocks resubmission pending
+a fresh status check. See `tests/test_upload_batch.mjs`,
+`tests/test_mixed_batches.mjs` and the registry browser test in
+`tests.test_assignment_drafts`.
+
 ## Folder upload
 
 In **Общая загрузка**, use **Выбрать папку** or drop folders into the upload

@@ -261,7 +261,7 @@ class AssignmentPrintClient(SroClient):
             if target == _PRINT_TARGET and response.status == 409:
                 raise SroError("В СРОАрбитре изменились реквизиты назначения. Сверьте акт, протокол и участников.")
             if response.status >= 400:
-                raise SroError("СРОАрбитр вернул ошибку при подготовке документа.")
+                raise SroError("СРОАрбитр не подтвердил подготовку документа.")
             if target != _PRINT_TARGET:
                 response.finished()
         finally:

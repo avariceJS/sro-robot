@@ -9,7 +9,7 @@
     pending: "Загрузка и очередь распознавания",
   };
   const STATUS_LABELS = {
-    new: "В очереди OCR",
+    new: "В очереди на распознавание",
     recognizing: "Распознаётся",
     needs_review: "Нужна проверка данных",
     approved: "Данные проверены",
@@ -24,9 +24,9 @@
     technical_card_preparing: "Подготовка технической карточки выполняется",
     technical_card_preview_ready: "Фотографии заполнены; карточка готова к проверке",
     technical_card_add_unknown: "Результат создания карточки неизвестен; нужна сверка в СРО перед повтором",
-    technical_card_failed: "Подготовка технической карточки завершилась ошибкой",
-    failed: "Ошибка обработки",
-    pending_ocr: "Ожидает OCR",
+    technical_card_failed: "Не удалось подготовить карточку. Сверьте данные в СРО",
+    failed: "Обработка остановлена",
+    pending_ocr: "Ожидает распознавания",
     admitted: "Подготовка формы поставлена в очередь",
     withheld: "Подготовка формы не разрешена текущими данными",
     existing: "Запрос подготовки уже зарегистрирован",
@@ -39,11 +39,11 @@
     saved: "Сохранение в СРОАрбитре подтверждено",
     save_unknown: "Исход сохранения неизвестен. Сверьте СРОАрбитр перед любым повтором",
     local_finalization_pending: "внутреннее оформление ожидает завершения",
-    local_finalization_failed: "внутреннее оформление завершилось ошибкой",
+    local_finalization_failed: "проверьте внутреннюю карточку и назначение",
     local_finalization_succeeded: "внутреннее оформление завершено",
     not_ready: "Сохранение не отправлено: форма больше не готова",
     stale_or_unavailable: "Сохранение не подтверждено; сверьте состояние задания перед повтором",
-    state_uncertain: "Не удалось подтвердить локальное состояние запроса. Сверьте задание и СРО перед любым повтором",
+    state_uncertain: "Ответ не получен. Сверьте задание и СРО перед любым повтором",
     prepare_status_pending_ocr: "Подготовка формы ждёт OCR",
     prepare_status_admitted: "Создание технической карточки поставлено в очередь",
     prepare_status_withheld: "Создание карточки удержано для проверки",
@@ -54,7 +54,7 @@
   };
   const REASON_LABELS = {
     ocr_pending: "Ждём завершения распознавания.",
-    ocr_failed: "Распознавание завершилось ошибкой. Откройте задание, чтобы проверить причину.",
+    ocr_failed: "Откройте документ для сверки. Остальные файлы обрабатываются отдельно.",
     explicit_applicant: "Черновик по заявителю. Выберите подтверждённую карточку должника и проверьте сведения об управляющем.",
     participant_role_uncertain: "Роль участника не подтверждена. Проверьте исходный документ и распознанные данные.",
     explicit_person_debtor: "Тип карточки определён для маршрутизации. Проверьте предложенные поля по оригиналу и снимок формы.",
@@ -83,12 +83,13 @@
   async function getState(url, fetchImpl) {
     return readJSON(await fetchImpl(url, {
       method: "GET", credentials: "same-origin", headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(20000), redirect: "error", cache: "no-store",
     }));
   }
 
   async function postAction(url, payload, fetchImpl) {
     return readJSON(await fetchImpl(url, {
-      method: "POST", credentials: "same-origin",
+      method: "POST", credentials: "same-origin", redirect: "error", signal: AbortSignal.timeout(120000),
       headers: { Accept: "application/json", "Content-Type": "application/json" },
       body: JSON.stringify(payload),
     }));
@@ -124,7 +125,7 @@
       needs_review: "К сверке",
       writing: "К сверке",
       awaiting_preview: "К сверке",
-      failed: "Ошибка распознавания",
+      failed: "Документ не распознан",
     };
     return labels[row.status] || statusText(row);
   }
@@ -200,7 +201,7 @@
       ["Форма подготовлена", !recognitionOnly && statuses.awaiting_preview],
       ["Проверены", statuses.approved],
       ["Отклонены", statuses.rejected],
-      ["Ошибки", statuses.failed],
+      ["Требуют внимания", statuses.failed],
     ]) if (count) summary.push(`${label}: ${count}`);
     text(progress, total > 1 ? summary.join(" · ") : "");
     if (!recognitionOnly) {
@@ -232,7 +233,7 @@
       }
       const [heading, list] = section.children;
       const title = groupName === "review" && rows.every(row => row.status === "failed")
-        ? "Ошибки" : GROUP_LABELS[groupName] || groupName;
+        ? "Требуют внимания" : GROUP_LABELS[groupName] || groupName;
       text(heading, `${title} (${rows.length})`);
       const existing = new Map([...list.children].map(node => [Number(node.dataset.fileIndex), node]));
       updateChildren(list, rows.map(row => {
@@ -322,7 +323,7 @@
     actions.className = "mixed-batch-actions";
     const reviewLink = link(documentApi, row.task_url,
       ["needs_review", "awaiting_preview"].includes(row.status) ? "Сверить поля"
-        : row.status === "failed" ? "Разобрать ошибку" : "Открыть");
+        : row.status === "failed" ? "Открыть документ" : "Открыть");
     if (reviewLink) reviewLink.className = "review-link";
     appendAction(actions, reviewLink);
     appendAction(actions, link(documentApi, row.source_url, "Оригинал"));
@@ -338,6 +339,7 @@
       const save = documentApi.createElement("button");
       save.type = "button";
       save.className = "btn-primary";
+      save.dataset.mixedSave = "";
       save.textContent = row.save_retry ? "Повторить отправку команды" : "Сохранить в СРО";
       save.addEventListener("click", () => handlers.save([row.file_index]));
       appendAction(actions, save);
@@ -557,7 +559,7 @@
               : result.status === "pending" ? "local_finalization_pending" : result.status;
           showResults(rootNode, [{ ...result, status: statusKey }], handlers);
         } catch (error) {
-          showResults(rootNode, [{ file_index: fileIndex, status: `Ошибка локального повтора: ${error.message}` }], handlers);
+          showResults(rootNode, [{ file_index: fileIndex, status: "state_uncertain" }], handlers);
         }
         busy = false;
         await refresh();
@@ -607,7 +609,7 @@
       },
       (error) => {
         const progress = rootNode.querySelector("[data-mixed-progress]");
-        if (progress) text(progress, `Не удалось обновить состояние партии: ${error.message}`);
+        if (progress) text(progress, "Обновляем список. Повторно загружать файлы не нужно.");
       },
       () => !busy,
     );
@@ -631,14 +633,23 @@
 
   async function runAction(rootNode, action, payload, fetchImpl) {
     const url = action === "save" ? rootNode.dataset.saveUrl : rootNode.dataset.prepareUrl;
-    const localResult = [];
+    const indices = payload.items ? payload.items.map(item => item.file_index) : payload.file_indices;
+    const uncertain = indices.map(file_index => ({ file_index, status: "state_uncertain" }));
     try {
       const response = await postAction(url, { ...payload, employee: rootNode.dataset.employee }, fetchImpl);
-      return Array.isArray(response.results) ? response.results : localResult;
-    } catch (error) {
-      return payload.items
-        ? payload.items.map((item) => ({ file_index: item.file_index, status: `Ошибка запроса: ${error.message}` }))
-        : payload.file_indices.map((file_index) => ({ file_index, status: `Ошибка запроса: ${error.message}` }));
+      if (!rootNode.dataset.batchId || response.batch_id !== rootNode.dataset.batchId
+        || !Array.isArray(response.results) || response.results.length !== indices.length) return uncertain;
+      const expected = new Set(indices);
+      const saveStatuses = new Set(["missing_task", "manual_save_required", "not_ready",
+        "stale_or_unavailable", "state_uncertain", "queue_uncertain", "save_requested",
+        "save_started", "saved", "save_unknown"]);
+      for (const row of response.results) {
+        if (!row || !expected.delete(row.file_index) || typeof row.status !== "string"
+          || !(action === "save" ? saveStatuses.has(row.status) : Object.hasOwn(STATUS_LABELS, row.status))) return uncertain;
+      }
+      return response.results;
+    } catch (_) {
+      return uncertain;
     }
   }
 
@@ -653,14 +664,22 @@
           handlers.blocked.add(Number(result.file_index));
           const row = rootNode.querySelector(`[data-file-index="${Number(result.file_index)}"]`);
           const checkbox = row && row.querySelector("input[type='checkbox']");
-          if (checkbox) checkbox.checked = false;
-          if (handlers.selected) handlers.selected.delete(Number(result.file_index));
+          if (checkbox) {
+            checkbox.checked = false;
+            checkbox.disabled = true;
+          }
+          const save = row?.querySelector("[data-mixed-save]");
+          if (save) save.disabled = true;
+          if (handlers.selected) {
+            handlers.selected.delete(Number(result.file_index));
+            updateSelection(rootNode, handlers.selected);
+          }
         }
       }
     }
   }
 
-  const api = { createListRefresher, randomRequestKey, readJSON, getState, postAction, render, statusText, recognitionStatusText, shouldShowPrepare, prepareButtonLabel, assignmentStatusText, resultMessage, preparationSummary, saveConfirmation, blocksSaveRetry };
+  const api = { runAction, createListRefresher, randomRequestKey, readJSON, getState, postAction, render, statusText, recognitionStatusText, shouldShowPrepare, prepareButtonLabel, assignmentStatusText, resultMessage, preparationSummary, saveConfirmation, blocksSaveRetry };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   if (!root.document) return;
   initWork(root.document, root.fetch.bind(root), root.crypto);

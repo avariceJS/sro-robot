@@ -19,6 +19,8 @@ from . import ocr, person_checks, validators
 from .appointment_extract import appointment_task_proposal, same_appointment_name
 from .entity_extract import EntityDebtorCard
 from .extract import (
+    _KAD_ABBREVIATED_CASE_LABEL,
+    _KAD_SHORT_DOCKET_SUFFIX,
     _case_candidate_locations,
     _date_candidates,
     _metadata_warnings,
@@ -95,7 +97,21 @@ applicant — отдельный заявитель, practitioner — тольк
 class DeepSeekError(RuntimeError):
     """Fixed reason without request content, credentials, or service error text."""
 
-    employee_message = "DeepSeek не смог обработать документ. Проверьте файл и настройки распознавания."
+    employee_message = "Сервис распознавания не вернул данные. Повторно загружать файл не нужно."
+
+
+class ClosedHearingNotice(ValueError):
+    """The selected KAD download is a signed notice in place of a public act."""
+
+    employee_message = "КАД выдал уведомление о закрытом заседании. В нём нет текста судебного акта."
+
+
+def _signed_notice(page: str) -> bool:
+    text = " ".join(page.lower().split())
+    return len(text) <= 400 and bool(re.fullmatch(
+        r"(?:\d{1,12}_\d{1,12} )?судебный акт принят в закрытом судебном заседании\.? "
+        r"электронная подпись [^№]{1,280}", text,
+    )) and not re.search(r"дел[оау]\b|[аa]\s*\d+\s*[-–—]|установил|определил", text)
 
 
 class DeepSeekUnavailable(DeepSeekError):
@@ -219,6 +235,8 @@ class DeepSeek:
             if len(embedded) != count:
                 embedded = [""] * count
             native = {i + 1 for i, page in enumerate(embedded) if len(page.strip()) >= 120}
+            if expected_kad_case and count == 1 and _signed_notice(embedded[0]):
+                raise ClosedHearingNotice("closed_hearing_notice")
             scans = [i for i in range(count) if i + 1 not in native]
             if scans:
                 ocr._check_pdf_page_pixel_limits(sizes, scans, 300, max_image_pixels)
@@ -273,7 +291,7 @@ class DeepSeek:
             raise DeepSeekError("empty_extraction")
 
         if 1 in native:
-            _bind_native_caption(card, reading, native, expected_kad_case)
+            _bind_native_caption(card, reading, native, expected_kad_case, extracted["case_number"])
         if native:
             locations = SourceLocationCollector()
             ocr._record_pdf_source_locations(
@@ -548,10 +566,37 @@ def _to_card(extracted: dict, pages: list[str]) -> DebtorCard | EntityDebtorCard
     return card
 
 
-def _bind_native_caption(card, text: str, native: set[int], expected_kad_case: str | None) -> None:
+def _short_caption_agrees(field, text, proposal):
+    """Recover a missing or noncanonical proposal only from verified native text."""
+    page = proposal.get("page") if proposal else None
+    if not proposal or proposal.get("uncertain") or (page is not None and (type(page) is not int or page != 1)):
+        return False
+    printed = text[field.source_start:field.source_end]
+    suffix = text[field.source_end:field.source_end + 1100].split("\n", 1)[0]
+    if not _KAD_SHORT_DOCKET_SUFFIX.fullmatch(suffix):
+        return False
+    raw = proposal.get("value")
+    if raw is None:
+        return True
+    return validators.normalize_case_number(raw) in {
+        field.value, validators.normalize_case_number(printed + suffix),
+        validators.normalize_case_number(printed + suffix.split("«")[0]),
+    }
+
+
+def _bind_native_caption(card, text: str, native: set[int], expected_kad_case: str | None,
+                         case_proposal: dict | None = None) -> None:
     """Verify proposed metadata with existing caption rules, preserving model values."""
     candidate = deepcopy(card)
     proposed_case = card.case_number.value
+    if expected_kad_case and proposed_case == expected_kad_case and card.case_number.source_start is None:
+        # An uncited full-year guess cannot override a printed indexed docket.
+        header = text[:1100].split("\f", 1)[0]
+        label = _KAD_ABBREVIATED_CASE_LABEL.search(header)
+        if label and _KAD_SHORT_DOCKET_SUFFIX.fullmatch(header[label.end():].split("\n", 1)[0]):
+            candidate.case_number = Field()
+            card.case_number = Field(warning="Номер дела требует проверки")
+            proposed_case = None
     abbreviated = bool(
         expected_kad_case and proposed_case
         and proposed_case == expected_kad_case[:-4] + expected_kad_case[-2:]
@@ -568,7 +613,10 @@ def _bind_native_caption(card, text: str, native: set[int], expected_kad_case: s
         same_value = proposed.value == verified.value
         if name == "case_number" and abbreviated:
             same_value = verified.source == "kad_abbreviated_case_caption"
-        if same_value and not proposed.warning:
+        if (name == "case_number" and not proposed_case and verified.source == "kad_abbreviated_case_caption"
+                and _short_caption_agrees(verified, text, case_proposal)):
+            card.case_number = verified
+        elif same_value and not proposed.warning:
             setattr(card, name, verified)
 
 

@@ -180,7 +180,9 @@ async def unexpected_error(request: Request, exc: Exception) -> PlainTextRespons
         route_template,
         type(exc).__name__,
     )
-    return PlainTextResponse("Внутренняя ошибка сервера", status_code=500)
+    message = ("Страница временно недоступна. Обновите её через минуту."
+               if request.method == "GET" else "Не удалось подтвердить результат. Проверьте состояние записи перед повтором.")
+    return PlainTextResponse(message, status_code=500, headers={"Cache-Control": "no-store"})
 
 
 @app.get("/healthz", include_in_schema=False)

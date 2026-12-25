@@ -6,10 +6,10 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 import uuid
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import exists, func, or_, select
 from sqlalchemy.orm import Session
 
-from ..db.models import Task, TaskLease, TaskStatus
+from ..db.models import JobOutbox, OcrRetryRun, Task, TaskLease, TaskStatus
 from . import tasks as task_service
 from .ocr_provenance import ocr_worker_task_eligibility
 
@@ -188,7 +188,14 @@ def reconcilable_ocr_task_ids(db: Session, *, limit: int | None = None) -> list[
     if limit is not None and not 1 <= limit <= 1001:
         raise ValueError("OCR reconciliation query limit must be between 1 and 1001")
     now = db.scalar(select(func.clock_timestamp()))
-    statement = (
+    statement = _reconcilable(now).order_by(Task.created_at, Task.id)
+    if limit is not None:
+        statement = statement.limit(limit)
+    return list(db.scalars(statement))
+
+
+def _reconcilable(now):
+    return (
         select(Task.id)
         .outerjoin(TaskLease, TaskLease.task_id == Task.id)
         .where(
@@ -200,8 +207,56 @@ def reconcilable_ocr_task_ids(db: Session, *, limit: int | None = None) -> list[
                 & (TaskLease.lease_until <= now),
             ),
         )
-        .order_by(Task.created_at, Task.id)
     )
-    if limit is not None:
-        statement = statement.limit(limit)
-    return list(db.scalars(statement))
+
+
+def recover_deliveries(db: Session, after_id: int = 0) -> int:
+    """Reconcile one page of stranded, receipt-backed OCR work between RQ jobs."""
+    from ..workers.queues import active_ocr_task_ids, enqueue_recognize
+    from . import outbox
+
+    # One scan per database. No task locks while checking or publishing to Redis.
+    if not db.scalar(select(func.pg_try_advisory_xact_lock(74026, 1))):
+        return after_id
+    now = db.scalar(select(func.clock_timestamp()))
+    receipt = or_(Task.intake_item_id.is_not(None),
+                  exists(select(OcrRetryRun.id).where(OcrRetryRun.child_task_id == Task.id)))
+    pending = db.execute(
+        _reconcilable(now).add_columns(Task.status, JobOutbox.id)
+        .outerjoin(JobOutbox, (JobOutbox.task_id == Task.id) & (JobOutbox.job_kind == OCR_JOB_KIND))
+        .where(receipt, Task.id > after_id, Task.created_at <= now - timedelta(seconds=60),
+               or_(TaskLease.task_id.is_(None),
+                   (TaskLease.job_kind == OCR_JOB_KIND) & (TaskLease.lease_until <= now)),
+               or_(JobOutbox.id.is_(None),
+                   (JobOutbox.available_at <= now)
+                   & (JobOutbox.lease_until.is_(None) | (JobOutbox.lease_until <= now))))
+        .order_by(Task.id).limit(50)
+    ).all()
+    # A delivery can finish before the dispatcher clears its intent. Only
+    # retire terminal/superseded deliveries; running tasks need their lease.
+    obsolete = db.scalars(
+        select(JobOutbox).join(Task, Task.id == JobOutbox.task_id)
+        .where(JobOutbox.job_kind == OCR_JOB_KIND,
+               Task.status.not_in((TaskStatus.new, TaskStatus.recognizing)),
+               JobOutbox.available_at <= now,
+               JobOutbox.lease_until.is_(None) | (JobOutbox.lease_until <= now))
+        .order_by(JobOutbox.id).limit(50).with_for_update(of=JobOutbox, skip_locked=True)
+    )
+    for intent in obsolete:
+        db.delete(intent)
+    if not pending:
+        return 0
+    active = active_ocr_task_ids({row[0] for row in pending})
+    intents = []
+    for task_id, status, intent in pending:
+        if intent is not None:
+            intents.append(intent)
+        # A lease can outlive the original outbox intent. claim_ocr checks the
+        # current owner, generation and attempt limit again on delivery.
+        if task_id not in active and (intent is None or status == TaskStatus.recognizing):
+            enqueue_recognize(task_id)
+            active.add(task_id)
+    db.commit()
+    for intent in intents:
+        outbox.dispatch_intent(db, intent, active_ocr_ids=active)
+    return pending[-1][0] if len(pending) == 50 else 0

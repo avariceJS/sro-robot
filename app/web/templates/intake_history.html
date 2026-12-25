@@ -69,7 +69,7 @@
           <a class="quiet-link" href="{{ url_for('upload_batch_work_page', batch_id=operation.batch_id) }}">Вся партия</a>
           {% endif %}
           {% if operation.failed_count %}
-          <a href="{{ url_for('intake_ocr_attempts_page', operation_id=operation.operation_id) }}">Ошибки распознавания · {{ operation.failed_count }}</a>
+          <a href="{{ url_for('intake_ocr_attempts_page', operation_id=operation.operation_id) }}">Не распознано · {{ operation.failed_count }}</a>
           {% endif %}
         </div>
         {% if operation.recoverable_count %}

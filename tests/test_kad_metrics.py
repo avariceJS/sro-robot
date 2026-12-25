@@ -67,7 +67,7 @@ class KadMetricsTests(unittest.TestCase):
                           counts['selection_unknown']), (3, 1, 1, 1, 1))
         self.assertEqual((counts['reviewed'], counts['unchanged'], counts['ready'], counts['ready_now']), (1, 1, 1, 0))
         self.assertEqual([item[1:] for item in report['times']], [('7 с', 2), ('3 мин 0 с', 1), ('7 мин 0 с', 1)])
-        self.assertEqual(dict(report['reasons']), {'Возможное совпадение с карточкой': 1, 'Ошибка обработки': 1})
+        self.assertEqual(dict(report['reasons']), {'Возможное совпадение с карточкой': 1, 'Обработка остановлена': 1})
 
     def test_verified_date_mode_is_not_a_date_error(self):
         report = kad_metrics._summarize([

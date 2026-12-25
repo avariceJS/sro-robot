@@ -34,6 +34,32 @@ class RunWorkerAdmissionTests(unittest.TestCase):
             result = run_worker.main(argv)
         return result, error.getvalue(), schema, redis_from_url, dispose, events
 
+    def test_maintenance_only_recovers_leased_ocr_and_disposes_before_fork(self):
+        worker = MagicMock(spec=run_worker.Worker, _after_id=0)
+        worker.log = MagicMock()
+        with (
+            patch.object(run_worker.RQWorker, "run_maintenance_tasks"),
+            patch.object(run_worker, "require_current_schema"),
+            patch.object(run_worker, "session_scope"),
+            patch.object(run_worker.engine, "dispose") as dispose,
+            patch.object(run_worker.settings, "ocr_task_leases_enabled", True),
+            patch("app.services.leases.recover_deliveries", side_effect=[42, RuntimeError("private")]) as recover,
+        ):
+            for names in (["sro_preview"], ["ocr", "sro"]):
+                worker.queue_names.return_value = names
+                run_worker.Worker.run_maintenance_tasks(worker)
+            recover.assert_not_called()
+            worker.queue_names.return_value = ["ocr"]
+            run_worker.Worker.run_maintenance_tasks(worker)
+            run_worker.Worker.run_maintenance_tasks(worker)
+            self.assertEqual(worker._after_id, 42)
+            self.assertEqual(recover.call_args.args[1], 42)
+            self.assertEqual(dispose.call_count, 2)
+            self.assertNotIn("private", str(worker.log.warning.call_args))
+            with patch.object(run_worker.settings, "ocr_task_leases_enabled", False):
+                run_worker.Worker.run_maintenance_tasks(worker)
+            self.assertEqual(recover.call_count, 2)
+
     def test_default_single_worker_preserves_worker_path(self):
         with patch("scripts.dev.run_worker.Worker") as worker:
             result, error, schema, redis_from_url, dispose, events = self.invoke(["ocr"])

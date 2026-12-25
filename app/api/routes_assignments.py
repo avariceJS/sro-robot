@@ -1640,9 +1640,9 @@ _ASSIGNMENT_STAGES = {
 }
 _PROGRESS_LABELS = {
     **_ASSIGNMENT_STAGES,
-    "error": "Ошибка",
+    "error": "Проверьте данные",
     "saved": "Сохранено в СРО", "existing": "Уже есть в СРО",
-    "prepared": "Ошибка", "reconcile": "Требует сверки",
+    "prepared": "Бланк создан, сохранение не отправлено", "reconcile": "Требует сверки",
 }
 
 

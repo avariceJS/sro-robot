@@ -62,7 +62,7 @@
         <td role="cell"><div class="kad-destinations">
           {% if act.review %}<a href="{{ review_url }}">{{ 'Продолжить' if act.stage == 'held' else 'Сверить' }}</a>
           {% elif act.firm_lookup %}<a href="{{ review_url }}#sro-preview">Сверить по ИНН</a>
-          {% elif act.stage == 'problem' %}<a href="{{ review_url }}">Разобрать ошибку</a>
+          {% elif act.stage == 'problem' %}<a href="{{ review_url }}">Открыть задание</a>
           {% endif %}
           {% if act.card_id %}<a href="{{ url_for('debtor_card_page', debtor_id=act.card_id) }}">Карточка</a>{% endif %}
           {% if act.assignment_id and not act.review %}<a href="{{ url_for('assignment_page', assignment_id=act.assignment_id) }}">Назначение</a>{% endif %}

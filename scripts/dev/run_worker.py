@@ -14,12 +14,34 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from redis import Redis
 from redis.exceptions import RedisError
-from rq import Queue, Worker
+from rq import Queue, Worker as RQWorker
 from rq.worker_pool import WorkerPool
 
-from app.db.base import engine
+from app.db.base import engine, session_scope
 from app.db.schema import SchemaRevisionUnavailable, require_current_schema_revision
 from app.settings import settings
+
+
+class Worker(RQWorker):
+    """Use RQ maintenance for leased Office OCR, never for browser work."""
+
+    _after_id = 0
+
+    def run_maintenance_tasks(self):
+        super().run_maintenance_tasks()
+        if not settings.ocr_task_leases_enabled or self.queue_names() != ["ocr"]:
+            return
+        from app.services.leases import recover_deliveries
+
+        try:
+            require_current_schema()
+            with session_scope() as db:
+                self._after_id = recover_deliveries(db, self._after_id)
+        except Exception as exc:
+            self.log.warning("OCR delivery check deferred error_type=%s", type(exc).__name__)
+        finally:
+            # RQ forks its next work horse after maintenance.
+            engine.dispose()
 
 
 class WorkerSchemaUnavailable(RuntimeError):
@@ -174,11 +196,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         queues = [Queue(name, connection=connection) for name in args.queues]
         try:
             if args.workers == 1:
-                # Keep the established single-worker path unchanged by default.
                 Worker(queues, connection=connection).work()
             else:
                 pool = WorkerPool(
-                    queues, connection=connection, num_workers=args.workers
+                    queues, connection=connection, num_workers=args.workers, worker_class=Worker
                 )
                 try:
                     pool.start()

@@ -61,7 +61,10 @@ def issues(card: DebtorCard, expected_case: str | None) -> list[str]:
         if not card.address_kind.value or card.address_kind.warning or kinds != {card.address_kind.value}:
             problems.append("kind")
     case = card.case_number.value
-    if not case or card.case_number.warning or (expected_case and case != expected_case) or not _locate_case_number(first, case):
+    verified_short = (case == expected_case and card.case_number.source == "kad_abbreviated_case_caption"
+                      and card.case_number.source_page == 1)
+    if (not case or card.case_number.warning or (expected_case and case != expected_case)
+            or not (verified_short or _locate_case_number(first, case))):
         problems.append("case")
     dates = {entry[0] for entry in _date_candidates(first)}
     if (not card.doc_date.value or card.doc_date.warning or card.doc_date.value not in dates

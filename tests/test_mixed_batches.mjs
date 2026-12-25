@@ -4,7 +4,7 @@ import mixedBatches from "../app/web/static/mixed-batches.js";
 
 test("mixed batch labels expose waiting, failure and preview states", () => {
   assert.equal(mixedBatches.statusText({ status: "recognizing" }), "Распознаётся");
-  assert.equal(mixedBatches.statusText({ status: "failed" }), "Ошибка обработки");
+  assert.equal(mixedBatches.statusText({ status: "failed" }), "Обработка остановлена");
   assert.equal(mixedBatches.statusText({ status: "awaiting_preview" }), "Фотографии заполнены; карточка готова к проверке");
   assert.equal(mixedBatches.statusText({ status: null }), "Файл пока не принят сервером");
 });
@@ -178,4 +178,24 @@ test("slow responses still render when polling ticks during every GET", async ()
   pending[1]("second valid state");
   await done;
   assert.deepEqual(applied, ["first valid state", "second valid state"]);
+});
+
+test("an unconfirmed batch save blocks resubmission even if the list cannot refresh", async () => {
+  const root = {dataset: {batchId: "batch", employee: "7", saveUrl: "/save"}};
+  const payload = {items: [{file_index: 1}, {file_index: 3}]};
+  const results = [{file_index: 1, status: "saved"}, {file_index: 3, status: "save_requested"}];
+  for (const body of [null, {}, {batch_id:"other",results}, {batch_id:"batch",results:results.slice(1)},
+    {batch_id:"batch",results:[results[0], results[0]]}, {batch_id:"batch",results:[results[0], {file_index:3}]}]) {
+    let sends = 0;
+    const response = await mixedBatches.runAction(root, "save", payload, async () => {
+      sends++;
+      if (!body) throw new Error("offline");
+      return {ok:true, json:async () => body};
+    });
+    assert.equal(sends, 1);
+    assert.deepEqual(response.map(row => row.file_index), [1, 3]);
+    assert.ok(response.every(row => mixedBatches.blocksSaveRetry(row.status)));
+  }
+  assert.deepEqual(await mixedBatches.runAction(root, "save", payload,
+    async () => ({ok:true, json:async () => ({batch_id:"batch", results})})), results);
 });

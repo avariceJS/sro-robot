@@ -317,7 +317,7 @@ def _queue_unavailable(exc: QueueUnavailable, request_id: str | None) -> HTTPExc
     )
     return HTTPException(
         status_code=503,
-        detail="Не удалось подтвердить постановку в очередь; задача могла быть поставлена. Повторите действие позже.",
+        detail="Ответ не получен, но задача могла быть поставлена в очередь. Проверьте её состояние перед повтором.",
         headers={"Retry-After": "5"},
     )
 
@@ -1318,6 +1318,9 @@ def render_task_page(request, task, user, db, *, submission_error="", submitted=
             "internal_card_error": internal_card_error,
             "matching_debtor": matching_debtor,
             "kad_failure_message": kad_import.failure_message(task.error) if kad_ocr_failure else None,
+            "kad_notice_only": kad_ocr_failure and task.error == kad_import.CLOSED_NOTICE,
+            "person_duplicate": (direct_retry == "retry" and getattr(task, "browser_decision", "") == "preview_failed" and
+                                 task.error == tasks.SRO_PREVIEW_FAILURE_MESSAGES["person_card_possible_duplicate"]),
             "kad_failure_stage": failure_stage,
             "kad_date_retry_available": kad_date_retry_available and failure_stage in ("problem", "closed"),
             "kad_caption_retry": kad_date_retry_available and task.error == kad_import.ACT_DATE_CAPTION_UNVERIFIED,
@@ -1407,10 +1410,10 @@ async def task_retry_ocr(
     form = await request.form()
     raw_witness = str(form.get("failure_history_id", ""))
     if not re.fullmatch(r"[1-9][0-9]{0,9}", raw_witness):
-        raise HTTPException(status_code=422, detail="Не подтверждена запись ошибки OCR")
+        raise HTTPException(status_code=422, detail="Не удалось подтвердить предыдущую попытку распознавания")
     witness_id = int(raw_witness)
     if witness_id > MAX_DATABASE_ID:
-        raise HTTPException(status_code=422, detail="Некорректная запись ошибки OCR")
+        raise HTTPException(status_code=422, detail="Обновите задание перед повтором распознавания")
     try:
         run, child, intent_id, created = ocr_retries.request_retry(
             db,
@@ -1430,7 +1433,7 @@ async def task_retry_ocr(
         db.rollback()
         raise HTTPException(
             status_code=409,
-            detail="Задание изменилось или указанная ошибка больше не является подтверждённым сбоем OCR.",
+            detail="Задание изменилось. Откройте актуальную версию перед повтором.",
         ) from None
     except ocr_retries.OcrRetryNotEligible:
         db.rollback()

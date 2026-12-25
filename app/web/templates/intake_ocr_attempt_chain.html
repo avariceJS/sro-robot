@@ -17,7 +17,7 @@
     {% if attempt.requested_by %}<span> · повтор запросил {{ attempt.requested_by.full_name or attempt.requested_by.login }}</span>{% endif %}
     <p><a href="{{ url_for('task_page', task_id=attempt.task.id) }}">Открыть задание и сверить источник</a></p>
     {% if attempt.retry_context and attempt.retry_context.eligible %}
-    <p>При повторе сервер отправит в DeepSeek текст или исходный документ. Система создаст связанное задание и сохранит исходную ошибку и историю.</p>
+    <p>При повторе сервер отправит в DeepSeek текст или исходный документ. Система создаст связанное задание и сохранит историю предыдущих попыток.</p>
     <form method="post" action="{{ url_for('task_retry_ocr', task_id=attempt.task.id) }}">
       <input type="hidden" name="failure_history_id" value="{{ attempt.retry_context.failure_history_id }}">
       <button class="btn" data-variant="primary" type="submit">Повторить OCR для задания №{{ attempt.task.id }}</button>
@@ -25,7 +25,7 @@
     {% elif attempt.outgoing_child_id %}
     <p>Для этой попытки уже есть связанное следующее задание №{{ attempt.outgoing_child_id }}.</p>
     {% elif attempt.task.status.value == "failed" %}
-    <p class="muted">Повтор не предложен: система не подтвердила безопасную связь ошибки с исходным поступлением.</p>
+    <p class="muted">Не удалось подтвердить исходный файл для повтора. Откройте задание и сверьте документ.</p>
     {% endif %}
   </li>
   {% endfor %}

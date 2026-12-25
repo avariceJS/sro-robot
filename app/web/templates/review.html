@@ -140,7 +140,7 @@
   <p>Это отдельная попытка распознавания исходного документа <strong>{{ ocr_retry_context.source_item.filename }}</strong>. Новая загрузка не создавалась.</p>
   {% if ocr_retry_context.source_item.received_by %}<p>Первоначально принял: {{ ocr_retry_context.source_item.received_by.full_name or ocr_retry_context.source_item.received_by.login }}.</p>{% endif %}
   {% if ocr_retry_context.incoming_requested_by %}<p>Эту попытку инициировал: {{ ocr_retry_context.incoming_requested_by.full_name or ocr_retry_context.incoming_requested_by.login }}.</p>{% endif %}
-  <a href="{{ url_for('task_page', task_id=ocr_retry_context.incoming_run.parent_task_id) }}">Открыть предыдущее задание с ошибкой</a>
+  <a href="{{ url_for('task_page', task_id=ocr_retry_context.incoming_run.parent_task_id) }}">Открыть предыдущую попытку</a>
 </div>
 {% endif %}
 {% if ocr_retry_context.outgoing_run %}
@@ -154,13 +154,13 @@
 <p><a href="{{ url_for('intake_ocr_attempt_chain_page', operation_id=ocr_retry_context.source_operation.id, item_id=ocr_retry_context.source_item.id) }}">Открыть общую историю попыток OCR этого поступления</a></p>
 {% endif %}
 {% if ocr_retry_notice == "queued" %}
-<p class="panel" role="status">Новая попытка OCR подтверждена в очереди.</p>
+<p class="panel" role="status">Документ в очереди на повторное распознавание.</p>
 {% elif ocr_retry_notice == "pending" %}
-<p class="panel field-warning" role="status">Новая попытка и её доставка сохранены. Очередь пока не подтвердила запуск; система восстановит доставку автоматически.</p>
+<p class="panel field-warning" role="status">Запрос сохранён. Ждём начала обработки. Ещё раз отправлять файл не нужно.</p>
 {% elif ocr_retry_notice == "started" %}
 <p class="panel" role="status">Эта попытка уже обрабатывается.</p>
 {% elif ocr_retry_notice == "existing" %}
-<p class="panel" role="status">Открыта ранее созданная попытка OCR.</p>
+<p class="panel" role="status">Открыта предыдущая попытка распознавания.</p>
 {% endif %}
 {% if test_record %}<div class="notice info"><a href="{{ test_record }}">Открыть карточку в тестовом СРОАрбитре →</a></div>{% endif %}
 {% if kad_notice %}{% include "_kad_notice.html" %}{% endif %}
@@ -186,7 +186,10 @@
   {% elif kad_date_retry_notice == 'conflict' %}<p class="field-warning">Проверьте последнее задание по этому PDF в <a href="{{ url_for('intake_history_page') }}">журнале загрузок</a>.</p>
   {% elif kad_date_retry_notice == 'unavailable' %}<p class="field-warning">Повторная сверка этого задания недоступна.</p>
   {% endif %}
-  {% if kad_date_retry_available %}
+  {% if kad_notice_only %}
+  <p>Если у вас есть полный акт, загрузите его отдельно. Повторная обработка уведомления не даст данных для карточки.</p>
+  <a class="btn" data-variant="primary" href="{{ url_for('tasks_page').include_query_params(registry='mixed') }}#document-upload">Загрузить полный акт</a>
+  {% elif kad_date_retry_available %}
   <form class="actions" method="post" action="{{ url_for('check_stored_kad_date', task_id=task.id).include_query_params(**kad_registry_query) }}">
     <input type="hidden" name="employee" value="{{ user.id }}">
     <label for="stored-kad-act-date">Дата с первой страницы PDF</label>
@@ -215,13 +218,13 @@
   {% if kad_failure_stage == 'problem' %}
   <form method="post" action="{{ url_for('close_kad_error', task_id=task.id) }}">
     <input type="hidden" name="employee" value="{{ user.id }}">
-    <button class="btn" data-variant="outline" type="submit">Закрыть ошибку</button>
+    <button class="btn" data-variant="outline" type="submit">Убрать из очереди</button>
     <p class="muted">Задание перейдёт в «Закрыты» только у вас. Там можно вернуться к нему позже.</p>
   </form>
-  {% else %}<p class="notice info">Вы закрыли эту ошибку. Задание осталось в истории.</p>{% endif %}
+  {% else %}<p class="notice info">Задание убрано из очереди и доступно в истории.</p>{% endif %}
   {% endif %}
   {% else %}
-  <p>Документ не обработан. Остальные документы партии продолжают обрабатываться.</p>
+  <p>Не удалось прочитать документ. Это не мешает обработке остальных файлов.</p>
   {% if ocr_retry_context.eligible %}
   <p>При повторе сервер отправит в DeepSeek текст или исходный документ <strong>{{ ocr_retry_context.source_item.filename }}</strong>. В новое связанное задание не переносятся распознанные значения, подтверждения и действия СРО. Поля потребуется проверить заново.</p>
   <form method="post" action="{{ url_for('task_retry_ocr', task_id=task.id).include_query_params(**({'registry': request.query_params.get('registry')} if request.query_params.get('registry') else {})) }}">
@@ -229,7 +232,7 @@
     <button class="btn" data-variant="primary" type="submit">Повторить распознавание исходного документа</button>
   </form>
   {% else %}
-  <p>Для этого задания система не подтвердила безопасную повторную попытку OCR. Если нужен разбор исправленного файла, начните новую загрузку; исходная ошибка останется в истории.</p>
+  <p>Повтор недоступен. Если у вас есть исправленный файл, загрузите его отдельно. Эта попытка останется в истории.</p>
   <a class="btn" data-variant="outline" href="{{ url_for('tasks_page').include_query_params(registry='mixed') }}#document-upload">Открыть новую загрузку</a>
   {% endif %}
   {% endif %}
@@ -326,13 +329,20 @@
     {% if direct_retry == 'reconcile' %}
     <p>Сохранение не начиналось. Не удалось установить, открывался ли пустой бланк. Проверьте реестр СРОАрбитра перед повтором.</p>
     <label><input type="checkbox" name="reconciled" value="1" required> Я проверил, что в СРОАрбитре не осталось карточки или пустого бланка от этой попытки.</label>
+    {% elif person_duplicate %}
+    <p>В СРОАрбитре есть похожие карточки. Новая карточка не создавалась. Сверьте ФИО, дату рождения и ИНН.</p>
+    <a class="btn" data-variant="primary" href="https://sroarbitr.sro-service.ru/register/person_list.aspx" target="_blank" rel="noopener noreferrer">Открыть реестр физлиц</a>
     {% elif direct_retry == 'expired' %}
     <p>Робот не принял команду вовремя. Данные сверки сохранены.</p>
     {% else %}
     <p>Новый бланк не открывался. Данные сверки сохранены.</p>
     {% endif %}
+    {% if person_duplicate %}<p>Если совпадений нет, можно снова проверить и сохранить карточку.</p>
+    <button type="submit" class="btn" data-variant="outline">Проверить и сохранить в СРО</button>
+    {% else %}
     <p>При повторе робот заново проверит дубли и сохранит карточку в СРОАрбитре.</p>
     <button type="submit" class="btn" data-variant="primary">Попробовать снова</button>
+    {% endif %}
     {% endif %}
   </form>
   {% elif submission %}<p>Проверьте состояние карточки в СРОАрбитре. Повторная отправка остановлена.</p>
@@ -520,7 +530,7 @@
       {% elif task.browser_decision == 'closed' %}{% if address_saved %}Сверка завершена. Основная форма закрыта без сохранения.{% else %}Форма закрыта без сохранения.{% endif %}
       {% elif task.browser_decision == 'close' %}{% if address_saved %}Завершаем сверку основной формы.{% else %}Команда закрыть форму принята. Ожидаем завершения.{% endif %}
       {% elif task.browser_decision == 'expired' %}{% if address_saved %}Время сверки основной формы истекло.{% else %}Время просмотра истекло. Команда на сохранение не отправлялась.{% endif %}
-      {% elif task.error %}Подготовка остановлена. Проверьте сообщение об ошибке.
+      {% elif task.error %}Подготовка остановлена. Сверьте состояние карточки в СРОАрбитре.
       {% elif task.preview_mode == 'durable_closed' and task.scenario == 'person_card' %}Для физлиц пакетное сохранение отключено. Здесь доступны снимки подготовленной карточки.
       {% elif task.preview_mode == 'durable_closed' and task.owned_add_state == 'bound' %}Техническая карточка уже создана и закрыта; фотографии заполнены. Проверьте роль, каждое предложенное поле и снимки по оригиналу. Нажатие «Сохранить в СРО» подтвердит эту проверку и заполнит ту же карточку без нового Add.
       {% elif recognition_only and manual_sro_preview_enabled %}Проверьте снимки заполненной формы. Сохранение в СРО отключено; закройте форму без сохранения.
@@ -621,7 +631,7 @@
   <section class="review-source panel" aria-labelledby="source-heading">
     <div class="section-heading">
       <h2 id="source-heading">Исходный документ</h2>
-      <a class="review-fields-jump" href="#review-fields">{{ 'Как исправить' if kad_failure_message else 'К распознанным полям' }}</a>
+      <a class="review-fields-jump" href="#review-fields">{{ 'Что делать дальше' if kad_failure_message else 'К распознанным полям' }}</a>
     </div>
     {% if document_preview_kind in ['.pdf', '.jpg', '.jpeg', '.png', '.heic', '.bmp', '.webp', '.tif', '.tiff'] %}
       {% if document_preview_kind == '.pdf' %}
@@ -647,7 +657,7 @@
   {% endif %}
   <section id="review-fields" class="review-fields" aria-labelledby="review-fields-heading" tabindex="-1">
   {% if kad_source and kad_failure_message and task.status == TaskStatus.failed %}
-  <h2 id="review-fields-heading">Не удалось распознать документ</h2>
+  <h2 id="review-fields-heading">{{ 'Нужен полный акт' if kad_notice_only else 'Проверка документа' }}</h2>
   {{ failure_panel }}
   {% else %}
   <h2 id="review-fields-heading">{{ 'Данные при сверке' if source_only else 'Данные должника' if task.scenario in ('person_card', 'entity_review') else 'Распознанные поля' }}</h2>

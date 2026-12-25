@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
 
 const require = createRequire(import.meta.url);
-const { clipboardFiles, folderSelection, readDroppedFolder, chunkFiles, validateFiles, chunkIdempotencyKey, filesFingerprint, resolveBatchKeys, rememberOperation, clearChunkKeys, uploadChunks, transportManifest, uploadTransportChunks, dispatchMixedUploadAccepted } = require(
+const { clipboardFiles, folderSelection, readDroppedFolder, chunkFiles, validateFiles, chunkIdempotencyKey, filesFingerprint, resolveBatchKeys, rememberOperation, clearChunkKeys, uploadChunks, transportManifest, registerTransportBatch, uploadTransportChunks, dispatchMixedUploadAccepted } = require(
   "../app/web/static/upload-batch.js",
 );
 
@@ -888,4 +889,87 @@ test("a folder scan rejects oversize selections and unreadable directories", asy
     readEntries: (_resolve, reject) => reject(new DOMException("Cannot read", "NotReadableError")),
   }) };
   await assert.rejects(() => readDroppedFolder([{ file }, { entry: unreadable }], 10), /Не удалось прочитать все файлы/);
+});
+
+test("interrupted transport reconciles the exact receipt and only replays a confirmed gap once", async () => {
+  const files = [fingerprintable("one.pdf", "one"), fingerprintable("two.pdf", "two")];
+  for (const mode of ["committed", "missing", "unreachable", "other", "lostReceipt", "denied", "persistent", "cooldown", "invalid"]) {
+    const batch = { id: "a".repeat(32), files: await transportManifest(files, webCrypto()),
+      file_count: 2, files_per_chunk: 1, chunks: [
+        {index: 0, accepted: true, operation_id: 5}, {index: 1, accepted: false, operation_id: null},
+      ] };
+    let reads = 0, done = 0;
+    const sends = [];
+    const result = await uploadTransportChunks({
+      endpoint: "https://example.invalid/upload", employee: "7", batch, files,
+      formDataFactory: () => new FakeFormData(), wait: async () => {},
+      onComplete: () => done++,
+      fetchImpl: async (url, opts) => {
+        if (opts.method === "POST") {
+          assert.ok(url.endsWith("/chunks/1"));
+          sends.push(opts.body);
+          if (mode === "denied") return {ok: false, status: 403};
+          if (mode === "cooldown") return {ok: false, status: 503, headers: new Headers({"Retry-After":"60"})};
+          if (mode === "invalid") return {ok: true, json: async () => ({})};
+          if (mode === "committed") return {ok: false, status: 503};
+          if (mode === "missing" && sends.length === 2) {
+            assert.equal(reads, 1);
+            assert.equal(sends[0], opts.body);
+            return {ok:true, json: async () => ({batch_id:batch.id, chunk_index:1, operation_id:6, task_ids:[7]})};
+          }
+          throw new Error("disconnected");
+        }
+        reads++;
+        assert.equal(opts.cache, "no-store");
+        assert.ok(url.endsWith("/upload-batches/" + batch.id));
+        if (mode === "unreachable" || (mode === "committed" && reads === 1)) throw new Error("offline");
+        const state = structuredClone(batch);
+        if (mode === "other") state.files[1].sha256 = "9".repeat(64);
+        if (mode === "lostReceipt") state.chunks[0] = {index:0, accepted:false, operation_id:null};
+        if (mode === "committed" || mode === "lostReceipt") state.chunks[1] = {index:1, accepted:true, operation_id:6};
+        return {ok: true, json: async () => state};
+      },
+    });
+    const success = ["missing","committed"].includes(mode);
+    assert.equal(result.complete, success, mode);
+    assert.equal(result.acceptedFiles, success ? 2 : 1);
+    assert.equal(done, Number(success));
+    assert.equal(batch.chunks[1].operation_id, success ? 6 : null);
+    assert.equal(sends.length, ["missing","persistent"].includes(mode) ? 2 : 1, mode);
+    assert.equal(reads, ({committed:2, persistent:2, unreachable:3, denied:0})[mode] ?? 1);
+  }
+});
+
+test("lost registration is read back by exact employee request and manifest without another POST", async () => {
+  const requestKey = "a".repeat(48);
+  const endpoint = "https://office.test/upload-batches";
+  const digest = createHash("sha256").update("sro-robot/upload-transport-request-key/v1\0")
+    .update(Buffer.from(requestKey, "hex")).digest("hex");
+  const files = [{filename: "sample.pdf", size: 19, sha256: "b".repeat(64)}];
+  const batch = {id: "c".repeat(32), files, file_count: 1, files_per_chunk: 2, request_key_sha256: digest,
+    chunks: [{index: 0, accepted: true, operation_id: 91}]};
+  for (const recovered of [batch, {...batch, files: []}, {...batch, request_key_sha256: "0".repeat(64)},
+    {...batch, chunks: []}, {...batch, files_per_chunk: 1}, null]) {
+    const calls = [];
+    const attempt = registerTransportBatch({
+      endpoint, requestKey, files, filesPerChunk: 2, wait: async () => {},
+      fetchImpl: async (url, options) => {
+        calls.push([options.method || "GET", url]);
+        if (calls.length === 1) throw new TypeError("offline");
+        if (calls.length === 2) return {ok: false, status: 503};
+        return {ok: true, json: async () => ({batches: recovered ? [recovered] : []})};
+      },
+    });
+    if (recovered === batch) assert.equal(await attempt, batch);
+    else await assert.rejects(attempt, /историю загрузок/);
+    const lookup = ["GET", endpoint + "?request_key=" + requestKey];
+    assert.deepEqual(calls, [["POST", endpoint], lookup, lookup]);
+  }
+});
+
+test("an empty receipt list never completes a nonempty resumed upload", async () => {
+  await assert.rejects(uploadTransportChunks({
+    batch: {file_count: 1, files_per_chunk: 2, chunks: []}, files: corpus(1),
+    onComplete: () => assert.fail("missing receipts"),
+  }), /историю загрузок/);
 });

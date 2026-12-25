@@ -7,6 +7,7 @@ import re
 from datetime import date, datetime
 from urllib.parse import urlsplit
 
+from sro_robot.core.deepseek import ClosedHearingNotice, DeepSeekError
 from sro_robot.core.extract import ACT_CAPTION_DATE_SOURCE, normalize_document_case_number
 
 SOURCE_KEY = "_kad_source_v1"
@@ -15,8 +16,11 @@ PDF_DATE_CHECK = "employee_selected_for_pdf_date_check"
 STORED_PDF_DATE_CHECK = "employee_rechecked_stored_pdf"
 ACT_DATE_MISMATCH = "Дата акта в PDF не совпала с запросом КАД. Проверьте дату акта и выбранный документ."
 ACT_DATE_CAPTION_UNVERIFIED = "Не удалось подтвердить номер дела и дату по заголовку на первой странице PDF."
+CLOSED_NOTICE = ClosedHearingNotice.employee_message
+LEGACY_CASE_MESSAGE = "Номер дела в PDF не совпал с запросом КАД. Проверьте выбранный судебный акт."
 MISMATCH_MESSAGES = {
-    "case": "Номер дела в PDF не совпал с запросом КАД. Проверьте выбранный судебный акт.",
+    "case": "В акте распознан другой номер дела. Сверьте его с номером из КАД.",
+    "case missing": "Не удалось прочитать номер дела на первой странице.",
     "act date": ACT_DATE_MISMATCH,
     "act date caption": ACT_DATE_CAPTION_UNVERIFIED,
 }
@@ -25,9 +29,15 @@ UUID = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
 
 def failure_message(error: str | None) -> str:
     """Only operator-safe explanations can reach the queue and review."""
+    if error == LEGACY_CASE_MESSAGE:
+        return "Номер дела не подтверждён. Сверьте первую страницу с номером из КАД."
+    if error in (CLOSED_NOTICE, DeepSeekError.employee_message):
+        return error
+    if error and error.startswith("DeepSeek не смог обработать документ"):
+        return "Сервис распознавания не вернул данные. Проверьте, есть ли в файле текст акта."
     if error in MISMATCH_MESSAGES.values():
         return error
-    if error and ("Timeout" in error or "Deadline" in error):
+    if error and ("Timeout" in error or "Deadline" in error or "ограничение времени" in error):
         return "Не хватило времени на распознавание PDF. Попробуйте ещё раз."
     return "Не удалось извлечь данные из PDF. Проверьте, что документ открывается и текст читается."
 
@@ -168,7 +178,9 @@ def check_case(source: dict | None, card) -> None:
     verify_pdf_date = requires_pdf_date_check(validated)
     case = getattr(card, "case_number", None)
     actual = getattr(case, "value", None)
-    if not actual or normalize_document_case_number(str(actual)) != expected:
+    if not actual:
+        raise KadDocumentMismatch("case missing")
+    if normalize_document_case_number(str(actual)) != expected:
         raise KadDocumentMismatch("case")
 
     requested_date = validated.get("actDate")

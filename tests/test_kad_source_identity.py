@@ -935,6 +935,64 @@ class KadSourceIdentityPostgreSQLTests(unittest.TestCase):
             self.assertEqual((result.status, result.version), ("ready_for_review", draft_version + 1))
             self.assertEqual(result.values["outgoing_debtor_card_id"], str(card_id))
 
+    def test_closed_notice_offers_full_act_and_blocks_useless_stored_retry(self):
+        owner = self.users[0]
+        task_id = self.create_run(owner, "a" * 48, self.source())
+        with session_scope() as db:
+            self.assertTrue(leases.fail_ocr(db, leases.claim_ocr(db, task_id), "ClosedHearingNotice",
+                                            employee_message=kad_import.CLOSED_NOTICE))
+        actor = SimpleNamespace(id=owner, full_name="Synthetic", is_active=True, sro_login="")
+        url = f"/tasks/{task_id}"
+        with (patch.dict(app.dependency_overrides, {current_user: lambda: actor}),
+              TestClient(app, follow_redirects=False, headers={"Origin": "http://testserver"}) as client,
+              patch("app.api.routes_kad_import.read_document") as read):
+            self.assertIn("Закрытое заседание", client.get("/intake-history?source=kad&view=problem").text)
+            page = client.get(url).text
+            self.assertIn("Загрузить полный акт", page)
+            self.assertNotIn("Распознать этот PDF заново", page)
+            self.assertNotIn("ошибк", page.lower())
+            self.assertIn("unavailable", client.post(url + "/retry-kad-pdf", data={"employee": owner}).headers["location"])
+            read.assert_not_called()
+
+    def test_recovery_rechecks_receipts_queue_leases_and_backoff(self):
+        from app.db.models import JobOutbox, TaskLease
+        from app.services import outbox
+        from app.workers import queues
+
+        ids = [self.create_run(self.users[0], str(i) * 48, self.source(str(uuid.uuid4()))) for i in range(8)]
+        lost, active, running, crashed, delayed, ready, terminal, tampered = ids
+        with session_scope() as db:
+            now = db.scalar(select(func.clock_timestamp()))
+            for task_id in ids:
+                db.get(Task, task_id).created_at = now - timedelta(minutes=5)
+            for task_id in (running, crashed, terminal):
+                claim = leases.claim_ocr(db, task_id)
+                self.assertIsNotNone(claim)
+            self.assertTrue(leases.fail_ocr(db, claim, "synthetic"))
+            db.get(TaskLease, crashed).lease_until = now - timedelta(seconds=1)
+            for task_id in (terminal, delayed, ready):
+                intent = outbox.create_intake_intent(
+                    db, task_id=task_id, operation_id=db.get(Task, task_id).intake_operation_id, job_kind="ocr")
+                if task_id == delayed:
+                    db.get(JobOutbox, intent).available_at = now + timedelta(minutes=5)
+            task = db.get(Task, tampered)
+            task.recognized = {kad_import.SOURCE_KEY: {**task.recognized[kad_import.SOURCE_KEY], "sha256": "a" * 64}}
+        with (patch.object(queues, "active_ocr_task_ids", return_value={active}) as check,
+              patch.object(queues, "enqueue_recognize") as enqueue, session_scope() as db):
+            check.side_effect = queues.QueueUnavailable("offline")
+            with self.assertRaises(queues.QueueUnavailable):
+                leases.recover_deliveries(db, lost - 1)
+            enqueue.assert_not_called()
+            check.side_effect = None
+            leases.recover_deliveries(db, lost - 1)
+            self.assertCountEqual([call.args[0] for call in enqueue.call_args_list], [lost, crashed, ready])
+            self.assertIsNone(db.get(JobOutbox, intent))
+            self.assertEqual(list(db.scalars(select(JobOutbox.task_id).where(
+                JobOutbox.task_id.in_(ids)))), [delayed])
+            self.assertEqual(db.get(Task, terminal).status, TaskStatus.failed)
+            self.assertEqual(leases.claim_ocr(db, crashed).attempt, 2)
+            self.assertIsNone(leases.claim_ocr(db, crashed))
+
     def test_current_kad_helper_ocr_claims_shared_upload_origin_in_both_worker_modes(self) -> None:
         with session_scope() as db:
             db.get(Document, self.document_id).source = IntakeSource.upload
@@ -1202,7 +1260,7 @@ class KadSourceIdentityPostgreSQLTests(unittest.TestCase):
               patch("app.api.routes_kad_import.read_document") as read,
               patch("app.services.outbox.dispatch_required")):
             queue = client.get("/intake-history?source=kad&view=problem").text
-            self.assertIn("Разобрать ошибку", queue)
+            self.assertIn("Открыть задание", queue)
             self.assertNotIn(kad_import.MISMATCH_MESSAGES["case"], queue)
             page = client.get(url).text
             self.assertIn(kad_import.MISMATCH_MESSAGES["case"], page)
@@ -1269,7 +1327,7 @@ class KadSourceIdentityPostgreSQLTests(unittest.TestCase):
             for _ in range(2):
                 result = client.post(url + "/close-kad-error", data={"employee": actor.id})
                 self.assertEqual(result.status_code, 303)
-            self.assertIn("Ошибка закрыта", client.get(result.headers["location"]).text)
+            self.assertIn("Задание закрыто", client.get(result.headers["location"]).text)
             self.assertIn("Закрыто сотрудником", client.get("/intake-history?source=kad&view=closed").text)
             self.assertIn("Распознать этот PDF заново", client.get(url).text)
         with session_scope() as db:

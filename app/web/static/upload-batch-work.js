@@ -40,7 +40,7 @@
       });
       if (!response.ok) {
         const data = await response.json().catch(() => ({}));
-        throw new Error(data.detail || `Ошибка ${response.status}`);
+        throw new Error(data.detail || "Не удалось начать обработку");
       }
       const data = await response.json();
       sessionStorage.removeItem(storageKey);

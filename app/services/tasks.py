@@ -2567,7 +2567,7 @@ def status_labels(db: Session, task_rows: list[Task]) -> dict[int, str]:
                                    else "сверка организации по ИНН")
                 continue
             labels[task.id] = (
-                "ошибка формы СРО; требуется проверка"
+                "сверьте карточку в СРО"
                 if getattr(task, "browser_decision", "") == "preview_failed"
                 else "подготовка формы СРО"
             )
@@ -2589,7 +2589,7 @@ def status_labels(db: Session, task_rows: list[Task]) -> dict[int, str]:
             elif task.browser_decision == "save_unknown":
                 labels[task.id] = "результат сохранения неизвестен; требуется сверка"
             elif task.browser_decision == "preview_failed":
-                labels[task.id] = "ошибка формы СРО; требуется проверка"
+                labels[task.id] = "сверьте карточку в СРО"
             elif task.browser_decision == "expired":
                 labels[task.id] = "время ожидания решения истекло"
             else:

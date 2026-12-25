@@ -19,7 +19,7 @@ from ..db.models import IntakeOperation, IntakeSource, KadFailureClosure, Task, 
 from ..observability import request_id_from_scope
 from ..services import outbox, tasks
 from ..services.artifacts import read_document
-from ..services.kad_import import ACT_DATE_CAPTION_UNVERIFIED, OFFICE_INSPECTION, SOURCE_KEY, STORED_PDF_DATE_CHECK, validate_source
+from ..services.kad_import import CLOSED_NOTICE, ACT_DATE_CAPTION_UNVERIFIED, OFFICE_INSPECTION, SOURCE_KEY, STORED_PDF_DATE_CHECK, validate_source
 from ..services import bulk, kad_excel, kad_operations, kad_queue, kad_review
 from ..settings import settings
 from ..workers.queues import QueueUnavailable
@@ -296,7 +296,7 @@ def retry_kad_pdf(request: Request, task_id: DatabaseId, user: User = Depends(_f
                   db: Session = Depends(get_session)):
     task = _stored_retry_task(db, user, task_id)
     prior = kad_operations.stored_failure_source(task)
-    if not prior or kad_operations.stored_date_retry_source(task):
+    if not prior or task.error == CLOSED_NOTICE or kad_operations.stored_date_retry_source(task):
         return RedirectResponse(f"/tasks/{task_id}?kad_date_retry=unavailable", status_code=303)
     material = f"sro-robot/stored-kad-retry/v1:{user.id}:{task.id}"
     source = {**prior, "requestId": str(uuid5(NAMESPACE_URL, material))}

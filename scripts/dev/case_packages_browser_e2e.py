@@ -2974,11 +2974,18 @@ def main() -> int:
             expect(upload_options.locator(".upload-reprocess-active")).to_be_visible()
             page.evaluate("""() => {
               const originalFetch = window.fetch.bind(window);
-              let lostRegistration = false;
+              window.__loseNextRegistration = true;
               window.fetch = (input, init) => {
                 const url = new URL(typeof input === "string" ? input : input.url, location.href);
-                if (!lostRegistration && url.pathname === "/upload-batches" && init?.method === "POST") {
-                  lostRegistration = true;
+                // Force the manual fallback only when the automatic read also fails.
+                if (window.__lostUploadRegistration && !window.__registrationReadBack &&
+                    url.pathname === "/upload-batches" && url.searchParams.has("request_key")) {
+                  window.__registrationReadBack = url.searchParams.get("request_key");
+                  return Promise.resolve(new Response("", {status: 503, headers: {"Retry-After": "30"}}));
+                }
+                if (window.__loseNextRegistration && url.pathname === "/upload-batches" && init?.method === "POST") {
+                  window.__loseNextRegistration = false;
+                  window.__registrationKey = JSON.parse(init.body).request_key;
                   return originalFetch(input, init).then(async (response) => {
                     window.__lostUploadRegistration = await response.clone().json();
                     throw new Error("synthetic lost registration acknowledgement");
@@ -2989,8 +2996,10 @@ def main() -> int:
             }""")
             page.get_by_role("button", name="Загрузить").click()
             expect(page.locator("#document-upload-status")).to_contain_text(
-                "synthetic lost registration acknowledgement", timeout=30000
+                "Не удалось подтвердить загрузку", timeout=30000
             )
+            if not page.evaluate("!!window.__registrationKey && window.__registrationKey === window.__registrationReadBack"):
+                raise AssertionError("The interrupted registration did not check its original key")
             lost_registration_id = page.evaluate("window.__lostUploadRegistration.id")
             lost_registration_button = page.locator(f'button[data-resume-batch="{lost_registration_id}"]')
             expect(lost_registration_button).to_be_visible()
@@ -3019,7 +3028,7 @@ def main() -> int:
                         UploadTransportChunkReceipt.batch_id.in_(fresh_batch_ids)
                     )
                 ) or 0)
-            if (len(new_run_operation_ids) != 1 or len(fresh_batch_ids) != 1
+            if (len(new_run_operation_ids) != 1 or fresh_batch_ids != {lost_registration_id}
                     or fresh_batch_ids.intersection(registered_batches["raceIds"])
                     or fresh_receipt_count != 1):
                 raise AssertionError("Resuming an interrupted explicit run did not preserve its exact batch receipt")
@@ -3048,6 +3057,9 @@ def main() -> int:
                     or post_new_run_receipt_count != fresh_receipt_count
                     or post_new_run_task_count != 1):
                 raise AssertionError("An ordinary repeat after explicit-run recovery did not replay the recovered batch")
+            # Lose only the POST response this time. The read should recover
+            # the new registration and finish the transfer without another click.
+            page.evaluate("window.__loseNextRegistration = true")
             page.locator('input[name="new_processing_run"]').check()
             page.get_by_role("button", name="Загрузить").click()
             expect(page.locator("#document-upload-status")).to_contain_text(
@@ -3064,7 +3076,8 @@ def main() -> int:
                         UploadTransportChunkReceipt.operation_id.in_(next_new_run_operation_ids)
                     ).distinct()
                 ))
-            if (len(next_new_run_batch_ids) != 1 or next_new_run_batch_ids == fresh_batch_ids
+            automatic_id = page.evaluate("window.__lostUploadRegistration.id")
+            if (next_new_run_batch_ids != {automatic_id} or next_new_run_batch_ids == fresh_batch_ids
                     or next_new_run_operation_ids == new_run_operation_ids):
                 raise AssertionError("A later intentional new run reused the recovered completed batch")
             page.locator('input[name="new_processing_run"]').uncheck()

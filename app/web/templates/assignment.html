@@ -84,6 +84,7 @@
       <div class="assignment-sro-actions">
         <button class="btn" data-variant="primary" type="button" id="assignment-bind"
                 data-employee="{{ user.id }}" data-state="{{ state }}"{% if verified or state == 'reconcile' %} hidden{% endif %}
+                data-receipt="{{ url_for('assignment_forms_progress', assignment_id=draft.id) }}?employee={{ user.id }}&amp;version={{ draft.version }}&amp;card_version={{ draft.debtor_card.version }}"
                 data-url="{{ url_for('assignment_bindings', assignment_id=draft.id) }}">Сохранить назначение в СРО</button>
         <button class="btn" data-variant="outline" type="button" id="assignment-verify-save">Сверить сохранение</button>
         <span class="muted">{{ 'Без публикации' if draft.values.get('publication') == '0' else 'С публикацией' }}</span>

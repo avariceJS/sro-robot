@@ -392,6 +392,67 @@ class DeepSeekRecognitionTests(unittest.TestCase):
         self.assertEqual(card.case_number.value, expected)
         self.assertEqual(card.raw_text[card.case_number.source_start:card.case_number.source_end], short)
 
+    def test_signed_kad_notice_stops_before_remote_or_raster_work(self):
+        notice = ("100_9999\nСудебный акт принят в закрытом судебном заседании\n"
+                  "Электронная подпись действительна. Учебный сертификат. " + "Учебное поле. " * 6)
+        with (
+            patch.object(ocr, "_pdf_page_metadata", return_value=(1, [])),
+            patch.object(ocr, "pdf_text_layer", return_value=notice + "\f"),
+            patch.object(self.remote, "_post") as post,
+            self.assertRaises(deepseek.ClosedHearingNotice) as error,
+        ):
+            self.remote.parse(Path("synthetic.pdf"), **LIMITS, expected_kad_case=CASE_NUMBER)
+        post.assert_not_called()
+        self.assertEqual(kad_import.failure_message(error.exception.employee_message), kad_import.CLOSED_NOTICE)
+        for page in (TEXT + notice, notice + " Дело № " + CASE_NUMBER, notice + " ОПРЕДЕЛИЛ:", TEXT):
+            self.assertFalse(deepseek._signed_notice(page))
+
+    def test_indexed_short_kad_caption_is_bound_only_to_the_selected_native_act(self):
+        short = CASE_NUMBER[:-4] + "26"
+        printed = short + "-125-307 «Ф»"
+        text = TEXT.replace("Дело № " + CASE_NUMBER, "г. Учебный         Дело № " + printed)
+        source = source_payload(selectionReason=kad_import.OFFICE_INSPECTION)
+
+        def read(page, proposal, claimed_page=1):
+            self.fields["case_number"] = {"value": proposal, "quote": printed, "page": claimed_page}
+            with (
+                patch.object(ocr, "_pdf_page_metadata", return_value=(1, [])),
+                patch.object(ocr, "pdf_text_layer", return_value=page + "\f"),
+                patch.object(ocr, "_record_pdf_source_locations"),
+                patch.object(self.remote, "_extract", return_value=self.fields) as request,
+            ):
+                card = self.remote.parse(Path("synthetic.pdf"), **LIMITS, expected_kad_case=CASE_NUMBER)
+            request.assert_called_once()
+            return card
+
+        for value in (short, printed, printed.split()[0], CASE_NUMBER, None):
+            with self.subTest(value=value):
+                card = read(text, value)
+                kad_import.check_case(source, card)
+                self.assertEqual(card.case_number.source, "kad_abbreviated_case_caption")
+                self.assertEqual(card.raw_text[card.case_number.source_start:card.case_number.source_end], short)
+                self.assertEqual(card.doc_date.source, ACT_CAPTION_DATE_SOURCE)
+                self.assertEqual(automatic_preparation_reason(card), "debtor_role_uncertain")
+                self.assertNotIn("case", card.review_check["issues"])
+        for page, value in (
+            (text, "А40-12345/26"), (text, printed.replace("307", "308")),
+            (text.replace(short, "А40-12345/26"), short),
+            (text.replace(short, "А40-12345/26"), CASE_NUMBER),
+            (text.replace(printed, printed + "/1"), short),
+            (text.replace(printed, printed + " А40-987/26"), None),
+            (text.replace("ОПРЕДЕЛЕНИЕ", "Приложение"), None),
+            (text.replace("10.02.2026", "10.02.2024"), short),
+            (text.replace("10.02.2026", "Дата получения:\n10.02.2026"), None),
+            (text.replace("г. Учебный", "Дело № А123-174/2026\nг. Учебный"), short),
+            (text.replace("10.02.2026", "10.02.2026 11.02.2026"), short),
+        ):
+            with self.subTest(page=page, value=value), self.assertRaises(kad_import.KadDocumentMismatch):
+                kad_import.check_case(source, read(page, value))
+
+        for invalid_page in (True, 2):
+            with self.subTest(claimed_page=invalid_page):
+                self.assertFalse(read(text, printed, invalid_page).case_number.value)
+
     def test_nonstandard_values_remain_visible_without_certifying_identifiers(self):
         data = fields(last_name=("Де Тест", "Де Тест"), inn=("990000000041?", "990000000041?"),
                       doc_date=("май 2026", "май 2026"))

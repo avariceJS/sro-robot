@@ -2466,6 +2466,7 @@ _DETERMINATION_OPENING_SUBTITLE = re.compile(
     rf"[ \t]*(?:\r?\n\s*(?i:г\.|с\.|п\.|пос\.)[ \t]*{_CAPTION_PLACE_NAME})?[ \t\r\n]*",
 )
 _KAD_ABBREVIATED_CASE_TOKEN = r"[АA][ \t]?\d{1,2}[ \t]?[-–—][ \t]?\d{1,7}[ \t]?/[ \t]?\d{2}"
+_KAD_SHORT_DOCKET_SUFFIX = re.compile(r"-[0-9]{1,3}-[0-9]{1,3}[ \t]*«[А-ЯЁ]»[ \t\r]*")
 _KAD_ABBREVIATED_CASE_LABEL = re.compile(
     rf"\bдело[ \t]+[№N][ \t]*(?P<value>{_KAD_ABBREVIATED_CASE_TOKEN})\b", re.I,
 )
@@ -2796,6 +2797,13 @@ def _printed_issue_caption(
     case_suffix = header[case.end():case_line_end]
     docket_suffix = _DECISION_DOCKET_SUFFIX if decision else _DETERMINATION_DOCKET_SUFFIX
     has_sub_docket = (additional_dates or require_docket_suffix) and docket_suffix.fullmatch(case_suffix)
+    if (abbreviated_case and determination and not additional_dates and not joint_row
+            and case_line_end < date_line_start):
+        # The two registry indices and quoted letter are not part of the KAD number.
+        # Never strip them globally or accept an arbitrary trailing reference.
+        has_sub_docket = (not header[title.end():case_line_start].strip()
+                          and not header[case_line_end:date_line_start].strip()
+                          and _KAD_SHORT_DOCKET_SUFFIX.fullmatch(case_suffix))
     if separate_disposition and has_sub_docket:
         return None
     if require_docket_suffix and (not decision or not standalone_decision_date or not has_sub_docket):

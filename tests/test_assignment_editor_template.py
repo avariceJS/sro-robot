@@ -104,7 +104,7 @@ class AssignmentEditorTemplateTests(unittest.TestCase):
         draft = SimpleNamespace(
             id=91, status="ready_for_review", version=2, source_role="debtor", source_task_id=None,
             debtor_card_id=17, debtor_card=SimpleNamespace(
-                id=17, display_name="Должник Тестовый", entity_kind="person", source_task_id=None,
+                id=17, version=4, display_name="Должник Тестовый", entity_kind="person", source_task_id=None,
             ),
             case_number="А40-123/2099", values={"workflow_mode": "refusal", "case_date": "09.12.2099"},
         )
@@ -210,6 +210,35 @@ class AssignmentEditorTemplateTests(unittest.TestCase):
             self.assertIsNone(conflict.get_attribute("href"))
             expect(save).to_be_hidden()
             browser.close()
+
+    def test_lost_submit_response_reads_only_local_versioned_receipt(self):
+        _, scope, rendered = self.ready_editor()
+        calls = []
+        url = "https://sroarbitr.sro-service.ru/register/assignment_card.aspx?id=11111111-1111-1111-1111-111111111111"
+        def respond(route):
+            request = route.request
+            if request.url.endswith("/assignment"):
+                return route.fulfill(content_type="text/html; charset=utf-8", body=rendered)
+            if request.url.endswith("/assignment_bindings"):
+                calls.append(request.post_data_json)
+                return route.abort()
+            if "/assignment_forms_progress?" in request.url:
+                calls.append((request.method, request.url.split("?")[1]))
+                return route.fulfill(json={"result": "saved", "url": url})
+            route.abort()
+
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch()
+            page = browser.new_page(offline=True, service_workers="block")
+            page.route("**/*", respond)
+            page.goto("http://127.0.0.1/assignment")
+            page.add_script_tag(path=Path("app/web/static/staff-controls.js"))
+            page.locator("#assignment-bind").click()
+            expect(page.locator("#assignment-sro-record")).to_have_attribute("href", url)
+            expect(page.locator("#assignment-bind")).to_be_hidden()
+            browser.close()
+        self.assertEqual(calls, [{"scope": scope, "action": "submit", "token": "", "employee": 7},
+                                 ("GET", "employee=7&version=2&card_version=4")])
 
     def test_staff_can_repeat_a_read_only_save_check_after_reopening(self):
         draft, scope, rendered = self.ready_editor()

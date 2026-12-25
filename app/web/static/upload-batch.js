@@ -153,24 +153,81 @@
     }));
   }
 
+  async function requestKeyDigest(requestKey) {
+    const prefix = new TextEncoder().encode("sro-robot/upload-transport-request-key/v1\0");
+    const rawKey = Uint8Array.from(requestKey.match(/.{2}/g), (byte) => Number.parseInt(byte, 16));
+    const bytes = new Uint8Array(prefix.length + rawKey.length);
+    bytes.set(prefix);
+    bytes.set(rawKey, prefix.length);
+    const digest = await root.crypto.subtle.digest("SHA-256", bytes);
+    return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+  }
+
+  const checkBatchMessage = "Не удалось подтвердить загрузку. Откройте историю загрузок, чтобы проверить, какие файлы приняты.";
+
+  async function readTransport(url, fetchImpl, wait = ms => new Promise(resolve => setTimeout(resolve, ms)), allowMissing = false) {
+    for (const delay of [0, 750, 2500]) {
+      if (delay) await wait(delay);
+      try {
+        const response = await fetchImpl(url, {
+          credentials: "same-origin", cache: "no-store", redirect: "error",
+          headers: { Accept: "application/json" }, signal: AbortSignal.timeout(10000),
+        });
+        if (response.redirected) break;
+        if (response.ok) return await response.json();
+        if (allowMissing && response.status === 404) return null;
+        if ((response.status < 500 && response.status !== 408) || response.headers?.get("Retry-After")) break;
+      } catch (_) { /* A read is safe to repeat after a disconnect. */ }
+    }
+    throw new Error(checkBatchMessage);
+  }
+
+  async function lookupTransport(options) {
+    const result = await readTransport(
+      options.endpoint + "?request_key=" + options.requestKey, options.fetchImpl, options.wait,
+    );
+    if (!Array.isArray(result?.batches) || result.batches.length > 1) throw new Error(checkBatchMessage);
+    if (!result.batches.length) return null;
+    return verifyManifest(result.batches[0], options);
+  }
+
+  async function verifyManifest(batch, options) {
+    const size = batch?.files_per_chunk;
+    if (!/^[0-9a-f]{32}$/.test(batch?.id || "") || !Number.isSafeInteger(size) || size < 1
+        || (options.id ? batch.id !== options.id : batch.request_key_sha256 !== await requestKeyDigest(options.requestKey))
+        || batch.file_count !== options.files.length || JSON.stringify(batch.files) !== JSON.stringify(options.files)
+        || !Array.isArray(batch.chunks) || batch.chunks.length !== Math.ceil(batch.file_count / size)
+        || !batch.chunks.every((part, i) => part?.index === i && (part.accepted === true
+          ? Number.isSafeInteger(part.operation_id) && part.operation_id > 0
+          : part.accepted === false && part.operation_id === null))) throw new Error(checkBatchMessage);
+    return batch;
+  }
+
   async function registerTransportBatch(options) {
     const headers = { Accept: "application/json", "Content-Type": "application/json" };
     if (options.employee) headers["X-Office-Employee"] = options.employee;
-    const response = await options.fetchImpl(options.endpoint, {
-      method: "POST",
-      credentials: "same-origin",
-      headers,
-      body: JSON.stringify({
-        request_key: options.requestKey,
-        files_per_chunk: options.filesPerChunk,
-        files: options.files,
-      }),
-    });
-    if (!response.ok) {
-      const payload = await response.json().catch(() => null);
-      throw new Error(payload?.detail || `Не удалось зарегистрировать план загрузки (HTTP ${response.status}).`);
+    let response;
+    try {
+      response = await options.fetchImpl(options.endpoint, {
+        method: "POST", credentials: "same-origin", redirect: "error",
+        signal: AbortSignal.timeout(30000), headers,
+        body: JSON.stringify({
+          request_key: options.requestKey,
+          files_per_chunk: options.filesPerChunk,
+          files: options.files,
+        }),
+      });
+      if (response.ok) {
+        const batch = await response.json();
+        if (batch?.files_per_chunk === options.filesPerChunk) return await verifyManifest(batch, options);
+      }
+    } catch (_) { /* A registration may have committed before the connection closed. */ }
+    if (response && !response.ok && response.status < 500 && response.status !== 408) {
+      throw new Error((await response.json().catch(() => null))?.detail || checkBatchMessage);
     }
-    return response.json();
+    const batch = await lookupTransport(options);
+    if (!batch || batch.files_per_chunk !== options.filesPerChunk) throw new Error(checkBatchMessage);
+    return batch;
   }
 
   function uploadWithProgress(url, body, xhrFactory, onProgress) {
@@ -178,6 +235,7 @@
       const xhr = xhrFactory();
       xhr.open("POST", url, true);
       xhr.withCredentials = true;
+      xhr.timeout = 300000;
       xhr.setRequestHeader("Accept", "application/json");
       xhr.upload.onprogress = (event) => onProgress?.({
         loaded: event.loaded, total: event.lengthComputable ? event.total : null,
@@ -186,6 +244,7 @@
         ok: xhr.status >= 200 && xhr.status < 300,
         status: xhr.status,
         url: xhr.responseURL || url,
+        headers: { get: (name) => xhr.getResponseHeader?.(name) },
         json: async () => JSON.parse(xhr.responseText),
       });
       xhr.onerror = xhr.onabort = xhr.ontimeout = () => reject(new Error("Upload connection interrupted"));
@@ -202,6 +261,79 @@
       ), 0);
   }
 
+  // A lost POST response can follow a committed intake. Read the exact
+  // receipt before considering one replay of the same immutable chunk.
+  async function readChunkReceipt(options, chunk, completed) {
+    const { batch } = options;
+    if (!batch.files || !options.fetchImpl) return null;
+    options.onRecover?.(completed);
+    for (const delay of [750, 2500, 6000]) {
+      await (options.wait || ((ms) => new Promise(resolve => setTimeout(resolve, ms))))(delay);
+      try {
+        const url = new URL("/upload-batches/" + batch.id, options.endpoint);
+        const response = await options.fetchImpl(url.href, {
+          credentials: "same-origin", cache: "no-store", redirect: "error",
+          headers: { Accept: "application/json" }, signal: AbortSignal.timeout(10000),
+        });
+        if (response.status >= 500) continue;
+        if (!response.ok || response.redirected) return null;
+        const state = await response.json();
+        if (state.id !== batch.id || state.file_count !== batch.file_count
+          || state.files_per_chunk !== batch.files_per_chunk
+          || JSON.stringify(state.files) !== JSON.stringify(batch.files)
+          || !Array.isArray(state.chunks) || state.chunks.length !== batch.chunks.length
+          || !state.chunks.every((part, i) => part.index === i && (!batch.chunks[i].accepted
+            || (part.accepted === true && part.operation_id === batch.chunks[i].operation_id)))) return null;
+        const receipt = state.chunks[chunk.index];
+        if (receipt.accepted === false && receipt.operation_id === null) return false;
+        return receipt.accepted === true && Number.isSafeInteger(receipt.operation_id)
+          && receipt.operation_id > 0 ? receipt.operation_id : null;
+      } catch (_) { /* Only the read can be retried without a receipt. */ }
+    }
+    return null;
+  }
+
+  async function sendTransportChunk(options, chunk, completed, endpoint, formData, fileCount) {
+    const unknown = { complete: false, unknownOutcome: true, acceptedFiles: completed, failedChunk: chunk.index };
+    for (let attempt = 0; attempt < 2; attempt++) {
+      let response;
+      try {
+        const progress = (bytes) => options.onUploadProgress?.({
+          ...bytes, chunkIndex: chunk.index, chunkCount: options.batch.chunks.length,
+          acceptedFiles: completed, totalFiles: options.batch.file_count,
+        });
+        progress({ loaded: 0, total: null });
+        response = options.xhrFactory
+          ? await uploadWithProgress(endpoint.href, formData, options.xhrFactory, progress)
+          : await options.fetchImpl(endpoint.href, {
+            method: "POST", credentials: "same-origin", redirect: "follow",
+            headers: { Accept: "application/json" }, body: formData, signal: AbortSignal.timeout(300000),
+          });
+      } catch (_) { /* Check the receipt below. */ }
+      if (response) {
+        if (response.url && new URL(response.url, endpoint).href !== endpoint.href) return unknown;
+        if (response.ok) {
+          const payload = await response.json().catch(() => null);
+          if (payload?.batch_id === options.batch.id && payload.chunk_index === chunk.index && payload.accepted !== false
+            && Number.isSafeInteger(payload.operation_id) && payload.operation_id > 0
+            && Array.isArray(payload.task_ids) && payload.task_ids.length === fileCount
+            && payload.task_ids.every(id => Number.isSafeInteger(id) && id > 0)) {
+            return { operationId: payload.operation_id };
+          }
+          // A malformed successful response can be reconciled, never replayed.
+        } else if (![408, 500, 502, 503, 504].includes(response.status)) {
+          return { ...unknown, unknownOutcome: response.status >= 500,
+            httpStatus: response.status,
+            ...(response.status === 409 ? { detail: (await response.json().catch(() => null))?.detail } : {}) };
+        }
+      }
+      const receipt = await readChunkReceipt(options, chunk, completed);
+      if (receipt) return { operationId: receipt };
+      if (receipt !== false || response?.ok || response?.headers?.get("Retry-After")) return unknown;
+    }
+    return unknown;
+  }
+
   async function uploadTransportChunks(options) {
     let completed = acceptedFilesInBatch(options.batch);
     for (const chunk of options.batch.chunks) {
@@ -213,52 +345,15 @@
       for (const file of selected) formData.append("files", file, file.name);
       const endpoint = new URL(options.endpoint);
       endpoint.pathname = `${endpoint.pathname.replace(/\/upload\/?$/, "/upload-batches")}/${options.batch.id}/chunks/${chunk.index}`;
-      let response;
-      try {
-        const progress = (bytes) => options.onUploadProgress?.({
-          ...bytes, chunkIndex: chunk.index, chunkCount: options.batch.chunks.length,
-          acceptedFiles: completed, totalFiles: options.batch.file_count,
-        });
-        progress({ loaded: 0, total: null });
-        response = options.xhrFactory
-          ? await uploadWithProgress(endpoint.toString(), formData, options.xhrFactory, progress)
-          : await options.fetchImpl(endpoint.toString(), {
-          method: "POST",
-          credentials: "same-origin",
-          redirect: "follow",
-          headers: { Accept: "application/json" },
-          body: formData,
-        });
-      } catch (_error) {
-        return { complete: false, unknownOutcome: true, acceptedFiles: completed, failedChunk: chunk.index };
-      }
-      const responsePath = new URL(response.url || endpoint.toString(), endpoint.toString()).pathname;
-      if (!response.ok || responsePath !== endpoint.pathname) {
-        return {
-          complete: false,
-          unknownOutcome: response.status >= 500 || responsePath === "/login",
-          acceptedFiles: completed,
-          failedChunk: chunk.index,
-          httpStatus: response.status,
-          ...(response.status === 409 ? { detail: (await response.json().catch(() => null))?.detail } : {}),
-        };
-      }
-      let payload;
-      try { payload = await response.json(); }
-      catch (_error) {
-        return { complete: false, unknownOutcome: true, acceptedFiles: completed, failedChunk: chunk.index };
-      }
-      if (!payload || payload.batch_id !== options.batch.id || payload.chunk_index !== chunk.index
-        || !Number.isSafeInteger(payload.operation_id) || payload.operation_id <= 0
-        || !Array.isArray(payload.task_ids) || payload.task_ids.length !== selected.length) {
-        return { complete: false, unknownOutcome: true, acceptedFiles: completed, failedChunk: chunk.index };
-      }
+      const result = await sendTransportChunk(options, chunk, completed, endpoint, formData, selected.length);
+      if (!result.operationId) return result;
       chunk.accepted = true;
-      chunk.operation_id = payload.operation_id;
+      chunk.operation_id = result.operationId;
       completed += selected.length;
       if (options.onProgress) options.onProgress(completed, options.batch.file_count);
       if (options.refreshBatches) await options.refreshBatches();
     }
+    if (completed !== options.files.length || completed !== options.batch.file_count) throw new Error(checkBatchMessage);
     if (options.onComplete) options.onComplete(options.batch);
     return { complete: true, unknownOutcome: false, acceptedFiles: completed };
   }
@@ -962,13 +1057,7 @@
   async function clearPendingExplicitRequestKeyForBatch(fingerprint, batch) {
     const requestKey = pendingExplicitRequestKey(fingerprint);
     if (!requestKey || !batch || !/^[0-9a-f]{64}$/.test(batch.request_key_sha256 || "")) return;
-    const prefix = new TextEncoder().encode("sro-robot/upload-transport-request-key/v1\0");
-    const rawKey = Uint8Array.from(requestKey.match(/.{2}/g), (byte) => Number.parseInt(byte, 16));
-    const bytes = new Uint8Array(prefix.length + rawKey.length);
-    bytes.set(prefix);
-    bytes.set(rawKey, prefix.length);
-    const digest = await root.crypto.subtle.digest("SHA-256", bytes);
-    const fingerprintOfKey = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+    const fingerprintOfKey = await requestKeyDigest(requestKey);
     if (fingerprintOfKey === batch.request_key_sha256) {
       forgetPendingExplicitRequestKey(fingerprint, requestKey);
     }
@@ -1120,58 +1209,20 @@
     const requestKey = newProcessingRun
       ? explicitSharedRequestKey(identity.fingerprint)
       : identity.defaultRequestKey;
-    let batch = selectedBatchAtSubmit;
-    if (batch) {
-      const response = await root.fetch(`${new URL(form.action).origin}/upload-batches/${batch.id}`, {
-        credentials: "same-origin",
-        headers: { Accept: "application/json" },
-      });
-      if (!response.ok) throw new Error("Не удалось обновить состояние партии. Проверьте историю загрузок перед повтором.");
-      const current = await response.json();
-      if (current.id !== batch.id || JSON.stringify(descriptors) !== JSON.stringify(current.files)) {
-        throw new Error("Выберите те же файлы в исходном порядке. Загрузка не началась.");
-      }
-      batch = current;
-    } else {
-      const currentBatchId = !newProcessingRun && currentSharedBatchId(identity.fingerprint);
-      if (currentBatchId) {
-        const response = await root.fetch(`${new URL(form.action).origin}/upload-batches/${currentBatchId}`, {
-          credentials: "same-origin",
-          headers: { Accept: "application/json" },
-        });
-        if (response.ok) {
-          batch = await response.json();
-          if (JSON.stringify(descriptors) !== JSON.stringify(batch.files)) {
-            throw new Error("Сохранённая партия не совпадает с выбранными файлами. Проверьте список партий.");
-          }
-        } else if (response.status !== 404) {
-          throw new Error("Не удалось проверить сохранённую партию. Проверьте историю перед повтором.");
-        }
-      }
-      if (!batch) {
-        // Keep the original request identity when reducing the chunk size.
-        // An existing manifest must retain its accepted receipts and boundaries.
-        const lookup = await root.fetch(`${new URL(form.action).origin}/upload-batches?request_key=${requestKey}`, {
-          credentials: "same-origin", headers: { Accept: "application/json" },
-        });
-        if (!lookup.ok) throw new Error("Не удалось проверить предыдущую загрузку. Повторите продолжение партии.");
-        const known = await lookup.json();
-        batch = known.batches?.[0] || null;
-        if (batch && JSON.stringify(descriptors) !== JSON.stringify(batch.files)) {
-          throw new Error("Сохранённая партия не совпадает с выбранными файлами.");
-        }
-      }
-      if (!batch) {
-        batch = await registerTransportBatch({
-          endpoint: `${new URL(form.action).origin}/upload-batches`,
-          employee: form.dataset.employee,
-          requestKey,
-          filesPerChunk: Math.min(2, filesPerRequest),
-          files: descriptors,
-          fetchImpl: root.fetch.bind(root),
-        });
-      }
+    const options = {
+      endpoint: `${new URL(form.action).origin}/upload-batches`,
+      employee: form.dataset.employee, requestKey, filesPerChunk: Math.min(2, filesPerRequest),
+      files: descriptors, fetchImpl: root.fetch.bind(root),
+    };
+    const id = selectedBatchAtSubmit?.id || (!newProcessingRun && currentSharedBatchId(identity.fingerprint));
+    let batch;
+    if (id) {
+      batch = await readTransport(`${options.endpoint}/${id}`, options.fetchImpl, undefined, !selectedBatchAtSubmit);
+      if (batch || selectedBatchAtSubmit) await verifyManifest(batch, { id, files: descriptors });
     }
+    // Retain the accepted receipts and original chunk boundaries of older batches.
+    if (!batch) batch = await lookupTransport(options);
+    if (!batch) batch = await registerTransportBatch(options);
     const batchIdentityStored = rememberCurrentSharedBatchId(identity.fingerprint, batch.id);
     if (batchIdentityStored) await clearPendingExplicitRequestKeyForBatch(identity.fingerprint, batch);
     return { batch, identity };
@@ -1212,13 +1263,14 @@
       formDataFactory: () => new FormData(),
       fetchImpl: root.fetch.bind(root),
       xhrFactory: typeof root.XMLHttpRequest === "function" ? () => new root.XMLHttpRequest() : undefined,
+      onRecover: (accepted) => showUploadStatus("Проверяем, какие файлы уже приняты. Оставьте вкладку открытой.", accepted),
       onUploadProgress: ({loaded, total, chunkIndex, chunkCount, acceptedFiles, totalFiles}) => {
         const mb = (bytes) => (bytes / (1024 * 1024)).toFixed(1);
         const percent = total ? Math.min(100, Math.floor(loaded * 100 / total)) : null;
         const transferred = total ? `${mb(loaded)} из ${mb(total)} МБ (${percent}%)` : `${mb(loaded)} МБ`;
         showUploadStatus(`Принято сервером ${acceptedFiles} из ${totalFiles} файлов. Часть ${chunkIndex + 1} из ${chunkCount}: ${transferred}.${percent === 100 ? " Файлы переданы; ожидаем подтверждение сервера." : ""}`, acceptedFiles);
       },
-      onProgress: (accepted, total) => { showUploadStatus(`Принято сервером ${accepted} из ${total} файлов. Принятые документы уже распознаются.`, accepted); },
+      onProgress: (accepted, total) => { showUploadStatus(`Принято сервером ${accepted} из ${total} файлов. Принятые документы сохранены.`, accepted); },
       onComplete: (acceptedBatch) => dispatchMixedUploadAccepted(root, acceptedBatch),
     });
     if (acceptanceProgress && result.complete) acceptanceProgress.hidden = true;
@@ -1239,7 +1291,10 @@
     } else {
       status.textContent = result.detail || (result.unknownOutcome
         ? `Загрузка прервалась: принято ${result.acceptedFiles} из ${files.length} файлов. Ответ на часть ${result.failedChunk + 1} не подтверждён. Выберите эту партию, затем нажмите «Загрузить», чтобы продолжить.`
-        : `Часть ${result.failedChunk + 1} не принята (HTTP ${result.httpStatus || "ошибка"}). Ранее принятые части сохранены.`);
+        : result.httpStatus === 403 || result.httpStatus === 401
+          ? "Войдите под своей учётной записью и продолжите загрузку из истории."
+          : result.httpStatus === 429 ? "Сервис занят. Продолжите эту загрузку позже из истории."
+          : `Часть ${result.failedChunk + 1} не принята. Ранее принятые части сохранены. Проверьте формат и размер файлов этой части.`);
     }
   }
 
@@ -1327,6 +1382,7 @@
       let last = "";
       let timer;
       let generation = 0;
+      let interruptions = 0;
       const schedule = () => scheduleRefresh(refresh);
       async function refresh() {
         if (!panel.isConnected || document.hidden) return;
@@ -1334,11 +1390,12 @@
         const current = ++generation;
         try {
           const response = await root.fetch(`/upload-batches/${id}/recognition`, {
-            headers: { Accept: "application/json" }, redirect: "error", cache: "no-store",
+            headers: { Accept: "application/json" }, redirect: "error", cache: "no-store", signal: AbortSignal.timeout(15000),
           });
           if (!response.ok) throw new Error();
           const received = await response.json();
           if (current !== generation || !panel.isConnected) return;
+          interruptions = 0;
           const rows = received.filter((row) => row.card_reviewed !== true && row.status !== "rejected");
           if (!rows.length && received.length) {
             panel.remove();
@@ -1354,7 +1411,7 @@
           const overview = compact && [
             ["В работе", rows.filter(file => ["new", "recognizing"].includes(file.status)).length],
             ["К сверке", rows.filter(file => file.status === "needs_review").length],
-            ["Ошибки", rows.filter(file => file.status === "failed").length],
+            ["Требуют внимания", rows.filter(file => file.status === "failed").length],
           ].filter(([, count]) => count).map(([title, count]) => `${title}: ${count}`).join(" · ");
           const snapshot = JSON.stringify(compact ? [rows[0].filename, rows.length, overview, resumeNeeded] : rows);
           if (snapshot !== last) {
@@ -1406,6 +1463,15 @@
           if (rows.some((row) => ["new", "recognizing"].includes(row.status))) timer = root.setTimeout(schedule, 2500);
         } catch (_) {
           if (current !== generation || !panel.isConnected) return;
+          if (++interruptions <= 3) {
+            if (!list.childElementCount) {
+              const item = document.createElement("li");
+              item.textContent = "Восстанавливаем связь. Повторно добавлять файлы не нужно.";
+              list.append(item);
+            }
+            timer = root.setTimeout(schedule, 2000 * 2 ** (interruptions - 1));
+            return;
+          }
           const retry = document.createElement("button");
           retry.type = "button";
           retry.textContent = "Обновить";
@@ -1490,6 +1556,7 @@
             result = await uploadTransportChunks({
               endpoint: form.action, employee: form.dataset.employee, batch, files: selection,
               formDataFactory: () => new FormData(), fetchImpl: root.fetch.bind(root),
+              onRecover: () => { status.textContent = "Проверяем приём файлов. Оставьте вкладку открытой."; },
               onProgress: (done, total) => { status.textContent = `Загружено ${done} из ${total}`; },
             });
           } finally {

@@ -965,7 +965,7 @@ TASK_STATUS_RU: dict[TaskStatus, str] = {
     TaskStatus.writing: "пишется в СРО",
     TaskStatus.awaiting_preview: "форма заполнена, ждёт вашего решения",
     TaskStatus.done: "готово",
-    TaskStatus.failed: "ошибка",
+    TaskStatus.failed: "нужна помощь",
     TaskStatus.duplicate: "найден дубль",
     TaskStatus.rejected: "отклонён",
 }

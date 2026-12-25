@@ -1167,6 +1167,8 @@ class AssignmentDraftRouteTests(unittest.TestCase):
     def test_registry_starts_ocr_from_paste_drop_or_picker_without_leaving_the_list(self):
         from playwright.sync_api import expect, sync_playwright
 
+        from app.services.upload_transport import request_key_sha256
+
         base = "http://127.0.0.1"
         url = base + "/debtors?registry=organizations"
         sent = []
@@ -1178,10 +1180,16 @@ class AssignmentDraftRouteTests(unittest.TestCase):
             if request.method == "POST":
                 sent.append(path)
             if path == "/upload-batches":
-                route.fulfill(json={"id": batch, "file_count": 1, "files_per_chunk": 2,
-                                    "chunks": [{"index": 0, "accepted": False}]})
+                payload = request.post_data_json
+                manifest.update(id=batch, file_count=1, files_per_chunk=2, files=payload["files"],
+                                request_key_sha256=request_key_sha256(payload["request_key"]),
+                                chunks=[{"index": 0, "accepted": False, "operation_id": None}])
+                if method == "drop":
+                    route.abort()
+                else:
+                    route.fulfill(json=manifest)
             elif path.startswith("/upload-batches?request_key="):
-                route.fulfill(json={"batches": []})
+                route.fulfill(json={"batches": [manifest] if manifest else []})
             elif path == f"/upload-batches/{batch}/chunks/0":
                 chunk_requests.append(route)
             elif path == f"/upload-batches/{batch}/recognition":
@@ -1199,6 +1207,7 @@ class AssignmentDraftRouteTests(unittest.TestCase):
             for method in ("paste", "drop", "picker", "dismiss"):
                 with self.subTest(method=method):
                     sent.clear()
+                    manifest = {}
                     chunk_requests = []
                     progress = [{"filename": "test.png", "task_id": None, "status": None}]
                     context = browser.new_context()
@@ -1267,7 +1276,7 @@ class AssignmentDraftRouteTests(unittest.TestCase):
                         copied.reload()
                         results = copied.locator(".registry-results")
                         expect(results.locator("li")).to_have_count(1)
-                        expect(results).to_contain_text("К сверке: 29 · Ошибки: 1")
+                        expect(results).to_contain_text("К сверке: 29 · Требуют внимания: 1")
                         expect(results.get_by_role("link", name="Открыть результаты")).to_have_attribute(
                             "href", f"/upload-batches/{batch}/work")
                         for item in progress[4:]:
@@ -1959,7 +1968,7 @@ class AssignmentDraftRouteTests(unittest.TestCase):
         with (patch.object(routes_assignments.assignment_documents, "registry_preparation", return_value=prepared),
               patch.object(routes_assignments.assignment_submission, "assignment_receipts") as receipts):
             for state, label in (("saved", "Сохранено в СРО"), ("existing", "Уже есть в СРО"),
-                                 ("reconcile", "Требует сверки"), ("prepared", "Ошибка")):
+                                 ("reconcile", "Требует сверки"), ("prepared", "Бланк создан, сохранение не отправлено")):
                 with self.subTest(state=state):
                     verified = state in ("saved", "existing")
                     receipts.return_value = {draft.id: {"state": state, "url": address if verified else ""}}

@@ -16,6 +16,14 @@ an explicit flag. Nonstandard names, dates and identifiers stay visible with
 warnings. Docket identity, field sizes, response structure and external
 submission checks remain mandatory.
 
+For a KAD determination with a labelled short-year docket followed by two
+numeric indices and a quoted Cyrillic letter, require the native first-page
+caption, the selected KAD number and the issue date checks. Keep the literal
+source span. An unsupported proposal cannot replace a conflicting docket.
+A one-page signed closed-hearing notice matching the narrow notice template
+stops before cloud processing and asks for the full act. See
+`tests.test_deepseek_recognition` and `tests.test_kad_source_identity`.
+
 For KAD person PDFs, local checks of the docket, dates, role, name, INN and
 address add review notices. They cannot trigger another paid reading. Only
 an explicit model uncertainty flag on a checked field allows one independent
@@ -70,6 +78,19 @@ and nonzero size before startup. Preserve this configuration on replacement
 hosts. Reconcile the queue before restarting OCR. Verify the running worker
 has the path and check a synthetic PDF with local parsing forbidden.
 Health endpoints alone do not prove the engine used for a task.
+
+## Interrupted Office delivery
+
+Leased OCR-only workers use RQ maintenance at startup and between jobs.
+Each pass looks at up to 50 receipt-backed intake or retry tasks at least
+one minute old. A database advisory lock serializes scans. Respect live
+leases, active queue entries and outbox backoff. Recovered deliveries
+still require a current claim and the existing attempt limit. Retire
+obsolete OCR intents separately. Never replay a terminal recognition
+failure, SRO command or print request here. Recovery needs a running
+worker, PostgreSQL and Redis. This check cannot restart a stopped host.
+See `app/services/leases.py`, `tests.test_run_worker` and
+`tests.test_kad_source_identity`.
 
 ## Local reading and recovery
 

@@ -506,6 +506,25 @@ def _kad_row_matches(query):
     return matches(docket) | matches(participant)
 
 
+def _kad_next_step(task: Task, firm_lookup: bool) -> str:
+    if firm_lookup:
+        return "Сверьте организацию"
+    if task.browser_decision in ("saved", "save_unknown"):
+        return "Проверить запись в СРО"
+    if task.browser_decision:
+        if task.error == tasks.SRO_PREVIEW_FAILURE_MESSAGES["person_card_possible_duplicate"]:
+            return "Сверьте совпадения в СРО"
+        return "Сверьте карточку в СРО"
+    if task.error == kad_import.CLOSED_NOTICE:
+        return "Закрытое заседание · нужен полный акт"
+    if task.error in (kad_import.LEGACY_CASE_MESSAGE, kad_import.MISMATCH_MESSAGES["case"],
+                      kad_import.MISMATCH_MESSAGES["case missing"]):
+        return "Сверьте номер дела"
+    if task.error in (kad_import.ACT_DATE_MISMATCH, kad_import.ACT_DATE_CAPTION_UNVERIFIED):
+        return "Сверьте дату акта"
+    return "Документ не распознан"
+
+
 def personal_kad_history_page(db: Session, user_id: int, page: int, *, ready: bool = False,
                               held=(), task_ids=None, view="all", export=False, query="") -> dict:
     from . import kad_review, training_registry
@@ -557,9 +576,7 @@ def personal_kad_history_page(db: Session, user_id: int, page: int, *, ready: bo
             "saved": "Сохранено в СРО · TEST" if test_record else "Сохранено в СРО",
             "existing": "Найдено в СРО", "previous": "Предыдущая версия",
             "closed": "Отклонено" if task.status == TaskStatus.rejected else "Закрыто сотрудником",
-            "problem": ("Сверьте организацию" if firm_lookup
-                        else "Проверить запись в СРО" if task.browser_decision in ("saved", "save_unknown")
-                        else "Ошибка формы СРО" if task.browser_decision else "Ошибка распознавания"),
+            "problem": _kad_next_step(task, firm_lookup) if stage == "problem" else "",
         }.get(stage, labels[task.id])
         details = kad_review.describe(task, hints.get(task.id), stage == "held", local=task.id in cards) if export else {}
         try:

@@ -258,6 +258,24 @@ class ReviewCandidateTemplateTests(unittest.TestCase):
             self.assertNotIn('под снимками', html)
             self.assertNotIn('name="save_address_only"', html)
 
+    def test_possible_duplicate_offers_registry_before_explicit_save(self):
+        task = SimpleNamespace(
+            id=16, status=TaskStatus.writing, scenario="person_card", document=None,
+            approved_by_id=1, browser_decision="preview_failed", preview_mode="live_session",
+            recognized={}, screenshots=[], preview_destination={}, error="duplicate",
+        )
+        html = templates.env.get_template("review.html").render(
+            task=task, TaskStatus=TaskStatus, fields=[], user=SimpleNamespace(id=1),
+            request=SimpleNamespace(query_params={}, url=URL("/tasks/16")),
+            url_for=lambda *_args, **_kwargs: URL("/synthetic"),
+            ocr_retry_context=SimpleNamespace(incoming_run=None, outgoing_run=None),
+            direct_retry="retry", person_duplicate=True, submission="proof",
+        )
+        self.assertIn("/register/person_list.aspx", html)
+        self.assertIn("Сверьте ФИО, дату рождения и ИНН", html)
+        self.assertIn("Проверить и сохранить в СРО", html)
+        self.assertNotIn("Попробовать снова", html)
+
     def test_reviewed_source_links_to_the_current_card_without_repeating_approval(self):
         context = dict(
             task=SimpleNamespace(id=16, status=TaskStatus.approved, scenario="person_card", document=None,

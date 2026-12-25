@@ -59,7 +59,7 @@ class ApplicationFailureLoggingTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertIsNotNone(response)
         self.assertEqual(response.status_code, 500)
-        self.assertEqual(response.body.decode(), "Внутренняя ошибка сервера")
+        self.assertEqual(response.body.decode(), "Не удалось подтвердить результат. Проверьте состояние записи перед повтором.")
         self.assertIn(f"request_id={'a' * 32}", captured.output[0])
         self.assertIn("method=POST route=/tasks/{task_id}/run", captured.output[0])
         self.assertIn("error_type=RuntimeError", captured.output[0])

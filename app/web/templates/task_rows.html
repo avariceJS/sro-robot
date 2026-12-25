@@ -12,7 +12,7 @@
   {% set filter_url = url_for('tasks_page').include_query_params(registry=request.query_params.get('registry', 'persons')) %}
   {% if intake_query %}{% set filter_url = filter_url.include_query_params(intake=intake_query) %}{% endif %}
   <nav class="task-status-filters" aria-label="Фильтр статуса заданий">
-    {% for status, label in [('', 'Все'), ('needs_review', 'Нужна проверка'), ('queued', 'В очереди'), ('processing', 'Обрабатывается'), ('prepared', 'Карточка проверена'), ('failed', 'Ошибка'), ('other', 'Другие статусы')] %}
+    {% for status, label in [('', 'Все'), ('needs_review', 'Нужна проверка'), ('queued', 'В очереди'), ('processing', 'Обрабатывается'), ('prepared', 'Карточка проверена'), ('failed', 'Требуют внимания'), ('other', 'Другие статусы')] %}
     {% set count = counts[status or 'total'] %}
     {% if count or status_filter == status or not status %}
     <a id="task-dashboard-filter-{{ status or 'all' }}" href="{{ filter_url.include_query_params(status=status) if status else filter_url }}"{% if status_filter == status %} aria-current="page"{% endif %}>{{ label }} ({{ count }})</a>

@@ -20,7 +20,7 @@ from .sro_account_lock import sro_account_lease
 logger = logging.getLogger(__name__)
 GROUPS = {
     "ready": "Поля сверены с текстом", "attention": "Требуют внимания", "pending": "Распознаются",
-    "duplicate": "Совпадения в СРО", "failed": "Ошибки", "held": "Отложены",
+    "duplicate": "Совпадения в СРО", "failed": "Обработка остановлена", "held": "Отложены",
     "writing": "Сохранение в СРО", "done": "Сохранены",
 }
 

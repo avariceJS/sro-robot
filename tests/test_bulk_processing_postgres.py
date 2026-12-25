@@ -191,7 +191,7 @@ class BulkProcessingPostgresTests(unittest.TestCase):
             self.assertEqual(newest["filenames"], ["current-upload-0.pdf", "current-upload-1.pdf"])
             self.assertEqual(
                 newest["status_counts"],
-                [{"label": "на проверке", "count": 1}, {"label": "ошибка", "count": 1}],
+                [{"label": "на проверке", "count": 1}, {"label": "нужна помощь", "count": 1}],
             )
             self.assertEqual(second["operations"][0]["operation_id"], upload_operation_ids[0])
 

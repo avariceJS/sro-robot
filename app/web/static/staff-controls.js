@@ -641,6 +641,43 @@
         feedback.textContent = "Уточните реквизиты выше и нажмите «Сохранить назначение в СРО».";
         choices.querySelector("fieldset:not([hidden]) input, p:not([hidden]) > label > input")?.focus();
       };
+      const showReceipt = payload => {
+        verified = save.hidden = true;
+        setProgress(payload.result === "saved" ? "Сохранено в СРО" : "Уже есть в СРО", "done");
+        feedback.textContent = payload.result === "saved"
+          ? "Назначение сохранено и проверено в СРОАрбитре." : "Назначение уже есть в СРОАрбитре. Реквизиты и связи совпадают.";
+        feedback.textContent += " Проверьте файлы в комплекте.";
+        record.href = payload.url;
+        record.hidden = false;
+        const target = new URL(packageLink.href);
+        target.searchParams.set("collecting", "1");
+        packageLink.href = target.href;
+      };
+      const recoverReceipt = async current => {
+        // The save response may have been lost after commit. Only read the
+        // local proof. The interactive registry check can also initiate prints.
+        reconcile("Проверяем, сохранилось ли назначение. Повторно его не отправляем.");
+        for (const delay of [0, 1200, 2400]) {
+          if (delay) await new Promise(resolve => setTimeout(resolve, delay));
+          if (current !== revision || !refresh()) break;
+          try {
+            const response = await fetch(save.dataset.receipt, {
+              credentials: "same-origin", redirect: "error", cache: "no-store", signal: AbortSignal.timeout(5000),
+            });
+            if (response.status === 409 || response.status >= 500) continue;
+            if (!response.ok) break;
+            const proof = await response.json();
+            if (current !== revision || !refresh()) break;
+            if (["saved", "existing"].includes(proof.result)
+                && /^https:\/\/sroarbitr\.sro-service\.ru\/register\/assignment_card\.aspx\?id=[a-f0-9-]{36}$/i.test(proof.url)) {
+              showReceipt(proof);
+              return;
+            }
+            break;
+          } catch { /* Bounded reads only. */ }
+        }
+        reconcile("Подтверждения пока нет. Нажмите «Сверить сохранение». Повторно не отправляйте.");
+      };
       const submit = async (event, action) => {
         if (event.defaultPrevented || save.disabled || check.disabled || !refresh()
             || (action === "submit" && save.hidden)) return;
@@ -697,24 +734,16 @@
             } else if (outcome === "uncertain" || save.hidden) {
               reconcile(detail);
             } else if (response.status >= 500 && action === "submit") {
-              reconcile(detail + " Нажмите «Сверить сохранение».");
+              await recoverReceipt(current);
             } else {
-              setProgress("Ошибка", "failed");
+              setProgress("Проверьте данные", "failed");
               feedback.textContent = detail;
             }
           } else if (payload.result === "choose" && !verified) {
             save.hidden = false;
             showChoices(payload);
           } else if ((payload.result === "existing" || payload.result === "saved") && payload.url) {
-            verified = save.hidden = true;
-            setProgress(payload.result === "saved" ? "Сохранено в СРО" : "Уже есть в СРО", "done");
-            feedback.textContent = payload.result === "saved" ? "Назначение сохранено и проверено в СРОАрбитре." : "Назначение уже есть в СРОАрбитре. Реквизиты и связи совпадают.";
-            feedback.textContent += " Запрашиваем недостающие формы. Проверьте файлы в комплекте.";
-            record.href = payload.url;
-            record.hidden = false;
-            const target = new URL(packageLink.href);
-            target.searchParams.set("collecting", "1");
-            packageLink.href = target.href;
+            showReceipt(payload);
           } else if (action === "check" && payload.result === "ready" && !verified) {
             setProgress("Готово к сохранению", "");
             save.hidden = false;
@@ -723,7 +752,8 @@
             reconcile("Результат не подтверждён. Нажмите «Сверить сохранение».");
           }
         } catch {
-          reconcile("Ответ не получен. Нажмите «Сверить сохранение».");
+          if (action === "submit") await recoverReceipt(current);
+          else reconcile("Ответ не получен. Нажмите «Сверить сохранение».");
         } finally {
           save.disabled = verify.disabled = check.disabled = form.inert = false;
         }

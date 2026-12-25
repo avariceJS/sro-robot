@@ -284,8 +284,9 @@ def assignment_documents_page(
 def assignment_forms_progress(
     assignment_id: DatabaseId, employee: Annotated[int, Query(gt=0)], version: Annotated[int, Query(gt=0)],
     user: User = Depends(current_user), db: Session = Depends(get_session),
+    card_version: Annotated[int | None, Query(gt=0)] = None,
 ):
-    """Poll only the local slots for the verified revision. Never launch another print."""
+    """Read only local receipts or slots for the verified revision. Never dispatch."""
     require_form_employee(employee, user.id)
     draft = _require_assignment(db, assignment_id)
     if training.active() or draft.version != version:
@@ -293,6 +294,13 @@ def assignment_forms_progress(
     receipt = submission.assignment_receipts(db, [draft], user_id=user.id).get(assignment_id)
     if not receipt or not receipt["url"]:
         raise HTTPException(409, "Сверьте сохранение назначения в СРОАрбитре.")
+    if card_version is not None:
+        if (not draft.debtor_card or draft.debtor_card.version != card_version
+                or receipt["state"] not in ("saved", "existing")
+                or settings.sro_recognition_only or settings.sro_existing_card_test_mode):
+            raise HTTPException(409, "Откройте актуальное назначение для сверки.")
+        return JSONResponse({"result": receipt["state"], "url": receipt["url"]},
+                            headers={"Cache-Control": "private, no-store"})
     forms = documents.document_plan(draft)
     forms.pop("consent", None)
     if receipt["state"] != "saved":

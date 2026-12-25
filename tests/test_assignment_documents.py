@@ -388,6 +388,12 @@ class AssignmentDocumentTests(unittest.TestCase):
             patch.object(routes, "AssignmentPrintClient") as browser,
         ):
             receipts.return_value = {2: {"state": "saved", "url": "checked"}}
+            with (patch.object(routes.settings, "sro_recognition_only", False),
+                  patch.object(routes.settings, "sro_existing_card_test_mode", False)):
+                self.draft.debtor_card.version = 4
+                path = "/assignments/2/documents/progress?employee=12&version=3&card_version="
+                self.assertEqual(client.get(path + "4").json(), {"result": "saved", "url": "checked"})
+                self.assertEqual(client.get(path + "5").status_code, 409)
             for kind in ("extract", "cover_krasnodar", "eligibility", "consent"):
                 files[kind] = SimpleNamespace(scope_digest=documents.document_scope(self.draft, kind),
                                               reviewed_at=None, valid_through=None)
@@ -643,7 +649,7 @@ class AssignmentDocumentTests(unittest.TestCase):
         reader.resolve.return_value = (SimpleNamespace(control="ctrl_selector2", guid="original", hidden="out"),)
         client.download.side_effect = [
             ("synthetic.docx", b"official file"),
-            routes.SroError("СРОАрбитр вернул ошибку при подготовке документа."),
+            routes.SroError("СРОАрбитр не подтвердил подготовку документа."),
         ]
         user = SimpleNamespace(id=12)
         db = Mock()

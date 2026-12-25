@@ -24,7 +24,7 @@ class TaskStatusLabelTests(unittest.TestCase):
 
         self.assertEqual(result[1], "проверено локально")
         self.assertEqual(result[2], "старый прогон: запись не подтверждена")
-        self.assertEqual(result[3], "ошибка")
+        self.assertEqual(result[3], "нужна помощь")
         db.execute.assert_called_once()
 
     def test_no_event_query_for_tasks_without_dry_run_completion(self) -> None:
@@ -60,7 +60,7 @@ class TaskStatusLabelTests(unittest.TestCase):
             "saved": "карточка СРО сохранена и проверена",
             "save_unknown": "результат сохранения неизвестен; требуется сверка",
             "closed": "форма закрыта без записи",
-            "preview_failed": "ошибка формы СРО; требуется проверка",
+            "preview_failed": "сверьте карточку в СРО",
             "expired": "время ожидания решения истекло",
         }
         db = MagicMock()
@@ -72,7 +72,7 @@ class TaskStatusLabelTests(unittest.TestCase):
         failed_preparation = SimpleNamespace(id=9, status=TaskStatus.writing,
             dry_run=True, browser_decision="preview_failed")
         self.assertEqual(status_labels(db, [failed_preparation]),
-            {9: "ошибка формы СРО; требуется проверка"})
+            {9: "сверьте карточку в СРО"})
         db.execute.assert_not_called()
 
 

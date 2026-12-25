@@ -39,7 +39,10 @@ def _runs(db: Session, days: int):
         select(
             first.id.label("source_id"), initial.created_at.label("received_at"),
             Task.status, Task.scenario,
-            case((Task.error == kad_import.MISMATCH_MESSAGES["case"], "case"),
+            case((Task.error == kad_import.CLOSED_NOTICE, "closed_notice"),
+                 (Task.error.in_([kad_import.LEGACY_CASE_MESSAGE, kad_import.MISMATCH_MESSAGES["case missing"]]),
+                  "unverified"),
+                 (Task.error == kad_import.MISMATCH_MESSAGES["case"], "case"),
                  (Task.error.in_([kad_import.ACT_DATE_MISMATCH, kad_import.ACT_DATE_CAPTION_UNVERIFIED]),
                   "date")).label("mismatch"),
             source["selectionReason"].astext.label("selection"),
@@ -89,11 +92,15 @@ def _pending_reason(run) -> str:
     if run.status in (TaskStatus.new, TaskStatus.recognizing):
         return "В очереди или на распознавании"
     if run.status == TaskStatus.failed:
+        if run.mismatch == "closed_notice":
+            return "Закрытое заседание, нужен полный акт"
+        if run.mismatch == "unverified":
+            return "Номер дела не подтверждён"
         if run.mismatch == "case":
             return "Не совпал номер дела"
         if run.mismatch == "date":
             return "Дата или заголовок не подтверждены"
-        return "Ошибка обработки"
+        return "Обработка остановлена"
     if run.status == TaskStatus.rejected:
         return "Отклонено сотрудником"
     if run.status == TaskStatus.duplicate or run.reason == "possible_duplicate":
